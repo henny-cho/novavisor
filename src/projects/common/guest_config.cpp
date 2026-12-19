@@ -92,10 +92,10 @@ void init_guest_table() noexcept {
         .payload_size     = metadata.image_size,
         .payload_checksum = metadata.checksum,
     };
-    // Config-driven core assignment overrides the index-derived table
-    // (the DTB generator validated the core indices at build time).
+    // Config-driven core assignment overrides the index-derived table. The DTB generator validated
+    // the indices at build time; core_vcpu types each against the board at boot.
     if (info.has_affinity) {
-      for (std::size_t v = 0; v < info.cpus && v < kMaxVcpusPerVm; ++v) {
+      for (std::size_t v = 0; v < info.cpus; ++v) {
         g_table[i].cpu[v] = info.affinity[v];
       }
     }

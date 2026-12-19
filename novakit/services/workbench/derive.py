@@ -55,13 +55,16 @@ _SPI_BASE = abi.read_constexprs(
 def none_if_unset(value: object, info: elfsym.TypeInfo) -> object:
     """Turn the firmware's all-bits-set "none" into null.
 
-    kNoVcpu, kNoOwner, kNoDeadline and kNoResident are all `~0` of their
-    own width, so the width comes from the DWARF type and no constant
-    has to be read twice. Without this a JSON reader has to guess the
-    boundary — past 2^53 the number it receives is not the one sent.
+    A sentinel such as kNoDeadline is `~0` of its own width, so the width
+    comes from the DWARF type and no constant has to be read twice. Without
+    this a JSON reader has to guess the boundary — past 2^53 the number it
+    receives is not the one sent. A std::optional decodes to null by itself.
     """
     if info.kind == "array":
         return [none_if_unset(item, info.element) for item in value]
+    if info.kind == "bounded":
+        element = info.fields[0].type.element
+        return {**value, "items": [none_if_unset(item, element) for item in value["items"]]}
     if info.kind == "struct":
         members = {member.name: member.type for member in info.fields}
         return {

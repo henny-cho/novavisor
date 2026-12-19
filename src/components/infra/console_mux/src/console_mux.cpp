@@ -1,10 +1,5 @@
-// components/console_mux/src/console_mux.cpp
-//
-// Per-slot line assembly + input focus. Each buffer is single-writer
-// (the slot's affinity core), and the final emission is one console
-// facade call — the facade's own lock is the only serialization the
-// hardware needs. The assembly and cycling rules themselves live in
-// line_model.hpp; this TU is the console/guest-table glue.
+// Console and guest-table glue around line_model.hpp; the console facade's lock is the only
+// serialization a completed line needs.
 
 #include "console_mux/console_mux.hpp"
 
@@ -13,32 +8,32 @@
 #include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
 
-#include <array>
 #include <cstddef>
+#include <optional>
 
 namespace nova::console_mux {
 namespace {
 
-std::array<LineBuf, kMaxVcpus> g_line;
-std::size_t                    g_focus = 0;       // VM receiving host input
+DomainArray<VcpuSlot, LineBuf> g_line;
+std::size_t                    g_focus = 0;       // VM receiving host input, always configured
 LivenessProbe                  g_live  = nullptr; // scheduler-injected
 
-void emit(std::size_t slot) noexcept {
+void emit(VcpuSlot slot) noexcept {
   LineBuf&               l    = g_line[slot];
-  const std::string_view line = finish_line(l, vm_of(slot));
+  const std::string_view line = finish_line(l, vm_of(slot).raw());
   // Hooked here and not in guest_putc: a per-byte hook on the console
   // path would amplify itself, tens of thousands of records deep, every
   // time a guest printed its boot log.
-  trace_emit(NOVA_TRACE_EV_UART_LINE, static_cast<std::uint32_t>(slot), l.len);
+  trace_emit(NOVA_TRACE_EV_UART_LINE, static_cast<std::uint32_t>(slot.raw()), l.len);
   console::write(line);
   l.len = 0;
 }
 
 // A focus target must carry a vuart and still run its boot vCPU —
 // input to anything else would land in a void the guest can never read.
-[[nodiscard]] auto focus_valid(std::size_t vm) noexcept -> bool {
-  return vm < guest_table().size() && guest_table()[vm].uart == UartKind::kVuart &&
-         (g_live == nullptr || g_live(slot_of(vm)));
+[[nodiscard]] auto focus_valid(std::size_t raw) noexcept -> bool {
+  const std::optional<VmId> vm = vm_id(raw);
+  return vm && guest_table()[raw].uart == UartKind::kVuart && (g_live == nullptr || g_live(boot_slot(*vm)));
 }
 
 [[nodiscard]] auto cycle_focus(std::size_t from) noexcept -> std::size_t {
@@ -47,33 +42,27 @@ void emit(std::size_t slot) noexcept {
 
 } // namespace
 
-void guest_putc(std::size_t slot, char c) noexcept {
-  if (slot >= kMaxVcpus) {
-    return;
-  }
+void guest_putc(VcpuSlot slot, char c) noexcept {
   if (put_char(g_line[slot], c)) {
     emit(slot);
   }
 }
 
-void guest_write(std::size_t slot, std::string_view sv) noexcept {
+void guest_write(VcpuSlot slot, std::string_view sv) noexcept {
   for (const char c : sv) {
     guest_putc(slot, c);
   }
 }
 
-void flush(std::size_t slot) noexcept {
-  if (slot < kMaxVcpus && g_line[slot].len != 0) {
+void flush(VcpuSlot slot) noexcept {
+  if (g_line[slot].len != 0) {
     emit(slot);
   }
 }
 
-void vm_reset(std::size_t vm) noexcept {
-  if (vm >= kMaxGuests) {
-    return;
-  }
-  for (std::size_t v = 0; v < kMaxVcpusPerVm; ++v) {
-    g_line[slot_of(vm, v)].len = 0;
+void vm_reset(VmId vm) noexcept {
+  for (std::size_t v = 0; const auto slot = vcpu_slot(vm, v); ++v) {
+    g_line[*slot].len = 0;
   }
 }
 
@@ -81,18 +70,18 @@ void set_liveness_probe(LivenessProbe probe) noexcept {
   g_live = probe;
 }
 
-auto input_route(char c) noexcept -> std::size_t {
+auto input_route(char c) noexcept -> std::optional<VmId> {
   if (c != kFocusByte) {
     // The boot default (VM 0) may not carry a vuart, and the focused VM
     // may have died since — re-route instead of feeding a void.
     if (!focus_valid(g_focus)) {
       g_focus = cycle_focus(g_focus);
     }
-    return g_focus;
+    return vm_id(g_focus);
   }
   g_focus = cycle_focus(g_focus);
   console::line("[mux] focus vm", console::Dec{g_focus}, "\n");
-  return kSwitched;
+  return std::nullopt;
 }
 
 } // namespace nova::console_mux

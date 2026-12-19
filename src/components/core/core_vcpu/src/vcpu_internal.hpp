@@ -1,20 +1,15 @@
 #pragma once
 
-// components/core_vcpu/src/vcpu_internal.hpp
-//
-// Internal to the core_vcpu component: the state and declarations its
-// translation units (per-core scheduler, VM lifecycle) share. It sits
-// under src/ on purpose — the include/ tree stays the component's
-// public surface, so peers cannot reach these.
+// State and declarations the core_vcpu translation units share; under src/ so peers cannot reach it.
 
 #include "core_vcpu/core_vcpu.hpp"
 #include "hal/cpu.hpp"
 #include "nova/abi/guest.hpp"
 
-#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace nova::vcpu {
 
@@ -50,15 +45,11 @@ inline constexpr std::uint64_t kSliceUs    = kSliceMs * 1000;
 inline constexpr std::uint64_t kSliceMinUs = kSliceUs / kSliceSpan;
 inline constexpr std::uint64_t kSliceMaxUs = kSliceUs * kSliceSpan;
 
-// "No VCPU resident on this core" — before the first guest entry and
-// after every local guest retired.
-inline constexpr std::size_t kNoVcpu = ~std::size_t{0};
-
 // Per-core scheduler state: the resident VCPU, the ownership of this
 // core's FP register file, and a mirror of the last CPTR_EL2.TFP value
 // written so the switch path can skip the common no-change case.
 struct CpuSched {
-  std::size_t current = kNoVcpu;
+  std::optional<VcpuSlot> current; // empty before the first entry and after the last local guest retired
   // When `current` last changed, on the clock the trace ring stamps
   // with, so a switch record can say how long the outgoing vCPU stayed.
   std::uint64_t since = 0;
@@ -67,14 +58,14 @@ struct CpuSched {
   bool          idling  = false; // inside schedule_out's wfi+drain loop (see schedule_after_retire)
 };
 
-extern std::array<Vcpu, kMaxVcpus> g_vcpus;
+extern DomainArray<VcpuSlot, Vcpu> g_vcpus;
 extern std::size_t                 g_count; // vCPU slots; boot-immutable after init()
 // Set at init and movable from there by set_slice_us(). Atomic because
 // a peer core reads it while arming its own quantum; relaxed on both
 // sides, since the only ordering that matters is that a core sees one
 // value or the other.
 extern std::atomic<std::uint64_t>           g_slice_ticks;
-extern std::array<CpuSched, cpu::kMaxCpus>  g_sched;
+extern DomainArray<cpu::CpuId, CpuSched>    g_sched;
 extern lifecycle::RestartBudget<kMaxGuests> g_budget; // per-VM — micro-reboot is a VM-level policy
 // Refresh the resident VCPU's shadow of ctx/el1 from this core's
 // hardware, once per published turn. No-op off a running guest.
@@ -84,7 +75,7 @@ static_assert(std::atomic<PowerState>::is_always_lock_free);
 
 // The scheduler's detailed state is owner-core only. Cross-core PSCI,
 // reset fan-out, and console liveness use this minimal published view.
-extern std::array<std::atomic<PowerState>, kMaxVcpus> g_published_state;
+extern DomainArray<VcpuSlot, std::atomic<PowerState>> g_published_state;
 
 // Per-VM virtual-counter offset (CNTVCT = CNTPCT - offset), written on
 // every switch-in like VTTBR. Cold start and warm reset re-base it to
@@ -92,13 +83,13 @@ extern std::array<std::atomic<PowerState>, kMaxVcpus> g_published_state;
 // zero on every (re)boot — a rebooted guest never sees time jump.
 // A VM's vCPUs can run on different cores, so every switch-in reads a
 // release-published value instead of racing an owner-core reset write.
-extern std::array<std::atomic<std::uint64_t>, kMaxGuests> g_cntvoff;
+extern DomainArray<VmId, std::atomic<std::uint64_t>> g_cntvoff;
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 
 // Incremented whenever a VM's boot vCPU enters a new powered-on
 // instance. Cross-core watchdog requests use it as a stale-work token.
-extern std::array<std::atomic<std::uint64_t>, kMaxGuests> g_vm_generation;
-extern bool                                               g_scheduler_started;
+extern DomainArray<VmId, std::atomic<std::uint64_t>> g_vm_generation;
+extern bool                                          g_scheduler_started;
 
 // vCPUs not yet retired, machine-wide — the only scheduler state
 // shared across cores. Each core idles on its own empty ready-set; the
@@ -117,31 +108,23 @@ extern std::atomic<std::size_t> g_lifecycle_transitions;
   return g_sched[cpu::id()];
 }
 
-// Boot-time caches of guest_table() facts the scheduler consults on
-// every trap — the table is boot-immutable and the accessor is an
-// out-of-line call (no LTO).
-extern std::array<std::uint8_t, kMaxVcpus> g_affinity;
-extern std::array<bool, kMaxVcpus>         g_slot_valid;
+// Each configured slot's core, parsed once from guest_table() at init(); empty for a slot past its VM's
+// vCPU count, which is never seeded, started or picked and stays kOff for the machine's life.
+extern DomainArray<VcpuSlot, std::optional<cpu::CpuId>> g_core;
 
-[[nodiscard]] inline auto affinity(std::size_t slot) noexcept -> std::size_t {
-  return g_affinity[slot];
+[[nodiscard]] inline auto valid_slot(VcpuSlot slot) noexcept -> bool {
+  return g_core[slot].has_value();
 }
 
-// Slots past a VM's vcpu count exist in the arrays but are never
-// seeded, started, or picked — they stay kOff for the machine's life.
-[[nodiscard]] inline auto valid_slot(std::size_t slot) noexcept -> bool {
-  return slot < g_count && g_slot_valid[slot];
-}
-
-inline void publish_power(std::size_t slot, PowerState state) noexcept {
+inline void publish_power(VcpuSlot slot, PowerState state) noexcept {
   g_published_state[slot].store(state, std::memory_order_release);
 }
 
-[[nodiscard]] inline auto published_power(std::size_t slot) noexcept -> PowerState {
+[[nodiscard]] inline auto published_power(VcpuSlot slot) noexcept -> PowerState {
   return g_published_state[slot].load(std::memory_order_acquire);
 }
 
-inline void publish_cntvoff(std::size_t vm, std::uint64_t value) noexcept {
+inline void publish_cntvoff(VmId vm, std::uint64_t value) noexcept {
   g_cntvoff[vm].store(value, std::memory_order_release);
 }
 

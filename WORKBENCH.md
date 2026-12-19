@@ -138,14 +138,14 @@ carries how many values in its drawer moved since the previous stop — which
 is what says which drawer to open next.
 
 The topology advertises **what this run's image can answer**, and the drawers
-follow it. A full profile publishes 31 observation topics, which with the halt
+follow it. A full profile publishes 30 observation topics, which with the halt
 layer's `sysreg` make the ten below; a profile composing no SMMU resolves
 neither `smmu.stream` nor `dev.dma`, so its runs offer no **smmu** drawer at
 all and **Devices** without the DMA registry.
 
 | Drawer | What it shows |
 |---|---|
-| **Scheduler** | per-pCPU current vCPU and how long it has been resident, FP ownership/trap, idling; per-slot power (`kOff/kOnPending/kOn`), run state, affinity, validity; slice ticks |
+| **Scheduler** | per-pCPU current vCPU and how long it has been resident, FP ownership/trap, idling; per-slot power (`kOff/kOnPending/kOn`), run state, affinity (empty for an unconfigured slot); slice ticks |
 | **Timer** | per-CPU programmed deadline and the armed soft-timer slots under it with owner labels (slice, cntv_wake, watchdog, …); per-VM CNTVOFF |
 | **Context** | one vCPU slot at a time (picker `s0…s7`): the trap frame `x0–x30, sp, elr, spsr, esr, far` from the last EL2 entry, why it was taken as one line (`EC` and its name, `IL`, `ISS`, `FAR`, `ELR`), and the saved EL1 register bank |
 | **IVC** | both shared-memory rings at PA `0x6000_0000`: write/read indices and a 16-cell occupancy strip |
@@ -160,7 +160,7 @@ Reading values:
 
 - Register-like values are hex strings (they are bit patterns; JSON numbers
   lose exactness past 2^53).
-- A saturated 64-bit sentinel (`kNoVcpu`, `kNoDeadline`, …) renders as `—`.
+- An empty `std::optional` or a saturated 64-bit sentinel (`kNoDeadline`, …) renders as `—`.
 - Booleans render as `●` / `·`.
 - A counter value reads as the time it names: an instant as `±Δ` from the
   reference — the newest reading held, or a mark picked on the strip — and a
@@ -569,7 +569,7 @@ Want("sched.cpu", "nova::vcpu::g_sched")
 Want("ctx.trap",  "nova::vcpu::g_vcpus", ("ctx",))
 
 # observations.py — how it is sampled and spelled
-"sched.cpu": Policy(rate_hz=20, shape=derive.none_if_unset, stamps=("since",))
+"sched.cpu": Policy(rate_hz=20, stamps=("since",))
 "ctx.trap":  Policy(rate_hz=2, hex=True, as_of="ctx.synced")
 Obs("ivc.page", pa=_BOARD["NOVA_BOARD_IVC_SHM_PA"],
     layout="ivc_ring_page", hex=True)
@@ -685,7 +685,7 @@ naming what it draws and what it reads:
   id: "ctx",
   title: "Context",
   draws: ["ctx.trap", "ctx.el1", "ctx.syndrome"],
-  reads: ["sched.valid"],          // another drawer's topic, joined in here
+  reads: ["sched.affinity"],       // another drawer's topic, joined in here
   render(body) { /* build DOM from at(topic) cursors */ },
 }
 ```
@@ -701,7 +701,7 @@ Rules the tests enforce and the design assumes:
   draw follows it as a generic table of the shape the bridge sent, and a topic
   it reads from another drawer has to be declared or the drawer sits still on
   the frame that moved it. A topic may feed several drawers (the interest map
-  is `topic → Set`; `sched.valid` feeds Scheduler and Context).
+  is `topic → Set`; `sched.affinity` feeds Scheduler and Context).
 - **Open drawers are a set, not a selection.** The strip is `role="group"` of
   `aria-pressed` toggles — a `tablist` would promise single selection that
   the drawer does not honour. A frame marks only the *visible* drawers its
@@ -712,8 +712,9 @@ Rules the tests enforce and the design assumes:
   cell built without one is a fault this file reports rather than a table that
   quietly loses its provenance.
 - Display rules are shared by every table: a flag reads as `●`/`·`, anything
-  structured as its JSON, and absent as `—` — which is what a saturated
-  sentinel has already become, on the bridge, by `derive.none_if_unset`.
+  structured as its JSON, and absent as `—` — which is what an empty optional
+  decodes to, and what a saturated sentinel has already become, on the bridge,
+  by `derive.none_if_unset`.
 
 A drawer is written here only when several topics belong in one table;
 otherwise it is the topic name. The toggle wiring, header, freshness stamp,

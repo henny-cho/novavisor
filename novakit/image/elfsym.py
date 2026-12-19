@@ -129,10 +129,10 @@ class SymbolTable:
 
 @dataclass(frozen=True)
 class TypeInfo:
-    kind: str  # uint | int | bool | enum | pointer | array | struct
+    kind: str  # uint | int | bool | enum | pointer | array | struct | optional | bounded
     size: int
     name: str = ""
-    fields: tuple[Field, ...] = ()  # struct
+    fields: tuple[Field, ...] = ()  # struct; optional: value, engaged flag; bounded: items, count
     element: TypeInfo | None = None  # array
     count: int = 0  # array
     enumerators: tuple[tuple[int, str], ...] = ()  # enum
@@ -173,6 +173,23 @@ def decode(info: TypeInfo, view: bytes | memoryview, *, fields: tuple[str, ...] 
             decode(element, view[index * element.size : (index + 1) * element.size], fields=fields)
             for index in range(info.count)
         ]
+    if info.kind == "optional":
+        value, engaged = info.fields
+        if view[engaged.offset] == 0:
+            return None
+        return decode(value.type, view[value.offset : value.offset + value.type.size], fields=fields)
+    if info.kind == "bounded":
+        items, count = info.fields
+        filled = decode(count.type, view[count.offset : count.offset + count.type.size])
+        element = items.type.element
+        end = items.offset + min(filled, items.type.count) * element.size
+        return {
+            "count": filled,
+            "items": [
+                decode(element, view[at : at + element.size], fields=fields)
+                for at in range(items.offset, end, element.size)
+            ],
+        }
     if info.kind == "struct":
         return {
             member.name: decode(member.type, view[member.offset : member.offset + member.type.size])
@@ -332,9 +349,22 @@ class ElfIndex:
                 elif "DW_AT_upper_bound" in child.attributes:
                     count = child.attributes["DW_AT_upper_bound"].value + 1
             return TypeInfo("array", element.size * count, element=element, count=count)
-        if tag in ("DW_TAG_structure_type", "DW_TAG_class_type"):
+        if tag in ("DW_TAG_structure_type", "DW_TAG_class_type", "DW_TAG_union_type"):
             return self._build_struct(die)
         raise ValueError(f"unsupported DWARF type tag: {tag}")
+
+    def _bounded(self, die, members: list[Field], size: int) -> TypeInfo:
+        """nova::BoundedVec<T, N>: raw bytes holding `count_` elements of T, which the template names."""
+        element_die, capacity = _template_args(die)
+        element = self._resolve_type(element_die)
+        by_name = {member.name: member for member in members}
+        items = TypeInfo("array", element.size * capacity, element=element, count=capacity)
+        count = by_name["count_"]
+        return TypeInfo(
+            "bounded",
+            size,
+            fields=(Field("items", by_name["bytes_"].offset, items), Field("count", count.offset, count.type)),
+        )
 
     def _build_struct(self, die) -> TypeInfo:
         size = die.attributes.get("DW_AT_byte_size")
@@ -352,7 +382,9 @@ class ElfIndex:
                     # The base already collapsed to a value (an unwrapped
                     # __atomic_base): keep it as the inherited payload.
                     members.append(Field("_base", offset, base))
-            elif child.tag == "DW_TAG_member" and "DW_AT_data_member_location" in child.attributes:
+            elif child.tag == "DW_TAG_member" and (
+                "DW_AT_data_member_location" in child.attributes or die.tag == "DW_TAG_union_type"
+            ):
                 members.append(
                     Field(
                         _name_of(child),
@@ -365,12 +397,40 @@ class ElfIndex:
         # without information: a lone member at offset 0 IS the value.
         if len(members) == 1 and members[0].offset == 0:
             return members[0].type
+        if _name_of(die).startswith("optional<"):
+            return _optional(members, 0 if size is None else size.value)
+        if _name_of(die).startswith("BoundedVec<"):
+            return self._bounded(die, members, 0 if size is None else size.value)
         return TypeInfo(
             "struct",
             0 if size is None else size.value,
             name=_name_of(die),
             fields=tuple(members),
         )
+
+
+def _template_args(die) -> tuple[object, int]:
+    """A class template's first type argument DIE and first value argument."""
+    kinds = {child.tag: child for child in die.iter_children()}
+    return (
+        kinds["DW_TAG_template_type_param"].get_DIE_from_attribute("DW_AT_type"),
+        kinds["DW_TAG_template_value_param"].attributes["DW_AT_const_value"].value,
+    )
+
+
+def _optional(members: list[Field], size: int) -> TypeInfo:
+    """libstdc++'s std::optional: _M_payload is a union holding _M_value, and _M_engaged follows it."""
+    by_name = {member.name: member for member in members}
+    payload, engaged = by_name["_M_payload"], by_name["_M_engaged"]
+    value = {member.name: member for member in payload.type.fields}["_M_value"]
+    return TypeInfo(
+        "optional",
+        size,
+        fields=(
+            Field("value", payload.offset + value.offset, value.type),
+            Field("engaged", engaged.offset, engaged.type),
+        ),
+    )
 
 
 def _name_of(die) -> str:

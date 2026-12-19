@@ -1,5 +1,3 @@
-// components/vuart/src/vuart.cpp
-//
 // PL011 emulation glue: MMIO decode into the pure model, TX into the
 // console mux, host RX into the focused VM plus SPI injection on the
 // MIS rising edge.
@@ -16,9 +14,9 @@
 #include "vgic/vgic.hpp"
 #include "vuart/vuart_model.hpp"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace nova::vuart {
 namespace {
@@ -28,19 +26,19 @@ inline constexpr std::uint32_t kPhysicalUartSpi = console::kRxIntid;
 
 // Per-VM UART state. RX injection (primary core) races guest MMIO
 // (owner core) — a per-VM lock covers every model mutation.
-std::array<UartState, kMaxGuests>      g_uart;
-std::array<sync::SpinLock, kMaxGuests> g_lock;
+DomainArray<VmId, UartState>      g_uart;
+DomainArray<VmId, sync::SpinLock> g_lock;
 
 // Deliver the RX level as a vIRQ edge: the vGIC resolves IROUTER with
 // the pending update and its reevaluate fan-out reaches the routed
 // vCPU's core — no route pre-lookup or mailbox hop here.
-void post_rx(std::size_t vm) noexcept {
+void post_rx(VmId vm) noexcept {
   (void)vgic::post_spi(vm, kUartSpi);
 }
 
 // Push one host byte into a VM's RX FIFO; post on the mask-gated
 // rising edge. A full FIFO drops the byte (hardware overrun shape).
-void inject(std::size_t vm, std::uint8_t byte) noexcept {
+void inject(VmId vm, std::uint8_t byte) noexcept {
   bool raise = false;
   {
     sync::Guard guard{g_lock[vm]};
@@ -64,14 +62,11 @@ void log_raz_wi(std::uint64_t off) noexcept {
 
 void init() noexcept {
   console::rx_irq_enable();
-  (void)gic::enable_spi(kPhysicalUartSpi, /*target_cpu=*/0);
+  (void)gic::enable_spi(kPhysicalUartSpi, cpu::kBootCpu);
   console::write("vuart: PL011 emulation active, host RX -> focus VM\n");
 }
 
-void vm_reset(std::size_t vm) noexcept {
-  if (vm >= kMaxGuests) {
-    return;
-  }
+void vm_reset(VmId vm) noexcept {
   sync::Guard guard{g_lock[vm]};
   g_uart[vm] = UartState{};
 }
@@ -90,9 +85,9 @@ void vuart_component::handle_mmio(MmioCall* call) noexcept {
   if (call->ipa < NOVA_VUART_IPA_BASE || call->ipa >= NOVA_VUART_IPA_BASE + vuart::kUartFrameSize) {
     return;
   }
-  const std::size_t slot = vcpu::current_index();
-  const std::size_t vm   = vm_of(slot);
-  if (guest_table()[vm].uart != UartKind::kVuart) {
+  const VcpuSlot slot = vcpu::current_slot();
+  const VmId     vm   = vm_of(slot);
+  if (guest_table()[vm.raw()].uart != UartKind::kVuart) {
     return; // no device for this VM — the unclaimed-MMIO fault policy applies
   }
   call->handled = true;
@@ -140,9 +135,8 @@ void vuart_component::handle_irq(IrqCall* call) noexcept {
   }
   call->handled = true;
   for (int c = console::try_read(); c >= 0; c = console::try_read()) {
-    const std::size_t vm = console_mux::input_route(static_cast<char>(c));
-    if (vm != console_mux::kSwitched) {
-      vuart::inject(vm, static_cast<std::uint8_t>(c));
+    if (const std::optional<VmId> vm = console_mux::input_route(static_cast<char>(c))) {
+      vuart::inject(*vm, static_cast<std::uint8_t>(c));
     }
   }
 }

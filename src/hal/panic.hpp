@@ -1,11 +1,7 @@
 #pragma once
 
-// hal/panic.hpp
-//
-// First-failure panic protocol, and the one way a fatal EL2 path ends.
-// The first claimant owns the console raw, other cores' output is
-// dropped, and a stop SGI parks them — one attributable report per log.
-// fail() is that sequence; the host verifier reads kPrefix from here.
+// First-failure panic protocol: the first claimant owns the console raw, others are silenced and
+// parked by a stop SGI, so a log holds one attributable report. The host verifier reads kPrefix here.
 
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
@@ -27,7 +23,7 @@ enum class Role : std::uint8_t {
 };
 
 inline auto enter() noexcept -> Role {
-  const std::size_t me       = cpu::id();
+  const std::size_t me       = cpu::id().raw();
   std::size_t       expected = console::kNoPanicOwner;
   if (console::g_panic_owner.compare_exchange_strong(expected, me, std::memory_order_acq_rel)) {
     gic::broadcast_panic_stop();

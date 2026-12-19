@@ -43,11 +43,9 @@ struct DeviceStream {
 // from them must compile independently — a composition can include
 // either without the other.
 struct FaultNotice {
-  std::size_t   owner_vm   = kNoVm;
+  VmId          owner_vm;
   std::uint32_t stream_id  = 0;
   std::uint64_t generation = 0;
-
-  [[nodiscard]] constexpr auto valid() const noexcept -> bool { return owner_vm != kNoVm && generation != 0U; }
 };
 
 struct DeviceRegion {

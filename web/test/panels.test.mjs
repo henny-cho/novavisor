@@ -213,17 +213,17 @@ describe("drawers from the manifest", () => {
 
   it("redraws a drawer for the topic its override reads elsewhere", () => {
     const { panels, host } = harness(["ctx"]);
-    panels.setTopology(TOPO({ "ctx.el1": {}, "sched.valid": {} }));
+    panels.setTopology(TOPO({ "ctx.el1": {}, "sched.affinity": {} }));
     panels.apply(snapshot("ctx.el1", [{ el1: { sctlr: "0x1" } }, { el1: { sctlr: "0x2" } }]));
     panels.settle();
     assert.equal(findAll(host, "pslot").length, 2);
     assert.deepEqual(findAll(host, "pslot").map((pick) => pick.classes.has("off")), [false, false]);
 
-    /* `sched.valid` belongs to another drawer, and Context reads it to
+    /* `sched.affinity` belongs to another drawer, and Context reads it to
        mark a slot that holds no vCPU. A drawer watching only its own
        prefix would sit still on this frame — the regression this
        union exists to prevent. */
-    panels.apply(snapshot("sched.valid", [false, false]));
+    panels.apply(snapshot("sched.affinity", [null, null]));
     panels.settle();
     assert.deepEqual(findAll(host, "pslot").map((pick) => pick.classes.has("off")), [true, true]);
   });

@@ -1370,7 +1370,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
 
   function renderDevices() {
     const registry = value("dev.dma");
-    const entries = registry?.entries_ || [];
+    const entries = registry?.items || [];
     for (const device of live.devices || []) {
       const found = entries.find(
         (entry) => Number(entry?.device_id) === Number(device.block.device_id),

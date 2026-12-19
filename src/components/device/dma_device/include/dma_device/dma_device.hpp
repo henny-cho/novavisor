@@ -1,12 +1,12 @@
 #pragma once
 
 #include "nova/abi/dma.hpp"
+#include "nova/abi/guest.hpp"
 #include "smp/dma_quiesce.hpp"
 #include "telemetry/telemetry.hpp"
 #include "vgic/vgic.hpp"
 
 #include <cib/top.hpp>
-#include <cstddef>
 #include <cstdint>
 #include <flow/flow.hpp>
 
@@ -20,14 +20,14 @@ void init() noexcept;
 
 // Stop new requests, drain the device, then block its SMMU streams.
 // VMs without an assigned board device are unaffected.
-[[nodiscard]] auto begin_quiesce(std::size_t vm) noexcept -> QuiesceResult;
-[[nodiscard]] auto poll_quiesce(std::size_t vm) noexcept -> QuiesceResult;
+[[nodiscard]] auto begin_quiesce(VmId vm) noexcept -> QuiesceResult;
+[[nodiscard]] auto poll_quiesce(VmId vm) noexcept -> QuiesceResult;
 
 // Install the new Stage-2 context before allowing device requests.
-[[nodiscard]] auto resume_vm(std::size_t vm, std::uint64_t generation) noexcept -> bool;
-[[nodiscard]] auto can_start(std::size_t vm) noexcept -> bool;
-[[nodiscard]] auto is_active(std::size_t vm, std::uint64_t generation) noexcept -> bool;
-[[nodiscard]] auto start_dma(dma::DeviceId device_id, std::size_t vm, std::uint64_t generation, std::uint64_t source,
+[[nodiscard]] auto resume_vm(VmId vm, std::uint64_t generation) noexcept -> bool;
+[[nodiscard]] auto can_start(VmId vm) noexcept -> bool;
+[[nodiscard]] auto is_active(VmId vm, std::uint64_t generation) noexcept -> bool;
+[[nodiscard]] auto start_dma(dma::DeviceId device_id, VmId vm, std::uint64_t generation, std::uint64_t source,
                              std::uint64_t destination, std::uint64_t count, bool to_ram) noexcept -> bool;
 
 } // namespace nova::dma_device

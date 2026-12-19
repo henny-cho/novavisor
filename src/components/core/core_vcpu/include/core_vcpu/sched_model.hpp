@@ -1,13 +1,12 @@
 #pragma once
 
-// components/core_vcpu/include/core_vcpu/sched_model.hpp
-//
-// Pure scheduler core — VCPU run states and the pick/predicate logic,
-// host-testable. sched.cpp owns the hardware glue (frame swap, EL1
-// bank, vGIC residency, Stage 2 retarget) around these decisions.
+// Pure scheduler decisions: vCPU run states and the pick/predicate logic; sched.cpp is the glue.
+
+#include "nova/abi/guest.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace nova::sched {
@@ -19,17 +18,18 @@ enum class State : std::uint8_t {
   kBlocked, // parked in wfi, waiting for a deliverable vIRQ
 };
 
-// Next kReady index after `current` in ring order; `current` itself is
-// considered last (it may have been woken while scheduling out).
-// Returns states.size() when nothing is runnable.
-[[nodiscard]] inline auto pick_next(std::span<const State> states, std::size_t current) noexcept -> std::size_t {
-  for (std::size_t step = 1; step <= states.size(); ++step) {
-    const std::size_t idx = (current + step) % states.size();
+// Next kReady slot after `current` in ring order, `current` itself last (it may have been woken
+// while scheduling out); an idle core scans from slot 0.
+[[nodiscard]] inline auto pick_next(std::span<const State> states, std::optional<VcpuSlot> current) noexcept
+    -> std::optional<VcpuSlot> {
+  const std::size_t start = current ? current->raw() + 1 : 0;
+  for (std::size_t step = 0; step < states.size(); ++step) {
+    const std::size_t idx = (start + step) % states.size();
     if (states[idx] == State::kReady) {
-      return idx;
+      return VcpuSlot::from(idx);
     }
   }
-  return states.size();
+  return std::nullopt;
 }
 
 // Whether a door may take the resident VCPU's shadow of the registers

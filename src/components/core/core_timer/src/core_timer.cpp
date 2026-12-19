@@ -1,9 +1,5 @@
-// components/core_timer/src/core_timer.cpp
-//
-// HVC_TIMER_SET arms a soft_timer slot; its expiry is turned into a
-// virtual timer interrupt (vINTID 27) for the guest that armed it —
-// the legacy slot is single, so it has one owner at a time (per-VCPU
-// virtual timer queues are a backlog item).
+// HVC_TIMER_SET arms a soft-timer slot whose expiry becomes the arming guest's virtual timer
+// interrupt (vINTID 27); the legacy slot is single, so it has one owner at a time.
 
 #include "core_timer/core_timer.hpp"
 
@@ -16,20 +12,21 @@
 #include "nova/arch/trap_context.hpp"
 #include "soft_timer/soft_timer.hpp"
 
-#include <array>
-#include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace nova {
 namespace {
 
-std::array<core_timer::LegacySlot, cpu::kMaxCpus> g_legacy;
+DomainArray<cpu::CpuId, core_timer::LegacySlot> g_legacy;
 
 // Legacy-slot expiry (runs in soft_timer's IRQ drain). False from
 // post_virq only when the owner exited meanwhile — nobody to notify.
 void on_timer_set_expiry(TrapContext* /*ctx*/, std::uint64_t owner) noexcept {
   core_timer::release(g_legacy[cpu::id()]);
-  (void)vcpu::post_virq(static_cast<std::size_t>(owner), kGuestTimerVintid);
+  if (const std::optional<VcpuSlot> slot = VcpuSlot::from(owner)) { // armed with a slot's own raw()
+    static_cast<void>(vcpu::post_virq(*slot, kGuestTimerVintid));   // refused only when the owner exited
+  }
 }
 
 } // namespace
@@ -44,7 +41,7 @@ void core_timer_component::handle_hvc(HvcCall* call) noexcept {
   call->handled = true;
 
   core_timer::LegacySlot& slot = g_legacy[cpu::id()];
-  if (!core_timer::try_claim(slot, vcpu::current_index())) {
+  if (!core_timer::try_claim(slot, vcpu::current_slot().raw())) {
     call->ctx->x[0] = kSmcccNotSupported; // one-shot busy on behalf of another VCPU
     return;
   }
@@ -83,7 +80,9 @@ void core_timer_component::handle_irq(IrqCall* call) noexcept {
   // assertion, then reflect the PPI as its virtual counterpart; the
   // guest clears IMASK when it re-arms CNTV_CTL.
   hyp_timer::mask_guest_virtual_timer();
-  (void)vcpu::post_virq(vcpu::current_index(), kGuestTimerVintid);
+  if (const std::optional<VcpuSlot> resident = vcpu::resident()) {
+    static_cast<void>(vcpu::post_virq(*resident, kGuestTimerVintid)); // the resident is on and local
+  }
 }
 
 } // namespace nova

@@ -1,26 +1,32 @@
 #pragma once
 
-// hal/cpu.hpp
-//
-// Physical-CPU facade: core identity and the core count the board is
-// built for. Components size their per-CPU state with kMaxCpus and key
-// it by id() — never by touching MPIDR or board headers directly.
+// Physical-CPU facade: core identity and the core count the board is built for.
 
 #include "hal/arch/aarch64/cpu.hpp"
 #include "hal/board/active/board.hpp"
+#include "nova/index.hpp"
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <utility>
 
 namespace nova::cpu {
 
 inline constexpr std::size_t kMaxCpus = board::active::kSmpCpus;
 
-// Dense core index. Seeded into TPIDR_EL2 by the boot path (boot.S),
-// so this is one MRS — id() sits on every trap and scheduler path.
-[[nodiscard]] inline auto id() noexcept -> std::size_t {
-  return arch::core_index();
+using CpuId = Index<struct CpuTag, kMaxCpus>;
+
+// One MRS: boot.S seeds TPIDR_EL2 with a dense index below kMaxCpus.
+[[nodiscard]] inline auto id() noexcept -> CpuId {
+  const std::optional<CpuId> core = CpuId::from(arch::core_index());
+  if (!core) {
+    std::unreachable();
+  }
+  return *core;
 }
+
+inline constexpr CpuId kBootCpu = CpuId::at<0>();
 
 // Raw ID_AA64MMFR0_EL1 for the boot-time CPU contract gate.
 [[nodiscard]] inline auto id_aa64mmfr0() noexcept -> std::uint64_t {
@@ -38,11 +44,11 @@ inline void adopt_speculation_state() noexcept {
   return arch::speculation();
 }
 
-// MPIDR affinity of a dense core index — what PSCI CPU_ON and GIC
-// routing take (the two representations coincide only on flat
-// single-cluster topologies).
-[[nodiscard]] inline auto affinity_of(std::size_t index) noexcept -> std::uint64_t {
-  return index < board::active::kCpuAffinity.size() ? board::active::kCpuAffinity[index] : 0U;
+static_assert(board::active::kCpuAffinity.size() == kMaxCpus);
+
+// MPIDR affinity of a core: what PSCI CPU_ON and GIC routing take.
+[[nodiscard]] inline auto affinity_of(CpuId core) noexcept -> std::uint64_t {
+  return board::active::kCpuAffinity[core.raw()];
 }
 
 // The MPIDR a guest reads at EL1 — per-vCPU, installed on switch-in.

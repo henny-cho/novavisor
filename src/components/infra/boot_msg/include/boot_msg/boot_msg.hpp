@@ -66,8 +66,8 @@ inline void print_identity() noexcept {
                 " text=", console::Hex{el2.text_base}, "\n");
   console::line("[nova] el2 sctlr=", console::Hex{el2.sctlr}, " hcr=", console::Hex{el2.hcr},
                 " vbar=", console::Hex{el2.vbar}, "\n");
-  console::line("[nova] boot pe mpidr=", console::Hex{cpu::affinity_of(0)}, " cores=", console::Dec{cpu::kMaxCpus},
-                " cntfrq=", console::Dec{hyp_timer::freq()}, "\n");
+  console::line("[nova] boot pe mpidr=", console::Hex{cpu::affinity_of(cpu::kBootCpu)},
+                " cores=", console::Dec{cpu::kMaxCpus}, " cntfrq=", console::Dec{hyp_timer::freq()}, "\n");
   print_payload();
   print_speculation();
   console::write(kBanner);

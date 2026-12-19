@@ -1,19 +1,14 @@
 #pragma once
 
-// components/smp/src/smp_internal.hpp
-//
-// Internal to the smp component: the state and declarations its
-// translation units (cross-call transport, VM lifecycle, physical
-// bring-up) share. It sits under src/ on purpose — the include/ tree
-// stays the component's public surface, so peers cannot reach these.
+// State and declarations the smp translation units share; under src/ so peers cannot reach it.
 
 #include "hal/cpu.hpp"
 #include "nova/abi/guest.hpp"
+#include "nova/bounded_vec.hpp"
 #include "nova/sync.hpp"
 #include "smp/quiesce_model.hpp"
 #include "smp/smp.hpp"
 
-#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -38,11 +33,11 @@ enum class Op : std::uint8_t {
   kQuiesceAck,
 };
 
-// `idx` is a VM for start/begin-reset/owner-call, a vCPU slot
-// otherwise. a/b carry operation arguments or the reset epoch.
+// VM-level ops (start, begin reset/stop, owner call) carry the VM's boot slot; vm_of() recovers the VM.
+// a/b carry operation arguments or the reset epoch.
 struct Request {
-  Op            op       = Op::kStartVm;
-  std::uint32_t idx      = 0;
+  Op            op{};
+  VcpuSlot      slot;
   std::uint64_t a        = 0;
   std::uint64_t b        = 0;
   std::uint64_t c        = 0;
@@ -54,26 +49,25 @@ struct Request {
 // couple of VMs' worth of doorbells); a full box rejects the request.
 struct Mailbox {
   sync::SpinLock                        lock;
-  std::array<Request, kMailboxCapacity> req{};
-  std::size_t                           count = 0;
+  BoundedVec<Request, kMailboxCapacity> req;
 };
 
-extern std::array<Mailbox, cpu::kMaxCpus> g_mail;
+extern DomainArray<cpu::CpuId, Mailbox> g_mail;
 
-extern std::array<std::atomic<std::uint32_t>, cpu::kMaxCpus> g_reevaluate;
+extern DomainArray<cpu::CpuId, std::atomic<std::uint32_t>> g_reevaluate;
 
 // Set by each secondary as its last bring-up step; the primary's
 // bounded wait reads it. acquire/release pairs the secondary's init
 // writes with the primary's continuation.
-extern std::array<std::atomic<bool>, cpu::kMaxCpus> g_online;
+extern DomainArray<cpu::CpuId, std::atomic<bool>> g_online;
 
 // Bounded wait for one core to report online.
 inline constexpr std::uint64_t kOnlineWaitMs = 100;
 
 // VM lifecycle state is owned by the boot vCPU's core. The atomic token
 // serializes reset, stop, cold-start, and CPU_ON across cores.
-extern std::array<lifecycle::QuiesceTracker<kMaxVcpusPerVm>, kMaxGuests> g_lifecycle;
-extern std::array<std::atomic<std::uint64_t>, kMaxGuests>                g_lifecycle_token;
+extern DomainArray<VmId, lifecycle::QuiesceTracker<kMaxVcpusPerVm>> g_lifecycle;
+extern DomainArray<VmId, std::atomic<std::uint64_t>>                g_lifecycle_token;
 
 enum class LifecycleMode : std::uint8_t {
   kNone,
@@ -81,9 +75,9 @@ enum class LifecycleMode : std::uint8_t {
   kStop,
 };
 
-extern std::array<LifecycleMode, kMaxGuests> g_lifecycle_mode;
-extern std::array<bool, kMaxGuests>          g_dma_pending;
-extern std::array<bool, kMaxGuests>          g_dma_failed;
+extern DomainArray<VmId, LifecycleMode> g_lifecycle_mode;
+extern DomainArray<VmId, bool>          g_dma_pending;
+extern DomainArray<VmId, bool>          g_dma_failed;
 
 // Zero means inactive. The reserved value closes the race between a
 // caller claiming ownership and the boot owner publishing the
@@ -102,24 +96,15 @@ struct BeginLifecycleResult {
   bool schedule_required = false;
 };
 
-// A vCPU slot's owning core (per-vCPU affinity — not the VM's).
-[[nodiscard]] inline auto slot_cpu(std::size_t slot) noexcept -> std::size_t {
-  return guest_table()[vm_of(slot)].cpu[vcpu_of(slot)];
-}
-
-[[nodiscard]] inline auto valid_slot(std::size_t slot) noexcept -> bool {
-  return vm_of(slot) < guest_table().size() && vcpu_of(slot) < guest_table()[vm_of(slot)].vcpus;
-}
-
 // Mailbox transport (cross_call.cpp).
-[[nodiscard]] auto enqueue(std::size_t target_cpu, Request r, bool lifecycle = false) noexcept -> bool;
+[[nodiscard]] auto enqueue(cpu::CpuId target, Request r, bool lifecycle = false) noexcept -> bool;
 
 // Lifecycle coordinator entry points reached from the mailbox drain
 // (vm_lifecycle.cpp).
-[[nodiscard]] auto lifecycle_token(std::size_t vm) noexcept -> std::uint64_t;
-[[nodiscard]] auto lifecycle_blocks_start(std::size_t vm) noexcept -> bool;
-[[nodiscard]] auto start_vm_local(std::size_t vm) noexcept -> bool;
-void               acknowledge_quiesce(std::size_t slot, std::uint64_t epoch) noexcept;
-[[nodiscard]] auto begin_lifecycle_local(std::size_t vm, LifecycleMode mode) noexcept -> BeginLifecycleResult;
+[[nodiscard]] auto lifecycle_token(VmId vm) noexcept -> std::uint64_t;
+[[nodiscard]] auto lifecycle_blocks_start(VmId vm) noexcept -> bool;
+[[nodiscard]] auto start_vm_local(VmId vm) noexcept -> bool;
+void               acknowledge_quiesce(VcpuSlot slot, std::uint64_t epoch) noexcept;
+[[nodiscard]] auto begin_lifecycle_local(VmId vm, LifecycleMode mode) noexcept -> BeginLifecycleResult;
 
 } // namespace nova::smp

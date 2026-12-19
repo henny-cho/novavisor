@@ -24,27 +24,27 @@ void handle_puts(TrapContext* ctx) noexcept {
   const auto        req_len = ctx->x[2];
   const std::size_t len     = (req_len > kMaxPutsLen) ? kMaxPutsLen : static_cast<std::size_t>(req_len);
 
-  const GuestDescriptor& guest = *vcpu::current().guest;
+  const GuestDescriptor& guest = guest_table()[vm_of(vcpu::current_slot()).raw()];
   if (!guest.contains(ipa, len)) {
     console::write("[guest_console] PUTS rejected: buffer outside guest window\n");
     return;
   }
 
   const auto* data = reinterpret_cast<const char*>(guest.to_pa(ipa));
-  console_mux::guest_write(vcpu::current_index(), std::string_view{data, len});
+  console_mux::guest_write(vcpu::current_slot(), std::string_view{data, len});
 }
 
 void handle_putc(TrapContext* ctx) noexcept {
-  console_mux::guest_putc(vcpu::current_index(), static_cast<char>(ctx->x[1] & 0xFFU));
+  console_mux::guest_putc(vcpu::current_slot(), static_cast<char>(ctx->x[1] & 0xFFU));
 }
 
 // x1 = exit code. Flushes the guest's partial line, prints the untagged exit line the harness
 // greps as one atomic line, then stops the whole VM.
 void handle_exit(TrapContext* ctx) noexcept {
-  console_mux::flush(vcpu::current_index());
+  console_mux::flush(vcpu::current_slot());
   console::line(NOVA_HVC_EXIT_LOG, console::Dec{ctx->x[1]}, "\n");
   // Refused only while a lifecycle already in flight owns this VM's end.
-  static_cast<void>(smp::stop_vm(vm_of(vcpu::current_index()), ctx));
+  static_cast<void>(smp::stop_vm(vm_of(vcpu::current_slot()), ctx));
 }
 
 } // namespace

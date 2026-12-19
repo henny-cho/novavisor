@@ -69,3 +69,22 @@ class DecodeTest(unittest.TestCase):
         decoded = elfsym.decode(array, payload, fields=("deadline",))
 
         self.assertEqual(decoded, [{"deadline": 100}, {"deadline": 200}])
+
+    def test_optional_decodes_value_or_none(self):
+        optional = TypeInfo(
+            "optional",
+            16,
+            fields=(Field("value", 0, UINT64), Field("engaged", 8, BOOL)),
+        )
+        engaged = (5).to_bytes(8, "little") + b"\x01" + bytes(7)
+        empty = (5).to_bytes(8, "little") + b"\x00" + bytes(7)
+
+        self.assertEqual(elfsym.decode(optional, engaged), 5)
+        self.assertIsNone(elfsym.decode(optional, empty))
+
+    def test_bounded_decodes_only_the_filled_entries(self):
+        items = TypeInfo("array", 16, element=UINT64, count=2)
+        bounded = TypeInfo("bounded", 24, fields=(Field("items", 0, items), Field("count", 16, UINT64)))
+        payload = (7).to_bytes(8, "little") + (0xFF).to_bytes(8, "little") + (1).to_bytes(8, "little")
+
+        self.assertEqual(elfsym.decode(bounded, payload), {"count": 1, "items": [7]})

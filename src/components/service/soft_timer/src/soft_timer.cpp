@@ -1,10 +1,5 @@
-// components/soft_timer/src/soft_timer.cpp
-//
-// Deadline-slot queue driving CNTHP. Every mutation (arm, cancel,
-// expiry drain) ends by reprogramming the hardware one-shot to the
-// earliest remaining deadline — CNTHP is level-triggered, so leaving a
-// met condition armed would re-fire forever after EOI. A callback that
-// arms an already-passed deadline simply retriggers the IRQ.
+// Deadline-slot queue driving CNTHP. Every mutation reprograms the one-shot to the earliest remaining
+// deadline: CNTHP is level-triggered, so a met condition left armed would re-fire forever after EOI.
 
 #include "soft_timer/soft_timer.hpp"
 
@@ -23,17 +18,17 @@ namespace {
 // One queue per core: CNTHP and its PPI are per-core hardware, and
 // every slot's owner (slice, VM timers) lives on the arming core —
 // arm/cancel/drain never cross cores.
-std::array<TimerQueue<kSlotCount>, cpu::kMaxCpus> g_queue;
+DomainArray<cpu::CpuId, TimerQueue<kSlotCount>> g_queue;
 
 // The deadline last programmed into this core's CNTHP. Nearly every
 // trap re-runs reprogram() (the scheduler re-evaluates its slice), and
 // the earliest deadline rarely changes — matching values skip the
 // msr+isb pair entirely.
-std::array<std::uint64_t, cpu::kMaxCpus> g_programmed{}; // 0 ≠ kNoDeadline: first call always programs
+DomainArray<cpu::CpuId, std::uint64_t> g_programmed; // 0 ≠ kNoDeadline: first call always programs
 
 // Program this core's CNTHP to the earliest armed deadline, or park it.
 void reprogram() noexcept {
-  const std::size_t   self = cpu::id();
+  const cpu::CpuId    self = cpu::id();
   const std::uint64_t next = g_queue[self].next_deadline();
   if (next == g_programmed[self]) {
     return; // hardware already matches (a met condition keeps re-firing — see header)

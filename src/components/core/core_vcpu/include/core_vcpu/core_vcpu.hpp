@@ -1,35 +1,15 @@
 #pragma once
 
-// components/core_vcpu/include/core_vcpu/core_vcpu.hpp
-//
-// VCPU state, scheduler, and EL1 entry component.
-//
-// One Vcpu per flat vCPU slot (nova/abi/guest.hpp: kMaxVcpusPerVm
-// slots per guest_table() entry — a VM's vCPUs share its Stage 2
-// window and differ in ctx/EL1/FP banks and vGIC redistributor). Each
-// executes on its static affinity core, time-shared with the other
-// VCPUs of that core by an independent per-core scheduler instance. A switch swaps the live
-// TrapContext frame on the EL2 stack with the target VCPU's saved
-// copy, so the common vec.S restore path resumes whichever guest is
-// now current — identical from the HVC path (yield/exit) and the IRQ
-// path (preemption). Guest wfi traps (HCR_EL2.TWI) park the VCPU as
-// kBlocked until a deliverable vIRQ wakes it; with nothing runnable
-// locally the scheduler idles at EL2 (wfi + IRQ drain) — a cross-call
-// may still hand the core new work.
-//
-// Ownership rule: every function here that names a VCPU must run on
-// that VCPU's affinity core (the smp component routes foreign
-// requests). Other cores see only atomic power-state and counter-offset
-// snapshots; the detailed scheduler state remains owner-local.
-//
-// Boot: RuntimeStart seeds every VCPU; MainLoop enters the per-core
-// scheduler (VCPU 0 on the primary; secondaries start idle). Entries
-// past [0] stay kOff until a guest issues HVC_VM_START.
+// vCPU state, the per-core scheduler and EL1 entry. Each vCPU slot runs only on its affinity core;
+// a switch swaps the live EL2 trap frame with the target's saved copy, so vec.S resumes whichever
+// guest is now resident. Every function naming a vCPU runs on its affinity core (smp routes
+// foreign requests); other cores see only the atomic power-state and counter-offset snapshots.
 
 #include "core_gic/core_gic.hpp"
 #include "core_vcpu/fp_model.hpp"
 #include "core_vcpu/lifecycle_model.hpp"
 #include "core_vcpu/sched_model.hpp"
+#include "hal/cpu.hpp"
 #include "hal/fp.hpp"
 #include "hal/vcpu_context.hpp"
 #include "nova/abi/guest.hpp"
@@ -42,9 +22,9 @@
 #include "trap_handler/wfx.hpp"
 
 #include <cib/top.hpp>
-#include <cstddef>
 #include <cstdint>
 #include <flow/flow.hpp>
+#include <optional>
 
 namespace nova {
 
@@ -57,10 +37,9 @@ namespace nova {
 struct Vcpu {
   using State = sched::State;
 
-  const GuestDescriptor* guest = nullptr;
-  TrapContext            ctx{}; // GP regs + SP_EL1 + ELR/SPSR_EL2
-  arch::El1SysregBank    el1{}; // EL1 sysregs + SP_EL0 + CNTV
-  arch::FpBank           fp{};  // Q0–Q31 + FPSR/FPCR — stale while owner (fp_model.hpp)
+  TrapContext         ctx{}; // GP regs + SP_EL1 + ELR/SPSR_EL2
+  arch::El1SysregBank el1{}; // EL1 sysregs + SP_EL0 + CNTV
+  arch::FpBank        fp{};  // Q0–Q31 + FPSR/FPCR — stale while owner (fp_model.hpp)
   // The publisher turn these two were last made true at — a lower bound
   // on their age, since the door that took them ran after that turn.
   // Zero until the first turn: a reader cannot get this from the publish
@@ -79,14 +58,19 @@ namespace nova::vcpu {
 // visible, so concurrent callers cannot both report success.
 enum class PowerState : std::uint8_t { kOff, kOnPending, kOn };
 
-// The VCPU currently resident on this physical core.
-auto current() noexcept -> Vcpu&;
-auto current_index() noexcept -> std::size_t;
+// The vCPU resident on this core; empty while the core idles.
+[[nodiscard]] auto resident() noexcept -> std::optional<VcpuSlot>;
+// resident() inside a guest trap, which only a loaded vCPU can raise; panics on an idle core.
+[[nodiscard]] auto current_slot() noexcept -> VcpuSlot;
+
+// The core a configured vCPU slot runs on, its static affinity: parsed from the guest table once at
+// boot, where a vCPU pinned to a core the board lacks stops the machine.
+[[nodiscard]] auto owner(VcpuSlot slot) noexcept -> cpu::CpuId;
 
 // A VM's virtual-counter offset (CNTVCT = CNTPCT - offset). Guest values
 // crossing into EL2 are in virtual time and the trace ring is physical,
 // so whoever carries one across rebases it through this.
-auto cntvoff(std::size_t vm) noexcept -> std::uint64_t;
+auto cntvoff(VmId vm) noexcept -> std::uint64_t;
 
 // Round-robin to the next kReady VCPU; no-op when none is ready.
 // `live` is the trap frame of the calling guest (return values for the
@@ -102,35 +86,35 @@ void block_current(TrapContext* live) noexcept;
 // kBlocked → kReady (no-op for other states). Called when a
 // deliverable vIRQ is posted and when the mirrored CNTV deadline
 // expires; cancels the soft-timer mirror either way.
-void wake(std::size_t index) noexcept;
+void wake(VcpuSlot index) noexcept;
 
 // Reserve an off slot for one start request. The atomic Off→OnPending
 // transition is safe from any core. cancel_start rolls back a request
 // rejected before its owner activates it.
-[[nodiscard]] auto reserve_start(std::size_t slot) noexcept -> bool;
-void               cancel_start(std::size_t slot) noexcept;
+[[nodiscard]] auto reserve_start(VcpuSlot slot) noexcept -> bool;
+void               cancel_start(VcpuSlot slot) noexcept;
 
 // Cold-start is split so device isolation can adopt the new generation
 // before vcpu 0 becomes runnable. A zero generation means preparation
 // failed; publication accepts only the exact prepared generation.
-[[nodiscard]] auto prepare_start_vm(std::size_t vm) noexcept -> std::uint64_t;
-[[nodiscard]] auto publish_start_vm(std::size_t vm, std::uint64_t generation) noexcept -> bool;
+[[nodiscard]] auto prepare_start_vm(VmId vm) noexcept -> std::uint64_t;
+[[nodiscard]] auto publish_start_vm(VmId vm, std::uint64_t generation) noexcept -> bool;
 
 // Replace the seeded boot instance before MainLoop starts. A preboot
 // device verifier uses this after quarantining the initial generation,
 // so the guest and its streams become active under one fresh token.
-[[nodiscard]] auto renew_preboot_generation(std::size_t vm) noexcept -> std::uint64_t;
+[[nodiscard]] auto renew_preboot_generation(VmId vm) noexcept -> std::uint64_t;
 
 // Complete a reserved PSCI CPU_ON: seed a secondary vCPU slot at
 // `entry` with context_id in x0 (SP stays 0 — PSCI leaves it to the
-// guest). False when the reservation is absent, the slot is invalid,
-// foreign-affinity, or its VM has retired.
-[[nodiscard]] auto start_vcpu(std::size_t slot, std::uint64_t entry, std::uint64_t context_id) noexcept -> bool;
+// guest). False when the reservation is absent, the slot is foreign-affinity,
+// or its VM has retired.
+[[nodiscard]] auto start_vcpu(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) noexcept -> bool;
 
 // Split retirement used by the SMP reset coordinator: publish kOff and
 // return whether the target was resident, allowing the caller to send
 // its ACK before entering the scheduler idle loop.
-[[nodiscard]] auto retire_vcpu(std::size_t slot) noexcept -> bool;
+[[nodiscard]] auto retire_vcpu(VcpuSlot slot) noexcept -> bool;
 void               schedule_after_retire(TrapContext* live) noexcept;
 
 // Temporarily keep empty schedulers draining cross-call IRQs while all
@@ -140,36 +124,36 @@ void end_lifecycle_transition() noexcept;
 
 // Warm reset follows the same prepare/publish boundary. Memory restore
 // and generation advance happen while every vCPU remains off.
-[[nodiscard]] auto prepare_reset_quiesced_vm(std::size_t vm) noexcept -> std::uint64_t;
-[[nodiscard]] auto publish_reset_vm(std::size_t vm, std::uint64_t generation) noexcept -> bool;
+[[nodiscard]] auto prepare_reset_quiesced_vm(VmId vm) noexcept -> std::uint64_t;
+[[nodiscard]] auto publish_reset_vm(VmId vm, std::uint64_t generation) noexcept -> bool;
 
 // Deliver a private vIRQ to a vCPU through the vGIC: pends the INTID
 // and injects it into a free list register once the guest's enable
 // bits allow it (resident targets immediately, others on switch-in).
 // SPIs are VM-global and stay pending even when the route snapshot's
 // target is off; the vGIC re-reads the current route after publishing.
-// False for invalid/foreign targets and private posts to an off vCPU.
-[[nodiscard]] auto post_virq(std::size_t slot, std::uint32_t vintid) noexcept -> bool;
+// False for foreign targets and private posts to an off vCPU.
+[[nodiscard]] auto post_virq(VcpuSlot slot, std::uint32_t vintid) noexcept -> bool;
 
 // Is this vCPU slot powered on? Safe from any core through an atomic
 // published snapshot.
-[[nodiscard]] auto vcpu_on(std::size_t slot) noexcept -> bool;
+[[nodiscard]] auto vcpu_on(VcpuSlot slot) noexcept -> bool;
 
-// Exact published state for PSCI CPU_ON/AFFINITY_INFO. Invalid slots
-// read as kOff; callers validate guest topology separately.
-[[nodiscard]] auto power_state(std::size_t slot) noexcept -> PowerState;
+// Exact published state for PSCI CPU_ON/AFFINITY_INFO. Slots past a VM's
+// vCPU count read as kOff.
+[[nodiscard]] auto power_state(VcpuSlot slot) noexcept -> PowerState;
 
 // Is any vCPU of this VM powered on? Safe from every core through the
 // same atomic snapshots as vcpu_on().
-[[nodiscard]] auto vm_on(std::size_t vm) noexcept -> bool;
+[[nodiscard]] auto vm_on(VmId vm) noexcept -> bool;
 
 // Monotonic boot-instance generation. Watchdog updates carry this
 // value so delayed work from an old instance cannot alter a new one.
-[[nodiscard]] auto vm_generation(std::size_t vm) noexcept -> std::uint64_t;
+[[nodiscard]] auto vm_generation(VmId vm) noexcept -> std::uint64_t;
 
 // Refill a local target's vGIC state after distributor or sibling
 // redistributor writes. A newly deliverable interrupt wakes kBlocked.
-void reevaluate_virq(std::size_t slot) noexcept;
+void reevaluate_virq(VcpuSlot slot) noexcept;
 
 // Move the preemption quantum, machine-wide. False outside a decade
 // either side of the boot value: shorter and it approaches the cost of
@@ -209,7 +193,7 @@ namespace nova {
 // instance's state (RX FIFOs, interrupt masks) so a rebooted guest never
 // inherits it — and adding a device never requires editing core_vcpu.
 struct VmResetCall {
-  std::size_t vm = 0;
+  VmId vm;
 };
 
 struct VmResetService : public callback::service<VmResetCall*> {};

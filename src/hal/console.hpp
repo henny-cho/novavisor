@@ -1,9 +1,6 @@
 #pragma once
 
-// hal/console.hpp
-//
-// Board-agnostic console facade. This is the ONE place where generic code
-// binds to the active board's UART.
+// Board-agnostic console facade: generic code binds to the active board's UART only here.
 
 #include "hal/board/active/uart.hpp"
 #include "hal/cpu.hpp"
@@ -43,7 +40,7 @@ enum class Route : std::uint8_t { kLocked, kRaw, kDrop };
   if (owner == kNoPanicOwner) {
     return Route::kLocked;
   }
-  return owner == cpu::id() ? Route::kRaw : Route::kDrop;
+  return owner == cpu::id().raw() ? Route::kRaw : Route::kDrop;
 }
 } // namespace detail
 

@@ -1,22 +1,16 @@
 #pragma once
 
-// nova/abi/guest.hpp
-//
-// GuestDescriptor: static per-guest configuration, and the contract
-// between the project composition (which defines the table) and the
-// core components (which consume it).
-//
-// Components must never include projects/ headers — this header is the
-// inverted dependency boundary: core_mmu/core_vcpu read guest_table(),
-// and each project links exactly one TU that defines it
-// (projects/*/guest_config.cpp).
+// Static per-guest configuration: the project defines guest_table() in one TU and components read it,
+// so components never include projects/ headers.
 
 #include "nova/abi/guest_layout.h"
+#include "nova/index.hpp"
 #include "nova/range.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace nova {
@@ -28,24 +22,26 @@ namespace nova {
   return (addr + NOVA_GUEST_PA_ALIGN - 1) & ~static_cast<std::uint64_t>(NOVA_GUEST_PA_ALIGN - 1);
 }
 
-// Compile-time upper bound on guest_table() entries — sizes the static
-// per-VM backing stores (Stage 2 table sets, restart budget).
+// Compile-time upper bound on guest_table() entries; sizes the static per-VM stores.
 inline constexpr std::size_t kMaxGuests = NOVA_MAX_GUESTS;
 
-// VCPUs per VM, fixed stride. A flat "vCPU slot" identifies one
-// execution context machine-wide; per-VM state (Stage 2, budget,
-// watchdog) keys on vm_of(slot), everything else on the slot itself.
+// VCPUs per VM, fixed stride.
 inline constexpr std::size_t kMaxVcpusPerVm = NOVA_MAX_VCPUS_PER_VM;
 inline constexpr std::size_t kMaxVcpus      = kMaxGuests * kMaxVcpusPerVm;
 
-[[nodiscard]] constexpr auto vm_of(std::size_t slot) noexcept -> std::size_t {
-  return slot / kMaxVcpusPerVm;
+// A VM, and one flat vCPU slot (kMaxVcpusPerVm per VM); per-VM state keys on vm_of(slot).
+using VmId     = Index<struct VmTag, kMaxGuests>;
+using VcpuSlot = Index<struct VcpuSlotTag, kMaxVcpus>;
+
+// The slot space is exactly VMs x stride, so these conversions never leave their domain.
+[[nodiscard]] constexpr auto vm_of(VcpuSlot slot) noexcept -> VmId {
+  return VmId::quotient<kMaxVcpusPerVm>(slot);
 }
-[[nodiscard]] constexpr auto vcpu_of(std::size_t slot) noexcept -> std::size_t {
-  return slot % kMaxVcpusPerVm;
+[[nodiscard]] constexpr auto vcpu_of(VcpuSlot slot) noexcept -> std::size_t {
+  return slot.raw() % kMaxVcpusPerVm;
 }
-[[nodiscard]] constexpr auto slot_of(std::size_t vm, std::size_t vcpu = 0) noexcept -> std::size_t {
-  return vm * kMaxVcpusPerVm + vcpu;
+[[nodiscard]] constexpr auto boot_slot(VmId vm) noexcept -> VcpuSlot {
+  return VcpuSlot::scaled<kMaxVcpusPerVm>(vm);
 }
 
 // Declarative per-VM device policy: which UART (if any) the VM sees.
@@ -163,5 +159,16 @@ auto guest_table() noexcept -> std::span<const GuestDescriptor>;
 // that copies takes the array and tells the entries apart by vmid —
 // zero is reserved, so an entry carrying one is one this machine built.
 auto guest_table_storage() noexcept -> std::span<const GuestDescriptor>;
+
+// Trust-boundary parsers: a raw value names a VM or vCPU only if this run configured it.
+[[nodiscard]] inline auto vm_id(std::uint64_t raw) noexcept -> std::optional<VmId> {
+  return raw < guest_table().size() ? VmId::from(static_cast<std::size_t>(raw)) : std::nullopt;
+}
+[[nodiscard]] inline auto vcpu_slot(VmId vm, std::uint64_t vcpu) noexcept -> std::optional<VcpuSlot> {
+  if (vcpu >= guest_table()[vm.raw()].vcpus) {
+    return std::nullopt;
+  }
+  return VcpuSlot::from(vm.raw() * kMaxVcpusPerVm + static_cast<std::size_t>(vcpu));
+}
 
 } // namespace nova

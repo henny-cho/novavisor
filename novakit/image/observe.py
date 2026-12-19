@@ -45,8 +45,8 @@ OBSERVED: tuple[Want, ...] = (
     Want("sched.cpu", "nova::vcpu::g_sched"),
     Want("sched.slots", "nova::vcpu::g_published_state"),
     Want("sched.run", "nova::vcpu::g_vcpus", ("state",)),
-    Want("sched.affinity", "nova::vcpu::g_affinity"),
-    Want("sched.valid", "nova::vcpu::g_slot_valid"),
+    # Each slot's core, empty for a slot its VM does not configure.
+    Want("sched.affinity", "nova::vcpu::g_core"),
     Want("sched.slice", "nova::vcpu::g_slice_ticks"),
     Want("timer.queue", "nova::soft_timer::(anonymous)::g_queue", ("deadline", "armed")),
     Want("timer.programmed", "nova::soft_timer::(anonymous)::g_programmed"),
@@ -68,7 +68,7 @@ OBSERVED: tuple[Want, ...] = (
     Want("smp.lifecycle", "nova::smp::g_lifecycle"),
     Want("smp.mode", "nova::smp::g_lifecycle_mode"),
     Want("smp.online", "nova::smp::g_online"),
-    Want("smp.mail", "nova::smp::g_mail", ("count",)),
+    Want("smp.mail", "nova::smp::g_mail", ("req",)),
     Want("smp.budget", "nova::vcpu::g_budget"),
     # The only route to injection state: the gdb stub carries no ICH_*.
     Want("vgic.lr", "nova::vgic::(anonymous)::g_cpu", ("lr", "lr_token")),

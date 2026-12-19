@@ -1,22 +1,8 @@
 #pragma once
 
-// components/vuart/include/vuart/vuart.hpp
-//
-// Emulated PL011 component — glue between the pure register model
-// (vuart_model.hpp) and the rest of the hypervisor:
-//
-//   - Claims the PL011 frame IPA (left unmapped in Stage 2) through
-//     MmioService, for VMs whose descriptor carries UartKind::kVuart.
-//   - Guest TX (DR writes) drains into console_mux under the writing
-//     vCPU's identity — vuart output is tagged like HVC output.
-//   - Claims the physical UART SPI: host RX bytes route through the
-//     console_mux input focus into the focused VM's RX FIFO, and a
-//     MIS rising edge posts the same SPI number as a vIRQ, targeted
-//     by the VM's GICD_IROUTER.
-//
-// The per-VM UART state is cross-core (RX injection happens on the
-// core the physical SPI is routed to, MMIO on the vCPU's core) — one
-// spinlock serializes it.
+// Emulated PL011: claims the frame IPA for VMs carrying UartKind::kVuart, drains guest TX into
+// console_mux, and routes host RX by input focus into the VM's FIFO, posting the SPI on a MIS edge.
+// RX injection and guest MMIO run on different cores, so one lock per VM serializes the model.
 
 #include "core_gic/core_gic.hpp"
 #include "core_vcpu/core_vcpu.hpp"
@@ -35,7 +21,7 @@ void init() noexcept;
 
 // Drop the VM's emulated UART state (RX FIFO, IMSC) so a rebooted
 // guest never inherits the previous instance's bytes or masks.
-void vm_reset(std::size_t vm) noexcept;
+void vm_reset(VmId vm) noexcept;
 
 } // namespace nova::vuart
 

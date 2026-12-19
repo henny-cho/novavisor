@@ -1,16 +1,16 @@
 #pragma once
 
+#include "nova/abi/guest.hpp"
 #include "trap_handler/hvc.hpp"
 
 #include <cib/top.hpp>
-#include <cstddef>
 #include <cstdint>
 #include <flow/flow.hpp>
 
 namespace nova::dma_probe {
 
 void               run() noexcept;
-[[nodiscard]] auto inject_runtime_fault(std::size_t vm, std::uint64_t generation) noexcept -> bool;
+[[nodiscard]] auto inject_runtime_fault(VmId vm, std::uint64_t generation) noexcept -> bool;
 
 } // namespace nova::dma_probe
 

@@ -129,7 +129,7 @@ export function createPanels({ tabs, host }) {
     {
       id: "sched",
       title: "Scheduler",
-      draws: ["sched.cpu", "sched.slots", "sched.run", "sched.affinity", "sched.valid", "sched.slice"],
+      draws: ["sched.cpu", "sched.slots", "sched.run", "sched.affinity", "sched.slice"],
       render(body) {
         body.append(section("pCPU"));
         body.append(
@@ -151,21 +151,15 @@ export function createPanels({ tabs, host }) {
         );
         const power = at("sched.slots");
         const run = at("sched.run");
+        /* A slot its VM does not configure has no core: `aff` reads empty. */
         const affinity = at("sched.affinity");
-        const valid = at("sched.valid");
         body.append(section("vCPU 슬롯"));
         body.append(
           table(
-            ["slot", "power", "run", "aff", "valid"],
+            ["slot", "power", "run", "aff"],
             power
               .rows()
-              .map((state, slot) => [
-                plain(slot),
-                state,
-                run.get(slot).get("state"),
-                affinity.get(slot),
-                valid.get(slot),
-              ]),
+              .map((state, slot) => [plain(slot), state, run.get(slot).get("state"), affinity.get(slot)]),
           ),
         );
         const slice = at("sched.slice");
@@ -215,9 +209,9 @@ export function createPanels({ tabs, host }) {
       id: "ctx",
       title: "Context",
       draws: ["ctx.trap", "ctx.el1", "ctx.syndrome"],
-      reads: ["sched.valid"],
+      reads: ["sched.affinity"],
       render(body) {
-        const valid = at("sched.valid");
+        const affinity = at("sched.affinity");
         const traps = at("ctx.trap");
         const banks = at("ctx.el1");
         const hits = at("ctx.syndrome");
@@ -237,7 +231,7 @@ export function createPanels({ tabs, host }) {
           const pick = el("button", "pslot", `s${slot}`);
           pick.type = "button";
           if (slot === ctxSlot) pick.classList.add("on");
-          if (valid.get(slot).shown === false) pick.classList.add("off");
+          if (affinity.get(slot).shown === null) pick.classList.add("off"); // not configured
           pick.addEventListener("click", () => {
             ctxSlot = slot;
             render("ctx");
@@ -362,7 +356,7 @@ export function createPanels({ tabs, host }) {
         body.append(
           table(
             ["cpu", "online", "mail"],
-            online.rows().map((state, cpu) => [plain(cpu), state, mail.get(cpu).get("count")]),
+            online.rows().map((state, cpu) => [plain(cpu), state, mail.get(cpu).get("req").get("count")]),
           ),
         );
       },
@@ -388,11 +382,8 @@ export function createPanels({ tabs, host }) {
         );
         const registry = at("dev.dma");
         if (registry.shown) {
-          const entries = registry.get("entries_").rows();
-          const count = registry.get("count_").shown;
-          const known = Number.isInteger(count)
-            ? entries.slice(0, count)
-            : entries.filter((entry) => entry.get("state").shown !== "kUnavailable");
+          /* Only the registered entries travel: the registry's count is their one record. */
+          const known = registry.get("items").rows();
           body.append(section(`DMA 레지스트리 — ${known.length} 등록`));
           body.append(
             table(
@@ -446,7 +437,7 @@ export function createPanels({ tabs, host }) {
   ];
 
   const drawers = new Map(); // id -> {title, override, watch, rest}
-  const interest = new Map(); // topic -> Set(drawer ids); sched.valid feeds two
+  const interest = new Map(); // topic -> Set(drawer ids); sched.affinity feeds two
   const bodies = new Map(); // id -> {tab, body}, in screen order
 
   /* The drawers, from the manifest's own topic names. An override keeps
@@ -470,7 +461,7 @@ export function createPanels({ tabs, host }) {
       const draws = override?.draws ?? [];
       const bundle = topics.filter((topic) => drawerOf(topic) === id);
       /* Redrawn for its own bundle and whatever an override reads
-         elsewhere (Context reads sched.valid), or a drawer watching only
+         elsewhere (Context reads sched.affinity), or a drawer watching only
          its prefix sits still on the frame that moved it. The moved badge
          reads the same union, so a closed drawer counts right too. */
       const watch = [...new Set([...bundle, ...draws, ...(override?.reads ?? [])])];

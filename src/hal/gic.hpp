@@ -1,16 +1,11 @@
 #pragma once
 
-// hal/gic.hpp
-//
-// Physical interrupt-controller facade — the ONE place where generic
-// code binds to the active board's GIC (same pattern as
-// hal/console.hpp): components include this header, never a
-// hal/board/*/ one. The EL2 virtual CPU interface has its own facade
-// (hal/gic_virt.hpp) so only the vgic component sees it.
+// Physical interrupt-controller facade: components bind to the active board's GIC only here.
+// The EL2 virtual CPU interface has its own facade, hal/gic_virt.hpp.
 
-#include "hal/arch/aarch64/cpu.hpp"
 #include "hal/arch/aarch64/gic/icc.hpp"
 #include "hal/board/active/gicv3.hpp"
+#include "hal/cpu.hpp"
 #include "nova/panic.hpp"
 
 #include <cstddef>
@@ -67,19 +62,18 @@ inline void enable_ppi(std::uint32_t intid) noexcept {
 
 // Route a standard shared peripheral interrupt to one core and enable
 // it at the distributor. GICD state is system-wide and not serialized.
-inline auto enable_spi(std::uint32_t intid, std::size_t target_cpu, SpiTrigger trigger = SpiTrigger::kLevel) noexcept
+inline auto enable_spi(std::uint32_t intid, cpu::CpuId target, SpiTrigger trigger = SpiTrigger::kLevel) noexcept
     -> bool {
-  // Bounds live in the driver (configure_spi checks the affinity table).
-  return board::active::Gicv3::enable_spi(intid, static_cast<std::uint32_t>(target_cpu), trigger);
+  return board::active::Gicv3::enable_spi(intid, static_cast<std::uint32_t>(target.raw()), trigger);
 }
 
 inline auto disable_spi(std::uint32_t intid) noexcept -> bool {
   return board::active::Gicv3::disable_spi(intid);
 }
 
-inline auto configure_spi(std::uint32_t intid, std::size_t target_cpu, SpiTrigger trigger = SpiTrigger::kLevel) noexcept
+inline auto configure_spi(std::uint32_t intid, cpu::CpuId target, SpiTrigger trigger = SpiTrigger::kLevel) noexcept
     -> bool {
-  return board::active::Gicv3::configure_spi(intid, static_cast<std::uint32_t>(target_cpu), trigger);
+  return board::active::Gicv3::configure_spi(intid, static_cast<std::uint32_t>(target.raw()), trigger);
 }
 
 inline auto mask_spi(std::uint32_t intid) noexcept -> bool {
@@ -95,11 +89,11 @@ inline auto clear_pending_spi(std::uint32_t intid) noexcept -> bool {
 }
 
 // Send an SGI to another core (EL2 cross-call IPI).
-inline void send_sgi(std::size_t target_cpu, std::uint32_t intid) noexcept {
-  if (target_cpu >= board::active::kCpuAffinity.size() || intid >= arch::gicv3::kSgiCount) {
+inline void send_sgi(cpu::CpuId target, std::uint32_t intid) noexcept {
+  if (intid >= arch::gicv3::kSgiCount) {
     return;
   }
-  const std::uint64_t affinity = board::active::kCpuAffinity[target_cpu];
+  const std::uint64_t affinity = cpu::affinity_of(target);
   if (!arch::gicv3::sgi_target_supported(affinity)) {
     return;
   }
@@ -110,10 +104,10 @@ inline void send_sgi(std::size_t target_cpu, std::uint32_t intid) noexcept {
 // effort by design: a core spinning in EL2 with interrupts masked will
 // not take it, but cores running guests or idling in wfi will.
 inline void broadcast_panic_stop() noexcept {
-  const std::size_t me = arch::core_index();
-  for (std::size_t i = 0; i < board::active::kCpuAffinity.size(); ++i) {
-    if (i != me) {
-      send_sgi(i, kPanicStopSgi);
+  const cpu::CpuId me = cpu::id();
+  for (std::size_t i = 0; const auto core = cpu::CpuId::from(i); ++i) {
+    if (*core != me) {
+      send_sgi(*core, kPanicStopSgi);
     }
   }
 }

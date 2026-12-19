@@ -1,7 +1,5 @@
 #pragma once
 
-// components/smp/include/smp/dma_quiesce.hpp
-//
 // The DMA half of the VM power protocol, as a claimed-dispatch contract
 // rather than a direct call.
 //
@@ -21,18 +19,18 @@
 // already satisfied. The vocabulary and that outcome rule are pure and
 // host-tested in smp/dma_quiesce_model.hpp.
 
+#include "nova/abi/guest.hpp"
 #include "smp/dma_quiesce_model.hpp"
 
 #include <cib/top.hpp>
-#include <cstddef>
 #include <cstdint>
 #include <nexus/callback.hpp>
 
 namespace nova {
 
 struct DmaQuiesceCall {
-  DmaQuiesceOp     op         = DmaQuiesceOp::kBegin;
-  std::size_t      vm         = 0;
+  DmaQuiesceOp     op = DmaQuiesceOp::kBegin;
+  VmId             vm;
   std::uint64_t    generation = 0; // kResume only
   DmaQuiesceResult result     = DmaQuiesceResult::kComplete;
   bool             handled    = false;
@@ -42,26 +40,26 @@ struct DmaQuiesceService : public callback::service<DmaQuiesceCall*> {};
 
 namespace smp {
 
-[[nodiscard]] inline auto dma_quiesce(DmaQuiesceOp op, std::size_t vm, std::uint64_t generation = 0) noexcept
+[[nodiscard]] inline auto dma_quiesce(DmaQuiesceOp op, VmId vm, std::uint64_t generation = 0) noexcept
     -> DmaQuiesceResult {
   DmaQuiesceCall call{.op = op, .vm = vm, .generation = generation};
   cib::service<DmaQuiesceService>(&call);
   return dma_quiesce_outcome(call.handled, call.result);
 }
 
-[[nodiscard]] inline auto dma_begin_quiesce(std::size_t vm) noexcept -> DmaQuiesceResult {
+[[nodiscard]] inline auto dma_begin_quiesce(VmId vm) noexcept -> DmaQuiesceResult {
   return dma_quiesce(DmaQuiesceOp::kBegin, vm);
 }
 
-[[nodiscard]] inline auto dma_poll_quiesce(std::size_t vm) noexcept -> DmaQuiesceResult {
+[[nodiscard]] inline auto dma_poll_quiesce(VmId vm) noexcept -> DmaQuiesceResult {
   return dma_quiesce(DmaQuiesceOp::kPoll, vm);
 }
 
-[[nodiscard]] inline auto dma_resume_vm(std::size_t vm, std::uint64_t generation) noexcept -> bool {
+[[nodiscard]] inline auto dma_resume_vm(VmId vm, std::uint64_t generation) noexcept -> bool {
   return dma_quiesce(DmaQuiesceOp::kResume, vm, generation) == DmaQuiesceResult::kComplete;
 }
 
-[[nodiscard]] inline auto dma_can_start(std::size_t vm) noexcept -> bool {
+[[nodiscard]] inline auto dma_can_start(VmId vm) noexcept -> bool {
   return dma_quiesce(DmaQuiesceOp::kCanStart, vm) == DmaQuiesceResult::kComplete;
 }
 

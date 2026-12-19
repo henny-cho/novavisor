@@ -1,5 +1,3 @@
-// components/smp/src/smp.cpp
-//
 // Secondary bring-up sequence. The primary has finished every shared-state
 // init (BSS, Stage 2 tables, GICD) before CPU_ON is issued, so a secondary
 // only initializes what is banked per core, then enters its own scheduler.
@@ -42,31 +40,24 @@ void start_secondaries() noexcept {
   const auto entry = reinterpret_cast<std::uint64_t>(&nova_secondary_entry);
 
   g_boot_ctr = cache::ctr();
-  g_online[0].store(true, std::memory_order_release);
+  g_online[cpu::kBootCpu].store(true, std::memory_order_release);
   gic::enable_ppi(kCrossCallSgi); // the primary receives cross-calls too
 
-  for (std::size_t i = 1; i < cpu::kMaxCpus; ++i) {
-    // PSCI takes an MPIDR affinity, not a dense index. They coincide on
-    // QEMU virt (0x0, 0x1, ...) but not on a multi-cluster part, where
-    // firmware answers INVALID_PARAMETERS for every secondary. The
-    // context id stays the dense index — that is what boot.S publishes
-    // into TPIDR_EL2 for cpu::id().
-    const std::uint64_t ret = cpu::smc_call(PSCI_FN_CPU_ON | PSCI_FN_SMC64, cpu::affinity_of(i), entry, i);
+  for (std::size_t i = 1; const auto core = cpu::CpuId::from(i); ++i) {
+    // PSCI takes an MPIDR affinity, not a dense index; they differ on a multi-cluster part. The
+    // context id stays the dense index, which boot.S publishes into TPIDR_EL2 for cpu::id().
+    const std::uint64_t ret = cpu::smc_call(PSCI_FN_CPU_ON | PSCI_FN_SMC64, cpu::affinity_of(*core), entry, i);
     if (ret != PSCI_SUCCESS) {
-      console::write("[smp] core ");
-      console::write_dec64(i);
-      console::write(" CPU_ON failed — continuing without it\n");
+      console::line("[smp] core ", console::Dec{i}, " CPU_ON failed — continuing without it\n");
       continue;
     }
 
     const std::uint64_t deadline = hyp_timer::deadline_after_ms(kOnlineWaitMs);
-    while (!g_online[i].load(std::memory_order_acquire) && hyp_timer::now() < deadline) {
+    while (!g_online[*core].load(std::memory_order_acquire) && hyp_timer::now() < deadline) {
       // secondary is booting
     }
-    if (!g_online[i].load(std::memory_order_acquire)) {
-      console::write("[smp] core ");
-      console::write_dec64(i);
-      console::write(" did not come online\n");
+    if (!g_online[*core].load(std::memory_order_acquire)) {
+      console::line("[smp] core ", console::Dec{i}, " did not come online\n");
     }
   }
 
@@ -74,11 +65,9 @@ void start_secondaries() noexcept {
   // their own — unmodified guest OSes never issue HVC_VM_START for
   // their neighbors. VM 0 already boots via the scheduler init;
   // foreign-affinity VMs go through the regular cross-call path.
-  for (std::size_t vm = 1; vm < guest_table().size(); ++vm) {
-    if (guest_table()[vm].auto_start && !start_vm(vm)) {
-      console::write("[smp] VM ");
-      console::write_dec64(vm);
-      console::write(" autostart failed\n");
+  for (std::size_t i = 1; const auto vm = vm_id(i); ++i) {
+    if (guest_table()[i].auto_start && !start_vm(*vm)) {
+      console::line("[smp] VM ", console::Dec{i}, " autostart failed\n");
     }
   }
 }
@@ -126,10 +115,8 @@ extern "C" [[noreturn]] void novavisor_secondary(std::uint64_t cpu_index) noexce
   gic::enable_ppi(smp::kCrossCallSgi); // cross-call mailbox
   mmu::activate_cpu();                 // VTCR/HCR — Stage 2 for this PE
 
-  console::write("[smp] core ");
-  console::write_dec64(cpu_index);
-  console::write(" online\n");
-  smp::g_online[cpu_index].store(true, std::memory_order_release);
+  console::line("[smp] core ", console::Dec{cpu_index}, " online\n");
+  smp::g_online[cpu::id()].store(true, std::memory_order_release);
 
   vcpu::enter_cpu();
 }

@@ -1,10 +1,5 @@
-// components/core_gic/src/core_gic.cpp
-//
-// core_gic::drain — ack/dispatch/EOI loop over the physical CPU
-// interface. el2_trap_irq (vec.S +0x480, lower-EL IRQ vector) is a thin
-// wrapper; EL2-resident callers invoke drain directly after a wfi
-// wake-up, where pending IRQs exist but no exception is taken because
-// PSTATE.I stays masked.
+// The ack/dispatch/EOI loop over the physical CPU interface. el2_trap_irq wraps it; EL2 idle loops
+// call it directly after a wfi wake-up, where interrupts pend but PSTATE.I keeps them from trapping.
 
 #include "core_gic/core_gic.hpp"
 
@@ -22,13 +17,13 @@
 namespace nova::core_gic {
 namespace {
 
-std::array<IrqEpilogue, cpu::kMaxCpus> g_epilogue{};
+DomainArray<cpu::CpuId, IrqEpilogue> g_epilogue;
 
 // Set from ack to EOI, where a context switch would strand the active
 // priority. A bool and not a nesting count: the point after an inner
 // drain's EOI is a legal switch point for the outer one too, so depth
 // is not what this asks.
-std::array<bool, cpu::kMaxCpus> g_dispatching{};
+DomainArray<cpu::CpuId, bool> g_dispatching;
 
 // An INTID nobody claims must not come back. On QEMU only interrupts
 // the hypervisor configured can arrive, but a real distributor carries

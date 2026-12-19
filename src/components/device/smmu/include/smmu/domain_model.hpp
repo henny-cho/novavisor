@@ -4,11 +4,14 @@
 
 #include "nova/abi/dma.hpp"
 #include "nova/abi/guest.hpp"
+#include "nova/bounded_vec.hpp"
+#include "nova/index.hpp"
 #include "nova/range.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace nova::smmu {
@@ -37,11 +40,11 @@ enum class ContextError : std::uint8_t {
 };
 
 struct StreamBinding {
-  std::size_t   owner_vm   = dma::kNoVm;
-  std::uint64_t generation = 0;
-  DomainState   state      = DomainState::kDetached;
+  std::optional<VmId> owner_vm;
+  std::uint64_t       generation = 0;
+  DomainState         state      = DomainState::kDetached;
 
-  [[nodiscard]] constexpr auto configured() const noexcept -> bool { return owner_vm != dma::kNoVm; }
+  [[nodiscard]] constexpr auto configured() const noexcept -> bool { return owner_vm.has_value(); }
 };
 
 // Per-VM stream lists derived once from the configured bindings: owner
@@ -50,29 +53,25 @@ struct StreamBinding {
 // the whole stream table.
 template <std::size_t MaxStreams>
 struct StreamIndex {
-  std::array<std::array<std::uint16_t, MaxStreams>, kMaxGuests> sids{};
-  std::array<std::size_t, kMaxGuests>                           counts{};
+  DomainArray<VmId, std::array<std::uint16_t, MaxStreams>> sids{};
+  DomainArray<VmId, std::size_t>                           counts{};
 
-  [[nodiscard]] constexpr auto streams_of(std::size_t vm) const noexcept -> std::span<const std::uint16_t> {
-    if (vm >= kMaxGuests) {
-      return {};
-    }
-    return std::span<const std::uint16_t>{sids[vm].data(), counts[vm]};
+  [[nodiscard]] constexpr auto streams_of(VmId vm) const noexcept -> std::span<const std::uint16_t> {
+    return {sids[vm].data(), counts[vm]};
   }
 };
 
-// Unconfigured streams belong to no VM; an owner outside the guest table
-// cannot be indexed and is skipped.
+// Unconfigured streams belong to no VM.
 template <std::size_t MaxStreams>
 [[nodiscard]] constexpr auto build_stream_index(std::span<const StreamBinding> bindings) noexcept
     -> StreamIndex<MaxStreams> {
   StreamIndex<MaxStreams> index{};
   for (std::size_t sid = 0; sid < bindings.size(); ++sid) {
-    const std::size_t vm = bindings[sid].owner_vm;
-    if (!bindings[sid].configured() || vm >= kMaxGuests || index.counts[vm] >= MaxStreams) {
+    const std::optional<VmId> vm = bindings[sid].owner_vm;
+    if (!vm || index.counts[*vm] >= MaxStreams) {
       continue;
     }
-    index.sids[vm][index.counts[vm]++] = static_cast<std::uint16_t>(sid);
+    index.sids[*vm][index.counts[*vm]++] = static_cast<std::uint16_t>(sid);
   }
   return index;
 }
@@ -81,31 +80,26 @@ template <std::size_t MaxStreams>
 // recovery side can name it without depending on this component.
 using FaultNotice = dma::FaultNotice;
 
-template <std::size_t Capacity>
-struct FaultNoticeBatch {
-  std::array<FaultNotice, Capacity> notices{};
-  std::size_t                       count = 0;
-};
-
+// One notice per stream with a live owner; the batch has the streams' capacity, so it never fills.
 template <std::size_t Capacity, typename Quarantine>
-[[nodiscard]] constexpr auto collect_fault_notices(std::span<const std::uint32_t> stream_ids,
-                                                   Quarantine quarantine) noexcept -> FaultNoticeBatch<Capacity> {
-  FaultNoticeBatch<Capacity> notices{};
-  for (const std::uint32_t stream_id : stream_ids) {
-    const FaultNotice notice = quarantine(stream_id);
-    if (notice.valid() && notices.count < notices.notices.size()) {
-      notices.notices[notices.count++] = notice;
+[[nodiscard]] auto collect_fault_notices(const BoundedVec<std::uint32_t, Capacity>& stream_ids,
+                                         Quarantine quarantine) noexcept -> BoundedVec<FaultNotice, Capacity> {
+  BoundedVec<FaultNotice, Capacity> notices;
+  for (const std::uint32_t stream_id : stream_ids.span()) {
+    if (const std::optional<FaultNotice> notice = quarantine(stream_id)) {
+      static_cast<void>(notices.push(*notice)); // at most one per stream
     }
   }
   return notices;
 }
 
+// Only a live attachment has an owner to notify; any other binding yields no notice.
 [[nodiscard]] constexpr auto snapshot_fault(const StreamBinding& binding, std::uint32_t stream_id) noexcept
-    -> FaultNotice {
-  if (!binding.configured() || binding.state != DomainState::kAttached || binding.generation == 0U) {
-    return {};
+    -> std::optional<FaultNotice> {
+  if (!binding.owner_vm || binding.state != DomainState::kAttached || binding.generation == 0U) {
+    return std::nullopt;
   }
-  return {.owner_vm = binding.owner_vm, .stream_id = stream_id, .generation = binding.generation};
+  return FaultNotice{.owner_vm = *binding.owner_vm, .stream_id = stream_id, .generation = binding.generation};
 }
 
 // Output address space the Stage-2 contexts are encoded for: 40 bits.
@@ -152,12 +146,12 @@ inline constexpr std::uint64_t kOutputAddressLimit = std::uint64_t{1} << 40U;
   return ContextError::kNone;
 }
 
-[[nodiscard]] constexpr auto configure_binding(StreamBinding& binding, std::size_t owner_vm,
-                                               std::size_t guest_count) noexcept -> bool {
-  if (owner_vm >= guest_count || binding.configured()) {
+// A stream has one owner for the whole run: a binding already claimed refuses another.
+[[nodiscard]] constexpr auto configure_binding(StreamBinding& binding, VmId owner) noexcept -> bool {
+  if (binding.configured()) {
     return false;
   }
-  binding.owner_vm = owner_vm;
+  binding.owner_vm = owner;
   binding.state    = DomainState::kDetached;
   return true;
 }

@@ -23,6 +23,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -58,8 +59,7 @@ struct alignas(mmu::k4KiB) DmaTableSet {
 static_assert(sizeof(DmaTableSet) % mmu::k4KiB == 0);
 
 struct FaultBatch {
-  std::array<std::uint32_t, kEventCount> stream_ids{};
-  std::size_t                            count     = 0;
+  BoundedVec<std::uint32_t, kEventCount> stream_ids;
   std::size_t                            processed = 0;
 };
 
@@ -187,8 +187,9 @@ CommandRing<HalHw> g_commands{
   }
 
   for (const dma::Assignment& assignment : assignments) {
-    if (assignment.stream_id >= g_bindings.size() ||
-        !configure_binding(g_bindings[assignment.stream_id], assignment.vm, guests.size())) {
+    const std::optional<VmId> owner = vm_id(assignment.vm);
+    if (!owner || assignment.stream_id >= g_bindings.size() ||
+        !configure_binding(g_bindings[assignment.stream_id], *owner)) {
       return false;
     }
     g_stream_table[assignment.stream_id] = make_abort_ste();
@@ -243,14 +244,14 @@ CommandRing<HalHw> g_commands{
   return g_commands.submit(commands);
 }
 
-[[nodiscard]] auto quarantine_vm_locked(std::size_t vm) noexcept -> bool {
+[[nodiscard]] auto quarantine_vm_locked(VmId vm) noexcept -> bool {
   for (const std::uint16_t sid : g_vm_streams.streams_of(vm)) {
     StreamBinding& binding = g_bindings[sid];
     if (binding.state == DomainState::kQuarantined) {
       continue;
     }
     if (binding.state == DomainState::kAttached &&
-        !abort_stream(static_cast<std::uint32_t>(sid), g_contexts[vm].vmid)) {
+        !abort_stream(static_cast<std::uint32_t>(sid), g_contexts[vm.raw()].vmid)) {
       return false;
     }
     if (!mark_quarantined(binding)) {
@@ -260,13 +261,13 @@ CommandRing<HalHw> g_commands{
   return true;
 }
 
-[[nodiscard]] auto quarantine_fault_stream(std::uint32_t stream_id) noexcept -> FaultNotice {
+[[nodiscard]] auto quarantine_fault_stream(std::uint32_t stream_id) noexcept -> std::optional<FaultNotice> {
   sync::Guard guard{g_domain_lock};
   if (stream_id >= g_bindings.size() || g_bindings[stream_id].state != DomainState::kAttached) {
-    return {};
+    return std::nullopt;
   }
-  const FaultNotice notice = snapshot_fault(g_bindings[stream_id], stream_id);
-  if (!notice.valid() || !quarantine_vm_locked(notice.owner_vm)) {
+  const std::optional<FaultNotice> notice = snapshot_fault(g_bindings[stream_id], stream_id);
+  if (!notice || !quarantine_vm_locked(notice->owner_vm)) {
     fail_runtime("fault quarantine");
   }
   return notice;
@@ -325,8 +326,8 @@ void log_fault(const DecodedEvent& event) noexcept {
       drain_events<HalHw>(g_event_queue, kEventQueueLog2, g_event_cons, [&batch](const EventRecord& record) noexcept {
         const DecodedEvent event = decode_event(record);
         log_fault(event);
-        if (requires_quarantine(event) && batch.count < batch.stream_ids.size()) {
-          batch.stream_ids[batch.count++] = event.stream_id;
+        if (requires_quarantine(event)) {
+          static_cast<void>(batch.stream_ids.push(event.stream_id)); // one event per queue slot: never full
         }
       });
   if (stats.corrupt) {
@@ -343,11 +344,9 @@ void log_fault(const DecodedEvent& event) noexcept {
 void dispatch_faults(const FaultBatch& batch) noexcept {
   // Snapshot and quarantine every affected domain before recovery can
   // reattach a stream at a newer generation.
-  const auto notices = collect_fault_notices<kEventCount>(
-      std::span<const std::uint32_t>{batch.stream_ids.data(), batch.count}, quarantine_fault_stream);
-  for (std::size_t i = 0; i < notices.count; ++i) {
-    const FaultNotice& notice = notices.notices[i];
-    trace_emit(NOVA_TRACE_EV_SMMU_FAULT, notice.stream_id, notice.owner_vm, notice.generation);
+  const auto notices = collect_fault_notices(batch.stream_ids, quarantine_fault_stream);
+  for (const FaultNotice& notice : notices.span()) {
+    trace_emit(NOVA_TRACE_EV_SMMU_FAULT, notice.stream_id, notice.owner_vm.raw(), notice.generation);
     DmaFaultCall call{.notice = notice};
     cib::service<DmaFaultService>(&call);
     if (!call.handled) {
@@ -411,9 +410,9 @@ void init() noexcept {
     fail_init(bring_up_reason(step));
   }
 
-  if (!gic::enable_spi(hw::kEventIntid, 0, gic::SpiTrigger::kEdge) ||
-      !gic::enable_spi(hw::kCommandIntid, 0, gic::SpiTrigger::kEdge) ||
-      !gic::enable_spi(hw::kErrorIntid, 0, gic::SpiTrigger::kEdge)) {
+  if (!gic::enable_spi(hw::kEventIntid, cpu::kBootCpu, gic::SpiTrigger::kEdge) ||
+      !gic::enable_spi(hw::kCommandIntid, cpu::kBootCpu, gic::SpiTrigger::kEdge) ||
+      !gic::enable_spi(hw::kErrorIntid, cpu::kBootCpu, gic::SpiTrigger::kEdge)) {
     fail_init("interrupt routing");
   }
 
@@ -425,9 +424,9 @@ void init() noexcept {
   console::write("[smmu] stage-2 isolation active\n");
 }
 
-auto attach_vm(std::size_t vm, std::uint64_t generation) noexcept -> bool {
+auto attach_vm(VmId vm, std::uint64_t generation) noexcept -> bool {
   sync::Guard guard{g_domain_lock};
-  if (!g_commands.ready || vm >= g_context_count || generation == 0U) {
+  if (!g_commands.ready || generation == 0U) {
     return false;
   }
 
@@ -439,16 +438,16 @@ auto attach_vm(std::size_t vm, std::uint64_t generation) noexcept -> bool {
     if (binding.state == DomainState::kAttached) {
       continue;
     }
-    if (!install_stream(sid, g_contexts[vm]) || !mark_attached(binding, generation)) {
+    if (!install_stream(sid, g_contexts[vm.raw()]) || !mark_attached(binding, generation)) {
       fail_runtime("attach");
     }
   }
   return true;
 }
 
-auto detach_vm(std::size_t vm) noexcept -> bool {
+auto detach_vm(VmId vm) noexcept -> bool {
   sync::Guard guard{g_domain_lock};
-  if (!g_commands.ready || vm >= g_context_count) {
+  if (!g_commands.ready) {
     return false;
   }
 
@@ -457,16 +456,16 @@ auto detach_vm(std::size_t vm) noexcept -> bool {
     if (binding.state != DomainState::kAttached) {
       continue;
     }
-    if (!abort_stream(sid, g_contexts[vm].vmid) || !mark_detached(binding)) {
+    if (!abort_stream(sid, g_contexts[vm.raw()].vmid) || !mark_detached(binding)) {
       fail_runtime("detach");
     }
   }
   return true;
 }
 
-auto quarantine_vm(std::size_t vm) noexcept -> bool {
+auto quarantine_vm(VmId vm) noexcept -> bool {
   sync::Guard guard{g_domain_lock};
-  if (!g_commands.ready || vm >= g_context_count) {
+  if (!g_commands.ready) {
     return false;
   }
   if (!quarantine_vm_locked(vm)) {

@@ -88,11 +88,10 @@ POLICY: dict[str, Policy] = {
     # Scheduler panel
     # `since` is when the core's current vCPU became resident, so the
     # panel can say how long it has been there rather than at what tick.
-    "sched.cpu": Policy(rate_hz=20, shape=derive.none_if_unset, stamps=("since",)),
+    "sched.cpu": Policy(rate_hz=20, stamps=("since",)),
     "sched.slots": Policy(rate_hz=20),
     "sched.run": Policy(rate_hz=20),
     "sched.affinity": Policy(rate_hz=2),
-    "sched.valid": Policy(rate_hz=2),
     "sched.slice": Policy(rate_hz=10, durations=("",)),
     # Timer panel
     "timer.queue": Policy(shape=derive.timer_armed, stamps=("deadline",)),
@@ -121,7 +120,7 @@ POLICY: dict[str, Policy] = {
     "vgic.synced": Policy(rate_hz=10),
     "vgic.token": Policy(rate_hz=5, shape=derive.vgic_posted),
     "vgic.dist": Policy(rate_hz=5, shape=derive.vgic_dist),
-    "vgic.resident": Policy(rate_hz=5, shape=derive.none_if_unset),
+    "vgic.resident": Policy(rate_hz=5),
     # Settled in EL2 init, after topo is published — hence polled, and
     # constant thereafter, so the change gate emits it once.
     "vgic.capacity": Policy(rate_hz=2),

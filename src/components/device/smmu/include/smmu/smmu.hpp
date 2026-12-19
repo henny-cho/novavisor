@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core_gic/core_gic.hpp"
+#include "nova/abi/guest.hpp"
 #include "smmu/domain_model.hpp"
 #include "telemetry/telemetry.hpp"
 #include "trap_handler/dma_fault.hpp"
@@ -15,9 +16,9 @@ namespace nova::smmu {
 
 void               init() noexcept;
 void               handle_irq(IrqCall* call) noexcept;
-[[nodiscard]] auto attach_vm(std::size_t vm, std::uint64_t generation) noexcept -> bool;
-[[nodiscard]] auto detach_vm(std::size_t vm) noexcept -> bool;
-[[nodiscard]] auto quarantine_vm(std::size_t vm) noexcept -> bool;
+[[nodiscard]] auto attach_vm(VmId vm, std::uint64_t generation) noexcept -> bool;
+[[nodiscard]] auto detach_vm(VmId vm) noexcept -> bool;
+[[nodiscard]] auto quarantine_vm(VmId vm) noexcept -> bool;
 [[nodiscard]] auto poll_events() noexcept -> std::size_t;
 void               telemetry(TelemetryCall* call) noexcept;
 

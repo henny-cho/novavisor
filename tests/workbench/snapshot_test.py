@@ -33,6 +33,11 @@ _PLACE = abi.read_defines(
 )
 
 
+def _cpu_sched(current: int | None, since: int = 0, fp_trap: bool = True) -> bytes:
+    """One CpuSched as the firmware lays it out; an optional is its value, then its engaged flag."""
+    return struct.pack("<Q?7xQQ?7x??6x", current or 0, current is not None, since, 0, False, fp_trap, False)
+
+
 def _observed_top() -> int:
     """Highest physical address any observation reaches."""
     return max(
@@ -244,9 +249,7 @@ class ElfRamProviderTest(unittest.TestCase):
                 # the manifest, so neither is a number typed in here.
                 ram.truncate(_observed_top() - RAM_BASE)
                 ram.seek(sched.address - RAM_BASE)
-                # CpuSched: current=1, since=0x2000, fp=kNoOwner,
-                # fp_trap=1, idling=0
-                ram.write(struct.pack("<QQQ??6x", 1, 0x2000, (1 << 64) - 1, True, False))
+                ram.write(_cpu_sched(1, since=0x2000))
 
             # The one place the provider is left to resolve the image
             # itself, which is what `view=None` means. Everything else
@@ -258,15 +261,15 @@ class ElfRamProviderTest(unittest.TestCase):
             observed = {obs.topic: obs for obs in OBSERVATIONS}
             cpus = provider.read(observed["sched.cpu"]).value
 
-        # kNoOwner reaches the wire as null, not as a number a JSON
-        # reader would have to recognise.
+        # An empty optional reaches the wire as null, not as a number a
+        # JSON reader would have to recognise.
         self.assertEqual(
             cpus[0],
             {"current": 1, "since": 0x2000, "fp": None, "fp_trap": True, "idling": False},
         )
         self.assertEqual(
             cpus[1],
-            {"current": 0, "since": 0, "fp": 0, "fp_trap": False, "idling": False},
+            {"current": None, "since": 0, "fp": None, "fp_trap": False, "idling": False},
         )
 
     def test_a_short_backend_is_rejected(self):
@@ -439,11 +442,6 @@ class TelemetryProviderTest(unittest.TestCase):
         self.addCleanup(self.provider.close)
         self.obs = next(obs for obs in OBSERVATIONS if obs.topic == "sched.cpu")
 
-    @staticmethod
-    def _cpu(current: int) -> bytes:
-        # CpuSched: current, fp=kNoOwner, fp_trap, idling
-        return struct.pack("<QQ??6x", current, (1 << 64) - 1, True, False)
-
     def test_a_reader_without_a_cursor_always_gets_the_value(self):
         """The measured failure: a second reader asking about a topic
         used to be told "unchanged" on the strength of the first one's
@@ -459,7 +457,7 @@ class TelemetryProviderTest(unittest.TestCase):
         with self.assertRaises(snapshot.Unchanged):
             self.provider.read(self.obs, since=taken.seq)
 
-        self.publisher.turn("sched.cpu", self._cpu(1), stamp=2000)
+        self.publisher.turn("sched.cpu", _cpu_sched(1), stamp=2000)
         moved = self.provider.read(self.obs, since=taken.seq)
         self.assertEqual(moved.value[0]["current"], 1)
 
@@ -471,7 +469,7 @@ class TelemetryProviderTest(unittest.TestCase):
         poller.tick()
         self.assertEqual(poller.stamp("sched.cpu"), 1000)
 
-        self.publisher.turn("sched.cpu", self._cpu(1), stamp=2000)
+        self.publisher.turn("sched.cpu", _cpu_sched(1), stamp=2000)
         walked = self.provider.read(self.obs)
         self.assertEqual(walked.stamp, 2000)
         self.assertEqual(poller.stamp("sched.cpu"), 1000, "the poller still holds its own copy")
@@ -480,7 +478,7 @@ class TelemetryProviderTest(unittest.TestCase):
         now = [0.0]
         poller = snapshot.SnapshotPoller(self.provider, (self.obs,), monotonic=lambda: now[0])
         poller.tick()
-        self.publisher.turn("sched.cpu", self._cpu(1), stamp=2000)
+        self.publisher.turn("sched.cpu", _cpu_sched(1), stamp=2000)
         now[0] += 1.0
         changed = poller.tick()
         self.assertEqual([value[0]["current"] for _obs, value in changed], [1])

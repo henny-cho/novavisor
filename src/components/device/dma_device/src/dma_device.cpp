@@ -1,5 +1,6 @@
 #include "dma_device/dma_device.hpp"
 
+#include "core_vcpu/core_vcpu.hpp"
 #include "dma_device/backend_model.hpp"
 #include "dma_device/lifecycle_model.hpp"
 #include "hal/console.hpp"
@@ -15,6 +16,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -145,27 +147,21 @@ void reset_interrupt(dma::DeviceId device_id) noexcept {
   }
 }
 
-[[nodiscard]] auto prepare_interrupt(dma::DeviceId device_id, std::size_t vm) noexcept -> bool {
+[[nodiscard]] auto prepare_interrupt(dma::DeviceId device_id, VmId vm) noexcept -> bool {
   const dma::DeviceInterrupt* interrupt = interrupt_for_device(device_id);
   if (interrupt == nullptr) {
     return true;
   }
   reset_interrupt(device_id);
-  const auto guests = guest_table();
-  return vm < guests.size() &&
-         gic::configure_spi(interrupt->physical_intid, guests[vm].cpu[0], to_spi_trigger(interrupt->trigger));
+  return gic::configure_spi(interrupt->physical_intid, vcpu::owner(boot_slot(vm)), to_spi_trigger(interrupt->trigger));
 }
 
-void log_state(std::size_t vm, std::string_view state, std::uint64_t generation = 0) noexcept {
-  console::write("[dma] VM ");
-  console::write_dec64(vm);
-  console::write(" ");
-  console::write(state);
+void log_state(VmId vm, std::string_view state, std::uint64_t generation = 0) noexcept {
   if (generation != 0U) {
-    console::write(" generation ");
-    console::write_dec64(generation);
+    console::line("[dma] VM ", console::Dec{vm.raw()}, " ", state, " generation ", console::Dec{generation}, "\n");
+  } else {
+    console::line("[dma] VM ", console::Dec{vm.raw()}, " ", state, "\n");
   }
-  console::write("\n");
 }
 
 // What one walk over a VM's entries found: the devices it collected, and
@@ -187,7 +183,7 @@ struct ScanOutcome {
 // the collected ones, and stop at the first entry the walk cannot act
 // on. Runs under g_lock, so `act` must not touch hardware.
 template <typename Classify, typename Act>
-[[nodiscard]] auto scan_owned(std::size_t vm, Classify classify, Act act) noexcept -> ScanOutcome {
+[[nodiscard]] auto scan_owned(VmId vm, Classify classify, Act act) noexcept -> ScanOutcome {
   ScanOutcome outcome{};
   for (Entry& entry : g_registry.entries()) {
     if (entry.owner_vm != vm) {
@@ -219,7 +215,7 @@ template <typename Classify, typename Act>
   return verdict == ScanAction::kFail ? QuiesceResult::kFailed : QuiesceResult::kPending;
 }
 
-void fail_vm(std::size_t vm, const char* reason) noexcept {
+void fail_vm(VmId vm, const char* reason) noexcept {
   ScanOutcome scan{};
   {
     sync::Guard guard{g_lock};
@@ -238,14 +234,10 @@ void fail_vm(std::size_t vm, const char* reason) noexcept {
     static_cast<void>(backend_quiesce(device_id));
   }
   static_cast<void>(smmu::quarantine_vm(vm));
-  console::write("[dma] VM ");
-  console::write_dec64(vm);
-  console::write(" isolated: ");
-  console::write(reason);
-  console::write("\n");
+  console::line("[dma] VM ", console::Dec{vm.raw()}, " isolated: ", reason, "\n");
 }
 
-[[nodiscard]] auto complete_quiesce(std::size_t vm) noexcept -> QuiesceResult {
+[[nodiscard]] auto complete_quiesce(VmId vm) noexcept -> QuiesceResult {
   ScanOutcome scan{};
   {
     sync::Guard guard{g_lock};
@@ -301,7 +293,7 @@ void fail_vm(std::size_t vm, const char* reason) noexcept {
 // Probe and configure one device. Runs unlocked at boot: init is
 // single-core, and prepare_interrupt programs the GIC — hardware MMIO
 // must not sit under the registry spinlock.
-[[nodiscard]] auto probe_device(dma::DeviceId device_id, std::size_t owner_vm) noexcept -> State {
+[[nodiscard]] auto probe_device(dma::DeviceId device_id, VmId owner_vm) noexcept -> State {
   if (!backend_present(device_id)) {
     return backend_known(device_id) ? State::kUnavailable : State::kFailed;
   }
@@ -326,7 +318,7 @@ void init() noexcept {
   bool valid = policy.ok();
   {
     sync::Guard guard{g_lock}; // every registry mutation takes the lock, init included
-    valid            = valid && g_registry.load(dma::assignment_table());
+    valid            = valid && g_registry.load(dma::assignment_table(), vm_id);
     g_registry_valid = valid;
   }
   if (!valid) {
@@ -343,9 +335,9 @@ void init() noexcept {
   }
 }
 
-auto begin_quiesce(std::size_t vm) noexcept -> QuiesceResult {
+auto begin_quiesce(VmId vm) noexcept -> QuiesceResult {
   for (const dma::Assignment& assignment : dma::assignment_table()) {
-    if (assignment.vm == vm) {
+    if (assignment.vm == vm.raw()) {
       mask_interrupt(assignment.device_id);
     }
   }
@@ -393,7 +385,7 @@ auto begin_quiesce(std::size_t vm) noexcept -> QuiesceResult {
   return pending || scan.count != 0 ? complete_quiesce(vm) : QuiesceResult::kComplete;
 }
 
-auto poll_quiesce(std::size_t vm) noexcept -> QuiesceResult {
+auto poll_quiesce(VmId vm) noexcept -> QuiesceResult {
   ScanOutcome   scan{};
   std::uint64_t deadline = UINT64_MAX;
   {
@@ -425,7 +417,7 @@ auto poll_quiesce(std::size_t vm) noexcept -> QuiesceResult {
   return complete_quiesce(vm);
 }
 
-auto resume_vm(std::size_t vm, std::uint64_t generation) noexcept -> bool {
+auto resume_vm(VmId vm, std::uint64_t generation) noexcept -> bool {
   ScanOutcome scan{};
   {
     sync::Guard guard{g_lock};
@@ -483,17 +475,17 @@ auto resume_vm(std::size_t vm, std::uint64_t generation) noexcept -> bool {
   return true;
 }
 
-auto can_start(std::size_t vm) noexcept -> bool {
+auto can_start(VmId vm) noexcept -> bool {
   sync::Guard guard{g_lock};
   return g_registry_valid && !g_registry.owner_failed(vm);
 }
 
-auto is_active(std::size_t vm, std::uint64_t generation) noexcept -> bool {
+auto is_active(VmId vm, std::uint64_t generation) noexcept -> bool {
   sync::Guard guard{g_lock};
   return g_registry_valid && g_registry.owner_active(vm, generation);
 }
 
-auto start_dma(dma::DeviceId device_id, std::size_t vm, std::uint64_t generation, std::uint64_t source,
+auto start_dma(dma::DeviceId device_id, VmId vm, std::uint64_t generation, std::uint64_t source,
                std::uint64_t destination, std::uint64_t count, bool to_ram) noexcept -> bool {
   sync::Guard  guard{g_lock};
   const Entry* entry = g_registry.find(device_id);
@@ -503,7 +495,7 @@ auto start_dma(dma::DeviceId device_id, std::size_t vm, std::uint64_t generation
   // A transaction leaving the device for the SMMU. The address is the
   // one the device is given, which is the IPA the SMMU translates.
   if (ok) {
-    trace_emit(NOVA_TRACE_EV_DMA_START, static_cast<std::uint32_t>(vm), to_ram ? source : destination, count);
+    trace_emit(NOVA_TRACE_EV_DMA_START, static_cast<std::uint32_t>(vm.raw()), to_ram ? source : destination, count);
   }
   return ok;
 }
@@ -529,8 +521,8 @@ void dma_device_component::handle_irq(IrqCall* call) noexcept {
   call->handled = true;
   static_cast<void>(gic::mask_spi(interrupt->physical_intid));
 
-  std::size_t   vm         = dma::kNoVm;
-  std::uint64_t generation = 0;
+  std::optional<VmId> vm;
+  std::uint64_t       generation = 0;
   {
     sync::Guard              guard{dma_device::g_lock};
     const dma_device::Entry* entry = dma_device::g_registry.find(interrupt->device_id);
@@ -539,16 +531,16 @@ void dma_device_component::handle_irq(IrqCall* call) noexcept {
       generation = entry->generation;
     }
   }
-  if (vm == dma::kNoVm) {
+  if (!vm) {
     return;
   }
-  if (!vgic::post_spi_tracked(vm, interrupt->virtual_intid, interrupt->physical_intid, generation)) {
-    dma_device::fail_vm(vm, "virtual interrupt post");
+  if (!vgic::post_spi_tracked(*vm, interrupt->virtual_intid, interrupt->physical_intid, generation)) {
+    dma_device::fail_vm(*vm, "virtual interrupt post");
   }
 }
 
 void dma_device_component::handle_virtual_eoi(VirtualEoiCall* call) noexcept {
-  const std::size_t vm = vm_of(call->slot);
+  const VmId vm = vm_of(call->slot);
   for (const dma::DeviceInterrupt& interrupt : dma::device_interrupt_table()) {
     if (interrupt.physical_intid != call->token.physical_intid || interrupt.virtual_intid != call->virtual_intid) {
       continue;

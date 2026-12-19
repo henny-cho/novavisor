@@ -1,10 +1,12 @@
 #pragma once
 
 #include "nova/abi/dma.hpp"
+#include "nova/abi/guest.hpp"
+#include "nova/bounded_vec.hpp"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace nova::dma_device {
@@ -20,8 +22,8 @@ enum class State : std::uint8_t {
 };
 
 struct Entry {
-  dma::DeviceId device_id          = dma::kNoDevice;
-  std::size_t   owner_vm           = dma::kNoVm;
+  dma::DeviceId device_id = dma::kNoDevice;
+  VmId          owner_vm;
   State         state              = State::kUnavailable;
   std::uint64_t generation         = 0;
   std::uint64_t deadline           = 0;
@@ -143,15 +145,16 @@ static_assert(
 template <std::size_t Capacity>
 class Registry {
 public:
-  constexpr void reset() noexcept {
-    entries_ = {};
-    count_   = 0;
-  }
+  void reset() noexcept { entries_.clear(); }
 
-  [[nodiscard]] constexpr auto load(std::span<const dma::Assignment> assignments) noexcept -> bool {
+  // Assignments are raw config: `parse` (vm_id() in EL2) names each owner, and one refusal rejects
+  // the whole table.
+  template <typename Parse>
+  [[nodiscard]] auto load(std::span<const dma::Assignment> assignments, Parse parse) noexcept -> bool {
     reset();
     for (const dma::Assignment& assignment : assignments) {
-      if (!add(assignment.device_id, assignment.vm)) {
+      const std::optional<VmId> owner = parse(assignment.vm);
+      if (!owner || !add(assignment.device_id, *owner)) {
         reset();
         return false;
       }
@@ -159,42 +162,36 @@ public:
     return true;
   }
 
-  [[nodiscard]] constexpr auto add(dma::DeviceId device_id, std::size_t owner_vm) noexcept -> bool {
-    for (std::size_t i = 0; i < count_; ++i) {
-      if (entries_[i].device_id == device_id) {
-        return entries_[i].owner_vm == owner_vm;
-      }
+  [[nodiscard]] auto add(dma::DeviceId device_id, VmId owner_vm) noexcept -> bool {
+    if (const Entry* known = find(device_id)) {
+      return known->owner_vm == owner_vm;
     }
-    if (device_id == dma::kNoDevice || owner_vm == dma::kNoVm || count_ == entries_.size()) {
-      return false;
-    }
-    entries_[count_++] = {.device_id = device_id, .owner_vm = owner_vm};
-    return true;
+    return device_id != dma::kNoDevice && entries_.push({.device_id = device_id, .owner_vm = owner_vm});
   }
 
-  [[nodiscard]] constexpr auto find(dma::DeviceId device_id) noexcept -> Entry* {
-    for (std::size_t i = 0; i < count_; ++i) {
-      if (entries_[i].device_id == device_id) {
-        return &entries_[i];
+  [[nodiscard]] auto find(dma::DeviceId device_id) noexcept -> Entry* {
+    for (Entry& entry : entries()) {
+      if (entry.device_id == device_id) {
+        return &entry;
       }
     }
     return nullptr;
   }
 
-  [[nodiscard]] constexpr auto find(dma::DeviceId device_id) const noexcept -> const Entry* {
-    for (std::size_t i = 0; i < count_; ++i) {
-      if (entries_[i].device_id == device_id) {
-        return &entries_[i];
+  [[nodiscard]] auto find(dma::DeviceId device_id) const noexcept -> const Entry* {
+    for (const Entry& entry : entries()) {
+      if (entry.device_id == device_id) {
+        return &entry;
       }
     }
     return nullptr;
   }
 
-  [[nodiscard]] constexpr auto entries() noexcept -> std::span<Entry> { return {entries_.data(), count_}; }
+  [[nodiscard]] auto entries() noexcept -> std::span<Entry> { return entries_.span(); }
 
-  [[nodiscard]] constexpr auto entries() const noexcept -> std::span<const Entry> { return {entries_.data(), count_}; }
+  [[nodiscard]] auto entries() const noexcept -> std::span<const Entry> { return entries_.span(); }
 
-  [[nodiscard]] constexpr auto owner_active(std::size_t vm, std::uint64_t generation) const noexcept -> bool {
+  [[nodiscard]] auto owner_active(VmId vm, std::uint64_t generation) const noexcept -> bool {
     bool found = false;
     for (const Entry& entry : entries()) {
       if (entry.owner_vm != vm || entry.state == State::kUnavailable) {
@@ -208,7 +205,7 @@ public:
     return found;
   }
 
-  [[nodiscard]] constexpr auto owner_failed(std::size_t vm) const noexcept -> bool {
+  [[nodiscard]] auto owner_failed(VmId vm) const noexcept -> bool {
     for (const Entry& entry : entries()) {
       if (entry.owner_vm == vm && entry.state == State::kFailed) {
         return true;
@@ -217,7 +214,7 @@ public:
     return false;
   }
 
-  constexpr void fail_owner(std::size_t vm) noexcept {
+  void fail_owner(VmId vm) noexcept {
     for (Entry& entry : entries()) {
       if (entry.owner_vm == vm && entry.state != State::kUnavailable) {
         entry.state              = State::kFailed;
@@ -228,8 +225,7 @@ public:
   }
 
 private:
-  std::array<Entry, Capacity> entries_{};
-  std::size_t                 count_ = 0;
+  BoundedVec<Entry, Capacity> entries_;
 };
 
 } // namespace nova::dma_device

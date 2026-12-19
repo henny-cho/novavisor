@@ -11,8 +11,8 @@
 #include "nova/arch/trap_context.hpp"
 #include "smmu/smmu.hpp"
 
-#include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 namespace nova::dma_probe {
@@ -58,25 +58,24 @@ namespace device = dma_device::hw::device;
   }
 }
 
-[[nodiscard]] auto transfer(std::size_t vm, std::uint64_t generation, std::uint64_t source, std::uint64_t destination,
+[[nodiscard]] auto transfer(VmId vm, std::uint64_t generation, std::uint64_t source, std::uint64_t destination,
                             bool to_ram) noexcept -> bool {
   return dma_device::start_dma(device::kDmaDeviceId, vm, generation, source, destination, kTransferBytes, to_ram) &&
          wait_idle();
 }
 
 struct ProbeResources {
-  volatile std::uint64_t* scratch           = nullptr;
-  std::uint64_t           original          = 0;
-  std::size_t             owner_vm          = dma::kNoVm;
-  bool                    device_configured = false;
+  volatile std::uint64_t* scratch  = nullptr;
+  std::uint64_t           original = 0;
+  std::optional<VmId>     owner_vm; // engaged once the probe drives the device; release() then quiesces it
 };
 
 [[nodiscard]] auto release(ProbeResources& resources) noexcept -> bool {
   bool quiesced = true;
-  if (resources.device_configured) {
-    auto result = dma_device::begin_quiesce(resources.owner_vm);
+  if (resources.owner_vm) {
+    auto result = dma_device::begin_quiesce(*resources.owner_vm);
     while (result == dma_device::QuiesceResult::kPending) {
-      result = dma_device::poll_quiesce(resources.owner_vm);
+      result = dma_device::poll_quiesce(*resources.owner_vm);
     }
     quiesced = result == dma_device::QuiesceResult::kComplete;
   }
@@ -104,19 +103,19 @@ void run() noexcept {
   if (device_assignment == nullptr) {
     return;
   }
-  ProbeResources resources{};
-  const auto     guests = guest_table();
-  if (device_assignment->vm >= guests.size()) {
+  ProbeResources            resources{};
+  const std::optional<VmId> owner = vm_id(device_assignment->vm);
+  if (!owner) {
     fail("guest configuration", resources);
   }
-  resources.device_configured        = true;
-  resources.owner_vm                 = device_assignment->vm;
-  const GuestDescriptor& guest       = guests[resources.owner_vm];
-  const std::uint64_t    generation  = vcpu::vm_generation(resources.owner_vm);
+  const VmId vm                      = *owner;
+  resources.owner_vm                 = vm;
+  const GuestDescriptor& guest       = guest_table()[vm.raw()];
+  const std::uint64_t    generation  = vcpu::vm_generation(vm);
   const std::uint64_t    source_ipa  = guest.entry_pc;
   const std::uint64_t    scratch_ipa = guest.dtb_ipa - kTransferBytes;
   if (guest.dtb_ipa < guest.ipa_base + kTransferBytes || !guest.contains(source_ipa, kTransferBytes) ||
-      !guest.contains(scratch_ipa, kTransferBytes) || !dma_device::resume_vm(resources.owner_vm, generation)) {
+      !guest.contains(scratch_ipa, kTransferBytes) || !dma_device::resume_vm(vm, generation)) {
     fail("stream attach", resources);
   }
 
@@ -131,8 +130,8 @@ void run() noexcept {
   *scratch = sentinel;
   device::publish_memory();
 
-  if (!transfer(resources.owner_vm, generation, source_ipa, device::kInternalBuffer, false) ||
-      !transfer(resources.owner_vm, generation, device::kInternalBuffer, scratch_ipa, true)) {
+  if (!transfer(vm, generation, source_ipa, device::kInternalBuffer, false) ||
+      !transfer(vm, generation, device::kInternalBuffer, scratch_ipa, true)) {
     fail("round-trip timeout", resources);
   }
   if (*scratch != expected) {
@@ -142,14 +141,14 @@ void run() noexcept {
 
   *scratch = sentinel;
   device::publish_memory();
-  if (!transfer(resources.owner_vm, generation, device::kInternalBuffer, guest.ipa_base + guest.ipa_size, true)) {
+  if (!transfer(vm, generation, device::kInternalBuffer, guest.ipa_base + guest.ipa_size, true)) {
     fail("fault request timeout", resources);
   }
   if (!wait_for_fault()) {
     fail("missing SMMU fault", resources);
   }
 
-  if (!transfer(resources.owner_vm, generation, device::kInternalBuffer, scratch_ipa, true)) {
+  if (!transfer(vm, generation, device::kInternalBuffer, scratch_ipa, true)) {
     fail("quarantine retry timeout", resources);
   }
   device::acquire_memory();
@@ -162,18 +161,17 @@ void run() noexcept {
   }
   static_cast<void>(smmu::poll_events());
   console::write("[dma] EDU isolation probe passed\n");
-  const std::uint64_t recovered_generation = vcpu::renew_preboot_generation(resources.owner_vm);
-  if (recovered_generation == 0U || !dma_device::resume_vm(resources.owner_vm, recovered_generation)) {
+  const std::uint64_t recovered_generation = vcpu::renew_preboot_generation(vm);
+  if (recovered_generation == 0U || !dma_device::resume_vm(vm, recovered_generation)) {
     fail("guest activation", resources);
   }
 }
 
-auto inject_runtime_fault(std::size_t vm, std::uint64_t generation) noexcept -> bool {
-  const auto guests = guest_table();
-  if (vm >= guests.size() || !device::present()) {
+auto inject_runtime_fault(VmId vm, std::uint64_t generation) noexcept -> bool {
+  if (!device::present()) {
     return false;
   }
-  const GuestDescriptor& guest = guests[vm];
+  const GuestDescriptor& guest = guest_table()[vm.raw()];
   if (!dma_device::start_dma(device::kDmaDeviceId, vm, generation, device::kInternalBuffer,
                              guest.ipa_base + guest.ipa_size, kTransferBytes, true)) {
     return false;
@@ -193,10 +191,10 @@ void dma_probe_component::handle_hvc(HvcCall* call) noexcept {
   if (call->func_id != NOVA_HVC_FN_DMA_FAULT_INJECT) {
     return;
   }
-  call->handled         = true;
-  const std::size_t vm  = vm_of(vcpu::current_index());
-  const auto        gen = vcpu::vm_generation(vm);
-  call->ctx->x[0]       = dma_probe::inject_runtime_fault(vm, gen) ? 0 : kSmcccNotSupported;
+  call->handled   = true;
+  const VmId vm   = vm_of(vcpu::current_slot());
+  const auto gen  = vcpu::vm_generation(vm);
+  call->ctx->x[0] = dma_probe::inject_runtime_fault(vm, gen) ? 0 : kSmcccNotSupported;
 }
 
 } // namespace nova

@@ -1,22 +1,14 @@
 #pragma once
 
-// components/psci/include/psci/psci_model.hpp
-//
-// Pure PSCI dispatch, host-testable. Maps an SMCCC function ID (and
-// its first argument) to a verdict: whether the PSCI range claims the
-// call, which power action the component must perform, and the value
-// returned in x0. The component (psci.cpp) only wires actions to the
-// core_vcpu lifecycle API.
-//
-// The whole PSCI range (SMC32 and SMC64, 0x…000–0x…01F) is claimed —
-// we ARE the guest's PSCI implementation, so unimplemented functions
-// answer NOT_SUPPORTED instead of leaking "unknown HVC" warnings.
+// Pure PSCI dispatch: maps an SMCCC function ID and its first argument to a verdict (claimed, power
+// action, x0). The whole PSCI range is claimed, so unimplemented functions answer NOT_SUPPORTED.
 
 #include "nova/abi/psci.h"
 #include "psci/smccc_model.hpp"
 
 #include <array>
 #include <cstdint>
+#include <optional>
 
 namespace nova::psci {
 
@@ -86,14 +78,11 @@ inline constexpr std::array kTable{
   return find(fid) != nullptr;
 }
 
-// A target MPIDR names a vCPU inside the calling VM. The virtual
-// topology is flat — Aff0 is the vCPU index, every higher affinity
-// field must be zero (matches VMPIDR/GICR_TYPER).
-inline constexpr std::uint64_t kInvalidTarget = ~std::uint64_t{0};
-
-[[nodiscard]] constexpr auto target_vcpu(std::uint64_t mpidr) noexcept -> std::uint64_t {
+// Aff0 of a target MPIDR; empty when an upper affinity names a CPU outside the flat topology
+// (matches VMPIDR/GICR_TYPER).
+[[nodiscard]] constexpr auto target_vcpu(std::uint64_t mpidr) noexcept -> std::optional<std::uint64_t> {
   constexpr std::uint64_t kAff123 = 0xFF00FFFF00ULL; // Aff3[39:32] | Aff2[23:16] | Aff1[15:8]
-  return (mpidr & kAff123) != 0 ? kInvalidTarget : (mpidr & 0xFFULL);
+  return (mpidr & kAff123) != 0 ? std::nullopt : std::optional{mpidr & 0xFFULL};
 }
 
 // `arg` is x1: the queried ID for FEATURES, the target affinity for
@@ -165,9 +154,9 @@ static_assert(
 // Only Aff0 names a vCPU; a higher affinity field names something the
 // flat virtual topology has no seat for, and must not fold onto seat 0.
 static_assert(target_vcpu(0) == 0U && target_vcpu(1) == 1U && target_vcpu(0xFF) == 0xFFU &&
-                  target_vcpu(0x100) == kInvalidTarget &&       // Aff1
-                  target_vcpu(0x1'0000) == kInvalidTarget &&    // Aff2
-                  target_vcpu(0x1'0000'0000) == kInvalidTarget, // Aff3
+                  target_vcpu(0x100) == std::nullopt &&       // Aff1
+                  target_vcpu(0x1'0000) == std::nullopt &&    // Aff2
+                  target_vcpu(0x1'0000'0000) == std::nullopt, // Aff3
               "a target MPIDR resolves to a vCPU index only through Aff0");
 
 } // namespace nova::psci

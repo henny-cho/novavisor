@@ -3,10 +3,14 @@
 #include "core_vcpu/sched_model.hpp"
 
 #include <array>
+#include <cstddef>
 #include <gtest/gtest.h>
+#include <optional>
+#include <span>
 
 namespace {
 
+using nova::VcpuSlot;
 using nova::sched::pick_next;
 using nova::sched::slice_needed;
 using nova::sched::State;
@@ -16,30 +20,43 @@ constexpr auto kReady   = State::kReady;
 constexpr auto kRunning = State::kRunning;
 constexpr auto kBlocked = State::kBlocked;
 
+template <std::size_t Raw>
+constexpr VcpuSlot kSlot = VcpuSlot::at<Raw>();
+
 TEST(SchedModel, PickScansRingOrderFromCurrent) {
   const std::array s{kReady, kRunning, kReady, kReady};
-  EXPECT_EQ(pick_next(s, 1), 2U); // first ready after current
-  EXPECT_EQ(pick_next(s, 3), 0U); // wraps around
+  EXPECT_EQ(pick_next(s, kSlot<1>), kSlot<2>); // first ready after current
+  EXPECT_EQ(pick_next(s, kSlot<3>), kSlot<0>); // wraps around
 }
 
 TEST(SchedModel, PickSkipsOffAndBlocked) {
   const std::array s{kRunning, kOff, kBlocked, kReady};
-  EXPECT_EQ(pick_next(s, 0), 3U);
+  EXPECT_EQ(pick_next(s, kSlot<0>), kSlot<3>);
 }
 
 TEST(SchedModel, PickConsidersCurrentLast) {
   // The current VCPU may have been woken while scheduling out (idle):
   // it is picked only when nothing else is ready.
   const std::array s{kReady, kOff, kOff, kOff};
-  EXPECT_EQ(pick_next(s, 0), 0U);
+  EXPECT_EQ(pick_next(s, kSlot<0>), kSlot<0>);
 
   const std::array two{kReady, kReady, kOff, kOff};
-  EXPECT_EQ(pick_next(two, 0), 1U); // the other one wins
+  EXPECT_EQ(pick_next(two, kSlot<0>), kSlot<1>); // the other one wins
 }
 
-TEST(SchedModel, PickReturnsSizeWhenNothingRunnable) {
+TEST(SchedModel, PickFindsNothingWhenNothingRunnable) {
   const std::array s{kBlocked, kOff, kBlocked, kOff};
-  EXPECT_EQ(pick_next(s, 0), s.size());
+  EXPECT_EQ(pick_next(s, kSlot<0>), std::nullopt);
+}
+
+TEST(SchedModel, IdleCoreScansFromTheTop) {
+  const std::array s{kReady, kOff, kReady, kOff};
+  EXPECT_EQ(pick_next(s, std::nullopt), kSlot<0>);
+}
+
+TEST(SchedModel, EmptyRingPicksNothing) {
+  EXPECT_EQ(pick_next(std::span<const State>{}, std::nullopt), std::nullopt);
+  EXPECT_EQ(pick_next(std::span<const State>{}, kSlot<0>), std::nullopt);
 }
 
 TEST(SchedModel, SliceNeededOnlyWithReadyCompetitor) {

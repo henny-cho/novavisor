@@ -1,48 +1,39 @@
 #pragma once
 
-// components/core_vcpu/include/core_vcpu/fp_model.hpp
-//
-// Lazy FP/SIMD ownership — pure decision model, host-testable.
-//
-// The hardware FP register file belongs to at most one VCPU (the
-// owner); its bank copy is stale while it owns. Every other VCPU runs
-// with the FP trap set and claims the file on first use. The model
-// decides WHO saves/restores/traps; the mechanism (hal fp.hpp) moves
-// the registers.
+// Lazy FP/SIMD ownership: the register file belongs to at most one vCPU, whose bank copy is stale
+// while it owns; every other vCPU runs trapped and claims the file on first use.
 
-#include <cstddef>
+#include "nova/abi/guest.hpp"
+
+#include <optional>
+#include <utility>
 
 namespace nova::fp {
 
-inline constexpr std::size_t kNoOwner = static_cast<std::size_t>(-1);
-
 class Ownership {
 public:
-  // First FP use by `current` (trap): `current` becomes owner. Returns
-  // the previous owner whose live hardware state must be saved first —
-  // kNoOwner when the register file carries no live guest state, or
-  // `current` itself when the trap was spurious (already owner: nothing
-  // to move).
-  constexpr auto claim(std::size_t current) noexcept -> std::size_t {
-    const std::size_t prev = owner_;
-    owner_                 = current;
-    return prev;
+  // First FP use by `current`: it becomes owner. Returns the previous owner, whose live state must be
+  // saved first: empty when the file holds no guest state, `current` itself when the trap was spurious.
+  constexpr auto claim(VcpuSlot current) noexcept -> std::optional<VcpuSlot> {
+    if (!owner_) {
+      owner_ = current;
+      return std::nullopt;
+    }
+    return std::exchange(*owner_, current);
   }
 
-  // Should FP accesses trap while `resident` runs? Only the owner may
-  // touch the file untrapped.
-  [[nodiscard]] constexpr auto trap_needed(std::size_t resident) const noexcept -> bool { return owner_ != resident; }
+  // Only the owner may touch the file untrapped.
+  [[nodiscard]] constexpr auto trap_needed(VcpuSlot resident) const noexcept -> bool { return owner_ != resident; }
 
-  // VCPU reseeded: any live hardware state it owns is garbage — drop
-  // ownership so no one ever saves it. No-op for non-owners.
-  constexpr void invalidate(std::size_t index) noexcept {
+  // A reseeded vCPU's live hardware state is garbage: drop ownership so no one ever saves it.
+  constexpr void invalidate(VcpuSlot index) noexcept {
     if (owner_ == index) {
-      owner_ = kNoOwner;
+      owner_.reset();
     }
   }
 
 private:
-  std::size_t owner_ = kNoOwner;
+  std::optional<VcpuSlot> owner_;
 };
 
 // One ownership walk: who traps, what each claim hands back to be saved,
@@ -51,16 +42,19 @@ private:
 // into the bank of whatever runs next.
 static_assert(
     [] {
-      Ownership  fp;
-      const bool unowned  = fp.trap_needed(0) && fp.trap_needed(1); // no owner: every VCPU traps
-      const bool first    = fp.claim(0) == kNoOwner && !fp.trap_needed(0) && fp.trap_needed(1);
-      const bool second   = fp.claim(1) == 0U && fp.trap_needed(0) && !fp.trap_needed(1);
-      const bool bounce   = fp.claim(0) == 1U && fp.claim(1) == 0U; // ownership follows preemption
-      const bool spurious = fp.claim(1) == 1U;                      // already owner: nothing to move
-      fp.invalidate(0);                                             // not the owner: no effect
-      const bool kept = !fp.trap_needed(1);
-      fp.invalidate(1);
-      return unowned && first && second && bounce && spurious && kept && fp.trap_needed(1) && fp.claim(0) == kNoOwner;
+      constexpr VcpuSlot kA = VcpuSlot::at<0>();
+      constexpr VcpuSlot kB = VcpuSlot::at<1>();
+      Ownership          fp;
+      const bool         unowned  = fp.trap_needed(kA) && fp.trap_needed(kB); // no owner: every VCPU traps
+      const bool         first    = fp.claim(kA) == std::nullopt && !fp.trap_needed(kA) && fp.trap_needed(kB);
+      const bool         second   = fp.claim(kB) == kA && fp.trap_needed(kA) && !fp.trap_needed(kB);
+      const bool         bounce   = fp.claim(kA) == kB && fp.claim(kB) == kA; // ownership follows preemption
+      const bool         spurious = fp.claim(kB) == kB;                       // already owner: nothing to move
+      fp.invalidate(kA);                                                      // not the owner: no effect
+      const bool kept = !fp.trap_needed(kB);
+      fp.invalidate(kB);
+      return unowned && first && second && bounce && spurious && kept && fp.trap_needed(kB) &&
+             fp.claim(kA) == std::nullopt;
     }(),
     "the FP register file has one owner, and every claim names the state that must be saved first");
 

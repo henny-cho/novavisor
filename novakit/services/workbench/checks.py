@@ -32,6 +32,11 @@ def _shape(info: elfsym.TypeInfo) -> str:
     if info.kind == "struct":
         members = ",".join(member.name for member in info.fields)
         return f"{info.name or 'struct'}{{{members}}}"
+    if info.kind == "optional":
+        return f"{_shape(info.fields[0].type)}?"
+    if info.kind == "bounded":
+        items = info.fields[0].type
+        return f"{_shape(items.element)}[..{items.count}]"
     if info.kind in ("enum", "bool"):
         return info.name or info.kind
     return f"{info.kind}{info.size * 8}"

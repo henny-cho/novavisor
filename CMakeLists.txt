@@ -185,6 +185,8 @@ else()
     nova_add_test(esr_parse_test)       # nova/arch/esr.hpp + sysreg_trap.hpp
     nova_add_test(data_abort_test)      # nova/arch/data_abort.hpp MMIO decode
     nova_add_test(spin_lock_test)       # nova/sync.hpp mutual exclusion
+    nova_add_test(index_test)           # bounded index domains + guest-table parsers
+    nova_add_test(bounded_vec_test)     # fixed-capacity storage whose count is the only record
     nova_add_test(dma_policy_test)      # Stream ID ownership and DMA windows
     nova_add_test(gic_spi_test)         # arbitrary physical SPI banks
     nova_add_test(payload_test)         # embedded image metadata and checksum

@@ -24,7 +24,7 @@ void fault_el2() noexcept {
 // x1 = acked vINTID, x2 = armed deadline, x3 = counter at handler entry, both in the guest's
 // virtual time; rebased to physical time here, where the calling VM is known.
 void record_irq_sample(TrapContext* ctx) noexcept {
-  const std::uint64_t off = vcpu::cntvoff(vm_of(vcpu::current_index()));
+  const std::uint64_t off = vcpu::cntvoff(vm_of(vcpu::current_slot()));
   trace_emit(NOVA_TRACE_EV_IRQ_LATENCY, static_cast<std::uint32_t>(ctx->x[1]), ctx->x[2] + off, ctx->x[3] + off);
 }
 

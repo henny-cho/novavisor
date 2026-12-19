@@ -29,9 +29,8 @@ CPU = elfsym.TypeInfo(
 
 class NoneIfUnsetTest(unittest.TestCase):
     def test_all_bits_set_becomes_null_at_any_width(self):
-        # kNoVcpu, kNoOwner, kNoDeadline and kNoResident are each ~0 of
-        # their own type, so the width comes from the DWARF and no
-        # constant is read twice.
+        # A sentinel such as kNoDeadline is ~0 of its own type, so the
+        # width comes from the DWARF and no constant is read twice.
         self.assertIsNone(derive.none_if_unset((1 << 64) - 1, U64))
         self.assertIsNone(derive.none_if_unset(0xFF, U8))
 
@@ -40,6 +39,14 @@ class NoneIfUnsetTest(unittest.TestCase):
         self.assertEqual(derive.none_if_unset((1 << 64) - 2, U64), (1 << 64) - 2)
         # 0xFF is "none" for a byte and an ordinary number for a word.
         self.assertEqual(derive.none_if_unset(0xFF, U64), 0xFF)
+
+    def test_it_walks_the_filled_entries_of_a_bounded_vec(self):
+        items = elfsym.TypeInfo("array", 16, element=U64, count=2)
+        bounded = elfsym.TypeInfo("bounded", 24, fields=(elfsym.Field("items", 0, items), elfsym.Field("count", 16, U64)))
+        self.assertEqual(
+            derive.none_if_unset({"count": 1, "items": [(1 << 64) - 1]}, bounded),
+            {"count": 1, "items": [None]},
+        )
 
     def test_it_walks_arrays_and_structs_and_leaves_other_kinds_alone(self):
         array = elfsym.TypeInfo("array", CPU.size * 2, element=CPU, count=2)

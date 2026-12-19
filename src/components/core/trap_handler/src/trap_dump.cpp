@@ -1,10 +1,5 @@
-// components/trap_handler/src/trap_dump.cpp
-//
-// TrapContext register dump — shared by every fatal trap path. Wide
-// enough to attribute a first failure from a serial log alone: which
-// core, which translation/vector configuration it was running with,
-// the stage-2 fault IPA, and an image-relative ELR that stays
-// symbolizable across board-specific link bases.
+// TrapContext dump for every fatal trap path: enough to attribute a first failure from a serial log
+// (core, translation and vector state, stage-2 fault IPA, an image-relative ELR).
 
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
@@ -63,7 +58,7 @@ void dump_trap_context(const TrapContext* ctx) noexcept {
   write("--- EL2 TRAP DUMP ---\n");
 
   write("CPU     : ");
-  write_dec64(cpu::id());
+  write_dec64(cpu::id().raw());
   write("  EC : 0x");
   write_hex64(static_cast<std::uint64_t>(ec));
   write(" (");

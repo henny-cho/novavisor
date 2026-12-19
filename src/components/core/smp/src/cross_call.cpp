@@ -1,10 +1,4 @@
-// components/smp/src/cross_call.cpp
-//
-// The cross-core mailbox and the guest SGI fan-out. A VCPU's state is
-// touched only on its affinity core, so operations naming a foreign
-// VM — HVC_VM_START, IVC doorbells — are enqueued into the owning
-// core's mailbox and announced with a physical SGI; the receiver
-// executes them locally in its IRQ drain.
+// The cross-core mailbox and the guest SGI fan-out.
 
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
@@ -18,79 +12,75 @@
 #include "smp_internal.hpp"
 #include "vgic/vgic_model.hpp"
 
-#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace nova::smp {
 
-std::array<Mailbox, cpu::kMaxCpus> g_mail;
+DomainArray<cpu::CpuId, Mailbox> g_mail;
 
 static_assert(kMaxVcpus <= 32);
-std::array<std::atomic<std::uint32_t>, cpu::kMaxCpus> g_reevaluate{};
+DomainArray<cpu::CpuId, std::atomic<std::uint32_t>> g_reevaluate;
 
-std::array<std::atomic<bool>, cpu::kMaxCpus> g_online{};
+DomainArray<cpu::CpuId, std::atomic<bool>> g_online;
 
-auto enqueue(std::size_t target_cpu, Request r, bool lifecycle) noexcept -> bool {
-  if (target_cpu >= g_online.size() || !g_online[target_cpu].load(std::memory_order_acquire)) {
+auto enqueue(cpu::CpuId target, Request r, bool lifecycle) noexcept -> bool {
+  if (!g_online[target].load(std::memory_order_acquire)) {
     return false;
   }
-  Mailbox& box = g_mail[target_cpu];
+  Mailbox& box = g_mail[target];
   {
     sync::Guard guard{box.lock};
     // Reserve room for one quiesce command and ACK per VM. A reset must
     // never deadlock because ordinary notifications filled the box.
-    const std::size_t limit = lifecycle ? box.req.size() : box.req.size() - kLifecycleReserve;
-    if (box.count >= limit) {
-      return false; // burst beyond capacity — caller sees a rejected call
+    if (!lifecycle && box.req.size() >= kMailboxCapacity - kLifecycleReserve) {
+      return false; // burst beyond the ordinary share — caller sees a rejected call
     }
-    box.req[box.count++] = r;
+    if (!box.req.push(r)) {
+      return false;
+    }
   }
-  gic::send_sgi(target_cpu, kCrossCallSgi);
+  gic::send_sgi(target, kCrossCallSgi);
   return true;
 }
 
-auto post_virq(std::size_t slot, std::uint32_t vintid) noexcept -> bool {
-  if (!valid_slot(slot)) {
-    return false;
-  }
-  if (slot_cpu(slot) == cpu::id()) {
+auto post_virq(VcpuSlot slot, std::uint32_t vintid) noexcept -> bool {
+  if (vcpu::owner(slot) == cpu::id()) {
     return vcpu::post_virq(slot, vintid);
   }
-  return enqueue(slot_cpu(slot), {.op = Op::kPostVirq, .idx = static_cast<std::uint32_t>(slot), .a = vintid, .b = 0});
+  return enqueue(vcpu::owner(slot), {.op = Op::kPostVirq, .slot = slot, .a = vintid});
 }
 
-auto invoke_vm_owner(std::size_t vm, VmOwnerCall fn, std::uint64_t a, std::uint64_t b, std::uint64_t c) noexcept
-    -> bool {
-  if (vm >= guest_table().size() || fn == nullptr) {
+auto invoke_vm_owner(VmId vm, VmOwnerCall fn, std::uint64_t a, std::uint64_t b, std::uint64_t c) noexcept -> bool {
+  if (fn == nullptr) {
     return false;
   }
-  const std::size_t owner = slot_cpu(slot_of(vm));
+  const cpu::CpuId owner = vcpu::owner(boot_slot(vm));
   if (owner == cpu::id()) {
     fn(vm, a, b, c); // no wire crossed; nothing to record
     return true;
   }
   // Emitted only on the crossing branch: the edge this lights is drawn
   // between two cores, and a same-core call is not evidence for it.
-  trace_emit(NOVA_TRACE_EV_CROSS_CALL, static_cast<std::uint32_t>(vm), owner);
-  return enqueue(
-      owner, {.op = Op::kVmOwnerCall, .idx = static_cast<std::uint32_t>(vm), .a = a, .b = b, .c = c, .callback = fn});
+  trace_emit(NOVA_TRACE_EV_CROSS_CALL, static_cast<std::uint32_t>(vm.raw()), owner.raw());
+  return enqueue(owner, {.op = Op::kVmOwnerCall, .slot = boot_slot(vm), .a = a, .b = b, .c = c, .callback = fn});
 }
 
-void reevaluate_virq(std::size_t slot) noexcept {
-  if (!valid_slot(slot) || !vcpu::vcpu_on(slot)) {
+void reevaluate_virq(VcpuSlot slot) noexcept {
+  if (!vcpu::vcpu_on(slot)) {
     return;
   }
-  const std::size_t owner = slot_cpu(slot);
+  const cpu::CpuId owner = vcpu::owner(slot);
   if (owner == cpu::id()) {
     vcpu::reevaluate_virq(slot);
     return;
   }
-  if (owner >= g_online.size() || !g_online[owner].load(std::memory_order_acquire)) {
+  if (!g_online[owner].load(std::memory_order_acquire)) {
     return;
   }
-  const std::uint32_t bit = std::uint32_t{1} << slot;
+  const std::uint32_t bit = std::uint32_t{1} << slot.raw();
   if (g_reevaluate[owner].fetch_or(bit, std::memory_order_acq_rel) == 0U) {
     gic::send_sgi(owner, kCrossCallSgi);
   }
@@ -120,14 +110,15 @@ void smp_component::handle_sysreg(SysregCall* call) noexcept {
   call->handled = true;
 
   const std::uint64_t value = call->sysreg.rt == esr::kSrtZeroReg ? 0 : call->ctx->x[call->sysreg.rt];
-  const std::size_t   self  = vcpu::current_index();
-  const std::size_t   vm    = vm_of(self);
+  const VcpuSlot      self  = vcpu::current_slot();
+  const VmId          vm    = vm_of(self);
   const std::uint32_t intid = vgic::sgi1r_intid(value);
 
-  std::uint32_t targets = vgic::sgi1r_targets(value, vcpu_of(self), guest_table()[vm].vcpus);
+  std::uint32_t targets = vgic::sgi1r_targets(value, vcpu_of(self), guest_table()[vm.raw()].vcpus);
   for (std::size_t t = 0; targets != 0U; ++t, targets >>= 1U) {
-    if ((targets & 1U) != 0U) {
-      (void)smp::post_virq(slot_of(vm, t), intid); // off targets drop the SGI — matches hardware
+    const std::optional<VcpuSlot> target = (targets & 1U) != 0U ? vcpu_slot(vm, t) : std::nullopt;
+    if (target) {
+      static_cast<void>(smp::post_virq(*target, intid)); // off targets drop the SGI — matches hardware
     }
   }
 }
@@ -145,60 +136,55 @@ void smp_component::handle_irq(IrqCall* call) noexcept {
   // against a sender targeting this core from another IRQ path. Only
   // the occupied entries move (typically one), not the whole box.
   smp::Mailbox&                                   box = smp::g_mail[cpu::id()];
-  std::array<smp::Request, smp::kMailboxCapacity> batch;
-  std::size_t                                     n = 0;
+  BoundedVec<smp::Request, smp::kMailboxCapacity> batch;
   {
     sync::Guard guard{box.lock};
-    n         = box.count;
-    box.count = 0;
-    for (std::size_t i = 0; i < n; ++i) {
-      batch[i] = box.req[i];
+    for (const smp::Request& r : box.req.span()) {
+      static_cast<void>(batch.push(r)); // same capacity as the box
     }
+    box.req.clear();
   }
   bool schedule_required = false;
-  for (std::size_t i = 0; i < n; ++i) {
-    const smp::Request& r = batch[i];
+  for (const smp::Request& r : batch.span()) {
+    const VmId vm = vm_of(r.slot);
     switch (r.op) {
     case smp::Op::kStartVm:
-      if (smp::lifecycle_blocks_start(r.idx) || !smp::start_vm_local(r.idx)) {
-        vcpu::cancel_start(slot_of(r.idx));
+      if (smp::lifecycle_blocks_start(vm) || !smp::start_vm_local(vm)) {
+        vcpu::cancel_start(r.slot);
       }
       break;
     case smp::Op::kPostVirq:
-      (void)vcpu::post_virq(r.idx, static_cast<std::uint32_t>(r.a));
+      static_cast<void>(vcpu::post_virq(r.slot, static_cast<std::uint32_t>(r.a))); // a vCPU that went off drops it
       break;
     case smp::Op::kCpuOn:
-      if (smp::lifecycle_blocks_start(vm_of(r.idx)) || !vcpu::start_vcpu(r.idx, r.a, r.b)) {
-        vcpu::cancel_start(r.idx);
+      if (smp::lifecycle_blocks_start(vm) || !vcpu::start_vcpu(r.slot, r.a, r.b)) {
+        vcpu::cancel_start(r.slot);
       }
       break;
     case smp::Op::kVmOwnerCall:
       if (r.callback != nullptr) {
-        r.callback(r.idx, r.a, r.b, r.c);
+        r.callback(vm, r.a, r.b, r.c);
       }
       break;
     case smp::Op::kBeginReset:
       schedule_required =
-          smp::begin_lifecycle_local(r.idx, smp::LifecycleMode::kReset).schedule_required || schedule_required;
+          smp::begin_lifecycle_local(vm, smp::LifecycleMode::kReset).schedule_required || schedule_required;
       break;
     case smp::Op::kBeginStop:
       schedule_required =
-          smp::begin_lifecycle_local(r.idx, smp::LifecycleMode::kStop).schedule_required || schedule_required;
+          smp::begin_lifecycle_local(vm, smp::LifecycleMode::kStop).schedule_required || schedule_required;
       break;
-    case smp::Op::kQuiesceVcpu: {
-      const std::size_t vm = vm_of(r.idx);
+    case smp::Op::kQuiesceVcpu:
       if (smp::lifecycle_token(vm) != r.a) {
         break; // stale command from a completed or superseded reset
       }
-      schedule_required       = vcpu::retire_vcpu(r.idx) || schedule_required;
-      const std::size_t owner = smp::slot_cpu(slot_of(vm));
-      if (!smp::enqueue(owner, {.op = smp::Op::kQuiesceAck, .idx = r.idx, .a = r.a, .b = 0}, true)) {
+      schedule_required = vcpu::retire_vcpu(r.slot) || schedule_required;
+      if (!smp::enqueue(vcpu::owner(boot_slot(vm)), {.op = smp::Op::kQuiesceAck, .slot = r.slot, .a = r.a}, true)) {
         console::write("[smp] failed to return quiesce ACK\n");
       }
       break;
-    }
     case smp::Op::kQuiesceAck:
-      smp::acknowledge_quiesce(r.idx, r.a);
+      smp::acknowledge_quiesce(r.slot, r.a);
       break;
     }
   }
@@ -206,13 +192,13 @@ void smp_component::handle_irq(IrqCall* call) noexcept {
   // Drain until stable: a writer racing exchange(0) either joins this
   // loop or observes zero and sends another SGI.
   for (;;) {
-    std::uint32_t dirty = smp::g_reevaluate[cpu::id()].exchange(0, std::memory_order_acq_rel);
+    const std::uint32_t dirty = smp::g_reevaluate[cpu::id()].exchange(0, std::memory_order_acq_rel);
     if (dirty == 0U) {
       break;
     }
-    for (std::size_t slot = 0; dirty != 0U; ++slot, dirty >>= 1U) {
-      if ((dirty & 1U) != 0U) {
-        vcpu::reevaluate_virq(slot);
+    for (std::size_t bit = 0; const auto slot = VcpuSlot::from(bit); ++bit) {
+      if (((dirty >> bit) & 1U) != 0U) {
+        vcpu::reevaluate_virq(*slot);
       }
     }
   }

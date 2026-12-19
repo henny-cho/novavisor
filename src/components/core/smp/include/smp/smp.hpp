@@ -1,24 +1,8 @@
 #pragma once
 
-// components/smp/include/smp/smp.hpp
-//
-// Physical secondary-core bring-up and the cross-core call path.
-//
-// Bring-up (RuntimeStart, primary, ordered by the project nexus after
-// every other init action — secondaries must observe fully initialized
-// shared state): powers each secondary on through the PSCI SMC conduit,
-// targeting nova_secondary_entry (boot.S) with the core index as
-// context id. The secondary initializes its banked hardware (GICR,
-// ICC/ICH, timers) on its own stack and enters its scheduler idle.
-// The conduit is SMC — firmware-facing — and entirely separate from
-// the HVC PSCI the psci component emulates for guests.
-//
-// Cross-call (the ownership rule's escape hatch): a VCPU's state is
-// touched only on its affinity core, so operations naming a foreign
-// VM — HVC_VM_START, IVC doorbells — are enqueued into the owning
-// core's mailbox and announced with a physical SGI; the receiver
-// executes them locally in its IRQ drain. This component therefore
-// owns HVC_VM_START (core_vcpu keeps the local start_vm/post_virq).
+// Secondary-core bring-up over the firmware PSCI SMC conduit, and the cross-core call path: work
+// naming a foreign vCPU is queued into its owner core's mailbox, announced with a physical SGI and
+// run in that core's IRQ drain. Bring-up runs last in RuntimeStart, after all shared state is ready.
 
 #include "core_gic/core_gic.hpp"
 #include "core_vcpu/core_vcpu.hpp"
@@ -32,13 +16,12 @@
 #include "vgic/vgic.hpp"
 
 #include <cib/top.hpp>
-#include <cstddef>
 #include <cstdint>
 #include <flow/flow.hpp>
 
 namespace nova::smp {
 
-using VmOwnerCall = void (*)(std::size_t vm, std::uint64_t a, std::uint64_t b, std::uint64_t c) noexcept;
+using VmOwnerCall = void (*)(VmId vm, std::uint64_t a, std::uint64_t b, std::uint64_t c) noexcept;
 
 // Power on every secondary core and wait (bounded) for each to report
 // online. A core that fails to start is logged and skipped — the
@@ -49,22 +32,21 @@ void start_secondaries() noexcept;
 // directly when the target belongs to this core, delegated through
 // the owning core's mailbox otherwise. A delegated result means
 // "accepted", not "completed" — the owner may still reject it.
-// start_vm/reset_vm take a VM; the rest take a vCPU slot.
-[[nodiscard]] auto start_vm(std::size_t vm) noexcept -> bool;
-[[nodiscard]] auto post_virq(std::size_t slot, std::uint32_t vintid) noexcept -> bool;
+[[nodiscard]] auto start_vm(VmId vm) noexcept -> bool;
+[[nodiscard]] auto post_virq(VcpuSlot slot, std::uint32_t vintid) noexcept -> bool;
 // Returns a PSCI status code (nova/abi/psci.h) so the emulated
 // CPU_ON can hand it straight back to the guest.
-[[nodiscard]] auto cpu_on(std::size_t slot, std::uint64_t entry, std::uint64_t context_id) noexcept -> std::int32_t;
+[[nodiscard]] auto cpu_on(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) noexcept -> std::int32_t;
 
 // Execute idempotent VM-level work on the boot vCPU's affinity core.
 // Remote calls are accepted into the cross-call mailbox.
-[[nodiscard]] auto invoke_vm_owner(std::size_t vm, VmOwnerCall fn, std::uint64_t a, std::uint64_t b,
-                                   std::uint64_t c) noexcept -> bool;
+[[nodiscard]] auto invoke_vm_owner(VmId vm, VmOwnerCall fn, std::uint64_t a, std::uint64_t b, std::uint64_t c) noexcept
+    -> bool;
 
 // Coalesced owner-local vGIC refill/wake request. It uses a per-core
 // dirty bitset rather than mailbox capacity because reevaluation is
 // idempotent and state-derived.
-void reevaluate_virq(std::size_t slot) noexcept;
+void reevaluate_virq(VcpuSlot slot) noexcept;
 
 // VM-wide power operations route through the boot owner and share one
 // serialized quiesce protocol. DMA is drained and detached before a
@@ -76,11 +58,11 @@ void reevaluate_virq(std::size_t slot) noexcept;
 // `live` is the frame to switch away from if the operation retires the
 // caller's vCPU. Whether that switch happens now or after the current
 // interrupt is not the caller's to say — core_gic answers it.
-// stop and reset both report acceptance: false means the VM is out of
-// range, already off, or owned by a lifecycle already in flight.
-[[nodiscard]] auto stop_vm(std::size_t vm, TrapContext* live) noexcept -> bool;
-void               cpu_off(std::size_t slot, TrapContext* live) noexcept;
-[[nodiscard]] auto reset_vm(std::size_t vm, TrapContext* live) noexcept -> bool;
+// stop and reset both report acceptance: false means the VM is already
+// off or owned by a lifecycle already in flight.
+[[nodiscard]] auto stop_vm(VmId vm, TrapContext* live) noexcept -> bool;
+void               cpu_off(VcpuSlot slot, TrapContext* live) noexcept;
+[[nodiscard]] auto reset_vm(VmId vm, TrapContext* live) noexcept -> bool;
 
 } // namespace nova::smp
 
