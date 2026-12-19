@@ -11,12 +11,12 @@
 #include "hal/cpu.hpp"
 #include "hal/gic.hpp"
 #include "hal/gic_virt.hpp"
+#include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/guest_layout.h"
 #include "nova/arch/esr.hpp"
 #include "nova/arch/gicv3/vtr.hpp"
 #include "nova/sync.hpp"
-#include "trace/trace.hpp"
 #include "vgic/vgic_delivery.hpp"
 
 #include <algorithm>

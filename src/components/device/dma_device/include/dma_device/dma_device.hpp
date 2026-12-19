@@ -1,6 +1,5 @@
 #pragma once
 
-#include "core_vcpu/core_vcpu.hpp"
 #include "nova/abi/dma.hpp"
 #include "smp/dma_quiesce.hpp"
 #include "telemetry/telemetry.hpp"

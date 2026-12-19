@@ -37,32 +37,26 @@ function(nova_component_dir out_var name)
     set(${out_var} "${dir}" PARENT_SCOPE)
 endfunction()
 
-# nova_add_component(<name> [SOURCES <src>...] [DEPS <target>...])
+# nova_add_component(<name> [SOURCES <src>...] [PUBLIC_DEPS <component>...] [DEPS <component>...])
 #
-# Defines the library target for the calling component directory: an
-# OBJECT library when it has sources (so its TUs land in the final ELF),
-# INTERFACE when header-only.
-#
-# Include layout enforces the dependency graph: a component sees the
-# foundation trees (nova/, hal/ via the src root) plus its OWN
-# include/<name>/ headers; another component's headers resolve only
-# when that component is named in DEPS (its include dir propagates
-# through the link). An undeclared cross-component include fails to
-# compile.
+# An OBJECT library when it has sources, INTERFACE when header-only. PUBLIC_DEPS: components its include/
+# headers include, re-exported to includers. DEPS: components only its sources include. Another component's
+# <name>/ headers resolve only through these, so an undeclared include fails to compile.
 function(nova_add_component name)
-    cmake_parse_arguments(ARG "" "" "SOURCES;DEPS" ${ARGN})
+    cmake_parse_arguments(ARG "" "" "SOURCES;PUBLIC_DEPS;DEPS" ${ARGN})
     if(ARG_SOURCES)
         add_library(${name} OBJECT ${ARG_SOURCES})
         set(scope PUBLIC)
-        target_link_libraries(${name} PRIVATE nova_warnings)
+        target_link_libraries(${name} PRIVATE nova_warnings ${ARG_DEPS})
+    elseif(ARG_DEPS)
+        message(FATAL_ERROR "Header-only component '${name}' has no sources to keep DEPS private to")
     else()
         add_library(${name} INTERFACE)
         set(scope INTERFACE)
     endif()
-    target_include_directories(${name} ${scope}
-        ${CMAKE_SOURCE_DIR}/src
-        ${CMAKE_CURRENT_SOURCE_DIR}/include)
-    target_link_libraries(${name} ${scope} cib nova_platform ${ARG_DEPS})
+    target_include_directories(${name} ${scope} ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(${name} ${scope} cib nova_platform ${ARG_PUBLIC_DEPS})
+    set_target_properties(${name} PROPERTIES LINK_LIBRARIES_ONLY_TARGETS ON)
 endfunction()
 
 # nova_add_test(<name> [PEERS <component>...])

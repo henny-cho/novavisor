@@ -1,5 +1,6 @@
 #include "dma_probe/dma_probe.hpp"
 
+#include "core_vcpu/core_vcpu.hpp"
 #include "dma_device/dma_device.hpp"
 #include "hal/console.hpp"
 #include "hal/dma_device.hpp"

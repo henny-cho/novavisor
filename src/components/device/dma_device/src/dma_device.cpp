@@ -6,11 +6,11 @@
 #include "hal/dma_device.hpp"
 #include "hal/gic.hpp"
 #include "hal/timer.hpp"
+#include "hal/trace.hpp"
 #include "nova/abi/dma.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/sync.hpp"
 #include "smmu/smmu.hpp"
-#include "trace/trace.hpp"
 
 #include <array>
 #include <cstddef>

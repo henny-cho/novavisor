@@ -4,11 +4,11 @@
 
 #include "hal/console.hpp"
 #include "hal/timer.hpp"
+#include "hal/trace.hpp"
 #include "nova/abi/trace_ring.h"
 #include "nova/arch/timebase.hpp"
 #include "nova/arch/trap_context.hpp"
 #include "soft_timer/soft_timer.hpp"
-#include "trace/trace.hpp"
 
 #include <cib/top.hpp>
 #include <cstdint>

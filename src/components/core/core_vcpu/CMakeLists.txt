@@ -1,5 +1,5 @@
 # core_vcpu — VCPU state, cooperative scheduler, EL1 entry via ERET.
-# Paired with hal/arch/aarch64/guest/vcpu_enter.S which provides the asm
-# primitive; this OBJECT library carries the C++ wiring.
-nova_add_component(core_vcpu SOURCES src/sched.cpp src/lifecycle.cpp DEPS trap_handler core_mmu vgic
-                                                                             core_gic soft_timer console_mux trace telemetry)
+# The C++ side of the arch's vcpu_enter.S primitive.
+nova_add_component(core_vcpu SOURCES src/sched.cpp src/lifecycle.cpp
+    PUBLIC_DEPS core_gic telemetry trap_handler
+    DEPS console_mux core_mmu soft_timer vgic)

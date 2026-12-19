@@ -9,13 +9,13 @@
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/gic.hpp"
+#include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/arch/esr.hpp"
 #include "nova/arch/trap_context.hpp"
 #include "nova/sync.hpp"
 #include "smp/smp.hpp"
 #include "smp_internal.hpp"
-#include "trace/trace.hpp"
 #include "vgic/vgic_model.hpp"
 
 #include <array>

@@ -10,8 +10,8 @@
 
 #include "console_mux/line_model.hpp"
 #include "hal/console.hpp"
+#include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
-#include "trace/trace.hpp"
 
 #include <array>
 #include <cstddef>

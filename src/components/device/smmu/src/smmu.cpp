@@ -5,6 +5,7 @@
 #include "hal/gic.hpp"
 #include "hal/panic.hpp"
 #include "hal/smmu.hpp"
+#include "hal/trace.hpp"
 #include "nova/abi/dma.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/guest_layout.h"
@@ -18,7 +19,6 @@
 #include "smmu/hw_driver.hpp"
 #include "smmu/runtime_model.hpp"
 #include "smmu/ste_model.hpp"
-#include "trace/trace.hpp"
 
 #include <array>
 #include <cstddef>

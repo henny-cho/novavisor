@@ -10,13 +10,8 @@ add_library(nova_arch OBJECT
     lib/string.cpp
     lib/restore.cpp
 )
-target_include_directories(nova_arch PUBLIC
-    ${CMAKE_SOURCE_DIR}/src)
-# nova_board carries the board include dirs; nova_warnings applies the
-# project's mandatory C++ flags (-Werror, -fno-rtti/-fno-exceptions) to
-# the C++ TUs here — the ones implementing the mem* libcalls must not
-# be exempt.
-target_link_libraries(nova_arch PUBLIC nova_board PRIVATE nova_warnings)
+# nova_warnings applies the mandatory C++ flags here too: the TUs implementing the mem* libcalls are not exempt.
+target_link_libraries(nova_arch PRIVATE nova_foundation nova_warnings)
 
 # string.cpp implements the mem* libcalls themselves: -fno-builtin keeps
 # GCC from recognizing the loops and emitting recursive libcalls. Scoped

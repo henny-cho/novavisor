@@ -2,11 +2,11 @@
 
 #include "ivc/ivc.hpp"
 
+#include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/hvc_abi.h"
 #include "nova/arch/trap_context.hpp"
 #include "smp/smp.hpp"
-#include "trace/trace.hpp"
 
 #include <cstddef>
 

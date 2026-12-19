@@ -5,12 +5,12 @@
 #include "core_vcpu/core_vcpu.hpp"
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
+#include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/arch/trap_context.hpp"
 #include "psci/psci_model.hpp"
 #include "psci/smccc_model.hpp"
 #include "smp/smp.hpp"
-#include "trace/trace.hpp"
 #include "vgic/vgic.hpp"
 
 namespace nova {

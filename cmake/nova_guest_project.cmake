@@ -55,7 +55,6 @@ function(nova_add_guest_project)
     set_target_properties(novavisor.elf PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
     target_include_directories(novavisor.elf PRIVATE
-        ${CMAKE_SOURCE_DIR}/src
         ${ARG_INCLUDE_DIRS}
         ${guest_dtb_dir}
     )

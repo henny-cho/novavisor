@@ -9,7 +9,7 @@
 #include "dispatch.hpp"
 #include "hal/console.hpp"
 #include "hal/panic.hpp"
-#include "trace/trace.hpp"
+#include "hal/trace.hpp"
 #include "trap_handler/guest_fault.hpp"
 #include "trap_handler/mmio.hpp"
 #include "trap_handler/trap_handler.hpp"

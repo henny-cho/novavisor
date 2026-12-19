@@ -9,6 +9,7 @@
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/timer.hpp"
+#include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/hvc_abi.h"
 #include "nova/abi/psci.h"
@@ -18,7 +19,6 @@
 #include "smp/smp.hpp"
 #include "smp_internal.hpp"
 #include "soft_timer/soft_timer.hpp"
-#include "trace/trace.hpp"
 
 #include <array>
 #include <atomic>

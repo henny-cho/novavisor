@@ -11,7 +11,7 @@
 #include "hal/cpu.hpp"
 #include "hal/gic.hpp"
 #include "hal/timer.hpp"
-#include "trace/trace.hpp"
+#include "hal/trace.hpp"
 
 #include <array>
 #include <cstddef>

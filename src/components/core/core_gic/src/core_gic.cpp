@@ -11,9 +11,9 @@
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/gic.hpp"
+#include "hal/trace.hpp"
 #include "nova/arch/trap_context.hpp"
 #include "nova/panic.hpp"
-#include "trace/trace.hpp"
 
 #include <array>
 #include <cib/top.hpp>
