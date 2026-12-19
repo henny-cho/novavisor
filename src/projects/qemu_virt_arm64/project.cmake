@@ -19,7 +19,7 @@ set(NOVA_COMPONENTS
     core_timer
     core_vcpu
     console_mux
-    demo_hvc
+    guest_console
     ivc
     psci
     watchdog
@@ -31,3 +31,6 @@ set(NOVA_COMPONENTS
     telemetry
     command
 )
+if(NOVA_DIAG)
+    list(APPEND NOVA_COMPONENTS diag_hvc)
+endif()

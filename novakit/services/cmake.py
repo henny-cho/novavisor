@@ -9,6 +9,8 @@ from pathlib import Path
 
 from ..core import config, proc
 
+PRESETS = config.REPO / "CMakePresets.json"
+
 
 def selected_preset(*, release: bool = False, preset: str | None = None) -> str:
     if preset:
@@ -16,15 +18,17 @@ def selected_preset(*, release: bool = False, preset: str | None = None) -> str:
     return "aarch64-release" if release else "aarch64-debug"
 
 
-def configure(preset: str) -> None:
+def configure(preset: str, *, fresh: bool = False) -> None:
     """Configure a preset, naming the interpreter its generators run under.
 
     The build graph runs programs out of this package, so they need the
     environment its dependencies are installed in — the one already
     running. `python3` on PATH is a different environment than the tool
-    that started the build.
+    that started the build. `fresh` drops the old cache, so a variable
+    the preset no longer sets does not survive in it.
     """
-    proc.run(["cmake", "--preset", preset, f"-DNOVA_PYTHON={sys.executable}"])
+    command = ["cmake", "--preset", preset, f"-DNOVA_PYTHON={sys.executable}"]
+    proc.run([*command, "--fresh"] if fresh else command)
 
 
 def _require(path: Path, what: str) -> Path:
@@ -81,11 +85,17 @@ def default_image() -> Path:
     a running machine what it is doing starts here.
     """
     return preset_dir(selected_preset()) / "novavisor.elf"
+
+
+def _differs(source: Path, destination: Path) -> bool:
+    return not destination.exists() or source.read_bytes() != destination.read_bytes()
+
+
 def sync_active(source: Path, destination: Path) -> None:
     if not source.is_file():
         raise SystemExit(f"input not found: {source}")
     destination.parent.mkdir(parents=True, exist_ok=True)
-    if not destination.exists() or source.read_bytes() != destination.read_bytes():
+    if _differs(source, destination):
         shutil.copyfile(source, destination)
 
 
@@ -104,8 +114,12 @@ def build(spec: BuildSpec) -> Path:
     sync_active(spec.config_path, output / "active_config.yml")
     sync_active(spec.payloads_path, output / "active_payloads.yml")
 
-    if not (output / "build.ninja").is_file():
-        configure(spec.preset)
+    # A preset's cache variables reach a tree only when it configures, so a tree configures afresh
+    # whenever the presets differ from the copy it was last configured with.
+    configured_with = output / "active_presets.json"
+    if not (output / "build.ninja").is_file() or _differs(PRESETS, configured_with):
+        configure(spec.preset, fresh=True)
+        sync_active(PRESETS, configured_with)
     proc.run(["cmake", "--build", "--preset", spec.preset])
     return output / "novavisor.elf"
 

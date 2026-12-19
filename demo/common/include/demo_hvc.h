@@ -1,9 +1,5 @@
-// NovaVisor demo HVC helpers.
-//
-// Inline stubs for the NovaVisor guest hypercall ABI. Shared by every
-// demo guest. Function IDs come from nova/abi/hvc_abi.h — the single source
-// shared with the hypervisor's dispatcher (the demo_hvc component). The
-// register contract is the conduit's, in guest_smccc.h.
+// Inline stubs for the NovaVisor guest hypercall ABI, shared by every demo guest. IDs and the
+// component serving each come from nova/abi/hvc_abi.h; the register contract is guest_smccc.h's.
 
 #ifndef NOVAVISOR_DEMO_HVC_H
 #define NOVAVISOR_DEMO_HVC_H
@@ -15,19 +11,17 @@
 #include <stdint.h>
 
 enum {
-  HVC_PUTS      = NOVA_HVC_FN_PUTS,
-  HVC_PUTC      = NOVA_HVC_FN_PUTC,
-  HVC_EXIT      = NOVA_HVC_FN_EXIT,
-  HVC_YIELD     = NOVA_HVC_FN_YIELD,
-  HVC_HEARTBEAT = NOVA_HVC_FN_HEARTBEAT,
-  HVC_VM_START  = NOVA_HVC_FN_VM_START,
-  // IVC range (Phase 7)
+  HVC_PUTS         = NOVA_HVC_FN_PUTS,
+  HVC_PUTC         = NOVA_HVC_FN_PUTC,
+  HVC_EXIT         = NOVA_HVC_FN_EXIT,
+  HVC_YIELD        = NOVA_HVC_FN_YIELD,
+  HVC_HEARTBEAT    = NOVA_HVC_FN_HEARTBEAT,
+  HVC_VM_START     = NOVA_HVC_FN_VM_START,
   HVC_IVC_DOORBELL = NOVA_HVC_FN_IVC_DOORBELL,
-  // Timer range (Phase 6)
-  HVC_TIMER_SET = NOVA_HVC_FN_TIMER_SET,
+  HVC_TIMER_SET    = NOVA_HVC_FN_TIMER_SET,
   // EL2-owned DMA test device
   HVC_DMA_FAULT_INJECT = NOVA_HVC_FN_DMA_FAULT_INJECT,
-  // Diagnostics (demo builds only)
+  // Diagnostics
   HVC_DIAG_EL2_FAULT  = NOVA_HVC_FN_DIAG_EL2_FAULT,
   HVC_DIAG_IRQ_SAMPLE = NOVA_HVC_FN_DIAG_IRQ_SAMPLE,
 };

@@ -59,6 +59,28 @@ class BuildTests(unittest.TestCase):
                 source.stat().st_mtime_ns,
             )
 
+    def test_a_tree_configures_again_once_the_presets_change(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            presets = root / "CMakePresets.json"
+            presets.write_text("{}")
+            tree = root / "build" / "p"
+            tree.mkdir(parents=True)
+            (tree / "build.ninja").touch()
+            spec = cmake.BuildSpec.of(preset="p")
+            with (
+                mock.patch.object(cmake, "PRESETS", presets),
+                mock.patch.object(config, "BUILD_ROOT", root / "build"),
+                mock.patch.object(cmake, "configure") as configure,
+                mock.patch.object(proc, "run"),
+            ):
+                cmake.build(spec)
+                cmake.build(spec)
+                self.assertEqual(configure.call_count, 1)
+                presets.write_text('{"version": 3}')
+                cmake.build(spec)
+            self.assertEqual(configure.call_args_list, [mock.call("p", fresh=True)] * 2)
+
 
 class ProcessTests(unittest.TestCase):
     @mock.patch("novakit.core.proc.subprocess.run")

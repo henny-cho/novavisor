@@ -52,10 +52,8 @@ struct trap_handler_component {
   // Registered at compile time; invoked by el2_trap_lower_sync().
   static void handle_lower_sync(TrapContext* ctx) noexcept;
 
-  // Exports the trap services and registers the default sync trap
-  // handler. HvcService / MmioService / GuestFaultService have no
-  // default subscriber; components (demo_hvc, vgic, smp, ...)
-  // extend them as needed.
+  // Exports the trap services and registers the default sync trap handler. HvcService, MmioService
+  // and GuestFaultService have no default subscriber; components (guest_console, vgic, smp, ...) extend them.
   constexpr static auto config =
       cib::config(cib::exports<EL2SyncTrapService, HvcService, WfxService, FpSimdService, SysregService, MmioService,
                                GuestFaultService, DmaFaultService, CommandService>,

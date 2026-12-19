@@ -40,10 +40,10 @@ Optional keys:
 | `qemu_devices:` | extra `-device` arguments. Per variant |
 | `payload_mode:` | `loader` (default) or `embedded`, where the guests travel inside the ELF |
 | `forbid:` | patterns that invalidate the run if they ever appear |
-| `expects_panic:` | this demo's subject *is* the firmware's failure report, so that one global guard stands down |
+| `expects_panic:` | this demo's subject *is* the firmware's failure report, so that one global guard stands down. Per variant |
 | `variants:` | run the demo once per entry, each a full build + QEMU + verify, sharing `guests` |
 
-A variant is `{name, config, preset, qemu_devices, steps}` — anything a
+A variant is `{name, config, preset, qemu_devices, expects_panic, steps}` — anything a
 whole run can differ in. Two demos use it to run the same guest under
 two configurations; four use it to run the same steps on two
 compositions. A YAML anchor keeps one copy of the steps:

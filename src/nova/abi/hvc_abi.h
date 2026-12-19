@@ -1,86 +1,50 @@
-/* nova/abi/hvc_abi.h
- *
- * Guest <-> hypervisor HVC function IDs — the single source of truth for
- * the hypercall ABI. Included by the hypervisor dispatcher
- * (the demo_hvc component), the guest-side stubs (demo/common/include/
- * demo_hvc.h), and guest assembly (demo/common/startup.S).
- *
- * Calling convention (SMCCC-style): function ID in x0, arguments in
- * x1..x6, return value (if any) in x0, issued via `hvc #0`.
- *
- * ID allocation (one 0x100 range per subsystem; a subscriber must ignore
- * IDs outside its range — see the trap_handler component):
- *   0x1000..0x10FF  demo    (PUTS/PUTC/EXIT/...)
- *   0x1100..0x11FF  ivc     (Phase 7+)
- *   0x1200..0x12FF  timer   (Phase 6+)
- *   0x1300..0x13FF  DMA test
- *   0x1400..0x14FF  diagnostics (demo builds only)
- *
- * Plain #defines only: this header must survive the assembler and the
- * C/C++ compilers alike.
- */
+/* Guest <-> hypervisor HVC IDs, shared with the guest stubs and guest assembly (plain #defines only).
+ * SMCCC: ID in x0, arguments in x1..x6, result in x0, `hvc #0`. Each ID names its one server; an ID
+ * whose server the composition leaves out answers NOT_SUPPORTED (-1). */
 
 #ifndef NOVA_HVC_ABI_H
 #define NOVA_HVC_ABI_H
 
-/* Macros are the point here (assembler/linker-script consumers) — the
- * usual constexpr guidance does not apply. */
 // NOLINTBEGIN(cppcoreguidelines-macro-usage, cppcoreguidelines-macro-to-enum, modernize-macro-to-enum)
-#define NOVA_HVC_FN_PUTS  0x1000
-#define NOVA_HVC_FN_PUTC  0x1001
-#define NOVA_HVC_FN_EXIT  0x1002
-#define NOVA_HVC_FN_YIELD 0x1003
+#define NOVA_HVC_FN_PUTS  0x1000 /* guest_console */
+#define NOVA_HVC_FN_PUTC  0x1001 /* guest_console */
+#define NOVA_HVC_FN_EXIT  0x1002 /* guest_console */
+#define NOVA_HVC_FN_YIELD 0x1003 /* core_vcpu */
 
-/* What EXIT echoes on the console, ahead of the decimal code. The
- * hypervisor writes it and the host verifier reads it from here, so a
- * nonzero exit is caught by the same string the firmware prints. */
+/* What EXIT prints ahead of the decimal code; the host verifier reads the same string. */
 #define NOVA_HVC_EXIT_LOG "demo_exit code="
 
-/* HEARTBEAT: x1 = watchdog window in ms. Each call re-arms the caller's
- * watchdog deadline to now + window; missing the window warm-resets the
- * VM. 0 disarms. Returns 0 in x0. */
-#define NOVA_HVC_FN_HEARTBEAT 0x1004
+/* HEARTBEAT: x1 = window in ms; re-arms the caller's watchdog to now + window, 0 disarms.
+ * A missed window warm-resets the VM. Returns 0. */
+#define NOVA_HVC_FN_HEARTBEAT 0x1004 /* watchdog */
 
-/* VM_START: x1 = guest_table index. Starts a not-yet-running VM
- * (cooperative scheduling — the new VM runs when someone yields).
- * Returns 0 in x0, or -1 when the index is invalid or the VM is
- * already running. */
-#define NOVA_HVC_FN_VM_START 0x1005
+/* VM_START: x1 = guest_table index of a VM that is not running; it runs at the next yield.
+ * Returns 0, or -1 for an invalid index or a running VM. */
+#define NOVA_HVC_FN_VM_START 0x1005 /* smp */
 
-/* IVC range (Phase 7).
- * DOORBELL: x1 = target guest_table index. Injects the doorbell vIRQ
- * (SGI, vINTID NOVA_IVC_DOORBELL_VINTID) into the target VM. Returns 0
- * in x0, or -1 when the target is invalid or not running. */
-#define NOVA_HVC_FN_IVC_DOORBELL 0x1100
+/* IVC_DOORBELL: x1 = target guest_table index; injects NOVA_IVC_DOORBELL_VINTID (an SGI)
+ * into the target VM. Returns 0, or -1 when the target is invalid or not running. */
+#define NOVA_HVC_FN_IVC_DOORBELL 0x1100 /* ivc */
 #define NOVA_IVC_DOORBELL_VINTID 0
 
-/* Timer range (Phase 6).
- * TIMER_SET: x1 = delay in counter ticks (CNTFRQ rate). One-shot: on
- * expiry the hypervisor injects NOVA_TIMER_VINTID into the guest.
- * Returns 0 in x0. */
-#define NOVA_HVC_FN_TIMER_SET 0x1200
+/* TIMER_SET: x1 = delay in counter ticks; one-shot, injects NOVA_TIMER_VINTID on expiry.
+ * Returns 0. */
+#define NOVA_HVC_FN_TIMER_SET 0x1200 /* core_timer */
 
-/* DMA_FAULT_INJECT: asks the EL2-owned test device to DMA immediately
- * beyond the caller's assigned window. Available only to its owner VM.
- * Returns 0 when accepted, or -1 when no active assignment exists. */
-#define NOVA_HVC_FN_DMA_FAULT_INJECT 0x1300
+/* DMA_FAULT_INJECT: the EL2-owned test device DMAs just past the caller's window; owner VM only.
+ * Returns 0, or -1 without an active assignment. */
+#define NOVA_HVC_FN_DMA_FAULT_INJECT 0x1300 /* dma_probe */
 
-/* DIAG_EL2_FAULT: deliberately fault EL2 itself (a W^X write into its
- * own .rodata) so the fatal-vector/panic/dump path runs for real in
- * CI. Never returns. Served by demo_hvc — production compositions do
- * not include it, so the surface exists in demo builds only (same
- * policy as DMA_FAULT_INJECT). */
-#define NOVA_HVC_FN_DIAG_EL2_FAULT 0x1400
+/* DIAG_EL2_FAULT: fault EL2 itself (W^X write into its .rodata) so the panic path runs in CI.
+ * Never returns where served. */
+#define NOVA_HVC_FN_DIAG_EL2_FAULT 0x1400 /* diag_hvc */
 
-/* DIAG_IRQ_SAMPLE: x1 = the vINTID the guest acked, x2 = the deadline it
- * armed, x3 = the counter it read on handler entry, both in its own
- * virtual time. EL2 rebases them and writes one record. Served by
- * demo_hvc, so the surface exists in demo builds only. Returns nothing. */
-#define NOVA_HVC_FN_DIAG_IRQ_SAMPLE 0x1401
+/* DIAG_IRQ_SAMPLE: x1 = acked vINTID, x2 = armed deadline, x3 = counter at handler entry, in
+ * the guest's virtual time; EL2 rebases them into one trace record. Returns nothing where served. */
+#define NOVA_HVC_FN_DIAG_IRQ_SAMPLE 0x1401 /* diag_hvc */
 
-/* Virtual timer PPI as the guest sees it — delivered on TIMER_SET
- * expiry and on native CNTV expiry alike. A guest must enable it at its
- * redistributor before expecting delivery. */
+/* Virtual timer PPI as the guest sees it, for TIMER_SET and native CNTV expiry alike. The guest
+ * must enable it at its redistributor first. */
 #define NOVA_TIMER_VINTID 27
 // NOLINTEND(cppcoreguidelines-macro-usage, cppcoreguidelines-macro-to-enum, modernize-macro-to-enum)
 

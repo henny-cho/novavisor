@@ -24,7 +24,8 @@
       "inherits": "aarch64-base",
       "binaryDir": "${sourceDir}/build/aarch64-debug",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Debug"
+        "CMAKE_BUILD_TYPE": "Debug",
+        "NOVA_DIAG": "ON"
       }
     },
     {
@@ -34,7 +35,8 @@
       "inherits": "aarch64-base",
       "binaryDir": "${sourceDir}/build/aarch64-release",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release"
+        "CMAKE_BUILD_TYPE": "Release",
+        "NOVA_DIAG": "ON"
       }
     },
     {

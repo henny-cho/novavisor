@@ -81,6 +81,7 @@ if(CMAKE_CROSSCOMPILING)
     set(NOVA_ARCH "aarch64" CACHE STRING "Architecture HAL")
     set(NOVA_BOARD "qemu_virt" CACHE STRING "Board HAL")
     set(NOVA_PROJECT "qemu_virt_arm64" CACHE STRING "Composition project")
+    option(NOVA_DIAG "Compose guest-reachable diagnostic hypercalls" OFF)
     foreach(selection IN ITEMS NOVA_ARCH NOVA_BOARD NOVA_PROJECT)
         if(NOT "${${selection}}" MATCHES "^[A-Za-z0-9_]+$")
             message(FATAL_ERROR "${selection} must be an identifier: '${${selection}}'")
@@ -137,10 +138,10 @@ if(CMAKE_CROSSCOMPILING)
     nova_validate_platform_targets()
     add_library(nova_platform INTERFACE)
     target_link_libraries(nova_platform INTERFACE nova_board)
-    # The composition's own name, for the boot identity line. CMake is the
-    # only source of it, and every component links nova_platform, so this
-    # is where it enters the build instead of a per-target definition.
-    target_compile_definitions(nova_platform INTERFACE NOVA_PROFILE_NAME="${NOVA_PROJECT}")
+    # Composition-wide definitions: the profile name for the boot identity line and the
+    # diagnostic axis. Every component links nova_platform, so they enter the build once here.
+    target_compile_definitions(nova_platform INTERFACE NOVA_PROFILE_NAME="${NOVA_PROJECT}"
+                                                        NOVA_DIAG=$<BOOL:${NOVA_DIAG}>)
 
     # Only components selected by the active composition project are built.
     foreach(component IN LISTS NOVA_COMPONENTS)

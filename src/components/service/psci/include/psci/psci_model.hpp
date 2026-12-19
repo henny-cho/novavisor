@@ -132,7 +132,7 @@ static_assert(
       return in_range(PSCI_FN_VERSION) && in_range(PSCI_FN_CPU_ON | PSCI_FN_SMC64) &&
              !in_range(0x84000020) &&                       // one past the 32 slots the range holds
              !in_range(0x80000000) &&                       // the SMCCC arch service next door
-             !dispatch(0x1000, 0).claimed &&                // the demo ABI is somebody else's
+             !dispatch(0x1000, 0).claimed &&                // the NovaVisor guest ABI is somebody else's
              hole.claimed && !is_implemented(0x84000007) && //
              hole.action == Action::kNone &&                //
              hole.ret == not_supported;

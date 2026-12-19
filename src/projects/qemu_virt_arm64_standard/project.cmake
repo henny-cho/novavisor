@@ -23,7 +23,7 @@ set(NOVA_COMPONENTS
     core_timer
     core_vcpu
     console_mux
-    demo_hvc
+    guest_console
     ivc
     psci
     watchdog

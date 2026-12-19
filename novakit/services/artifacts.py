@@ -190,5 +190,5 @@ def scenario_for(
         steps=steps,
         forbidden_patterns=forbidden,
         elf=elf,
-        expects_panic=bool(demo_manifest.get("expects_panic", False)),
+        expects_panic=bool(variant.get("expects_panic", demo_manifest.get("expects_panic", False))),
     )

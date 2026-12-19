@@ -25,9 +25,9 @@
 #include "core_mmu/core_mmu.hpp"
 #include "core_timer/core_timer.hpp"
 #include "core_vcpu/core_vcpu.hpp"
-#include "demo_hvc/demo_hvc.hpp"
 #include "dma_device/dma_device.hpp"
 #include "dma_probe/dma_probe.hpp"
+#include "guest_console/guest_console.hpp"
 #include "ivc/ivc.hpp"
 #include "psci/psci.hpp"
 #include "smmu/smmu.hpp"
@@ -39,6 +39,10 @@
 #include "vgic/vgic.hpp"
 #include "vuart/vuart.hpp"
 #include "watchdog/watchdog.hpp"
+
+#if NOVA_DIAG
+#include "diag_hvc/diag_hvc.hpp"
+#endif
 
 #include <cib/top.hpp>
 
@@ -76,7 +80,10 @@ struct boot_order_component {
 struct nova_project {
   constexpr static auto config =
       cib::components<trace_component, core_mmu_component, core_gic_component, vgic_component, core_timer_component,
-                      soft_timer_component, boot_msg_component, trap_handler_component, demo_hvc_component,
+                      soft_timer_component, boot_msg_component, trap_handler_component, guest_console_component,
+#if NOVA_DIAG
+                      diag_hvc_component,
+#endif
                       ivc_component, psci_component, watchdog_component, smmu_component, dma_device_component,
                       dma_probe_component, smp_component, vuart_component, core_vcpu_component, telemetry_component,
                       command_component, boot_order_component>;

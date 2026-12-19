@@ -238,7 +238,7 @@ EVENTS: tuple[Event, ...] = (
     # are the guest's own counter reads, and the stamp is the hypercall
     # that carried them out. Grouped by vINTID, because two timers on one
     # guest are two lines to hold to the SLO, not one pool.
-    Event("irq.latency", "nova::demo_hvc_component::handle_hvc", "", (),
+    Event("irq.latency", "nova::diag_hvc_component::handle_hvc", "", (),
           "게스트 IRQ 진입 지연", code=_CODES["NOVA_TRACE_EV_IRQ_LATENCY"],
           fields=("vintid", "deadline", "entry"), span="entry", group="vintid"),
     # How a VM lifecycle ended, its width the time the VM was out. The

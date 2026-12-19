@@ -56,7 +56,7 @@ CLASSIFY_TABLE = (
     ("[psci] VM 1 CPU_ON pending", Badge.PSCI, Severity.INFO, {"vm": "1"}),
     ("[dma] EDU round-trip ok", Badge.DMA, Severity.INFO, {}),
     ("[dma] device configuration failed", Badge.DMA, Severity.WARN, {}),
-    ("[demo_hvc] PUTS rejected: buffer outside guest window", Badge.TRAP, Severity.WARN, {}),
+    ("[guest_console] PUTS rejected: buffer outside guest window", Badge.TRAP, Severity.WARN, {}),
     ("NovaVisor booted", Badge.BOOT, Severity.INFO, {}),
     ("[NOVA PANIC] recursive fault inside the panic path", Badge.FAULT, Severity.CRIT, {}),
 )
