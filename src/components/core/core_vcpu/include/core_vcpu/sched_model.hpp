@@ -48,6 +48,14 @@ enum class State : std::uint8_t {
   return state == State::kRunning && turn != taken;
 }
 
+// What the running core owes its frame at the next EL2 exit. Requests only ever raise it, so every
+// request inside one exit folds into a single switch.
+enum class SwitchIntent : std::uint8_t { kNone, kYield, kScheduleOut };
+
+[[nodiscard]] constexpr auto raise(SwitchIntent owed, SwitchIntent asked) noexcept -> SwitchIntent {
+  return asked > owed ? asked : owed;
+}
+
 // True when the resident VCPU has a runnable competitor — the
 // condition for arming the preemption time slice.
 [[nodiscard]] inline auto slice_needed(std::span<const State> states) noexcept -> bool {

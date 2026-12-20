@@ -28,14 +28,6 @@
 #include <cstdint>
 #include <span>
 
-namespace nova {
-
-// Carried by pointer only, like core_gic.hpp does it: an incomplete
-// type is how the compiler guarantees nothing here touches the frame.
-struct TrapContext;
-
-} // namespace nova
-
 namespace nova::command {
 
 // The record and page layouts, mirrored from the ABI header. The
@@ -124,8 +116,9 @@ struct Arg {
 
 // One op this build carries out: the record's shape, plus the code that
 // carries it out. Whoever declares it owns both the band advertised and
-// the check enforcing it, so the two cannot part.
-using Handler = std::uint64_t (*)(const Record&, TrapContext*) noexcept;
+// the check enforcing it, so the two cannot part. It may request a vCPU
+// switch but never performs one.
+using Handler = std::uint64_t (*)(const Record&) noexcept;
 
 struct Op {
   std::uint16_t op    = 0;
@@ -150,12 +143,12 @@ public:
     return true;
   }
 
-  [[nodiscard]] auto dispatch(const Record& command, TrapContext* ctx) const noexcept -> std::uint64_t {
+  [[nodiscard]] auto dispatch(const Record& command) const noexcept -> std::uint64_t {
     if (command.op > NOVA_CMD_ANSWER_MASK) {
       return NOVA_CMD_RESULT_UNKNOWN; // too wide to name, so nothing claims it
     }
     const Op* entry = find(static_cast<std::uint16_t>(command.op));
-    return entry == nullptr ? NOVA_CMD_RESULT_UNKNOWN : entry->run(command, ctx);
+    return entry == nullptr ? NOVA_CMD_RESULT_UNKNOWN : entry->run(command);
   }
 
   [[nodiscard]] auto entries() const noexcept -> std::span<const Op> { return {row_.data(), count_}; }

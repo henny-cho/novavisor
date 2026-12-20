@@ -30,7 +30,7 @@ CLASSIFY_TABLE = (
         Severity.WARN,
         {"func_id": "1500"},
     ),
-    ("[trap_handler] unhandled WFx — treated as NOP", Badge.TRAP, Severity.WARN, {}),
+    ("[trap_handler] unhandled guest synchronous exception", Badge.TRAP, Severity.WARN, {}),
     ("[trap_handler] unclaimed MMIO access at IPA=0x9010000", Badge.TRAP, Severity.WARN, {"ipa": "9010000"}),
     ("[vgic] RAZ/WI GICD offset 0x0f30", Badge.VGIC, Severity.INFO, {}),
     ("[vuart] RAZ/WI offset 0x18", Badge.VUART, Severity.INFO, {}),

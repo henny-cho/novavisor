@@ -144,13 +144,13 @@ _handle_lower_sync:
 // ---------------------------------------------------------------------------
 // _handle_lower_irq — physical IRQ taken from the guest (HCR_EL2.IMO=1)
 //
-// Acks the GIC, dispatches IrqService, EOIs, and returns to the guest.
+// The guest entry (core_vcpu) syncs, drains the GIC, commits any switch, and returns to the guest.
 // ---------------------------------------------------------------------------
 
 .type _handle_lower_irq, @function
 _handle_lower_irq:
     TRAP_SAVE_CONTEXT               // x0 = TrapContext*
-    bl el2_trap_irq                 // C++ handler (the core_gic component)
+    bl el2_trap_irq                 // C++ guest entry (the core_vcpu component)
     b  _trap_restore_and_eret
 .size _handle_lower_irq, . - _handle_lower_irq
 

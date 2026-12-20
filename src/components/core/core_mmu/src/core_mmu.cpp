@@ -89,7 +89,7 @@ inline constexpr std::uint64_t kVtcrEl2 = mmu::kStage2T0sz | (mmu::kStage2Sl0 <<
 // guests see only vINTIDs injected via ICH_LR (the core_gic component) —
 // and additionally expose the virtual interrupt registers (ICV_*) to
 // EL1 in place of the physical ICC_* ones. TWI/TWE hand guest waits to
-// the scheduler (WfxService) instead of stalling the physical core.
+// the scheduler (the guest entry's WFx outcome) instead of stalling the physical core.
 // TSC keeps guest SMCs inside the hypervisor: where EL3 exists an
 // untrapped guest SMC would reach firmware directly, and where it does
 // not the instruction is UNDEFINED. Either way we trap it and serve the

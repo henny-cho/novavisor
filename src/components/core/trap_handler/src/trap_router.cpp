@@ -1,11 +1,5 @@
-// components/trap_handler/src/trap_router.cpp
-//
-// Implements:
-//   - C extern "C" entry points called from vec.S
-//   - trap_handler_component::handle_lower_sync (EC-class router)
-//
-// Per-class dispatch lives in its own TU (data_abort.cpp); the register
-// dump in trap_dump.cpp.
+// The lower-EL EC router and the EL2 fatal-exception entry vec.S calls. Data aborts dispatch in
+// data_abort.cpp, the register dump is trap_dump.cpp.
 
 #include "dispatch.hpp"
 #include "hal/console.hpp"
@@ -16,10 +10,8 @@
 #include "nova/arch/trap_context.hpp"
 #include "nova/panic.hpp"
 #include "trap_handler/elr_policy.hpp"
-#include "trap_handler/fp_simd.hpp"
 #include "trap_handler/sysreg.hpp"
 #include "trap_handler/trap_handler.hpp"
-#include "trap_handler/wfx.hpp"
 
 #include <array>
 #include <cib/top.hpp>
@@ -50,7 +42,7 @@ void report_unknown_hvc(std::uint32_t func_id) noexcept {
   console::line("[trap_handler] unknown HVC func_id=0x", console::Hex{func_id}, " — SMCCC NOT_SUPPORTED\n");
 }
 
-void dispatch_hvc(TrapContext* ctx) noexcept {
+void dispatch_hvc(TrapContext* ctx, VcpuSlot self) noexcept {
   // SMCCC: the function ID lives in x0 (bits 31:0); the `hvc #imm16`
   // instruction's own immediate (ESR_EL2.ISS) is conventionally 0 and
   // is NOT the function selector.
@@ -60,7 +52,7 @@ void dispatch_hvc(TrapContext* ctx) noexcept {
   // never return through this path anyway.
   static_assert(trap::elr_policy(esr::ExceptionClass::kHvcAa64) == trap::ElrAdvance::kNone &&
                 trap::elr_policy(esr::ExceptionClass::kSmcAa64) == trap::ElrAdvance::kBeforeDispatch);
-  HvcCall call{.ctx = ctx, .func_id = static_cast<std::uint32_t>(ctx->x[0]), .handled = false};
+  HvcCall call{.ctx = ctx, .func_id = static_cast<std::uint32_t>(ctx->x[0]), .self = self, .handled = false};
   cib::service<HvcService>(&call);
 
   if (!call.handled) {
@@ -74,37 +66,14 @@ void dispatch_hvc(TrapContext* ctx) noexcept {
   }
 }
 
-void dispatch_wfx(TrapContext* ctx) noexcept {
-  static_assert(trap::elr_policy(esr::ExceptionClass::kWfx) == trap::ElrAdvance::kBeforeDispatch);
-  WfxCall call{.ctx = ctx, .is_wfe = (ctx->esr & esr::kWfxTiWfe) != 0, .handled = false};
-  cib::service<WfxService>(&call);
-
-  if (!call.handled) {
-    console::write("[trap_handler] unhandled WFx — treated as NOP\n");
-  }
-}
-
-void dispatch_fp_simd(TrapContext* ctx) noexcept {
-  static_assert(trap::elr_policy(esr::ExceptionClass::kFpSimd) == trap::ElrAdvance::kNever);
-  FpSimdCall call{.ctx = ctx, .handled = false};
-  cib::service<FpSimdService>(&call);
-
-  if (!call.handled) {
-    // Returning unhandled would re-trap forever — fault the VM instead.
-    console::write("[trap_handler] unclaimed FP/SIMD trap\n");
-    dump_trap_context(ctx);
-    trap::dispatch_guest_fault(ctx);
-  }
-}
-
-void dispatch_sysreg(TrapContext* ctx) noexcept {
-  SysregCall call{.ctx = ctx, .sysreg = esr::parse_sysreg_trap(ctx->esr), .handled = false};
+void dispatch_sysreg(TrapContext* ctx, VcpuSlot self) noexcept {
+  SysregCall call{.ctx = ctx, .sysreg = esr::parse_sysreg_trap(ctx->esr), .self = self, .handled = false};
   cib::service<SysregService>(&call);
 
   if (!call.handled) {
     console::write("[trap_handler] unclaimed guest sysreg trap\n");
     dump_trap_context(ctx);
-    trap::dispatch_guest_fault(ctx);
+    trap::dispatch_guest_fault(ctx, self);
     return;
   }
 
@@ -116,10 +85,9 @@ void dispatch_sysreg(TrapContext* ctx) noexcept {
 
 } // namespace
 
-// EC-class router for lower-EL synchronous exceptions. Each supported
-// class gets a case that forwards to its dispatch; unhandled guest
-// exceptions are isolated through GuestFaultService.
-void trap_handler_component::handle_lower_sync(TrapContext* ctx) noexcept {
+// Each supported class forwards to its dispatch; WFx and FP/SIMD go back to the guest entry, and
+// unhandled guest exceptions are isolated through GuestFaultService.
+auto trap::route_lower_sync(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome {
   const auto ec = esr::get_ec(ctx->esr);
   // Before the ELR policy moves anything: the syndrome and fault address
   // as the exception arrived, not as the handler left them.
@@ -145,24 +113,23 @@ void trap_handler_component::handle_lower_sync(TrapContext* ctx) noexcept {
   case esr::ExceptionClass::kSmcAa64:
     // Both SMCCC conduits fan out to the same subscribers — HCR_EL2.TSC
     // traps the guest's SMC so it never reaches firmware at EL3.
-    dispatch_hvc(ctx);
-    return;
+    dispatch_hvc(ctx, self);
+    return {};
 
   case esr::ExceptionClass::kWfx:
-    dispatch_wfx(ctx);
-    return;
+    return {.kind = (ctx->esr & esr::kWfxTiWfe) != 0 ? TrapOutcome::Kind::kWfe : TrapOutcome::Kind::kWfi};
 
   case esr::ExceptionClass::kFpSimd:
-    dispatch_fp_simd(ctx);
-    return;
+    static_assert(trap::elr_policy(esr::ExceptionClass::kFpSimd) == trap::ElrAdvance::kNever);
+    return {.kind = TrapOutcome::Kind::kFpSimd};
 
   case esr::ExceptionClass::kMsrMrs:
-    dispatch_sysreg(ctx);
-    return;
+    dispatch_sysreg(ctx, self);
+    return {};
 
   case esr::ExceptionClass::kDataAbortLower:
-    trap::dispatch_data_abort(ctx);
-    return;
+    trap::dispatch_data_abort(ctx, self);
+    return {};
 
   default:
     break;
@@ -181,8 +148,8 @@ void trap_handler_component::handle_lower_sync(TrapContext* ctx) noexcept {
   if (esr::is_lower_sync_guest_fault(ec)) {
     console::write("[trap_handler] unhandled guest synchronous exception\n");
     dump_trap_context(ctx);
-    trap::dispatch_guest_fault(ctx);
-    return;
+    trap::dispatch_guest_fault(ctx, self);
+    return {};
   }
 
   panic::announce("inconsistent lower-EL exception class");
@@ -202,15 +169,7 @@ constexpr std::array<std::string_view, 16> kVectorNames{
 
 } // namespace nova
 
-// ---------------------------------------------------------------------------
-// extern "C" entry points — called directly from vec.S
-// ---------------------------------------------------------------------------
-
 extern "C" {
-
-void el2_trap_lower_sync(nova::TrapContext* ctx) noexcept {
-  cib::service<nova::EL2SyncTrapService>(ctx);
-}
 
 // Every vector with no recovery path funnels here (vec.S TRAP_FATAL_BODY).
 // The dump follows the headline, so this claims through announce() and

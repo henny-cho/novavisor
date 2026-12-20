@@ -7,7 +7,6 @@
 #include "hal/trace.hpp"
 #include "nova/abi/trace_ring.h"
 #include "nova/arch/timebase.hpp"
-#include "nova/arch/trap_context.hpp"
 #include "soft_timer/soft_timer.hpp"
 
 #include <cib/top.hpp>
@@ -28,11 +27,11 @@ OpTable g_ops{};
 // The ring's own opcode: no effect by design. The record is the whole
 // of it — proof the ring runs end to end, and a bracket around a
 // stretch of timeline.
-auto mark(const Record& /*command*/, TrapContext* /*ctx*/) noexcept -> std::uint64_t {
+auto mark(const Record& /*command*/) noexcept -> std::uint64_t {
   return NOVA_CMD_RESULT_OK;
 }
 
-void on_tick(TrapContext* ctx, std::uint64_t arg) noexcept;
+void on_tick(std::uint64_t arg) noexcept;
 
 void arm() noexcept {
   soft_timer::arm(soft_timer::kSlotCommand, hyp_timer::now() + g_period_ticks, &on_tick, 0);
@@ -42,27 +41,18 @@ void arm() noexcept {
 // this ring's protocol assumes. Re-arms unconditionally: an empty ring
 // is the ordinary case, and a slot that stopped on finding nothing
 // would make the declared wait true only once commands were arriving.
-void on_tick(TrapContext* ctx, std::uint64_t /*arg*/) noexcept {
-  // The frame rides in the closure. Not because a handler is known to
-  // need it, but because no layer here should have to know whether one
-  // does — core_gic answers that once, for everybody.
-  //
-  // execute is still reached through its address: taking it keeps the
-  // stop-point symbol from being inlined away and collected with
-  // --gc-sections, which a bare call inside the closure would not.
-  //
-  // The tally is dropped on purpose: execute() emits a trace record per
-  // command, so how many arrived is already on the timeline and a second
-  // count here would be the same fact from a worse vantage point.
-  static void (*const kExecute)(const Record&, TrapContext*) noexcept = &execute;
-  static_cast<void>(g_ring.drain([ctx](const Record& command) { kExecute(command, ctx); }));
+void on_tick(std::uint64_t /*arg*/) noexcept {
+  // execute is reached through its address: taking it keeps the stop-point symbol from being inlined
+  // away and collected with --gc-sections. The tally is dropped: execute() traces every command.
+  static void (*const kExecute)(const Record&) noexcept = &execute;
+  static_cast<void>(g_ring.drain([](const Record& command) { kExecute(command); }));
   arm();
 }
 
 } // namespace
 
-void execute(const Record& command, TrapContext* ctx) noexcept {
-  const std::uint64_t result = g_ops.dispatch(command, ctx);
+void execute(const Record& command) noexcept {
+  const std::uint64_t result = g_ops.dispatch(command);
   // A trace record rather than a channel of its own, so a command and
   // the effects it caused land on one axis in one clock. The two
   // argument words travel unchanged; the opcode and the verdict share

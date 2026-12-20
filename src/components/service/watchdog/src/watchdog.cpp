@@ -24,7 +24,7 @@ DomainArray<VmId, std::uint64_t>              g_armed_generation;
 DomainArray<VmId, std::uint64_t>              g_armed_sequence;
 DomainArray<VmId, std::atomic<std::uint64_t>> g_update_sequence;
 
-void on_expiry(TrapContext* ctx, std::uint64_t arg) noexcept;
+void on_expiry(std::uint64_t arg) noexcept;
 
 void apply_local(VmId vm, std::uint64_t deadline, std::uint64_t generation, std::uint64_t sequence) noexcept {
   if (!watchdog::accepts_update(generation, vcpu::vm_generation(vm), sequence,
@@ -46,7 +46,7 @@ void apply_local(VmId vm, std::uint64_t deadline, std::uint64_t generation, std:
 // busy loop is interruptible there (CNTHP is a physical IRQ, HCR.IMO
 // routes it to EL2). The reset is VM-wide and affinity-routed: the
 // hung VM's vcpu 0 may live on another core.
-void on_expiry(TrapContext* ctx, std::uint64_t arg) noexcept {
+void on_expiry(std::uint64_t arg) noexcept {
   const std::optional<VmId> vm = vm_id(arg); // our own timer argument, still parsed before it names a VM
   if (!vm || !watchdog::accepts_update(g_armed_generation[*vm], vcpu::vm_generation(*vm), g_armed_sequence[*vm],
                                        g_update_sequence[*vm].load(std::memory_order_acquire),
@@ -56,7 +56,7 @@ void on_expiry(TrapContext* ctx, std::uint64_t arg) noexcept {
   g_armed_generation[*vm] = 0;
   g_armed_sequence[*vm]   = 0;
   console::line("[watchdog] VM ", console::Dec{vm->raw()}, " missed its heartbeat window — resetting\n");
-  static_cast<void>(smp::reset_vm(*vm, ctx)); // refused only when a lifecycle already owns the VM
+  static_cast<void>(smp::reset_vm(*vm)); // refused only when a lifecycle already owns the VM
 }
 
 } // namespace
@@ -75,7 +75,7 @@ void watchdog_component::handle_hvc(HvcCall* call) noexcept {
   }
   call->handled = true;
 
-  const VmId          vm         = vm_of(vcpu::current_slot());
+  const VmId          vm         = vm_of(call->self);
   const std::uint64_t window_ms  = call->ctx->x[1];
   const auto          plan       = watchdog::deadline_after_ms(hyp_timer::now(), hyp_timer::freq(), window_ms);
   const std::uint64_t generation = vcpu::vm_generation(vm);

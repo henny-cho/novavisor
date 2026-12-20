@@ -55,8 +55,8 @@ void record_lifecycle_end(VmId vm, LifecycleOutcome outcome) noexcept {
              static_cast<std::uint64_t>(outcome) | (vcpu::vm_generation(vm) << NOVA_TRACE_PAIR_SHIFT));
 }
 
-void on_lifecycle_timeout(TrapContext* ctx, std::uint64_t arg) noexcept;
-void on_dma_drain(TrapContext* ctx, std::uint64_t arg) noexcept;
+void on_lifecycle_timeout(std::uint64_t arg) noexcept;
+void on_dma_drain(std::uint64_t arg) noexcept;
 
 void release_lifecycle(VmId vm) noexcept {
   g_lifecycle_token[vm].store(kLifecycleInactive, std::memory_order_release);
@@ -118,7 +118,7 @@ void arm_dma_poll(VmId vm) noexcept {
                   vm.raw());
 }
 
-void on_dma_drain(TrapContext* /*ctx*/, std::uint64_t arg) noexcept {
+void on_dma_drain(std::uint64_t arg) noexcept {
   const std::optional<VmId> parsed = vm_id(arg); // our own timer argument, still parsed before it names a VM
   if (!parsed || !g_dma_pending[*parsed] || lifecycle_token(*parsed) == kLifecycleInactive) {
     return;
@@ -140,7 +140,7 @@ void on_dma_drain(TrapContext* /*ctx*/, std::uint64_t arg) noexcept {
   finish_lifecycle(vm);
 }
 
-void on_lifecycle_timeout(TrapContext* /*ctx*/, std::uint64_t arg) noexcept {
+void on_lifecycle_timeout(std::uint64_t arg) noexcept {
   const std::optional<VmId> parsed = vm_id(arg); // our own timer argument, still parsed before it names a VM
   if (!parsed) {
     return;
@@ -163,7 +163,7 @@ void on_lifecycle_timeout(TrapContext* /*ctx*/, std::uint64_t arg) noexcept {
       }
       const cpu::CpuId owner = vcpu::owner(*slot);
       if (owner == cpu::id()) {
-        static_cast<void>(vcpu::retire_vcpu(*slot)); // begin retired local vCPUs: none is resident here
+        vcpu::retire_vcpu(*slot);
         acknowledge_quiesce(*slot, epoch);
       } else {
         static_cast<void>(
@@ -202,8 +202,16 @@ void recover_dma_fault(VmId vm, std::uint64_t stream_id, std::uint64_t generatio
 
   console::line("[smp] DMA fault in VM ", console::Dec{vm.raw()}, " sid ", console::Dec{stream_id}, " generation ",
                 console::Dec{generation}, " — resetting\n");
-  if (!reset_vm(vm, nullptr)) {
+  if (!reset_vm(vm)) {
     console::write("[smp] DMA fault recovery already covered by lifecycle\n");
+  }
+}
+
+// A stop or reset must not return to a caller of the same VM while a remote boot owner coordinates it:
+// publish the resident off once the begin request is visible, so the coordinator's live mask excludes it.
+void retire_caller_of(VmId vm) noexcept {
+  if (const std::optional<VcpuSlot> self = vcpu::resident(); self && vm_of(*self) == vm) {
+    vcpu::retire_vcpu(*self);
   }
 }
 
@@ -215,39 +223,23 @@ void recover_dma_fault(VmId vm, std::uint64_t stream_id, std::uint64_t generatio
 // Reports acceptance for the same reason reset_vm does: both run the
 // one quiesce protocol, so a caller that can be told "a lifecycle
 // already owns this VM" for one must be told it for the other.
-// Retiring the caller's own vCPU is separate from that verdict, which
-// is why a refusal can still schedule away.
-auto request_stop(VmId vm, TrapContext* live, bool self_retired) noexcept -> bool {
+auto request_stop(VmId vm) noexcept -> bool {
   std::uint64_t expected = kLifecycleInactive;
   if (!g_lifecycle_token[vm].compare_exchange_strong(expected, kLifecycleReserved, std::memory_order_acq_rel)) {
-    if (self_retired) {
-      vcpu::schedule_after_retire(live); // a concurrent lifecycle owns the VM; we still gave up our frame
-    }
     return false;
   }
   vcpu::begin_lifecycle_transition();
 
-  const std::optional<VcpuSlot> self = vcpu::resident();
-  const VcpuSlot                boot = boot_slot(vm);
+  const VcpuSlot boot = boot_slot(vm);
   if (vcpu::owner(boot) == cpu::id()) {
-    const BeginLifecycleResult result = begin_lifecycle_local(vm, LifecycleMode::kStop);
-    if (result.schedule_required || self_retired) {
-      vcpu::schedule_after_retire(live);
-    }
-    return result.accepted;
+    return begin_lifecycle_local(vm, LifecycleMode::kStop);
   }
-
   if (!enqueue(vcpu::owner(boot), {.op = Op::kBeginStop, .slot = boot}, true)) {
     release_lifecycle(vm);
     console::write("[smp] stop rejected: coordinator mailbox unavailable\n");
-    if (self_retired) {
-      vcpu::schedule_after_retire(live);
-    }
     return false;
   }
-  if (self_retired || (self && vm_of(*self) == vm && vcpu::retire_vcpu(*self))) {
-    vcpu::schedule_after_retire(live);
-  }
+  retire_caller_of(vm);
   return true;
 }
 
@@ -288,15 +280,14 @@ void acknowledge_quiesce(VcpuSlot slot, std::uint64_t epoch) noexcept {
   }
 }
 
-// Runs only on the VM boot VCPU's owner. A successful request can also
-// require scheduling away from a live frame retired during quiesce.
-auto begin_lifecycle_local(VmId vm, LifecycleMode mode) noexcept -> BeginLifecycleResult {
+// Runs only on the VM boot vCPU's owner. A local vCPU retired here leaves its core at the next guest exit.
+auto begin_lifecycle_local(VmId vm, LifecycleMode mode) noexcept -> bool {
   if (lifecycle_token(vm) != kLifecycleReserved) {
-    return {}; // stale begin request; its lifecycle was already resolved
+    return false; // stale begin request; its lifecycle was already resolved
   }
   if (vcpu::owner(boot_slot(vm)) != cpu::id()) {
     release_lifecycle(vm);
-    return {};
+    return false;
   }
 
   std::uint32_t live_mask = 0;
@@ -311,7 +302,7 @@ auto begin_lifecycle_local(VmId vm, LifecycleMode mode) noexcept -> BeginLifecyc
   if (!plan.accepted) {
     tracker.cancel();
     release_lifecycle(vm);
-    return {};
+    return false;
   }
   g_lifecycle_token[vm].store(plan.epoch, std::memory_order_release);
   g_lifecycle_mode[vm]  = mode;
@@ -332,7 +323,7 @@ auto begin_lifecycle_local(VmId vm, LifecycleMode mode) noexcept -> BeginLifecyc
       tracker.cancel();
       release_lifecycle(vm);
       console::write("[smp] lifecycle rejected: target core offline\n");
-      return {};
+      return false;
     }
   }
 
@@ -363,13 +354,12 @@ auto begin_lifecycle_local(VmId vm, LifecycleMode mode) noexcept -> BeginLifecyc
     }
   }
 
-  bool schedule_required = false;
   for (std::size_t v = 0; const auto slot = vcpu_slot(vm, v); ++v) {
     if ((live_mask & (std::uint32_t{1} << v)) == 0U) {
       continue;
     }
     if (vcpu::owner(*slot) == cpu::id()) {
-      schedule_required = vcpu::retire_vcpu(*slot) || schedule_required;
+      vcpu::retire_vcpu(*slot);
       acknowledge_quiesce(*slot, plan.epoch);
     }
   }
@@ -377,7 +367,7 @@ auto begin_lifecycle_local(VmId vm, LifecycleMode mode) noexcept -> BeginLifecyc
   if (tracker.ready()) {
     finish_lifecycle(vm);
   }
-  return {.accepted = true, .schedule_required = schedule_required};
+  return true;
 }
 
 auto start_vm(VmId vm) noexcept -> bool {
@@ -433,34 +423,30 @@ auto cpu_on(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) noexce
   return PSCI_SUCCESS;
 }
 
-auto stop_vm(VmId vm, TrapContext* live) noexcept -> bool {
+auto stop_vm(VmId vm) noexcept -> bool {
   if (!vcpu::vm_on(vm)) {
     return false;
   }
-  return request_stop(vm, live, /*self_retired=*/false);
+  return request_stop(vm);
 }
 
-void cpu_off(VcpuSlot slot, TrapContext* live) noexcept {
+void cpu_off(VcpuSlot slot) noexcept {
   // Retire first, then decide: the published Off transition is atomic,
   // so among concurrent sibling CPU_OFFs whoever then observes the VM
   // fully off funnels into the stop path, whose lifecycle-token CAS
   // makes a duplicate caller a no-op. No lock is held across the
   // retirement's timer reprogramming (the old per-VM power lock was
   // this file's only second serialization mechanism).
-  const VmId vm      = vm_of(slot);
-  const bool retired = vcpu::retire_vcpu(slot);
+  const VmId vm = vm_of(slot);
+  vcpu::retire_vcpu(slot);
   if (!vcpu::vm_on(vm)) {
     // A concurrent sibling may own the stop already; either way this
     // caller's vCPU is off, which is all CPU_OFF promises.
-    static_cast<void>(request_stop(vm, live, retired));
-    return;
-  }
-  if (retired) {
-    vcpu::schedule_after_retire(live);
+    static_cast<void>(request_stop(vm));
   }
 }
 
-auto reset_vm(VmId vm, TrapContext* live) noexcept -> bool {
+auto reset_vm(VmId vm) noexcept -> bool {
   if (!vcpu::vm_on(vm)) {
     return false;
   }
@@ -473,11 +459,7 @@ auto reset_vm(VmId vm, TrapContext* live) noexcept -> bool {
 
   const VcpuSlot boot = boot_slot(vm);
   if (vcpu::owner(boot) == cpu::id()) {
-    const BeginLifecycleResult result = begin_lifecycle_local(vm, LifecycleMode::kReset);
-    if (result.schedule_required) {
-      vcpu::schedule_after_retire(live);
-    }
-    return result.accepted;
+    return begin_lifecycle_local(vm, LifecycleMode::kReset);
   }
 
   if (!enqueue(vcpu::owner(boot), {.op = Op::kBeginReset, .slot = boot}, true)) {
@@ -486,12 +468,7 @@ auto reset_vm(VmId vm, TrapContext* live) noexcept -> bool {
     return false;
   }
 
-  // SYSTEM_RESET must not return to a secondary caller while the boot
-  // owner coordinates the VM. Publish it off after the begin request is
-  // visible; the coordinator's live mask will then exclude it.
-  if (const std::optional<VcpuSlot> self = vcpu::resident(); self && vm_of(*self) == vm && vcpu::retire_vcpu(*self)) {
-    vcpu::schedule_after_retire(live);
-  }
+  retire_caller_of(vm);
   return true;
 }
 
@@ -506,28 +483,27 @@ namespace {
 // only a second caller reaches it. Out of range is told apart from
 // refused: the row advertises the VM band, and an advertised band the
 // handler answered STATE for would be a band it did not really enforce.
-auto command_stop(const command::Record& c, TrapContext* ctx) noexcept -> std::uint64_t {
+auto command_stop(const command::Record& c) noexcept -> std::uint64_t {
   const std::optional<VmId> vm = vm_id(c.a);
   if (!vm) {
     return NOVA_CMD_RESULT_RANGE;
   }
-  return smp::stop_vm(*vm, ctx) ? NOVA_CMD_RESULT_OK : NOVA_CMD_RESULT_STATE;
+  return smp::stop_vm(*vm) ? NOVA_CMD_RESULT_OK : NOVA_CMD_RESULT_STATE;
 }
 
-auto command_reset(const command::Record& c, TrapContext* ctx) noexcept -> std::uint64_t {
+auto command_reset(const command::Record& c) noexcept -> std::uint64_t {
   const std::optional<VmId> vm = vm_id(c.a);
   if (!vm) {
     return NOVA_CMD_RESULT_RANGE;
   }
-  return smp::reset_vm(*vm, ctx) ? NOVA_CMD_RESULT_OK : NOVA_CMD_RESULT_STATE;
+  return smp::reset_vm(*vm) ? NOVA_CMD_RESULT_OK : NOVA_CMD_RESULT_STATE;
 }
 
-auto command_start(const command::Record& c, TrapContext* /*ctx*/) noexcept -> std::uint64_t {
+auto command_start(const command::Record& c) noexcept -> std::uint64_t {
   const std::optional<VmId> vm = vm_id(c.a);
   if (!vm) {
     return NOVA_CMD_RESULT_RANGE;
   }
-  // No frame: starting a VM does not retire the caller.
   return smp::start_vm(*vm) ? NOVA_CMD_RESULT_OK : NOVA_CMD_RESULT_STATE;
 }
 
@@ -555,15 +531,15 @@ void smp_component::handle_hvc(HvcCall* call) noexcept {
 
 void smp_component::handle_guest_fault(GuestFaultCall* call) noexcept {
   call->handled       = true;
-  const VcpuSlot slot = vcpu::current_slot();
+  const VcpuSlot slot = call->self;
   const VmId     vm   = vm_of(slot);
   console::line("[smp] guest fault in VM ", console::Dec{vm.raw()}, " vCPU ", console::Dec{vcpu_of(slot)},
                 " — resetting\n");
-  if (!smp::reset_vm(vm, call->ctx)) {
+  if (!smp::reset_vm(vm)) {
     // Both refused means a lifecycle already owns the VM, which is the
     // recovery this fault wanted.
     console::write("[smp] guest fault recovery unavailable — stopping VM\n");
-    static_cast<void>(smp::stop_vm(vm, call->ctx));
+    static_cast<void>(smp::stop_vm(vm));
   }
 }
 

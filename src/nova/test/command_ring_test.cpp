@@ -84,7 +84,7 @@ TEST(CommandRingFormat, GeometryIsPublishedAndTheMagicComesLast) {
 // One op with distinct non-zero values in every field: a member written
 // from the wrong source, or not written at all, shows up as a different
 // number rather than as the same default the rest of the page has.
-auto stub(const Record&, nova::TrapContext*) noexcept -> std::uint64_t {
+auto stub(const Record&) noexcept -> std::uint64_t {
   return NOVA_CMD_RESULT_OK;
 }
 
@@ -130,11 +130,11 @@ TEST(CommandOpTable, AnOpNobodyClaimedIsUnknownRatherThanCarriedOut) {
   nova::command::OpTable ops;
   ASSERT_TRUE(ops.declare(kSpi));
 
-  EXPECT_EQ(ops.dispatch(command(NOVA_CMD_OP_SPI), nullptr), NOVA_CMD_RESULT_OK);
-  EXPECT_EQ(ops.dispatch(command(NOVA_CMD_OP_SLICE), nullptr), NOVA_CMD_RESULT_UNKNOWN);
+  EXPECT_EQ(ops.dispatch(command(NOVA_CMD_OP_SPI)), NOVA_CMD_RESULT_OK);
+  EXPECT_EQ(ops.dispatch(command(NOVA_CMD_OP_SLICE)), NOVA_CMD_RESULT_UNKNOWN);
   // Too wide to name in the answering record, so it cannot be claimed
   // either — otherwise the answer would carry some other op's name.
-  EXPECT_EQ(ops.dispatch(command(NOVA_CMD_ANSWER_MASK + 1), nullptr), NOVA_CMD_RESULT_UNKNOWN);
+  EXPECT_EQ(ops.dispatch(command(NOVA_CMD_ANSWER_MASK + 1)), NOVA_CMD_RESULT_UNKNOWN);
 }
 
 TEST(CommandOpTable, OneOpHasOneOwnerAndTheTableIsBoundedByThePage) {

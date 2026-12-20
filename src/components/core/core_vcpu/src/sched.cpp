@@ -28,6 +28,7 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <utility>
 
 namespace nova {
 
@@ -38,7 +39,7 @@ namespace {
 // argument is checked before it is narrowed: an INTID of 2^32 + 30
 // passes a range test on the truncated value and posts an interrupt
 // nobody asked for.
-auto command_spi(const command::Record& c, TrapContext* /*ctx*/) noexcept -> std::uint64_t {
+auto command_spi(const command::Record& c) noexcept -> std::uint64_t {
   const std::optional<VmId> vm = vm_id(c.a);
   if (!vm || c.b > std::numeric_limits<std::uint32_t>::max()) {
     return NOVA_CMD_RESULT_RANGE;
@@ -51,7 +52,7 @@ auto command_spi(const command::Record& c, TrapContext* /*ctx*/) noexcept -> std
   return vgic::post_spi(*vm, static_cast<std::uint32_t>(c.b)) ? NOVA_CMD_RESULT_OK : NOVA_CMD_RESULT_RANGE;
 }
 
-auto command_slice(const command::Record& c, TrapContext* /*ctx*/) noexcept -> std::uint64_t {
+auto command_slice(const command::Record& c) noexcept -> std::uint64_t {
   return vcpu::set_slice_us(c.a) ? NOVA_CMD_RESULT_OK : NOVA_CMD_RESULT_RANGE;
 }
 
@@ -104,6 +105,8 @@ namespace vcpu {
 DomainArray<VcpuSlot, Vcpu> g_vcpus;
 std::atomic<std::uint64_t>  g_slice_ticks{0};
 PerCpu<CpuSched>            g_sched;
+// The switch this core owes its frame at the next guest exit (commit_switch).
+PerCpu<sched::SwitchIntent> g_switch;
 
 bool g_scheduler_started = false;
 
@@ -148,10 +151,10 @@ auto pick_next() noexcept -> std::optional<VcpuSlot> {
 
 // Swap the resident VCPU: park the outgoing guest's state (trap frame,
 // EL1 bank, vGIC CPU interface), load the incoming one, retarget
-// Stage 2. The caller returns through vec.S which restores *live — now
+// Stage 2. The caller returns through vec.S which restores *frame — now
 // the new guest. The outgoing state survives as set by the caller
 // (kBlocked/kOff); a still-running one becomes kReady.
-void switch_to(TrapContext* live, VcpuSlot next_slot) noexcept {
+void switch_to(TrapContext* frame, VcpuSlot next_slot) noexcept {
   CpuSched&                     cs   = g_sched.local();
   Vcpu&                         next = g_vcpus[next_slot];
   const std::optional<VcpuSlot> prev = vgic::resident();
@@ -160,7 +163,7 @@ void switch_to(TrapContext* live, VcpuSlot next_slot) noexcept {
 
   if (prev) {
     Vcpu& cur     = g_vcpus[*prev];
-    cur.ctx       = *live;
+    cur.ctx       = *frame;
     cur.el1       = arch::read_el1_bank();
     cur.synced_at = telemetry::last_turn();
     vgic::unload();
@@ -169,7 +172,7 @@ void switch_to(TrapContext* live, VcpuSlot next_slot) noexcept {
     }
   }
 
-  *live = next.ctx;
+  *frame = next.ctx;
   arch::write_el1_bank(next.el1);
   vgic::load(next_slot);
   mmu::switch_vm(vm_of(next_slot).raw());
@@ -191,35 +194,46 @@ void switch_to(TrapContext* live, VcpuSlot next_slot) noexcept {
 // passed — make it runnable. Injection happens naturally once it is
 // resident again: the restored CNTV meets its condition and fires the
 // physical PPI (single delivery path, no duplication).
-void on_cntv_wake(TrapContext* /*ctx*/, std::uint64_t index) noexcept {
+void on_cntv_wake(std::uint64_t index) noexcept {
   if (const std::optional<VcpuSlot> slot = VcpuSlot::from(index)) { // armed by block_current with a slot's raw()
     wake(*slot);
   }
 }
 
-// Slice expiry (runs in soft_timer's IRQ drain, HVC-identical frame
-// swap): round-robin away from the resident VCPU.
-void on_slice(TrapContext* ctx, std::uint64_t /*arg*/) noexcept {
-  yield_current(ctx);
-  reschedule_slice(); // yield may have found nobody — re-arm or park
+// Slice expiry (soft_timer's IRQ drain): round-robin away from the resident at the IRQ exit.
+void on_slice(std::uint64_t /*arg*/) noexcept {
+  request_switch(sched::SwitchIntent::kYield);
 }
 
-// Leave the current VCPU as its caller marked it (kBlocked/kOff) and
-// run the next runnable one. With nothing runnable, idle at EL2: wfi
-// falls through on any pending physical IRQ even with PSTATE.I masked,
-// and drain dispatches it (soft-timer wake, doorbell, cross-call)
-// without taking an exception. The machine halts once every VM
-// machine-wide has retired; a core whose own set is merely empty
-// keeps idling — a cross-call may hand it new work.
-void schedule_out(TrapContext* live) noexcept {
+// Round-robin to the next kReady vCPU, re-arming or parking the slice when nobody else is ready.
+void yield_now(TrapContext* frame) noexcept {
+  const std::optional<VcpuSlot> resident = vgic::resident();
+  if (const std::optional<VcpuSlot> next = pick_next(); resident && next && next != resident) {
+    switch_to(frame, *next);
+    return;
+  }
+  reschedule_slice();
+}
+
+// Wait at EL2 for the next physical IRQ: wfi falls through even with PSTATE.I masked and drain
+// dispatches it. Not a guest entry, so whatever the handlers requested is dropped: the caller picks.
+void wait_at_el2() noexcept {
+  __asm__ volatile("wfi");
+  core_gic::drain();
+  g_switch.local() = sched::SwitchIntent::kNone;
+}
+
+// Run the next runnable vCPU, or wait at EL2 until one appears; halts once every VM machine-wide has
+// retired, while a core whose own set is merely empty keeps waiting for a cross-call.
+void schedule_out(TrapContext* frame) noexcept {
   for (;;) {
     if (const std::optional<VcpuSlot> next = pick_next()) {
       if (next == vgic::resident()) {
-        // Woke itself while idling — resume without a frame swap.
+        // Woke itself while the core waited — resume without a frame swap.
         g_vcpus[*next].state = sched::State::kRunning;
         reschedule_slice();
       } else {
-        switch_to(live, *next);
+        switch_to(frame, *next);
       }
       return;
     }
@@ -247,44 +261,45 @@ void schedule_out(TrapContext* live) noexcept {
       halt();
     }
 
-    // Mark the idle window so a drain epilogue that retires state does
-    // not recurse into a nested scheduler (each nesting level would
-    // stack another idle frame) — this loop's own re-check picks up
-    // whatever the handlers changed.
-    g_sched.local().idling = true;
-    __asm__ volatile("wfi");
-    core_gic::drain(live);
-    g_sched.local().idling = false;
-    // An IRQ handler can retire the old resident and install a fresh
-    // running context (reset quiesce followed by CPU_ON). Unwind this
-    // idle frame instead of parking the new running context again.
-    if (const std::optional<VcpuSlot> resident = vgic::resident();
-        resident && g_vcpus[*resident].state == sched::State::kRunning) {
-      return;
-    }
+    wait_at_el2();
   }
 }
 
 } // namespace
 
-// Take the resident VCPU's shadow of the registers that live in
-// hardware, once per published turn. The turn instant is both the gate
-// and the age stamped into the shadow, so what limits the cost and what
-// reports the freshness cannot disagree — and the skip every door but
-// one in fifty takes is a load and a branch.
-void sync_resident(TrapContext* live) noexcept {
+// Name the vCPU a guest entry came from and take its shadow of the registers that live in hardware,
+// once per published turn: the turn instant is both the gate and the age stamped into the shadow.
+auto enter_from_guest(TrapContext* ctx) noexcept -> VcpuSlot {
   const std::optional<VcpuSlot> resident = vgic::resident();
   if (!resident) {
-    return;
+    panic::fail("[core_vcpu] guest entry on a core with no vCPU loaded");
   }
   Vcpu&               v    = g_vcpus[*resident];
   const std::uint64_t turn = telemetry::last_turn();
-  if (!sched::shadow_due(v.state, turn, v.synced_at)) {
+  if (sched::shadow_due(v.state, turn, v.synced_at)) {
+    v.ctx       = *ctx;
+    v.el1       = arch::read_el1_bank();
+    v.synced_at = turn;
+  }
+  return *resident;
+}
+
+void request_switch(sched::SwitchIntent intent) noexcept {
+  sched::SwitchIntent& owed = g_switch.local();
+  owed                      = sched::raise(owed, intent);
+}
+
+void commit_switch(TrapContext* frame) noexcept {
+  switch (std::exchange(g_switch.local(), sched::SwitchIntent::kNone)) {
+  case sched::SwitchIntent::kNone:
+    return;
+  case sched::SwitchIntent::kYield:
+    yield_now(frame);
+    return;
+  case sched::SwitchIntent::kScheduleOut:
+    schedule_out(frame);
     return;
   }
-  v.ctx       = *live;
-  v.el1       = arch::read_el1_bank();
-  v.synced_at = turn;
 }
 
 // Keep the preemption slice armed exactly while the resident VCPU has
@@ -331,11 +346,8 @@ auto set_slice_us(std::uint64_t microseconds) noexcept -> bool {
 
 [[noreturn]] void enter_cpu() noexcept {
   g_scheduler_started = true;
-  // Scratch frame for IRQ drain while no guest has ever run on this
-  // core. Callbacks never frame-swap into it: with no resident VCPU
-  // the slice is parked and yield is a no-op — a cross-call start
-  // marks kReady and the pick below performs the first entry.
-  TrapContext idle{};
+  // Not a guest entry, so nothing commits here: a cross-call start marks kReady and the pick below
+  // performs the first entry.
   for (;;) {
     if (const std::optional<VcpuSlot> next = pick_next()) {
       CpuSched& cs = g_sched.local();
@@ -351,25 +363,18 @@ auto set_slice_us(std::uint64_t microseconds) noexcept -> bool {
       reschedule_slice();
       nova_vcpu_enter(v.ctx.elr, v.ctx.sp, v.ctx.spsr, v.ctx.x[0]);
     }
-    g_sched.local().idling = true;
-    __asm__ volatile("wfi");
-    core_gic::drain(&idle);
-    g_sched.local().idling = false;
+    wait_at_el2();
   }
 }
 
-void yield_current(TrapContext* live) noexcept {
-  const std::optional<VcpuSlot> resident = vgic::resident();
-  if (!resident) {
-    return; // idle core — nothing to yield away from
-  }
-  if (const std::optional<VcpuSlot> next = pick_next(); next && next != resident) {
-    switch_to(live, *next);
-  }
+void yield_current() noexcept {
+  request_switch(sched::SwitchIntent::kYield);
 }
 
-void block_current(TrapContext* live) noexcept {
-  const VcpuSlot self = current_slot();
+namespace {
+
+// Park `self` as kBlocked and leave the core at the exit.
+void block_current(VcpuSlot self) noexcept {
   g_vcpus[self].state = sched::State::kBlocked;
 
   // The resident CNTV is live in hardware, but once parked in the EL1
@@ -382,8 +387,19 @@ void block_current(TrapContext* live) noexcept {
     soft_timer::arm(soft_timer::kSlotCntvWake + self.raw(), hyp_timer::guest_cntv_cval() + cntvoff(vm_of(self)),
                     &on_cntv_wake, self.raw());
   }
+  request_switch(sched::SwitchIntent::kScheduleOut);
+}
 
-  schedule_out(live);
+} // namespace
+
+void wait_for_interrupt(VcpuSlot self) noexcept {
+  if (vgic::reevaluate(self)) {
+    return; // a deliverable vIRQ makes the wait architecturally a NOP
+  }
+  // A guest waiting for input often parks with an unterminated line buffered (a shell prompt): emit it so
+  // the console shows the prompt instead of holding it until the next newline.
+  console_mux::flush(self);
+  block_current(self);
 }
 
 void wake(VcpuSlot index) noexcept {
@@ -393,23 +409,6 @@ void wake(VcpuSlot index) noexcept {
   g_vcpus[index].state = sched::State::kReady;
   soft_timer::cancel(soft_timer::kSlotCntvWake + index.raw());
   reschedule_slice(); // the resident VCPU just gained a competitor
-}
-
-void schedule_after_retire(TrapContext* live) noexcept {
-  if (g_sched.local().idling) {
-    return; // already inside the idle loop — its own re-check takes over (no nested scheduler)
-  }
-  if (core_gic::defer_if_dispatching(&schedule_after_retire)) {
-    return; // mid-dispatch: core_gic runs this again at its own switch point
-  }
-  // Past here the switch happens now, so a frame is required. Callers
-  // that have none (VM-owner callbacks) reach this only through the
-  // branch above, which supplies the drain's own. Arriving here without
-  // one means that rule broke: report it rather than switch into null.
-  if (live == nullptr) {
-    panic::fail("retire needs a frame outside interrupt dispatch");
-  }
-  schedule_out(live);
 }
 
 auto post_virq(VcpuSlot slot, std::uint32_t vintid) noexcept -> bool {
@@ -453,64 +452,33 @@ auto power_state(VcpuSlot slot) noexcept -> PowerState {
   return valid_slot(slot) ? published_power(slot) : PowerState::kOff;
 }
 
-} // namespace vcpu
-
-void core_vcpu_component::handle_fp_simd(FpSimdCall* call) noexcept {
-  call->handled = true;
-
+void claim_fp(VcpuSlot self) noexcept {
   // Make FP access legal first (ISB inside) — the bank moves below run
   // at EL2 and would self-trap otherwise.
-  vcpu::seed_fp_trap(false);
+  seed_fp_trap(false);
 
-  const VcpuSlot                cur  = vcpu::current_slot();
-  const std::optional<VcpuSlot> prev = vcpu::g_sched.local().fp.claim(cur);
-  if (prev == cur) {
+  const std::optional<VcpuSlot> prev = g_sched.local().fp.claim(self);
+  if (prev == self) {
     return; // spurious — already the owner, state is already live
   }
   if (prev) {
-    nova_fp_save(&vcpu::g_vcpus[*prev].fp);
+    nova_fp_save(&g_vcpus[*prev].fp);
   }
-  nova_fp_restore(&vcpu::g_vcpus[cur].fp);
+  nova_fp_restore(&g_vcpus[self].fp);
 }
 
-void core_vcpu_component::handle_wfx(WfxCall* call) noexcept {
-  call->handled = true;
-  if (call->is_wfe) {
-    vcpu::yield_current(call->ctx); // spin-wait hint — give the core away once
-    return;
-  }
-  const VcpuSlot self = vcpu::current_slot();
-  if (vgic::reevaluate(self)) {
-    return; // pending wake-up event → architecturally a NOP
-  }
-  // A guest idling for input often parks with an unterminated line
-  // buffered (a shell prompt) — emit it so the console shows the
-  // prompt instead of holding it until the next newline.
-  console_mux::flush(self);
-  vcpu::block_current(call->ctx);
-}
+} // namespace vcpu
 
 void core_vcpu_component::handle_hvc(HvcCall* call) noexcept {
   switch (call->func_id) {
   case NOVA_HVC_FN_YIELD:
     call->handled   = true;
-    call->ctx->x[0] = 0; // written before the frame swap parks it
-    vcpu::yield_current(call->ctx);
+    call->ctx->x[0] = 0; // the exit saves the frame with it
+    vcpu::yield_current();
     return;
   default:
     return; // not ours — VM_START lives in smp (affinity routing)
   }
-}
-
-// The two doors a guest returns through. Neither claims the call: an
-// unclaimed INTID must still reach the dispatcher's report, and a
-// syndrome class must still reach its router.
-void core_vcpu_component::sync_on_trap(TrapContext* ctx) noexcept {
-  vcpu::sync_resident(ctx);
-}
-
-void core_vcpu_component::sync_on_irq(IrqCall* call) noexcept {
-  vcpu::sync_resident(call->ctx);
 }
 
 } // namespace nova

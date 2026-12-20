@@ -271,13 +271,13 @@ auto start_vcpu(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) no
 
 // Retire one vCPU (CPU_OFF, VM-wide stop fan-out). The watchdog belongs
 // to the boot vCPU's core, so retiring vCPU 0 always disarms it there.
-auto retire_vcpu(VcpuSlot slot) noexcept -> bool {
+void retire_vcpu(VcpuSlot slot) noexcept {
   if (owner(slot) != cpu::id()) {
-    return false;
+    return;
   }
   if (g_vcpus[slot].state == sched::State::kOff) {
     cancel_start(slot); // quiesce also cancels an accepted CPU_ON not yet executed
-    return false;
+    return;
   }
   const bool was_current    = vgic::resident() == slot;
   g_vcpus[slot].state       = sched::State::kOff;
@@ -293,8 +293,8 @@ auto retire_vcpu(VcpuSlot slot) noexcept -> bool {
     vgic::unload(); // parks the interface: no maintenance IRQ can name the retired vCPU
     g_sched.local().since = hyp_timer::now_relaxed();
     reschedule_slice();
+    request_switch(sched::SwitchIntent::kScheduleOut); // the frame still holds the retired guest
   }
-  return was_current;
 }
 
 auto prepare_reset_quiesced_vm(VmId vm) noexcept -> std::uint64_t {

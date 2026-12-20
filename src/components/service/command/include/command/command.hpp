@@ -45,7 +45,7 @@ void start() noexcept;
 // symbol survives: the event catalogue offers it as a stop point, and a
 // reader breaking here holds the machine at the instant one takes
 // effect.
-void execute(const Record& command, TrapContext* ctx) noexcept;
+void execute(const Record& command) noexcept;
 
 } // namespace nova::command
 

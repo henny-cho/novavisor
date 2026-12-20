@@ -35,7 +35,7 @@ _PLACE = abi.read_defines(
 
 def _cpu_sched(since: int, fp_trap: bool = True) -> bytes:
     """One CpuSched as the firmware lays it out; the optional FP owner is its value, then its engaged flag."""
-    return struct.pack("<QQ?7x??6x", since, 0, False, fp_trap, False)
+    return struct.pack("<QQ?7x?7x", since, 0, False, fp_trap)
 
 
 def _observed_top() -> int:
@@ -265,11 +265,11 @@ class ElfRamProviderTest(unittest.TestCase):
         # JSON reader would have to recognise.
         self.assertEqual(
             cpus[0],
-            {"since": 0x2000, "fp": None, "fp_trap": True, "idling": False},
+            {"since": 0x2000, "fp": None, "fp_trap": True},
         )
         self.assertEqual(
             cpus[1],
-            {"since": 0, "fp": None, "fp_trap": False, "idling": False},
+            {"since": 0, "fp": None, "fp_trap": False},
         )
 
     def test_a_short_backend_is_rejected(self):

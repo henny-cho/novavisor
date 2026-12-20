@@ -15,7 +15,7 @@ using Queue = TimerQueue<4>;
 
 std::vector<std::uint64_t> g_fired;
 
-void record(nova::TrapContext* /*ctx*/, std::uint64_t arg) {
+void record(std::uint64_t arg) noexcept {
   g_fired.push_back(arg);
 }
 
@@ -24,7 +24,7 @@ auto drain(Queue& q, std::uint64_t now) -> std::vector<std::uint64_t> {
   g_fired.clear();
   Queue::Expired due;
   while (q.pop_expired(now, due)) {
-    due.fn(nullptr, due.arg);
+    due.fn(due.arg);
   }
   return g_fired;
 }
@@ -91,7 +91,7 @@ TEST(TimerQueue, CancelledSlotCanBeReArmed) {
 // it lies in the future.
 Queue* g_rearm_queue = nullptr;
 
-void rearm_self(nova::TrapContext* /*ctx*/, std::uint64_t arg) {
+void rearm_self(std::uint64_t arg) noexcept {
   g_fired.push_back(arg);
   g_rearm_queue->arm(0, 1000, &record, arg + 1);
 }

@@ -1,21 +1,8 @@
 #pragma once
 
-// components/soft_timer/include/soft_timer/soft_timer.hpp
-//
-// Multiplexes the single EL2 physical one-shot (CNTHP, PPI 26) into
-// fixed software deadline slots (timer_queue.hpp). Slot owners:
-//   kSlotSlice        scheduler time slice (core_vcpu)
-//   kSlotLegacyTimer  HVC_TIMER_SET one-shot (core_timer)
-//   kSlotCntvWake+i   parked-CNTV wake-up for blocked VCPU i (core_vcpu)
-//   kSlotWatchdog+i   heartbeat deadline for VM i (watchdog)
-//   kSlotLifecycle+i  quiesce ACK deadline for VM i (smp boot owner)
-//   kSlotDmaDrain+i   non-blocking DMA drain polling for VM i
-//   kSlotCommand      host command ring drain, primary core (command)
-//
-// Expiry runs inside IRQ dispatch: callbacks receive the live trap
-// frame and may swap it (preemption). The hardware timer is
-// reprogrammed to the earliest remaining deadline after every
-// mutation, so clients never touch CNTHP directly.
+// Multiplexes the EL2 physical one-shot (CNTHP, PPI 26) into fixed deadline slots, reprogramming it
+// to the earliest remaining deadline after every mutation. Callbacks run inside IRQ dispatch: they may
+// request a vCPU switch, which waits for the guest exit, but never perform one.
 
 #include "core_gic/core_gic.hpp"
 #include "nova/abi/guest.hpp"
@@ -43,7 +30,7 @@ inline constexpr std::size_t kSlotCount       = kSlotTelemetry + 1;
 // Enable the CNTHP PPI at the GIC (RuntimeStart).
 void init() noexcept;
 
-// Arm (or overwrite) `slot` to run `fn(ctx, arg)` once the physical
+// Arm (or overwrite) `slot` to run `fn(arg)` once the physical
 // counter reaches `deadline` (absolute; a past deadline fires
 // immediately).
 void arm(std::size_t slot, std::uint64_t deadline, Callback fn, std::uint64_t arg) noexcept;

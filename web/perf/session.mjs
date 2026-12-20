@@ -92,8 +92,8 @@ const trapCtx = {
 export function readings() {
   const slots = 8;
   return {
-    "sched.cpu": [{ since: 3_990_000, fp: 0, fp_trap: false, idling: false },
-                  { since: 3_995_000, fp: null, fp_trap: false, idling: true }],
+    "sched.cpu": [{ since: 3_990_000, fp: 0, fp_trap: false },
+                  { since: 3_995_000, fp: null, fp_trap: true }],
     "sched.run": Array.from({ length: slots }, (_, i) => (i % 4 ? null : { state: "kRunning" })),
     "sched.slots": Array.from({ length: slots }, (_, i) => (i % 4 ? "kOff" : "kOn")),
     "sched.slice": 10,

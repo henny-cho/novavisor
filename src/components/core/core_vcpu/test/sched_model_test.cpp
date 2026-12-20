@@ -59,6 +59,16 @@ TEST(SchedModel, EmptyRingPicksNothing) {
   EXPECT_EQ(pick_next(std::span<const State>{}, kSlot<0>), std::nullopt);
 }
 
+TEST(SchedModel, SwitchIntentOnlyRises) {
+  using nova::sched::raise;
+  using nova::sched::SwitchIntent;
+  EXPECT_EQ(raise(SwitchIntent::kNone, SwitchIntent::kYield), SwitchIntent::kYield);
+  EXPECT_EQ(raise(SwitchIntent::kYield, SwitchIntent::kScheduleOut), SwitchIntent::kScheduleOut);
+  // A later, weaker request inside the same exit cannot undo a stronger one.
+  EXPECT_EQ(raise(SwitchIntent::kScheduleOut, SwitchIntent::kYield), SwitchIntent::kScheduleOut);
+  EXPECT_EQ(raise(SwitchIntent::kYield, SwitchIntent::kNone), SwitchIntent::kYield);
+}
+
 TEST(SchedModel, SliceNeededOnlyWithReadyCompetitor) {
   const std::array contended{kRunning, kReady};
   const std::array alone{kRunning, kBlocked, kOff, kOff};

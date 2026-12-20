@@ -1,17 +1,9 @@
 #pragma once
 
-// components/trap_handler/include/trap_handler/hvc.hpp
-//
-// HvcService — one guest HVC, dispatched to every subscriber. The
-// function ID is read from ctx->x[0] (SMCCC convention — the
-// `hvc #imm16` instruction's own immediate is always 0); the allocation
-// table lives in nova/abi/hvc_abi.h (shared with the guests).
-//
-// Each subscriber inspects `func_id`, acts only on IDs it implements,
-// and sets `handled = true` for those — silently returning otherwise.
-// If no subscriber claims the call, trap_handler warns and returns
-// SMCCC NOT_SUPPORTED (-1) in the guest's x0.
+// One guest HVC (SMCCC: function ID in x0), offered to every subscriber; each claims only the IDs it
+// implements. Unclaimed, trap_handler answers NOT_SUPPORTED (-1) in x0.
 
+#include "nova/abi/guest.hpp"
 #include "nova/arch/trap_context.hpp"
 
 #include <cstdint>
@@ -28,6 +20,7 @@ struct HvcCall {
   // Full SMCCC function ID (x0 bits 31:0) — standard ranges like PSCI
   // (0x8400_xxxx) need all 32 bits; NOVA's own IDs stay below 0x10000.
   std::uint32_t func_id = 0;
+  VcpuSlot      self; // the trapping vCPU, fixed once at the guest entry
   bool          handled = false;
 };
 

@@ -44,10 +44,10 @@ const SCHED = {
   src: "S",
   data: {
     values: [
-      { fp: 3, fp_trap: false, idling: false },
-      { fp: null, fp_trap: false, idling: true },
+      { fp: 3, fp_trap: false },
+      { fp: null, fp_trap: true },
     ],
-    changed: { 1: { idling: true } },
+    changed: { 1: { fp_trap: true } },
   },
 };
 
@@ -113,8 +113,8 @@ describe("panel drawer", () => {
 
     const cores = findAll(host, "ptable")[0];
     assert.deepEqual(rowsOf(cores), [
-      ["0", "3", "—", "3", "·", "·"],
-      ["1", "7", "—", "—", "·", "●"],
+      ["0", "3", "—", "3", "·"],
+      ["1", "7", "—", "—", "●"],
     ]);
     /* The row number is computed here, so it never lights however much
        the reading beside it moved. */
@@ -484,7 +484,7 @@ describe("readings on the machine's clock", () => {
     topic,
     ts: 1e9,
     src: "S",
-    data: { values: [{ since: 1, fp: null, fp_trap: false, idling: false }], ts: at },
+    data: { values: [{ since: 1, fp: null, fp_trap: false }], ts: at },
   });
 
   const header = (host) => find(host, "pfresh").textContent;

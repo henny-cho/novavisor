@@ -9,7 +9,6 @@
 #include "psci/psci_model.hpp"
 #include "psci/smccc_model.hpp"
 #include "smp/smp.hpp"
-#include "vgic/vgic.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -48,7 +47,7 @@ void psci_component::handle_hvc(HvcCall* call) noexcept {
   // The power call itself, not the SMCCC arch service that shares this
   // subscriber: the edge is about a VM's power state changing.
   trace_emit(NOVA_TRACE_EV_PSCI, call->func_id, call->ctx->x[1], static_cast<std::uint64_t>(v.action));
-  const VcpuSlot self = vcpu::current_slot();
+  const VcpuSlot self = call->self;
   const VmId     vm   = vm_of(self);
 
   switch (v.action) {
@@ -58,14 +57,14 @@ void psci_component::handle_hvc(HvcCall* call) noexcept {
     log_power_event(vm, " system_off\n");
     // SYSTEM_OFF has no return value: a guest that asked to be powered
     // off while a reset already owned the VM still ends up off.
-    static_cast<void>(smp::stop_vm(vm, call->ctx));
+    static_cast<void>(smp::stop_vm(vm));
     return;
   case psci::Action::kSystemReset:
     // Accepted resets do not return: the live frame is replaced by the
     // fresh boot context, or the caller is retired. A request collision
     // can still report INTERNAL_FAILURE to the guest.
     log_power_event(vm, " system_reset\n");
-    if (!smp::reset_vm(vm, call->ctx)) {
+    if (!smp::reset_vm(vm)) {
       call->ctx->x[0] = static_cast<std::uint64_t>(PSCI_INTERNAL_FAILURE);
     }
     return;
@@ -83,17 +82,13 @@ void psci_component::handle_hvc(HvcCall* call) noexcept {
     // Does not return to the caller — only this vCPU retires; its
     // siblings keep running. The last vCPU promotes this to VM stop so
     // assigned DMA cannot survive without an owner.
-    smp::cpu_off(self, call->ctx);
+    smp::cpu_off(self);
     return;
   case psci::Action::kCpuSuspend:
-    // Standby: park the caller exactly like a trapped WFI. A pending
-    // wake-up event is architecturally an immediate return; otherwise
-    // block with the timer-mirrored wake. x0 must read PSCI_SUCCESS on
-    // wake, so seed it before the frame swap parks the caller.
+    // Standby is a trapped WFI by another name: the same wait, so the two cannot differ. x0 must read
+    // PSCI_SUCCESS on wake, and the exit saves the frame with it.
     call->ctx->x[0] = v.ret;
-    if (!vgic::has_deliverable(self)) {
-      vcpu::block_current(call->ctx);
-    }
+    vcpu::wait_for_interrupt(self);
     return;
   case psci::Action::kAffinityInfo: {
     const std::optional<VcpuSlot> target = sibling(vm, call->ctx->x[1]);

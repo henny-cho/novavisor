@@ -54,7 +54,6 @@ struct CpuSched {
   std::uint64_t since = 0;
   fp::Ownership fp;
   bool          fp_trap = false; // meaningless until seed_fp_trap runs on this core
-  bool          idling  = false; // inside schedule_out's wfi+drain loop (see schedule_after_retire)
 };
 
 extern DomainArray<VcpuSlot, Vcpu> g_vcpus;
@@ -66,9 +65,6 @@ extern std::size_t                 g_count; // vCPU slots; boot-immutable after 
 extern std::atomic<std::uint64_t>           g_slice_ticks;
 extern PerCpu<CpuSched>                     g_sched;
 extern lifecycle::RestartBudget<kMaxGuests> g_budget; // per-VM — micro-reboot is a VM-level policy
-// Refresh the resident VCPU's shadow of ctx/el1 from this core's
-// hardware, once per published turn. No-op off a running guest.
-void sync_resident(TrapContext* live) noexcept;
 
 static_assert(std::atomic<PowerState>::is_always_lock_free);
 
@@ -126,5 +122,12 @@ inline void publish_cntvoff(VmId vm, std::uint64_t value) noexcept {
 // Scheduler services the lifecycle transitions reach (sched.cpp).
 void reschedule_slice() noexcept;
 void seed_fp_trap(bool trap) noexcept;
+void request_switch(sched::SwitchIntent intent) noexcept;
+
+// The guest entries. enter_from_guest refreshes the resident's shadow and names it;
+// commit_switch is the only place a frame changes hands, at the exit both entries return through.
+[[nodiscard]] auto enter_from_guest(TrapContext* ctx) noexcept -> VcpuSlot;
+void               commit_switch(TrapContext* frame) noexcept;
+void               claim_fp(VcpuSlot self) noexcept; // lazy FP: save the previous owner, restore `self`
 
 } // namespace nova::vcpu

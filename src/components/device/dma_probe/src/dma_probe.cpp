@@ -192,7 +192,7 @@ void dma_probe_component::handle_hvc(HvcCall* call) noexcept {
     return;
   }
   call->handled   = true;
-  const VmId vm   = vm_of(vcpu::current_slot());
+  const VmId vm   = vm_of(call->self);
   const auto gen  = vcpu::vm_generation(vm);
   call->ctx->x[0] = dma_probe::inject_runtime_fault(vm, gen) ? 0 : kSmcccNotSupported;
 }

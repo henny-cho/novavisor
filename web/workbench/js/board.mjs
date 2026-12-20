@@ -1121,13 +1121,8 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
       put(entry.who, current === null ? "—" : `vm${vmOfSlot(current)}.s${current}`);
       put(
         entry.state,
-        current === null
-          ? cpu?.idling
-            ? "idle — 대기 중"
-            : online === false
-              ? "offline"
-              : "거주 vCPU 없음"
-          : "RUN",
+        /* A core holding no vCPU waits in its idle loop; nothing else empties it. */
+        current === null ? (online === false ? "offline" : "idle — 대기 중") : "RUN",
       );
       const fp = cpu && present(cpu.fp) ? `FP s${cpu.fp}` : "FP —";
       put(entry.detail, `${fp}${cpu?.fp_trap ? " · trap" : ""}`);
@@ -1343,7 +1338,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
       put(entry.home, resident ? `vm${vmOfSlot(resident[0])}.s${resident[0]}` : "없음");
       put(
         entry.rest,
-        ` · FP ${present(cpu.fp) ? `s${cpu.fp}` : "—"} · idling ${cpu.idling ? "예" : "아니오"}`,
+        ` · FP ${present(cpu.fp) ? `s${cpu.fp}` : "—"}`,
       );
       const deadline = programmed[index];
       put(

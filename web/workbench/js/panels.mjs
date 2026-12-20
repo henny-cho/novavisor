@@ -138,7 +138,7 @@ export function createPanels({ tabs, host }) {
           table(
             /* `since` is when the vGIC's resident arrived, so the pair
                reads as which vCPU is on this core and for how long. */
-            ["cpu", "resident", "since", "fp", "fp_trap", "idling"],
+            ["cpu", "resident", "since", "fp", "fp_trap"],
             at("sched.cpu")
               .rows()
               .map((cpu, index) => [
@@ -147,7 +147,6 @@ export function createPanels({ tabs, host }) {
                 cpu.get("since"),
                 cpu.get("fp"),
                 cpu.get("fp_trap"),
-                cpu.get("idling"),
               ]),
           ),
         );

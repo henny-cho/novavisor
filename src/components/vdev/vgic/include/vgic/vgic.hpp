@@ -31,8 +31,6 @@ void cpu_reset(VcpuSlot index) noexcept;
 
 // The vCPU whose state this core's virtual CPU interface holds; empty while the core idles.
 [[nodiscard]] auto resident() noexcept -> std::optional<VcpuSlot>;
-// resident() inside a guest trap, which only a loaded vCPU can raise; panics on an idle core.
-[[nodiscard]] auto trapping() noexcept -> VcpuSlot;
 // Load `slot`'s banked state into this core's parked interface and make it resident.
 void load(VcpuSlot slot) noexcept;
 // Bank the resident's state and park the interface (ICH_HCR_EL2 = 0, LRs zeroed): an idle core

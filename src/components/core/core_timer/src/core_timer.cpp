@@ -22,7 +22,7 @@ PerCpu<core_timer::LegacySlot> g_legacy;
 
 // Legacy-slot expiry (runs in soft_timer's IRQ drain). False from
 // post_virq only when the owner exited meanwhile — nobody to notify.
-void on_timer_set_expiry(TrapContext* /*ctx*/, std::uint64_t owner) noexcept {
+void on_timer_set_expiry(std::uint64_t owner) noexcept {
   core_timer::release(g_legacy.local());
   if (const std::optional<VcpuSlot> slot = VcpuSlot::from(owner)) { // armed with a slot's own raw()
     static_cast<void>(vcpu::post_virq(*slot, kGuestTimerVintid));   // refused only when the owner exited
@@ -41,7 +41,7 @@ void core_timer_component::handle_hvc(HvcCall* call) noexcept {
   call->handled = true;
 
   core_timer::LegacySlot& slot = g_legacy.local();
-  if (!core_timer::try_claim(slot, vcpu::current_slot().raw())) {
+  if (!core_timer::try_claim(slot, call->self.raw())) {
     call->ctx->x[0] = kSmcccNotSupported; // one-shot busy on behalf of another VCPU
     return;
   }

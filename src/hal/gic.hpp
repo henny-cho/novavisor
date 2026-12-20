@@ -102,7 +102,7 @@ inline void send_sgi(cpu::CpuId target, std::uint32_t intid) noexcept {
 
 // Ask every other PE to park at its next trap (hal/panic.hpp). Best
 // effort by design: a core spinning in EL2 with interrupts masked will
-// not take it, but cores running guests or idling in wfi will.
+// not take it, but cores running guests or waiting in wfi will.
 inline void broadcast_panic_stop() noexcept {
   const cpu::CpuId me = cpu::id();
   for (std::size_t i = 0; const auto core = cpu::CpuId::from(i); ++i) {

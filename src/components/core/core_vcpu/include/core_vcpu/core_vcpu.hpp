@@ -5,7 +5,6 @@
 // guest is now resident. Every function naming a vCPU runs on its affinity core (smp routes
 // foreign requests); other cores see only the atomic power-state and counter-offset snapshots.
 
-#include "core_gic/core_gic.hpp"
 #include "core_vcpu/fp_model.hpp"
 #include "core_vcpu/lifecycle_model.hpp"
 #include "core_vcpu/sched_model.hpp"
@@ -16,10 +15,7 @@
 #include "nova/arch/trap_context.hpp"
 #include "telemetry/telemetry.hpp"
 #include "trap_handler/command.hpp"
-#include "trap_handler/fp_simd.hpp"
 #include "trap_handler/hvc.hpp"
-#include "trap_handler/sync_trap.hpp"
-#include "trap_handler/wfx.hpp"
 #include "vgic/vgic.hpp"
 
 #include <cib/top.hpp>
@@ -32,7 +28,7 @@ namespace nova {
 // Per-VCPU runtime state, owned by core_vcpu. `ctx` and `el1` shadow
 // registers that live in hardware while the VCPU is resident, so they
 // are this VCPU's state as of `synced_at` and no earlier — the writers
-// are switch-out, reseed, and the door refresh below. The virtual
+// are switch-out, reseed, and the guest entries' refresh. The virtual
 // interrupt state (redistributor, pending, LR shadows) is owned by the
 // vgic component, keyed by the same index.
 struct Vcpu {
@@ -59,12 +55,10 @@ namespace nova::vcpu {
 // visible, so concurrent callers cannot both report success.
 enum class PowerState : std::uint8_t { kOff, kOnPending, kOn };
 
-// Residency is the vGIC's record of what this core's interface holds.
+// Residency is the vGIC's record of what this core's interface holds. A trap handler names the
+// trapping vCPU by its call's `self` instead: a retirement inside the same trap empties residency.
 [[nodiscard]] inline auto resident() noexcept -> std::optional<VcpuSlot> {
   return vgic::resident();
-}
-[[nodiscard]] inline auto current_slot() noexcept -> VcpuSlot {
-  return vgic::trapping();
 }
 
 // The core a configured vCPU slot runs on, its static affinity: parsed from the guest table once at
@@ -76,16 +70,13 @@ enum class PowerState : std::uint8_t { kOff, kOnPending, kOn };
 // so whoever carries one across rebases it through this.
 auto cntvoff(VmId vm) noexcept -> std::uint64_t;
 
-// Round-robin to the next kReady VCPU; no-op when none is ready.
-// `live` is the trap frame of the calling guest (return values for the
-// yielding guest must be written into it BEFORE calling).
-void yield_current(TrapContext* live) noexcept;
+// Switches happen only where EL2 returns to a guest; these record what the exit owes. Give the core to
+// the next kReady vCPU once (no-op when none is ready).
+void yield_current() noexcept;
 
-// Trapped wfi: park the calling VCPU as kBlocked and schedule away —
-// or idle at EL2 when nothing is runnable. An armed, unmasked CNTV is
-// mirrored into a soft-timer wake-up (parked CNTV state cannot meet
-// its hardware condition while non-resident).
-void block_current(TrapContext* live) noexcept;
+// WFI and PSCI CPU_SUSPEND: return at once when a vIRQ is deliverable, otherwise park `self` as kBlocked
+// (an armed CNTV is mirrored into a soft-timer wake-up) and leave the core at the exit.
+void wait_for_interrupt(VcpuSlot self) noexcept;
 
 // kBlocked → kReady (no-op for other states). Called when a
 // deliverable vIRQ is posted and when the mirrored CNTV deadline
@@ -115,11 +106,9 @@ void               cancel_start(VcpuSlot slot) noexcept;
 // or its VM has retired.
 [[nodiscard]] auto start_vcpu(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) noexcept -> bool;
 
-// Split retirement used by the SMP reset coordinator: publish kOff and
-// return whether the target was resident, allowing the caller to send
-// its ACK before entering the scheduler idle loop.
-[[nodiscard]] auto retire_vcpu(VcpuSlot slot) noexcept -> bool;
-void               schedule_after_retire(TrapContext* live) noexcept;
+// Publish kOff for a local vCPU (CPU_OFF, VM quiesce). A resident target unloads now and leaves the core
+// at the next guest exit, so a coordinator can send its ACK first.
+void retire_vcpu(VcpuSlot slot) noexcept;
 
 // Temporarily keep empty schedulers draining cross-call IRQs while all
 // vCPUs of a VM are quiesced for reset.
@@ -202,24 +191,11 @@ struct VmResetCall {
 
 struct VmResetService : public callback::service<VmResetCall*> {};
 
+// Owns both lower-EL guest entries: each syncs the resident's shadow, routes, then
+// commits the switch the handlers asked for.
 struct core_vcpu_component {
   // Claims HVC_YIELD (HVC_VM_START belongs to smp — affinity routing).
   static void handle_hvc(HvcCall* call) noexcept;
-
-  // Claims every WFx trap: wfe yields, wfi blocks (unless a
-  // deliverable vIRQ is already pending — then it is a NOP).
-  static void handle_wfx(WfxCall* call) noexcept;
-
-  // Claims every FP/SIMD trap: lazy bank swap — save the previous
-  // owner's live state, restore the caller's, clear the trap.
-  static void handle_fp_simd(FpSimdCall* call) noexcept;
-
-  // The two doors a guest returns to EL2 through. Both hand over the
-  // guest's own frame, which is what the resident VCPU's shadow needs;
-  // neither claims anything, so an observation here cannot swallow work
-  // that belongs to another subscriber.
-  static void sync_on_trap(TrapContext* ctx) noexcept;
-  static void sync_on_irq(IrqCall* call) noexcept;
 
   constexpr static auto INIT  = flow::action<"core_vcpu_init">([]() noexcept { vcpu::init(); });
   constexpr static auto ENTER = flow::action<"core_vcpu_enter">([]() noexcept { vcpu::enter_cpu(); });
@@ -236,10 +212,6 @@ struct core_vcpu_component {
   constexpr static auto config =
       cib::config(cib::exports<VmResetService>, cib::extend<cib::RuntimeStart>(*INIT),
                   cib::extend<cib::MainLoop>(*ENTER), cib::extend<HvcService>(&core_vcpu_component::handle_hvc),
-                  cib::extend<WfxService>(&core_vcpu_component::handle_wfx),
-                  cib::extend<FpSimdService>(&core_vcpu_component::handle_fp_simd),
-                  cib::extend<EL2SyncTrapService>(&core_vcpu_component::sync_on_trap),
-                  cib::extend<IrqService>(&core_vcpu_component::sync_on_irq),
                   cib::extend<CommandService>(&core_vcpu_component::commands),
                   cib::extend<TelemetryService>(&core_vcpu_component::telemetry));
 };

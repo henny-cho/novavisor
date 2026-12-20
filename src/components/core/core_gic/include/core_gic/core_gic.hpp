@@ -1,19 +1,8 @@
 #pragma once
 
-// components/core_gic/include/core_gic/core_gic.hpp
-//
-// GICv3 bring-up and EL2 IRQ dispatch.
-//
-// IrqService: fired for every acknowledged physical INTID. Subscribers
-// claim the INTIDs they own by setting `handled` and silently return
-// otherwise; unclaimed INTIDs are logged. The dispatcher EOIs after the
-// service returns — handlers must not EOI themselves.
-//
-// Dispatch runs through core_gic::drain, shared by the lower-EL IRQ
-// vector (el2_trap_irq) and callers that poll the physical CPU
-// interface from EL2 itself (idle loops): ICC_* accesses from EL2 are
-// always physical — HCR_EL2.IMO virtualizes EL1 accesses only — so both
-// paths use identical mechanics.
+// GICv3 bring-up and EL2 IRQ dispatch: IrqService is offered every acknowledged physical INTID, a
+// subscriber claims its own, and drain() EOIs after the service returns. The lower-EL IRQ entry and the
+// EL2 idle loops share drain(): EL2's ICC_* accesses are always physical.
 
 #include "hal/console.hpp"
 #include "hal/gic.hpp"
@@ -26,11 +15,8 @@
 
 namespace nova {
 
-struct TrapContext; // nova/arch/trap_context.hpp — carried by pointer only
-using IrqEpilogue = void (*)(TrapContext*) noexcept;
-
+// A handler may request a vCPU switch but never performs one: the switch waits for the guest exit.
 struct IrqCall {
-  TrapContext*  ctx     = nullptr; // live trap frame (handlers may swap it)
   std::uint32_t intid   = 0;
   bool          handled = false;
 };
@@ -39,20 +25,9 @@ struct IrqService : public callback::service<IrqCall*> {};
 
 namespace core_gic {
 
-// Take `epilogue` if a context switch is not allowed right now, and say
-// so. Between ack and EOI it is not: switching away from the callback
-// would leave the INTID active and prevent another interrupt with the
-// same ID from arriving, so the work runs after the EOI instead, on
-// this loop's frame.
-//
-// Asked rather than told. Whether that window is open is this file's
-// own state; a caller that declared it instead would be spelling a
-// second copy of a fact only the dispatcher has.
-[[nodiscard]] auto defer_if_dispatching(IrqEpilogue epilogue) noexcept -> bool;
-
-// Ack → IrqService → EOI until no INTID is pending. `ctx` is the live
-// trap frame handed to every subscriber.
-void drain(TrapContext* ctx) noexcept;
+// Ack → IrqService → EOI until no INTID is pending. Nothing switches inside, so every INTID is
+// deactivated before the caller hands its frame to another vCPU.
+void drain() noexcept;
 
 } // namespace core_gic
 

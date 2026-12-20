@@ -41,7 +41,7 @@ void reprogram() noexcept {
   }
 }
 
-void drain_expired(TrapContext* ctx) noexcept {
+void drain_expired() noexcept {
   // One counter read for the whole drain (now() carries an ISB): a
   // deadline passing mid-drain is not lost — reprogram() arms it and
   // the already-met level condition retriggers the PPI immediately.
@@ -52,7 +52,7 @@ void drain_expired(TrapContext* ctx) noexcept {
     // Due-to-done as one record: the reader never has to pair two halves
     // across a lapped ring, and a lost record is exactly one lost sample.
     trace_emit(NOVA_TRACE_EV_TIMER_LATE, static_cast<std::uint32_t>(due.slot), due.deadline);
-    due.fn(ctx, due.arg);
+    due.fn(due.arg);
   }
   reprogram();
 }
@@ -95,7 +95,7 @@ void soft_timer_component::handle_irq(IrqCall* call) noexcept {
     return; // not ours — leave unclaimed for other subscribers
   }
   call->handled = true;
-  soft_timer::drain_expired(call->ctx);
+  soft_timer::drain_expired();
 }
 
 } // namespace nova

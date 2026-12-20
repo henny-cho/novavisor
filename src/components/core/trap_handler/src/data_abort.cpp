@@ -1,5 +1,3 @@
-// components/trap_handler/src/data_abort.cpp
-//
 // Stage 2 Data Abort dispatch — the MMIO emulation path. The syndrome
 // decode itself is pure (nova/arch/data_abort.hpp, host-tested); this
 // TU wires it to MmioService and the guest-fault escalation.
@@ -19,8 +17,8 @@
 
 namespace nova::trap {
 
-void dispatch_guest_fault(TrapContext* ctx) noexcept {
-  GuestFaultCall call{.ctx = ctx, .handled = false};
+void dispatch_guest_fault(TrapContext* ctx, VcpuSlot self) noexcept {
+  GuestFaultCall call{.ctx = ctx, .self = self, .handled = false};
   cib::service<GuestFaultService>(&call);
   if (!call.handled) {
     panic::fail("guest fault with no lifecycle owner to recover it");
@@ -30,12 +28,12 @@ void dispatch_guest_fault(TrapContext* ctx) noexcept {
 // Anything without a full syndrome (ISV=0: load/store pair, writeback,
 // ...) or that is not a plain translation fault is not emulatable and
 // faults the VM.
-void dispatch_data_abort(TrapContext* ctx) noexcept {
+void dispatch_data_abort(TrapContext* ctx, VcpuSlot self) noexcept {
   const auto da = esr::parse_data_abort(ctx->esr);
   if (!da.isv || da.s1ptw || !esr::is_translation_fault(da.dfsc)) {
     console::write("[trap_handler] unemulatable guest data abort\n");
     dump_trap_context(ctx);
-    dispatch_guest_fault(ctx);
+    dispatch_guest_fault(ctx, self);
     return;
   }
 
@@ -47,6 +45,7 @@ void dispatch_data_abort(TrapContext* ctx) noexcept {
                 .size    = da.size,
                 .write   = da.write,
                 .value   = 0,
+                .self    = self,
                 .handled = false};
   if (da.write && da.srt != esr::kSrtZeroReg) {
     call.value = esr::extend_mmio_read(ctx->x[da.srt], da.size, false, true); // truncate to size
@@ -60,7 +59,7 @@ void dispatch_data_abort(TrapContext* ctx) noexcept {
     console::write_hex64(call.ipa);
     console::write("\n");
     dump_trap_context(ctx);
-    dispatch_guest_fault(ctx);
+    dispatch_guest_fault(ctx, self);
     return;
   }
 

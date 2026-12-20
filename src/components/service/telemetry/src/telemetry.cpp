@@ -5,7 +5,6 @@
 #include "hal/console.hpp"
 #include "hal/timer.hpp"
 #include "nova/arch/timebase.hpp"
-#include "nova/arch/trap_context.hpp"
 #include "soft_timer/soft_timer.hpp"
 
 #include <atomic>
@@ -24,7 +23,7 @@ std::uint64_t g_period_ticks = 0;
 // later rather than wrongly.
 std::atomic<std::uint64_t> g_last_turn{0};
 
-void on_tick(TrapContext* ctx, std::uint64_t arg) noexcept;
+void on_tick(std::uint64_t arg) noexcept;
 
 void arm() noexcept {
   soft_timer::arm(soft_timer::kSlotTelemetry, hyp_timer::now() + g_period_ticks, &on_tick, 0);
@@ -34,7 +33,7 @@ void arm() noexcept {
 // once and given to every slot this turn touches, so the whole turn
 // names one instant rather than a spread of them — the spread is
 // between turns, which is what the period already declares.
-void on_tick(TrapContext* /*ctx*/, std::uint64_t /*arg*/) noexcept {
+void on_tick(std::uint64_t /*arg*/) noexcept {
   const std::uint64_t stamp = hyp_timer::now_relaxed();
   static_cast<void>(g_publisher.publish(stamp));
   g_last_turn.store(stamp, std::memory_order_relaxed);

@@ -85,7 +85,7 @@ void vuart_component::handle_mmio(MmioCall* call) noexcept {
   if (call->ipa < NOVA_VUART_IPA_BASE || call->ipa >= NOVA_VUART_IPA_BASE + vuart::kUartFrameSize) {
     return;
   }
-  const VcpuSlot slot = vcpu::current_slot();
+  const VcpuSlot slot = call->self;
   const VmId     vm   = vm_of(slot);
   if (guest_table()[vm.raw()].uart != UartKind::kVuart) {
     return; // no device for this VM — the unclaimed-MMIO fault policy applies

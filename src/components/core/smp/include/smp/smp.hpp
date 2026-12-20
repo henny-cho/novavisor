@@ -54,15 +54,11 @@ void reevaluate_virq(VcpuSlot slot) noexcept;
 // becomes runnable — through DmaQuiesceService (smp/dma_quiesce.hpp),
 // which this component exports and a device stack subscribes to, so
 // VM power does not require one to exist.
-//
-// `live` is the frame to switch away from if the operation retires the
-// caller's vCPU. Whether that switch happens now or after the current
-// interrupt is not the caller's to say — core_gic answers it.
-// stop and reset both report acceptance: false means the VM is already
-// off or owned by a lifecycle already in flight.
-[[nodiscard]] auto stop_vm(VmId vm, TrapContext* live) noexcept -> bool;
-void               cpu_off(VcpuSlot slot, TrapContext* live) noexcept;
-[[nodiscard]] auto reset_vm(VmId vm, TrapContext* live) noexcept -> bool;
+// A retired caller leaves its core at the next guest exit. stop and reset both report acceptance: false
+// means the VM is already off or owned by a lifecycle already in flight.
+[[nodiscard]] auto stop_vm(VmId vm) noexcept -> bool;
+void               cpu_off(VcpuSlot slot) noexcept;
+[[nodiscard]] auto reset_vm(VmId vm) noexcept -> bool;
 
 } // namespace nova::smp
 

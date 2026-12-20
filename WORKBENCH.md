@@ -145,7 +145,7 @@ all and **Devices** without the DMA registry.
 
 | Drawer | What it shows |
 |---|---|
-| **Scheduler** | per-pCPU resident vCPU (the vGIC's record) and how long it has been resident, FP ownership/trap, idling; per-slot power (`kOff/kOnPending/kOn`), run state, affinity (empty for an unconfigured slot); slice ticks |
+| **Scheduler** | per-pCPU resident vCPU (the vGIC's record) and how long it has been resident, FP ownership/trap; per-slot power (`kOff/kOnPending/kOn`), run state, affinity (empty for an unconfigured slot); slice ticks |
 | **Timer** | per-CPU programmed deadline and the armed soft-timer slots under it with owner labels (slice, cntv_wake, watchdog, …); per-VM CNTVOFF |
 | **Context** | one vCPU slot at a time (picker `s0…s7`): the trap frame `x0–x30, sp, elr, spsr, esr, far` from the last EL2 entry, why it was taken as one line (`EC` and its name, `IL`, `ISS`, `FAR`, `ELR`), and the saved EL1 register bank |
 | **IVC** | both shared-memory rings at PA `0x6000_0000`: write/read indices and a 16-cell occupancy strip |
@@ -377,7 +377,7 @@ bridge or a browser:
 ```console
 $ ./nova inspect symbols
 topic                address    size    hz  shape
-sched.cpu         0x4007c480     128    20  CpuSched{since,fp,fp_trap,idling}[2]
+sched.cpu         0x4007c480     128    20  CpuSched{since,fp,fp_trap}[2]
 timer.queue       0x4006aa90    1408    10  Slot{deadline,fn,arg,armed}[22][2] -> deadline,armed
 ivc.page          0x60000000    4096    10  ivc_page{ring0,ring1}
 ...

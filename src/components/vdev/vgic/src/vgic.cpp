@@ -6,7 +6,6 @@
 #include "hal/console.hpp"
 #include "hal/gic.hpp"
 #include "hal/gic_virt.hpp"
-#include "hal/panic.hpp"
 #include "hal/per_cpu.hpp"
 #include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
@@ -180,7 +179,7 @@ void park() noexcept {
 }
 
 void dist_mmio(MmioCall* call, std::uint64_t off) noexcept {
-  const VmId  vm   = vm_of(trapping());
+  const VmId  vm   = vm_of(call->self);
   DistState&  dist = g_dist[vm];
   WriteResult write{};
   bool        known = false;
@@ -220,7 +219,7 @@ void dist_mmio(MmioCall* call, std::uint64_t off) noexcept {
 // unmapped frames complete RAZ/WI (the guest's TYPER walk stops at Last
 // and never reaches them).
 void redist_mmio(MmioCall* call, std::uint64_t off) noexcept {
-  const VmId                    vm    = vm_of(trapping());
+  const VmId                    vm    = vm_of(call->self);
   const RedistFrameRef          frame = decode_redist_frame(off, guest_table()[vm.raw()].vcpus);
   const std::optional<VcpuSlot> slot  = frame.valid ? vcpu_slot(vm, frame.vcpu) : std::nullopt;
   if (!slot) {
@@ -290,14 +289,6 @@ void cpu_reset(VcpuSlot index) noexcept {
 
 auto resident() noexcept -> std::optional<VcpuSlot> {
   return g_resident.local();
-}
-
-auto trapping() noexcept -> VcpuSlot {
-  const std::optional<VcpuSlot> slot = g_resident.local();
-  if (!slot) {
-    panic::fail("[vgic] guest trap on a core with no vCPU loaded");
-  }
-  return *slot;
 }
 
 void load(VcpuSlot slot) noexcept {

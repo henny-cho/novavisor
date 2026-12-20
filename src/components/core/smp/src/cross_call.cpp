@@ -110,7 +110,7 @@ void smp_component::handle_sysreg(SysregCall* call) noexcept {
   call->handled = true;
 
   const std::uint64_t value = call->sysreg.rt == esr::kSrtZeroReg ? 0 : call->ctx->x[call->sysreg.rt];
-  const VcpuSlot      self  = vcpu::current_slot();
+  const VcpuSlot      self  = call->self;
   const VmId          vm    = vm_of(self);
   const std::uint32_t intid = vgic::sgi1r_intid(value);
 
@@ -144,7 +144,6 @@ void smp_component::handle_irq(IrqCall* call) noexcept {
     }
     box.req.clear();
   }
-  bool schedule_required = false;
   for (const smp::Request& r : batch.span()) {
     const VmId vm = vm_of(r.slot);
     switch (r.op) {
@@ -167,18 +166,18 @@ void smp_component::handle_irq(IrqCall* call) noexcept {
       }
       break;
     case smp::Op::kBeginReset:
-      schedule_required =
-          smp::begin_lifecycle_local(vm, smp::LifecycleMode::kReset).schedule_required || schedule_required;
+      static_cast<void>(
+          smp::begin_lifecycle_local(vm, smp::LifecycleMode::kReset)); // a refused begin leaves no lifecycle behind
       break;
     case smp::Op::kBeginStop:
-      schedule_required =
-          smp::begin_lifecycle_local(vm, smp::LifecycleMode::kStop).schedule_required || schedule_required;
+      static_cast<void>(
+          smp::begin_lifecycle_local(vm, smp::LifecycleMode::kStop)); // a refused begin leaves no lifecycle behind
       break;
     case smp::Op::kQuiesceVcpu:
       if (smp::lifecycle_token(vm) != r.a) {
         break; // stale command from a completed or superseded reset
       }
-      schedule_required = vcpu::retire_vcpu(r.slot) || schedule_required;
+      vcpu::retire_vcpu(r.slot);
       if (!smp::enqueue(vcpu::owner(boot_slot(vm)), {.op = smp::Op::kQuiesceAck, .slot = r.slot, .a = r.a}, true)) {
         console::write("[smp] failed to return quiesce ACK\n");
       }
@@ -201,9 +200,6 @@ void smp_component::handle_irq(IrqCall* call) noexcept {
         vcpu::reevaluate_virq(*slot);
       }
     }
-  }
-  if (schedule_required) {
-    vcpu::schedule_after_retire(call->ctx);
   }
 }
 

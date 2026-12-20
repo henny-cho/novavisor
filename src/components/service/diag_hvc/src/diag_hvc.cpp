@@ -23,8 +23,9 @@ void fault_el2() noexcept {
 
 // x1 = acked vINTID, x2 = armed deadline, x3 = counter at handler entry, both in the guest's
 // virtual time; rebased to physical time here, where the calling VM is known.
-void record_irq_sample(TrapContext* ctx) noexcept {
-  const std::uint64_t off = vcpu::cntvoff(vm_of(vcpu::current_slot()));
+void record_irq_sample(const HvcCall& call) noexcept {
+  const TrapContext*  ctx = call.ctx;
+  const std::uint64_t off = vcpu::cntvoff(vm_of(call.self));
   trace_emit(NOVA_TRACE_EV_IRQ_LATENCY, static_cast<std::uint32_t>(ctx->x[1]), ctx->x[2] + off, ctx->x[3] + off);
 }
 
@@ -41,7 +42,7 @@ void diag_hvc_component::handle_hvc(HvcCall* call) noexcept {
     return;
   case NOVA_HVC_FN_DIAG_IRQ_SAMPLE:
     call->handled = true;
-    record_irq_sample(call->ctx);
+    record_irq_sample(*call);
     return;
   default:
     return;

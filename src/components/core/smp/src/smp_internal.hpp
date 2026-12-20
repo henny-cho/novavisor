@@ -92,11 +92,6 @@ inline constexpr std::uint64_t kLifecycleReserved = lifecycle::kUnpublishedEpoch
 inline constexpr std::uint64_t kQuiesceTimeoutMs = 100;
 inline constexpr std::uint64_t kDmaPollMs        = 1;
 
-struct BeginLifecycleResult {
-  bool accepted          = false;
-  bool schedule_required = false;
-};
-
 // Mailbox transport (cross_call.cpp).
 [[nodiscard]] auto enqueue(cpu::CpuId target, Request r, bool lifecycle = false) noexcept -> bool;
 
@@ -106,6 +101,6 @@ struct BeginLifecycleResult {
 [[nodiscard]] auto lifecycle_blocks_start(VmId vm) noexcept -> bool;
 [[nodiscard]] auto start_vm_local(VmId vm) noexcept -> bool;
 void               acknowledge_quiesce(VcpuSlot slot, std::uint64_t epoch) noexcept;
-[[nodiscard]] auto begin_lifecycle_local(VmId vm, LifecycleMode mode) noexcept -> BeginLifecycleResult;
+[[nodiscard]] auto begin_lifecycle_local(VmId vm, LifecycleMode mode) noexcept -> bool;
 
 } // namespace nova::smp

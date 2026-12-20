@@ -1,27 +1,17 @@
 #pragma once
 
-// components/soft_timer/include/soft_timer/timer_queue.hpp
-//
-// Fixed-slot deadline queue — the pure, host-testable core of the
-// soft_timer component. Each client owns a compile-time slot index;
-// arming an armed slot overwrites it. Deadlines are absolute counter
-// values; the driver programs the hardware one-shot to next_deadline()
-// and loops pop_expired() until the queue drains.
+// Fixed-slot deadline queue, the pure core of soft_timer: each client owns a compile-time slot, arming
+// an armed slot overwrites it, and the driver drains pop_expired() after programming next_deadline().
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 
-namespace nova {
-struct TrapContext; // callbacks carry the live trap frame by pointer only
-} // namespace nova
-
 namespace nova::soft_timer {
 
-// Expiry callback. `ctx` is the live trap frame of the interrupted
-// guest — callbacks may swap it (preemption); `arg` is the client's
-// arm-time value.
-using Callback = void (*)(TrapContext* ctx, std::uint64_t arg);
+// Expiry callback with the client's arm-time value. It runs in IRQ context: it may request a vCPU switch
+// but never performs one.
+using Callback = void (*)(std::uint64_t arg) noexcept;
 
 inline constexpr std::uint64_t kNoDeadline = ~0ULL;
 

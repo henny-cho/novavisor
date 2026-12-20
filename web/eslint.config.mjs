@@ -44,7 +44,7 @@ const SENTINEL = String.raw`^(?:\d{16,}n?|\d(?:\.\d+)?[eE](?:1[5-9]|[2-9]\d))$`;
 /* Long enough to be a hardware address rather than a colour or a mask. */
 const ADDRESS = String.raw`0x[0-9a-fA-F]{6,}`;
 /* Stop names the bridge reads out of the firmware's own symbols. */
-const STOPS = "post_spi_tracked|drain_eois|handle_lower_sync";
+const STOPS = "post_spi_tracked|drain_eois|route_lower_sync";
 
 const EVERY_MODULE = [
   {

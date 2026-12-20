@@ -166,7 +166,7 @@ EVENTS: tuple[Event, ...] = (
     Event("vgic.eoi", "nova::vgic::(anonymous)::drain_eois", paths.EDGE_INJECT, ("slot",),
           "게스트가 인터럽트 완료", code=_CODES["NOVA_TRACE_EV_VGIC_EOI"],
           fields=("slot", "vintid|pintid", "generation")),
-    Event("trap", "nova::trap_handler_component::handle_lower_sync", paths.EDGE_TRAP, (),
+    Event("trap", "nova::trap::route_lower_sync", paths.EDGE_TRAP, (),
           "EL1에서 EL2로 동기 예외", code=_CODES["NOVA_TRACE_EV_TRAP"],
           fields=("ec", "esr", "far"), hex=("esr", "far"), group="ec"),
     Event("mmio", "nova::trap::dispatch_data_abort", paths.EDGE_MMIO, (),
