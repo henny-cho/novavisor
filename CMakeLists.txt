@@ -79,7 +79,7 @@ if(CMAKE_CROSSCOMPILING)
     set(NOVA_ARCH "aarch64" CACHE STRING "Architecture HAL")
     set(NOVA_BOARD "qemu_virt" CACHE STRING "Board HAL")
     set(NOVA_PROJECT "qemu_virt_arm64" CACHE STRING "Composition project")
-    option(NOVA_DIAG "Compose guest-reachable diagnostic hypercalls" OFF)
+    option(NOVA_DIAG "Compose guest-reachable diagnostics and fault injection onto the chosen tier" OFF)
     foreach(selection IN ITEMS NOVA_ARCH NOVA_BOARD NOVA_PROJECT)
         if(NOT "${${selection}}" MATCHES "^[A-Za-z0-9_]+$")
             message(FATAL_ERROR "${selection} must be an identifier: '${${selection}}'")
@@ -92,9 +92,12 @@ if(CMAKE_CROSSCOMPILING)
     set(NOVA_BOARD_INCLUDE_DIR "${NOVA_BOARD_DIR}/include")
     nova_validate_selection_paths()
     include("${NOVA_BOARD_DIR}/board.cmake")
+    include("${CMAKE_SOURCE_DIR}/src/projects/tiers.cmake")
     include("${NOVA_PROJECT_DIR}/project.cmake")
     nova_validate_platform_manifest()
-    message(STATUS "Nova platform: arch=${NOVA_ARCH}, board=${NOVA_BOARD}, project=${NOVA_PROJECT}")
+    nova_resolve_components()
+    message(STATUS "Nova platform: arch=${NOVA_ARCH}, board=${NOVA_BOARD}, project=${NOVA_PROJECT}, "
+                   "tier=${NOVA_PROJECT_TIER}, diag=${NOVA_DIAG}")
 
     # Silence CPM version-mismatch warnings from CIB's transitive deps.
     nova_pin_cib_transitive_packages()
@@ -141,20 +144,20 @@ if(CMAKE_CROSSCOMPILING)
     target_link_libraries(nova_foundation INTERFACE nova_board)
     add_library(nova_platform INTERFACE)
     target_link_libraries(nova_platform INTERFACE nova_foundation)
-    # Composition-wide definitions: the profile name for the boot identity line and the
-    # diagnostic axis. Every component links nova_platform, so they enter the build once here.
-    target_compile_definitions(nova_platform INTERFACE NOVA_PROFILE_NAME="${NOVA_PROJECT}"
-                                                        NOVA_DIAG=$<BOOL:${NOVA_DIAG}>)
+    # The profile name for the boot identity line. Every component links nova_platform, so it enters the
+    # build once here.
+    target_compile_definitions(nova_platform INTERFACE NOVA_PROFILE_NAME="${NOVA_PROJECT}")
 
-    # Only components selected by the active composition project are built.
+    # Only the composed components are built.
     foreach(component IN LISTS NOVA_COMPONENTS)
         nova_component_dir(component_dir "${component}")
         add_subdirectory("${component_dir}" "${CMAKE_BINARY_DIR}/components/${component}")
     endforeach()
+    nova_validate_capabilities()
 
-    # Composition root: nexus + guest table + the novavisor.elf target.
+    # Composition root: generated nexus + guest table + the novavisor.elf target.
     include(cmake/nova_guest_project.cmake)
-    add_subdirectory("${NOVA_PROJECT_DIR}" "${CMAKE_BINARY_DIR}/platform/project")
+    nova_add_guest_project()
 
     # Oracle fixture for the ELF structure analyser: a hand-written call
     # graph the analyser is checked against. Cross-only — the host lane has

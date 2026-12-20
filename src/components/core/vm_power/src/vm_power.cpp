@@ -10,6 +10,7 @@
 #include "core_vcpu/core_vcpu.hpp"
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
+#include "hal/panic.hpp"
 #include "hal/timer.hpp"
 #include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
@@ -540,6 +541,12 @@ auto renew_preboot(VmId vm) noexcept -> std::uint64_t {
 }
 
 void autostart() noexcept {
+  // VM 0 booted at core_vcpu init and cannot be withheld, so an instance whose devices will not attach stops
+  // the boot instead of running without them.
+  const VmId boot_vm = VmId::at<0>();
+  if (dma_quiesce(DmaQuiesceOp::kResume, boot_vm, vcpu::generation(boot_vm)) != DmaQuiesceResult::kComplete) {
+    panic::fail("[vm_power] VM 0 DMA attach failed");
+  }
   g_open.store(true, std::memory_order_release);
   for (std::size_t i = 1; const auto vm = vm_id(i); ++i) {
     if (guest_table()[i].auto_start && start(*vm) != StartResult::kAccepted) {

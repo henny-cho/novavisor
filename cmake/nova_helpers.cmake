@@ -36,13 +36,15 @@ function(nova_component_dir out_var name)
     set(${out_var} "${dir}" PARENT_SCOPE)
 endfunction()
 
-# nova_add_component(<name> [SOURCES <src>...] [PUBLIC_DEPS <component>...] [DEPS <component>...])
+# nova_add_component(<name> [SOURCES <src>...] [PUBLIC_DEPS <component>...] [DEPS <component>...]
+#                    [REQUIRES <capability>...])
 #
 # An OBJECT library when it has sources, INTERFACE when header-only. PUBLIC_DEPS: components its include/
 # headers include, re-exported to includers. DEPS: components only its sources include. Another component's
-# <name>/ headers resolve only through these, so an undeclared include fails to compile.
+# <name>/ headers resolve only through these, so an undeclared include fails to compile. REQUIRES: board
+# capabilities its presence demands.
 function(nova_add_component name)
-    cmake_parse_arguments(ARG "" "" "SOURCES;PUBLIC_DEPS;DEPS" ${ARGN})
+    cmake_parse_arguments(ARG "" "" "SOURCES;PUBLIC_DEPS;DEPS;REQUIRES" ${ARGN})
     if(ARG_SOURCES)
         add_library(${name} OBJECT ${ARG_SOURCES})
         set(scope PUBLIC)
@@ -55,7 +57,7 @@ function(nova_add_component name)
     endif()
     target_include_directories(${name} ${scope} ${CMAKE_CURRENT_SOURCE_DIR}/include)
     target_link_libraries(${name} ${scope} cib nova_platform ${ARG_PUBLIC_DEPS})
-    set_target_properties(${name} PROPERTIES LINK_LIBRARIES_ONLY_TARGETS ON)
+    set_target_properties(${name} PROPERTIES LINK_LIBRARIES_ONLY_TARGETS ON NOVA_REQUIRES "${ARG_REQUIRES}")
 endfunction()
 
 # nova_add_test(<name> [PEERS <component>...])

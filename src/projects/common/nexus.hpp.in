@@ -1,0 +1,20 @@
+#pragma once
+
+// Generated at configure time from the tier manifest and NOVA_DIAG; edit those, not this file.
+
+#include "boot.hpp"
+@NOVA_NEXUS_INCLUDES@
+
+#include <cib/top.hpp>
+
+namespace nova {
+
+struct nova_project {
+  constexpr static auto config =
+      cib::config(cib::exports<cib::EarlyRuntimeInit, cib::RuntimeInit, cib::RuntimeStart, cib::MainLoop>,
+                  cib::components<@NOVA_NEXUS_COMPONENTS@>);
+};
+
+using ProjectNexus = cib::nexus<nova_project>;
+
+} // namespace nova

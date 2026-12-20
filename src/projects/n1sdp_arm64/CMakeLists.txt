@@ -1,1 +1,0 @@
-nova_add_minimal_guest_project()

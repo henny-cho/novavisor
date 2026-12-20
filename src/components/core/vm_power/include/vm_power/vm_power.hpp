@@ -39,7 +39,8 @@ void               stop_current(VcpuSlot self) noexcept;
 void               cpu_off(VcpuSlot self) noexcept; // the last vCPU out stops the VM
 // Before MainLoop only: replace the seeded boot instance with a fresh one; 0 when refused.
 [[nodiscard]] auto renew_preboot(VmId vm) noexcept -> std::uint64_t;
-// Every core online: boot the VMs configured to start on their own (VM 0 booted at core_vcpu init).
+// Every core online: attach VM 0's devices to the instance core_vcpu booted, as every boot instance's are
+// before it runs, then boot the VMs configured to start on their own.
 void autostart() noexcept;
 
 } // namespace nova::vm_power

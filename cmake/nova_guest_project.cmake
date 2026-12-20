@@ -1,15 +1,29 @@
-# Shared executable pipeline for guest-hosting project profiles.
+# Shared executable pipeline for every guest-hosting project; the project contributes only its tier.
 
-# Sources every profile shares: the entry point, the guest-table builder
-# and the panic hooks. A profile supplies only its own nexus.hpp.
+# The assembly root every image shares: the entry points, the guest-table builder, the panic hooks and the
+# nexus template the composition is generated into.
 set(NOVA_PROJECT_COMMON_DIR ${CMAKE_CURRENT_LIST_DIR}/../src/projects/common)
 
-function(nova_add_guest_project)
-    cmake_parse_arguments(ARG "" "MAIN;GUEST_CONFIG" "INCLUDE_DIRS" ${ARGN})
-    if(NOT ARG_MAIN OR NOT ARG_GUEST_CONFIG)
-        message(FATAL_ERROR "nova_add_guest_project requires MAIN and GUEST_CONFIG")
-    endif()
+# nova_generate_nexus(<out-dir-var>)
+#
+# Writes nexus.hpp for NOVA_COMPONENTS: each component's <name>/<name>.hpp, sorted as a formatted header
+# would be, and its <name>_component registration in manifest order after the assembly root's boot_component.
+function(nova_generate_nexus out_var)
+    set(headers ${NOVA_COMPONENTS})
+    list(SORT headers)
+    list(TRANSFORM headers REPLACE "^(.+)$" "#include \"\\1/\\1.hpp\"")
+    list(JOIN headers "\n" NOVA_NEXUS_INCLUDES)
+    set(registrations ${NOVA_COMPONENTS})
+    list(TRANSFORM registrations APPEND _component)
+    list(PREPEND registrations boot_component)
+    list(JOIN registrations ", " NOVA_NEXUS_COMPONENTS)
+    set(dir ${CMAKE_BINARY_DIR}/generated)
+    configure_file(${NOVA_PROJECT_COMMON_DIR}/nexus.hpp.in ${dir}/nexus.hpp @ONLY)
+    set(${out_var} ${dir} PARENT_SCOPE)
+endfunction()
 
+function(nova_add_guest_project)
+    nova_generate_nexus(nexus_dir)
     set(guest_config_file ${CMAKE_BINARY_DIR}/active_config.yml)
     if(NOT EXISTS ${guest_config_file})
         file(COPY_FILE ${CMAKE_SOURCE_DIR}/configs/default.yml ${guest_config_file})
@@ -19,9 +33,8 @@ function(nova_add_guest_project)
         file(COPY_FILE ${CMAKE_SOURCE_DIR}/configs/payloads.yml ${guest_payload_file})
     endif()
     set(guest_dtb_dir ${CMAKE_BINARY_DIR}/guest_dtb)
-    # The DT may only promise what the composition serves: guest-facing
-    # PSCI routes through smp (VM power + DMA quiesce), so a profile
-    # without it gets a DT with no psci node and no psci enable-method.
+    # The DT may only promise what the composition serves: a composition without psci gets a DT with no
+    # psci node and no psci enable-method.
     if("psci" IN_LIST NOVA_COMPONENTS)
         set(nova_dtb_psci_flag "")
     else()
@@ -47,8 +60,8 @@ function(nova_add_guest_project)
     )
 
     add_executable(novavisor.elf
-        ${ARG_MAIN}
-        ${ARG_GUEST_CONFIG}
+        ${NOVA_PROJECT_COMMON_DIR}/main.cpp
+        ${NOVA_PROJECT_COMMON_DIR}/guest_config.cpp
         ${guest_dtb_dir}/guest_dtbs.S
         ${guest_dtb_dir}/device_policy.hpp
         ${NOVA_PROJECT_COMMON_DIR}/nova_panic.cpp
@@ -56,7 +69,8 @@ function(nova_add_guest_project)
     set_target_properties(novavisor.elf PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
     target_include_directories(novavisor.elf PRIVATE
-        ${ARG_INCLUDE_DIRS}
+        ${NOVA_PROJECT_COMMON_DIR}/include
+        ${nexus_dir}
         ${guest_dtb_dir}
     )
     target_link_libraries(novavisor.elf PRIVATE
@@ -126,33 +140,4 @@ function(nova_add_guest_project)
         COMMENT "Resolving the observation view"
     )
     add_custom_target(nova_observe ALL DEPENDS ${observe_view})
-endfunction()
-
-# Shared composition tiers. Each takes every source, including the
-# nexus, from src/projects/common/<tier>, so a board-specific profile
-# that needs nothing beyond the board selection reduces to one call.
-#
-#   minimal  — single core, one guest, no device models
-#   standard — SMP, guest PSCI, lifecycle, vUART; no IOMMU
-#
-# A profile needing device passthrough on top of standard supplies its
-# own nexus and calls nova_add_guest_project directly.
-function(nova_add_minimal_guest_project)
-    nova_add_guest_project(
-        MAIN ${NOVA_PROJECT_COMMON_DIR}/main.cpp
-        GUEST_CONFIG ${NOVA_PROJECT_COMMON_DIR}/guest_config.cpp
-        INCLUDE_DIRS
-            ${NOVA_PROJECT_COMMON_DIR}/minimal
-            ${NOVA_PROJECT_COMMON_DIR}/include
-    )
-endfunction()
-
-function(nova_add_standard_guest_project)
-    nova_add_guest_project(
-        MAIN ${NOVA_PROJECT_COMMON_DIR}/main.cpp
-        GUEST_CONFIG ${NOVA_PROJECT_COMMON_DIR}/guest_config.cpp
-        INCLUDE_DIRS
-            ${NOVA_PROJECT_COMMON_DIR}/standard
-            ${NOVA_PROJECT_COMMON_DIR}/include
-    )
 endfunction()

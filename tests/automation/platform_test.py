@@ -244,20 +244,35 @@ class PlatformContractTests(unittest.TestCase):
             "dma_device.hpp",
         ):
             (facade / name).write_text("#pragma once\n")
-        (self.project / "CMakeLists.txt").write_text("")
-        self.write_project_manifest("gicv3;smmuv3;dma", "core_gic;vgic;smmu;dma_device;dma_probe")
+        # The fixture's tiers and what each component requires, declared through the build's own
+        # nova_add_component the way the component CMakeLists do.
+        (self.source / "tiers.cmake").write_text(
+            "set(NOVA_TIER_gic core_gic vgic)\n"
+            "set(NOVA_TIER_full ${NOVA_TIER_gic} smmu dma_device)\n"
+            "set(requires_core_gic gicv3)\n"
+            "set(requires_vgic gicv3)\n"
+            "set(requires_smmu smmuv3)\n"
+            "set(requires_dma_device dma)\n"
+            "set(requires_dma_probe dma)\n"
+        )
+        self.write_project_manifest("full")
         self.write_root()
 
     def tearDown(self):
         self.temp.cleanup()
 
-    def write_project_manifest(self, capabilities: str, components: str):
+    def write_project_manifest(self, tier: str):
         (self.project / "project.cmake").write_text(
             'set(NOVA_PROJECT_ARCH "test_arch")\n'
             'set(NOVA_PROJECT_BOARD "test_board")\n'
-            f'set(NOVA_PROJECT_CAPABILITIES "{capabilities}")\n'
-            f'set(NOVA_COMPONENTS "{components}")\n'
+            f'set(NOVA_PROJECT_TIER "{tier}")\n'
         )
+
+    def write_board_capabilities(self, capabilities: str):
+        manifest = self.board / "board.cmake"
+        lines = manifest.read_text().splitlines()
+        kept = [line for line in lines if not line.startswith("set(NOVA_BOARD_CAPABILITIES")]
+        manifest.write_text("\n".join([*kept, f"set(NOVA_BOARD_CAPABILITIES {capabilities})", ""]))
 
     def write_root(self, arch: str = "test_arch", board: str = "test_board", project: str = "test_project"):
         (self.source / "CMakeLists.txt").write_text(
@@ -266,6 +281,7 @@ class PlatformContractTests(unittest.TestCase):
                 cmake_minimum_required(VERSION 3.25)
                 project(platform_contract NONE)
                 include("{REPO / 'cmake' / 'nova_platform_contract.cmake'}")
+                include("{REPO / 'cmake' / 'nova_helpers.cmake'}")
                 set(NOVA_ARCH "{arch}")
                 set(NOVA_BOARD "{board}")
                 set(NOVA_PROJECT "{project}")
@@ -275,8 +291,17 @@ class PlatformContractTests(unittest.TestCase):
                 set(NOVA_BOARD_INCLUDE_DIR "${{NOVA_BOARD_DIR}}/include")
                 nova_validate_selection_paths()
                 include("${{NOVA_BOARD_DIR}}/board.cmake")
+                include("${{CMAKE_SOURCE_DIR}}/tiers.cmake")
                 include("${{NOVA_PROJECT_DIR}}/project.cmake")
                 nova_validate_platform_manifest()
+                nova_resolve_components()
+                message(STATUS "components=${{NOVA_COMPONENTS}}")
+                add_library(cib INTERFACE)
+                add_library(nova_platform INTERFACE)
+                foreach(component IN LISTS NOVA_COMPONENTS)
+                    nova_add_component(${{component}} REQUIRES ${{requires_${{component}}}})
+                endforeach()
+                nova_validate_capabilities()
                 add_subdirectory("${{NOVA_BOARD_DIR}}" board-build)
                 add_subdirectory("${{NOVA_ARCH_DIR}}" arch-build)
                 set(NOVA_LINKER_SCRIPT "${{CMAKE_BINARY_DIR}}/linker.ld")
@@ -285,9 +310,9 @@ class PlatformContractTests(unittest.TestCase):
             )
         )
 
-    def configure(self, expected: str | None = None):
+    def configure(self, expected: str | None = None, *options: str) -> str:
         result = subprocess.run(
-            ["cmake", "-S", str(self.source), "-B", str(self.build)],
+            ["cmake", "-S", str(self.source), "-B", str(self.build), *options],
             capture_output=True,
             text=True,
         )
@@ -297,12 +322,18 @@ class PlatformContractTests(unittest.TestCase):
         else:
             self.assertNotEqual(result.returncode, 0, output)
             self.assertIn(expected, output)
+        return output
 
     def test_full_capability_contract_is_valid(self):
-        self.configure()
+        # Without NOVA_DIAG the tier is the whole composition: no probe, no diagnostic hypercalls.
+        self.assertIn("components=core_gic;vgic;smmu;dma_device\n", self.configure())
 
     def test_project_without_smmu_or_dma_is_valid(self):
-        self.write_project_manifest("gicv3", "core_gic;vgic")
+        # The board's own smmuv3 and dma facades are then not required either.
+        self.write_project_manifest("gic")
+        self.write_board_capabilities("gicv3")
+        for name in ("smmuv3.hpp", "dma_device.hpp"):
+            (self.board / "include" / "hal" / "board" / "active" / name).unlink()
         self.configure()
 
     def test_invalid_arch_board_and_project_are_rejected(self):
@@ -317,9 +348,22 @@ class PlatformContractTests(unittest.TestCase):
                 if self.build.exists():
                     subprocess.run(["cmake", "-E", "remove_directory", str(self.build)])
 
-    def test_missing_capability_component_is_rejected(self):
-        self.write_project_manifest("gicv3;smmuv3;dma", "core_gic;vgic;smmu;dma_device")
-        self.configure("requires component 'dma_probe'")
+    def test_unknown_tier_is_rejected(self):
+        self.write_project_manifest("missing")
+        self.configure("selects unknown tier 'missing'")
+
+    def test_required_capability_missing_on_board_is_rejected(self):
+        self.write_board_capabilities("gicv3")
+        self.configure("Component 'smmu' requires capability 'smmuv3'")
+
+    def test_diagnostics_are_an_axis_over_any_tier(self):
+        # The device's probe joins only a tier that composes the device.
+        for tier, expected in (("gic", "core_gic;vgic;diag_hvc"),
+                               ("full", "core_gic;vgic;smmu;dma_device;dma_probe;diag_hvc")):
+            with self.subTest(tier=tier):
+                self.write_project_manifest(tier)
+                self.assertIn(f"components={expected}\n", self.configure(None, "-DNOVA_DIAG=ON"))
+                subprocess.run(["cmake", "-E", "remove_directory", str(self.build)])
 
     def test_missing_active_facade_is_rejected(self):
         (self.board / "include" / "hal" / "board" / "active" / "gicv3.hpp").unlink()

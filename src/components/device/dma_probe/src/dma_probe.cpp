@@ -162,8 +162,8 @@ void run() noexcept {
   }
   static_cast<void>(smmu::poll_events());
   console::write("[dma] EDU isolation probe passed\n");
-  const std::uint64_t recovered_generation = vm_power::renew_preboot(vm);
-  if (recovered_generation == 0U || !dma_device::resume_vm(vm, recovered_generation)) {
+  // The probe spent this instance; the guest boots a fresh one, which vm_power attaches before it runs.
+  if (vm_power::renew_preboot(vm) == 0U) {
     fail("guest activation", resources);
   }
 }
