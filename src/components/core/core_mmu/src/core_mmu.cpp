@@ -6,7 +6,7 @@
 // scheduler.
 //
 // References: ARM ARM DDI0487 §D13.2.138 (VTCR_EL2), §D13.2.137 (VTTBR_EL2),
-// §D13.2.48 (HCR_EL2).
+// §D13.2.48 (HCR_EL2), MDCR_EL2.
 
 #include "core_mmu/core_mmu.hpp"
 
@@ -106,6 +106,10 @@ inline constexpr std::uint64_t kVtcrEl2 = mmu::kStage2T0sz | (mmu::kStage2Sl0 <<
 // than blame whichever VM happened to be running.
 inline constexpr std::uint64_t kHcrEl2 = (1ULL << 0U) | (1ULL << 3U) | (1ULL << 4U) | (1ULL << 5U) | (1ULL << 13U) |
                                          (1ULL << 14U) | (1ULL << 19U) | (1ULL << 31U) | (1ULL << 37U);
+
+// MDCR_EL2: TPMCR(5) TPM(6) TDA(9) TDOSA(10) TDRA(11). Every guest debug and PMU access traps and
+// core_vcpu answers RAZ/WI, so no VM reaches the shared hardware. TDE=0: BRK stays at EL1.
+inline constexpr std::uint64_t kMdcrEl2 = (1ULL << 5U) | (1ULL << 6U) | (1ULL << 9U) | (1ULL << 10U) | (1ULL << 11U);
 
 // VTTBR_EL2 layout:
 //   bits 47:1  BADDR (L1 table PA; bit 0 is always 0 for 4K-aligned)
@@ -236,12 +240,10 @@ void build_guest_tables(std::size_t index, const GuestDescriptor& guest) noexcep
 
 } // namespace
 
-// Defined in hal/arch/aarch64/vmsa/mmu.S.
-// Writes VTTBR_EL2 / VTCR_EL2 / HCR_EL2 with barriers, invalidates the
-// Stage 1+2 TLB for all VMIDs (nova_stage2_activate) or retargets
-// VTTBR_EL2 only (nova_stage2_switch — VMID tagging isolates the TLB,
-// and the static tables never change after build).
-extern "C" void nova_stage2_activate(std::uint64_t vttbr, std::uint64_t vtcr, std::uint64_t hcr) noexcept;
+// activate writes VTTBR/VTCR/HCR/MDCR_EL2 with barriers and invalidates the Stage 1+2 TLB for all VMIDs;
+// switch retargets VTTBR_EL2 only (VMID tags isolate the TLB and the tables never change after build).
+extern "C" void nova_stage2_activate(std::uint64_t vttbr, std::uint64_t vtcr, std::uint64_t hcr,
+                                     std::uint64_t mdcr) noexcept;
 extern "C" void nova_stage2_switch(std::uint64_t vttbr) noexcept;
 
 namespace mmu {
@@ -258,7 +260,7 @@ void init_and_activate() noexcept {
     build_guest_tables(i, guests[i]);
   }
 
-  nova_stage2_activate(g_vttbr[0], kVtcrEl2, kHcrEl2);
+  nova_stage2_activate(g_vttbr[0], kVtcrEl2, kHcrEl2, kMdcrEl2);
 
   // Copy embedded binaries before the DTB and pristine snapshot.
   for (std::size_t i = 0; i < guests.size(); ++i) {
@@ -308,10 +310,10 @@ void init_and_activate() noexcept {
 }
 
 void activate_cpu() noexcept {
-  // VTCR/VTTBR/HCR are banked per PE — a secondary programs its own
+  // VTCR/VTTBR/HCR/MDCR are banked per PE — a secondary programs its own
   // from the tables the primary built (immutable since). The initial
   // VTTBR is a placeholder; the first switch_vm retargets it.
-  nova_stage2_activate(g_vttbr[0], kVtcrEl2, kHcrEl2);
+  nova_stage2_activate(g_vttbr[0], kVtcrEl2, kHcrEl2, kMdcrEl2);
 }
 
 void switch_vm(std::size_t guest_index) noexcept {

@@ -1,0 +1,3 @@
+# One VM with no cross-VM authority: demo/20_containment checks what one guest can and cannot reach.
+guests:
+  - { name: vm0, memory_size: 0x00100000, vcpus: 1, uart: none }

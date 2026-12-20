@@ -113,7 +113,7 @@ extern "C" [[noreturn]] void novavisor_secondary(std::uint64_t cpu_index) noexce
   soft_timer::init();                  // CNTHP PPI enable
   gic::enable_ppi(kGuestTimerVintid);  // native guest CNTV
   gic::enable_ppi(smp::kCrossCallSgi); // cross-call mailbox
-  mmu::activate_cpu();                 // VTCR/HCR — Stage 2 for this PE
+  mmu::activate_cpu();                 // VTCR/HCR/MDCR — guest regime for this PE
 
   console::line("[smp] core ", console::Dec{cpu_index}, " online\n");
   smp::g_online.local().store(true, std::memory_order_release);

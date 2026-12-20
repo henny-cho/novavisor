@@ -16,6 +16,7 @@
 #include "telemetry/telemetry.hpp"
 #include "trap_handler/command.hpp"
 #include "trap_handler/hvc.hpp"
+#include "trap_handler/sysreg.hpp"
 #include "vgic/vgic.hpp"
 
 #include <cib/top.hpp>
@@ -193,6 +194,9 @@ struct core_vcpu_component {
   // Claims HVC_YIELD (HVC_VM_START belongs to smp — affinity routing).
   static void handle_hvc(HvcCall* call) noexcept;
 
+  // Debug and PMU registers read as zero and ignore writes (MDCR_EL2 traps them all).
+  static void handle_sysreg(SysregCall* call) noexcept;
+
   // Owner-local half of the reevaluate fan-out; reevaluate_virq already skips foreign and off slots.
   static void reevaluate_local(VirqReevaluateCall* call) noexcept { vcpu::reevaluate_virq(call->slot); }
 
@@ -211,6 +215,7 @@ struct core_vcpu_component {
   constexpr static auto config =
       cib::config(cib::exports<VmResetService>, cib::extend<cib::RuntimeStart>(*INIT),
                   cib::extend<cib::MainLoop>(*ENTER), cib::extend<HvcService>(&core_vcpu_component::handle_hvc),
+                  cib::extend<SysregService>(&core_vcpu_component::handle_sysreg),
                   cib::extend<VirqReevaluateService>(&core_vcpu_component::reevaluate_local),
                   cib::extend<CommandService>(&core_vcpu_component::commands),
                   cib::extend<TelemetryService>(&core_vcpu_component::telemetry));

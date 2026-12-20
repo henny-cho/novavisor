@@ -69,6 +69,27 @@ TEST(ParseSysregTrap, ReadDirectionAndNeighbourRegistersDecodeApart) {
   EXPECT_EQ(asgi.crm, 11U);
 }
 
+TEST(ParseSysregTrap, DebugAndPmuPredicatesCoverExactlyTheirBanks) {
+  using nova::esr::is_debug, nova::esr::is_pmu, nova::esr::parse_sysreg_trap;
+  EXPECT_TRUE(is_debug(parse_sysreg_trap(sysreg_iss(2, 0, 0, 2, 2, 1, false))));    // MDSCR_EL1
+  EXPECT_TRUE(is_debug(parse_sysreg_trap(sysreg_iss(2, 0, 1, 0, 4, 1, false))));    // OSLAR_EL1
+  EXPECT_TRUE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 3, 9, 12, 0, 1, true))));      // PMCR_EL0
+  EXPECT_TRUE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 3, 9, 14, 0, 1, false))));     // PMUSERENR_EL0
+  EXPECT_TRUE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 0, 9, 14, 1, 1, false))));     // PMINTENSET_EL1
+  EXPECT_TRUE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 3, 14, 15, 7, 1, false))));    // PMCCFILTR_EL0
+  EXPECT_FALSE(is_debug(parse_sysreg_trap(sysreg_iss(3, 0, 12, 11, 5, 1, false)))); // ICC_SGI1R_EL1
+  EXPECT_FALSE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 3, 14, 2, 1, 1, false))));    // CNTP_CTL_EL0
+  EXPECT_FALSE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 3, 14, 3, 1, 1, false))));    // CNTV_CTL_EL0
+  EXPECT_FALSE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 0, 9, 10, 0, 1, false))));    // PMBLIMITR_EL1 (SPE)
+  EXPECT_FALSE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 0, 9, 9, 0, 1, false))));     // PMSCR_EL1 (SPE)
+  EXPECT_FALSE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 3, 9, 15, 0, 1, false))));    // past CRm 14
+  EXPECT_FALSE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 3, 14, 7, 0, 1, false))));    // below the counters
+  EXPECT_FALSE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 0, 14, 8, 0, 1, false))));    // counters are Op1 3
+  EXPECT_FALSE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 1, 9, 12, 0, 1, false))));    // no PMU at Op1 1
+  EXPECT_FALSE(is_debug(parse_sysreg_trap(sysreg_iss(2, 1, 0, 1, 0, 1, false))));   // TRCPRGCTLR_EL1 (trace)
+  EXPECT_TRUE(is_debug(parse_sysreg_trap(sysreg_iss(2, 3, 0, 1, 0, 1, true))));     // MDCCSR_EL0 (DCC)
+}
+
 TEST(ParseSysregTrap, RtThirtyOneIsZeroRegister) {
   const auto s = nova::esr::parse_sysreg_trap(sysreg_iss(3, 0, 12, 11, 5, 31, false));
   EXPECT_EQ(s.rt, 31U);

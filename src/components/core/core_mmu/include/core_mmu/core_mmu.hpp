@@ -1,18 +1,8 @@
 #pragma once
 
-// components/core_mmu/include/core_mmu/core_mmu.hpp
-//
-// Stage 2 MMU CIB component.
-//
-// Extends cib::RuntimeStart. BSS (where our static L1/L2/L3 tables
-// live) is cleared by boot.S before any C++ runs, so the build step
-// can write valid descriptors without being zeroed afterwards.
-//
-// Effect: on boot, builds one Stage 2 table set per guest_table()
-// entry (window PA slot + IVC shared page) and writes VTCR_EL2 /
-// VTTBR_EL2 / HCR_EL2 for the boot guest. After this component's
-// action completes, any subsequent ERET to EL1 sees its accesses
-// translated through Stage 2.
+// Stage 2 and the guest regime. At RuntimeStart it builds one Stage 2 table set per guest_table() entry
+// (BSS, already zeroed by boot.S) and programs VTCR/VTTBR/HCR/MDCR_EL2, so every later ERET to EL1 is
+// translated through Stage 2 with guest debug and PMU access trapped.
 
 #include "hal/mem.hpp"
 
@@ -22,14 +12,14 @@
 
 namespace nova::mmu {
 
-// Populate all per-guest table sets, program VTCR/VTTBR/HCR for guest
+// Populate all per-guest table sets, program VTCR/VTTBR/HCR/MDCR for guest
 // [0], invalidate TLB. [[noreturn]]-safe — returns normally; the
 // Stage 2 MMU is active on return, but has no effect until control
 // transfers to EL1.
 void init_and_activate() noexcept;
 
-// Program this PE's banked Stage 2 registers (VTCR/VTTBR/HCR) from the
-// tables the primary built. Secondaries run it once during bring-up;
+// Program this PE's banked guest-regime registers (VTCR/VTTBR/HCR/MDCR) from
+// the tables the primary built. Secondaries run it once during bring-up;
 // init_and_activate() already covers the primary.
 void activate_cpu() noexcept;
 

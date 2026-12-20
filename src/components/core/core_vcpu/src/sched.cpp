@@ -13,6 +13,8 @@
 #include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/hvc_abi.h"
+#include "nova/arch/esr.hpp"
+#include "nova/arch/sysreg_trap.hpp"
 #include "nova/command.hpp"
 #include "nova/panic.hpp"
 #include "nova/telemetry.hpp"
@@ -454,6 +456,17 @@ void claim_fp(VcpuSlot self) noexcept {
 }
 
 } // namespace vcpu
+
+// The hardware stays EL2's and an unmodified OS sees "nothing armed" instead of a fault.
+void core_vcpu_component::handle_sysreg(SysregCall* call) noexcept {
+  if (!esr::is_debug(call->sysreg) && !esr::is_pmu(call->sysreg)) {
+    return;
+  }
+  call->handled = true;
+  if (!call->sysreg.write && call->sysreg.rt != esr::kSrtZeroReg) {
+    call->ctx->x[call->sysreg.rt] = 0;
+  }
+}
 
 void core_vcpu_component::handle_hvc(HvcCall* call) noexcept {
   switch (call->func_id) {

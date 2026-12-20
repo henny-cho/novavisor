@@ -55,6 +55,19 @@ struct SysregTrap {
   };
 }
 
+// The debug registers MDCR_EL2 traps (Op0 2, Op1 0 and the EL0 DCC at Op1 3): breakpoints, watchpoints,
+// MDSCR, OS lock, DCC, claim tags. The trace unit (Op1 1) is not among them.
+[[nodiscard]] constexpr auto is_debug(const SysregTrap& s) noexcept -> bool {
+  return s.op0 == 2 && (s.op1 == 0 || s.op1 == 3);
+}
+
+// PMUv3: PMINTEN*/PMMIR (Op1 0) and PMCR..PMUSERENR (Op1 3) at CRn 9 CRm 12-14, event counters and types
+// (Op1 3, CRn 14, CRm 8-15). SPE's PMS*/PMB* (CRn 9 CRm 9-10) are not PMUv3.
+[[nodiscard]] constexpr auto is_pmu(const SysregTrap& s) noexcept -> bool {
+  return s.op0 == 3 && (s.op1 == 0 || s.op1 == 3) &&
+         ((s.crn == 9 && s.crm >= 12 && s.crm <= 14) || (s.op1 == 3 && s.crn == 14 && s.crm >= 8));
+}
+
 // CNTP_TVAL/CTL/CVAL_EL0 = S3_3_C14_C2_{0,1,2} — the EL1 physical
 // timer bank (trapped by CNTHCTL_EL2.EL1PCEN = 0). The whole crm
 // group is the bank: op2 3..7 are unallocated and undef at EL1.

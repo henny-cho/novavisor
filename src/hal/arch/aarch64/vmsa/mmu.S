@@ -19,10 +19,11 @@
 //       so nothing stale can evict over EL2's pre-MMU RAM writes.
 //       Leaf and stack-free; clobbers x0-x10.
 //
-//   void nova_stage2_activate(uint64_t vttbr, uint64_t vtcr, uint64_t hcr);
+//   void nova_stage2_activate(uint64_t vttbr, uint64_t vtcr, uint64_t hcr, uint64_t mdcr);
 //       x0 = VTTBR_EL2 value (L1 table PA | VMID<<48)
 //       x1 = VTCR_EL2 value
 //       x2 = HCR_EL2 value (must already have VM=1)
+//       x3 = MDCR_EL2 value (guest debug/PMU trap policy)
 //     One-time boot activation, after ALL per-guest tables are populated.
 //
 //   void nova_stage2_switch(uint64_t vttbr);
@@ -40,7 +41,7 @@
 //                are observable before the MMU consumes them.
 //   2. msr VTTBR, VTCR — set translation base + control.
 //   3. ISB     — ensure MMU sees the new config before we touch HCR.
-//   4. msr HCR — flip VM=1 to make Stage 2 take effect.
+//   4. msr HCR, MDCR — flip VM=1 to make Stage 2 take effect, trap guest debug/PMU.
 //   5. ISB     — ensure subsequent instruction fetches honor new HCR.
 //   6. TLBI ALLE1IS — invalidate stale Stage 1+2 EL1 entries for ALL
 //                     VMIDs (every guest's tables were just written).
@@ -137,6 +138,7 @@ nova_stage2_activate:
     isb
 
     msr     hcr_el2,   x2
+    msr     mdcr_el2,  x3
     isb
 
     tlbi    alle1is

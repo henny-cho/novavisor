@@ -30,13 +30,11 @@ _start:
     // park is distinguishable from a dead board on real serial.
     b.ne .Lhang_not_el2
 
-    // Normalize inherited EL2 state instead of trusting firmware: mask
-    // every interrupt class, zero MDCR_EL2 (no debug/PMU trapping —
-    // deterministic across firmware stacks), and make the guest-visible
-    // MIDR explicit — VPIDR_EL2 resets to an UNKNOWN value, and guests
-    // apply their own EL1-local errata from what they read here.
+    // Normalize inherited state instead of trusting firmware: mask every interrupt class, clear
+    // MDSCR_EL1 (MDCR_EL2 traps it, so no firmware debug enable survives into a guest), and pin the
+    // guest-visible MIDR — VPIDR_EL2 resets UNKNOWN and guests pick their EL1 errata from it.
     msr daifset, #0xf
-    msr mdcr_el2, xzr
+    msr mdscr_el1, xzr
     mrs x0, midr_el1
     msr vpidr_el2, x0
 
@@ -154,7 +152,7 @@ nova_secondary_entry:
 
     // Same inherited-state normalization as _start, per PE.
     msr daifset, #0xf
-    msr mdcr_el2, xzr
+    msr mdscr_el1, xzr
     mrs x0, midr_el1
     msr vpidr_el2, x0
 

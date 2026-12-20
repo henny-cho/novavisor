@@ -1,0 +1,25 @@
+name: "20_containment"
+description: "Guest debug/PMU registers read as zero, and a guest fault retires the guest instead of resuming it."
+enabled: true
+timeout_seconds: 20
+
+guests:
+  - name: "containment"
+    binary: "containment.bin"
+    load_addr:   0x50000000
+    ipa_base:    0x50000000
+    entry:       0x50000000
+    memory_size: 0x00100000
+    vcpus: 1
+
+forbid: ["containment: debug or pmu leaked", "containment: fault resumed", "unclaimed guest sysreg trap"]
+
+variants:
+  - name: "full"
+    config: "configs/containment.yml"
+    steps:
+      - { pattern: "containment: debug and pmu raz/wi", within_seconds: 5 }
+      - { pattern: "unclaimed MMIO access at IPA=0x0*1000", within_seconds: 5 }
+      - { pattern: "guest fault in VM 0 vCPU 0", within_seconds: 5 }
+      - { pattern: "restart budget exhausted", within_seconds: 10 }
+      - { pattern: "all VCPUs off", within_seconds: 12 }

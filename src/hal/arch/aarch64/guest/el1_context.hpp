@@ -1,26 +1,9 @@
 #pragma once
 
-// hal/arch/aarch64/guest/el1_context.hpp
-//
-// EL1 system-register bank — the save/restore mechanism for guest state
-// that lives outside the trap frame. Scheduling policy (when to switch)
-// stays in core_vcpu; this header only knows how to move the registers.
-//
-// The bank is everything a guest may legally own at EL1/EL0: exception
-// plumbing (VBAR, in-flight ELR/SPSR when a guest hypercalls from its
-// own handler), the native virtual timer (CVAL, not TVAL — the absolute
-// deadline survives being parked; a non-resident timer simply cannot
-// fire) plus its EL0 access control (CNTKCTL), the full Stage 1
-// translation regime (SCTLR/TCR/TTBR0/TTBR1/MAIR/AMAIR/CONTEXTIDR —
-// guests turn their own MMU on and off while time-shared; Stage 2 VMID
-// tagging keeps their TLB entries apart), FP/software-thread plumbing
-// (CPACR, TPIDR*), fault reporting in flight at switch time (ESR/FAR/
-// AFSR0/AFSR1/PAR), and per-guest debug and cache-select state that
-// would otherwise leak across VMs (MDSCR, CSSELR).
-//
-// EL2 runs its own translation regime (SCTLR_EL2 et al.), so writing
-// the incoming guest's values here has no effect until the ERET — a
-// context synchronization event that also makes an ISB unnecessary.
+// The EL1 system-register bank: everything a guest may own at EL1/EL0 outside the trap frame (exception
+// plumbing, CNTV by its absolute CVAL, the Stage 1 regime, CPACR/TPIDR*, faults in flight, CSSELR). Debug
+// state is not banked: MDCR_EL2 traps it. EL2 runs its own regime, so the writes land at the ERET, which
+// also synchronizes them.
 
 #include <cstdint>
 
@@ -57,8 +40,7 @@ struct El1SysregBank {
   std::uint64_t afsr0 = 0;
   std::uint64_t afsr1 = 0;
   std::uint64_t par   = 0;
-  // Debug monitor config + cache-size selection
-  std::uint64_t mdscr  = 0;
+  // Cache-size selection
   std::uint64_t csselr = 0;
 };
 
@@ -87,7 +69,6 @@ inline auto read_el1_bank() noexcept -> El1SysregBank {
   __asm__ volatile("mrs %0, afsr0_el1" : "=r"(b.afsr0));
   __asm__ volatile("mrs %0, afsr1_el1" : "=r"(b.afsr1));
   __asm__ volatile("mrs %0, par_el1" : "=r"(b.par));
-  __asm__ volatile("mrs %0, mdscr_el1" : "=r"(b.mdscr));
   __asm__ volatile("mrs %0, csselr_el1" : "=r"(b.csselr));
   return b;
 }
@@ -118,7 +99,6 @@ inline void write_el1_bank(const El1SysregBank& b) noexcept {
   __asm__ volatile("msr afsr0_el1, %0" ::"r"(b.afsr0));
   __asm__ volatile("msr afsr1_el1, %0" ::"r"(b.afsr1));
   __asm__ volatile("msr par_el1, %0" ::"r"(b.par));
-  __asm__ volatile("msr mdscr_el1, %0" ::"r"(b.mdscr));
   __asm__ volatile("msr csselr_el1, %0" ::"r"(b.csselr));
   // No ISB needed here: the trap-return ERET is a context synchronization
   // event that makes these writes visible to the guest.
