@@ -61,8 +61,17 @@ void init_guest_table() noexcept {
   if (count == 0 || count > kMaxGuests) {
     panic_guest_config(count);
   }
-  std::uint64_t load_pa = board::active::kGuestPaBase;
+  // The generated authority table must describe exactly the configured guests, or nothing boots.
+  if (generated::kGuestAuthority.size() != count) {
+    panic::fail("guest authority table does not match the guest table");
+  }
+  const std::uint64_t configured = (std::uint64_t{1} << count) - 1U;
+  std::uint64_t       load_pa    = board::active::kGuestPaBase;
   for (std::size_t i = 0; i < count; ++i) {
+    const GuestAuthority& authority = generated::kGuestAuthority[i];
+    if (((authority.manages | authority.ivc_peers) & ~configured) != 0U) {
+      panic::fail("guest authority ", console::Dec{i}, " names an unconfigured VM");
+    }
     const payload::Metadata&            metadata = g_guest_payloads[i];
     const std::span<const std::uint8_t> blob{metadata.dtb_start,
                                              static_cast<std::size_t>(metadata.dtb_end - metadata.dtb_start)};
@@ -91,6 +100,7 @@ void init_guest_table() noexcept {
         .payload          = metadata.image,
         .payload_size     = metadata.image_size,
         .payload_checksum = metadata.checksum,
+        .authority        = authority,
     };
     // Config-driven core assignment overrides the index-derived table. The DTB generator validated
     // the indices at build time; core_vcpu types each against the board at boot.

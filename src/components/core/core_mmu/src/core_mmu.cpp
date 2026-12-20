@@ -205,8 +205,8 @@ void validate_payloads(std::span<const GuestDescriptor> guests) noexcept {
   }
 }
 
-// Populate one guest's table set: its window (IPA → PA slot) plus the
-// IVC shared page (same IPA in every VM, RW non-executable).
+// Populate one guest's table set: its window (IPA → PA slot) plus, when it declares an IVC peer, the IVC
+// shared page (same IPA wherever mapped, RW non-executable).
 void build_guest_tables(std::size_t index, const GuestDescriptor& guest) noexcept {
   TableSet& set = g_stage2_sets[index];
 
@@ -224,7 +224,8 @@ void build_guest_tables(std::size_t index, const GuestDescriptor& guest) noexcep
   mmu::init_tables(tables);
 
   if (!mmu::map_range(tables, guest.ipa_base, guest.load_pa, guest.ipa_size, mmu::desc::kAttrNormalRwx) ||
-      !mmu::map_range(tables, NOVA_IVC_SHM_IPA, memory::kIvcShmPa, NOVA_IVC_SHM_SIZE, mmu::desc::kAttrNormalRwData)) {
+      (guest.maps_ivc() &&
+       !mmu::map_range(tables, NOVA_IVC_SHM_IPA, memory::kIvcShmPa, NOVA_IVC_SHM_SIZE, mmu::desc::kAttrNormalRwData))) {
     panic_stage2(index);
   }
   for (const dma::DeviceRegion& region : dma::device_region_table()) {

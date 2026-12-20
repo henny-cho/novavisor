@@ -514,9 +514,11 @@ void smp_component::handle_hvc(HvcCall* call) noexcept {
   if (call->func_id != NOVA_HVC_FN_VM_START) {
     return; // not ours — leave unclaimed for other subscribers
   }
-  call->handled                = true;
-  const std::optional<VmId> vm = vm_id(call->ctx->x[1]); // guest-controlled
-  call->ctx->x[0]              = vm && smp::start_vm(*vm) ? 0 : kSmcccNotSupported;
+  call->handled = true;
+  // Ungranted, invalid and running all read -1: a caller without authority learns nothing about the VM.
+  const std::optional<VmId> target = vm_id(call->ctx->x[1]); // guest-controlled
+  const bool started = target && guest_table()[vm_of(call->self).raw()].may_start(*target) && smp::start_vm(*target);
+  call->ctx->x[0]    = started ? 0 : kSmcccNotSupported;
 }
 
 // The faulting vCPU was this core's resident and is already off, so no switch is owed here. No vm_on

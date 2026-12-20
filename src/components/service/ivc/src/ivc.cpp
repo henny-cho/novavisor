@@ -20,10 +20,10 @@ void ivc_component::handle_hvc(HvcCall* call) noexcept {
   }
   call->handled = true;
 
-  // Self-ringing is allowed (the pending vIRQ is taken right after ERET). The doorbell pends on the target
-  // VM's boot vCPU from this core; its owner refills and wakes it.
-  const std::optional<VmId> target = vm_id(call->ctx->x[1]); // guest-controlled: parsed before naming a slot
-  if (!target) {
+  // Only a declared peer, or the caller itself; the doorbell pends on the target's boot vCPU from here.
+  const VmId                caller = vm_of(call->self);
+  const std::optional<VmId> target = vm_id(call->ctx->x[1]); // guest-controlled
+  if (!target || (*target != caller && !guest_table()[caller.raw()].may_ring(*target))) {
     call->ctx->x[0] = kSmcccNotSupported;
     return;
   }

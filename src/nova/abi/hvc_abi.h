@@ -19,11 +19,12 @@
 #define NOVA_HVC_FN_HEARTBEAT 0x1004 /* watchdog */
 
 /* VM_START: x1 = guest_table index of a VM that is not running; it runs at the next yield.
- * Returns 0, or -1 for an invalid index or a running VM. */
+ * Returns 0, or -1 for an invalid index, a running VM, or a VM the caller's config does not manage. */
 #define NOVA_HVC_FN_VM_START 0x1005 /* smp */
 
-/* IVC_DOORBELL: x1 = target guest_table index; injects NOVA_IVC_DOORBELL_VINTID (an SGI)
- * into the target VM. Returns 0, or -1 when the target is invalid or not running. */
+/* IVC_DOORBELL: x1 = target guest_table index (an IVC peer, or the caller); injects
+ * NOVA_IVC_DOORBELL_VINTID (an SGI) into the target VM. Returns 0, or -1 when the target is invalid,
+ * not running, or not a peer. */
 #define NOVA_HVC_FN_IVC_DOORBELL 0x1100 /* ivc */
 #define NOVA_IVC_DOORBELL_VINTID 0
 

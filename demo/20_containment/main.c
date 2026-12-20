@@ -1,11 +1,10 @@
-// Debug and PMU state must read back as zero after the guest arms it; then a fault on an
-// IPA nothing maps, which containment must never resume.
+// Debug and PMU state must read back as zero after the guest arms it; then a fault on the IVC page,
+// which a VM declaring no peer does not map, and which containment must never resume.
 
 #include "demo_hvc.h"
+#include "nova/abi/guest_layout.h"
 
 #include <stdint.h>
-
-#define UNMAPPED_IPA 0x1000UL
 
 int main(void) {
   uint64_t mdscr = 0;
@@ -19,7 +18,7 @@ int main(void) {
   } else {
     hvc_puts_lit("containment: debug or pmu leaked\n");
   }
-  *(volatile uint64_t*)UNMAPPED_IPA = 0;
+  *(volatile uint64_t*)NOVA_IVC_SHM_IPA = 0;
   hvc_puts_lit("containment: fault resumed\n");
   return 1;
 }

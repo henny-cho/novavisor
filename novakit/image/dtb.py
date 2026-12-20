@@ -10,7 +10,8 @@ the platform layout and selected board inventory, and emits:
   <outdir>/guest_dtbs.S   .incbin wrapper exposing guest binary, DTB,
                           placement, size, and checksum metadata
   <outdir>/device_policy.hpp
-                          static DMA ownership and device tables
+                          static DMA ownership, device tables and per-guest
+                          cross-VM authority
 
 Pure stdlib + PyYAML to write the blobs; dtc reads each one back before
 it is kept, so a structural mistake the writer cannot see itself fails
@@ -399,6 +400,22 @@ def load_inventory(path: Path, layout: dict[str, int]) -> dict:
             "by_id": {device["id"]: device for device in parsed}}
 
 
+def _vm_set(name: str, key: str, value: object, index: int, count: int, *, itself: bool) -> list[int]:
+    """The guests one guest holds authority over, by guest_table index; omitted grants none."""
+    if value is None:
+        return []
+    if (not isinstance(value, list) or
+            not all(type(vm) is int and 0 <= vm < count and (itself or vm != index) for vm in value) or
+            len(set(value)) != len(value)):
+        whom = "guests" if itself else "other guests"
+        sys.exit(f"nova dtb: {name}: {key} must list distinct indices of {whom} in [0, {count})")
+    return sorted(value)
+
+
+def _mask(vms: list[int]) -> str:
+    return f"0x{sum(1 << vm for vm in vms):X}U"
+
+
 def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[list[dict], list[dict]]:
     doc = _yaml(path)
     guests = doc.get("guests") if isinstance(doc, dict) else None
@@ -421,6 +438,8 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
         bootargs = g.get("bootargs", "")
         cores = g.get("cores")
         autostart = bool(g.get("autostart", False))
+        manages = _vm_set(name, "manages", g.get("manages"), i, len(guests), itself=False)
+        ivc_peers = _vm_set(name, "ivc_peers", g.get("ivc_peers"), i, len(guests), itself=True)
         if not isinstance(bootargs, str):
             sys.exit(f"nova dtb: {name}: bootargs must be a string")
         if cores is not None:
@@ -440,8 +459,20 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
         parsed.append({"name": name, "memory_size": size, "vcpus": vcpus,
                        "uart": uart, "bootargs": bootargs, "cores": cores,
                        "autostart": autostart, "load_pa": load_pa,
-                       "entry": layout["NOVA_GUEST_IPA_BASE"], "devices": []})
+                       "entry": layout["NOVA_GUEST_IPA_BASE"], "devices": [],
+                       "manages": manages, "ivc_peers": ivc_peers})
         load_pa = (load_pa + size + align - 1) & ~(align - 1)
+
+    # One shared page, so a peer relation holds both ways. A guest may list only itself to keep the page
+    # alone, which holds only while no other guest maps it.
+    for i, guest in enumerate(parsed):
+        for peer in guest["ivc_peers"]:
+            if i not in parsed[peer]["ivc_peers"]:
+                sys.exit(f"nova dtb: {guest['name']}: ivc peer {peer} does not list it back")
+        alone = i in guest["ivc_peers"]
+        if alone and (guest["ivc_peers"] != [i] or any(other["ivc_peers"] for other in parsed if other is not guest)):
+            sys.exit(f"nova dtb: {guest['name']}: ivc_peers may name itself only as its sole peer on a page "
+                     "no other guest maps")
 
     pristine_size = sum(guest["memory_size"] for guest in parsed)
     physical_ranges = [
@@ -662,7 +693,7 @@ def emit_array(type_name: str, name: str, values: list[str]) -> list[str]:
     ]
 
 
-def emit_device_policy(inventory: dict, assigned: list[dict]) -> str:
+def emit_device_policy(inventory: dict, assigned: list[dict], guests: list[dict]) -> str:
     assignments = [
         ("nova::dma::Assignment{.device_id = %d, .stream_id = 0x%XU, .vm = %d}"
          % (device["device_id"], stream, device["owner"]))
@@ -694,11 +725,17 @@ def emit_device_policy(inventory: dict, assigned: list[dict]) -> str:
             str(device["coherent"]).lower()))
         for device in inventory["devices"]
     ]
+    authority = [
+        f"nova::GuestAuthority{{.manages = {_mask(guest['manages'])}, "
+        f".ivc_peers = {_mask(guest['ivc_peers'])}}}"
+        for guest in guests
+    ]
     lines = [
         "#pragma once",
         "",
-        "// Generated device ownership for the selected board and project.",
+        "// Generated device ownership and cross-VM authority for the selected board and project.",
         "#include \"nova/abi/dma.hpp\"",
+        "#include \"nova/abi/guest.hpp\"",
         "",
         "#include <array>",
         "",
@@ -710,6 +747,8 @@ def emit_device_policy(inventory: dict, assigned: list[dict]) -> str:
     lines += emit_array("nova::dma::DeviceRegion", "kDeviceRegions", regions)
     lines += emit_array("nova::dma::DeviceInterrupt", "kDeviceInterrupts", interrupts)
     lines += emit_array("nova::dma::DeviceCapability", "kDeviceCapabilities", capabilities)
+    # One row per configured guest, in guest_table order; EL2 alone reads it, so no guest DTB carries it.
+    lines += emit_array("nova::GuestAuthority", "kGuestAuthority", authority)
     lines += ["} // namespace nova::generated", ""]
     return "\n".join(lines)
 
@@ -774,7 +813,7 @@ def main() -> int:
     (args.outdir / "guest_dtbs.S").write_text(
         emit_asm(args.outdir.resolve(), guests, payloads, digest.hexdigest()))
     (args.outdir / "device_policy.hpp").write_text(
-        emit_device_policy(inventory, assigned))
+        emit_device_policy(inventory, assigned, guests))
     if args.depfile is not None:
         args.depfile.write_text(inputs.depfile(args.outdir / "guest_dtbs.S"))
     print(f"nova dtb: {args.config} -> {len(guests)} guest DTB(s), "
