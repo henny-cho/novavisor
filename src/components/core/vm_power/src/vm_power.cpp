@@ -608,16 +608,16 @@ void vm_power_component::veto_halt(HaltCall* call) noexcept {
   }
 }
 
-void vm_power_component::handle_hvc(HvcCall* call) noexcept {
-  if (call->func_id != NOVA_HVC_FN_VM_START) {
-    return; // not ours — leave unclaimed for other subscribers
-  }
-  call->handled = true;
-  // Ungranted, invalid and running all read -1: a caller without authority learns nothing about the VM.
-  const std::optional<VmId> target  = vm_id(call->ctx->x[1]); // guest-controlled
-  const bool                started = target && guest_table()[vm_of(call->self).raw()].may_start(*target) &&
+void vm_power_component::hvc_routes(RouteCall<HvcRoutes>* call) noexcept {
+  call->declare(NOVA_HVC_FN_VM_START, &vm_power_component::handle_hvc);
+}
+
+// Ungranted, invalid and running all read -1: a caller without authority learns nothing about the VM.
+void vm_power_component::handle_hvc(const HvcCall& call) noexcept {
+  const std::optional<VmId> target  = vm_id(call.ctx->x[1]); // guest-controlled
+  const bool                started = target && guest_table()[vm_of(call.self).raw()].may_start(*target) &&
                        vm_power::start(*target) == vm_power::StartResult::kAccepted;
-  call->ctx->x[0] = started ? 0 : kSmcccNotSupported;
+  call.ctx->x[0] = started ? 0 : kSmcccNotSupported;
 }
 
 // The faulting vCPU is still resident and on, so the claim is visible before core_vcpu retires it.

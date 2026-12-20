@@ -69,25 +69,46 @@ TEST(ParseSysregTrap, ReadDirectionAndNeighbourRegistersDecodeApart) {
   EXPECT_EQ(asgi.crm, 11U);
 }
 
-TEST(ParseSysregTrap, DebugAndPmuPredicatesCoverExactlyTheirBanks) {
-  using nova::esr::is_debug, nova::esr::is_pmu, nova::esr::parse_sysreg_trap;
-  EXPECT_TRUE(is_debug(parse_sysreg_trap(sysreg_iss(2, 0, 0, 2, 2, 1, false))));    // MDSCR_EL1
-  EXPECT_TRUE(is_debug(parse_sysreg_trap(sysreg_iss(2, 0, 1, 0, 4, 1, false))));    // OSLAR_EL1
-  EXPECT_TRUE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 3, 9, 12, 0, 1, true))));      // PMCR_EL0
-  EXPECT_TRUE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 3, 9, 14, 0, 1, false))));     // PMUSERENR_EL0
-  EXPECT_TRUE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 0, 9, 14, 1, 1, false))));     // PMINTENSET_EL1
-  EXPECT_TRUE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 3, 14, 15, 7, 1, false))));    // PMCCFILTR_EL0
-  EXPECT_FALSE(is_debug(parse_sysreg_trap(sysreg_iss(3, 0, 12, 11, 5, 1, false)))); // ICC_SGI1R_EL1
-  EXPECT_FALSE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 3, 14, 2, 1, 1, false))));    // CNTP_CTL_EL0
-  EXPECT_FALSE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 3, 14, 3, 1, 1, false))));    // CNTV_CTL_EL0
-  EXPECT_FALSE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 0, 9, 10, 0, 1, false))));    // PMBLIMITR_EL1 (SPE)
-  EXPECT_FALSE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 0, 9, 9, 0, 1, false))));     // PMSCR_EL1 (SPE)
-  EXPECT_FALSE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 3, 9, 15, 0, 1, false))));    // past CRm 14
-  EXPECT_FALSE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 3, 14, 7, 0, 1, false))));    // below the counters
-  EXPECT_FALSE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 0, 14, 8, 0, 1, false))));    // counters are Op1 3
-  EXPECT_FALSE(is_pmu(parse_sysreg_trap(sysreg_iss(3, 1, 9, 12, 0, 1, false))));    // no PMU at Op1 1
-  EXPECT_FALSE(is_debug(parse_sysreg_trap(sysreg_iss(2, 1, 0, 1, 0, 1, false))));   // TRCPRGCTLR_EL1 (trace)
-  EXPECT_TRUE(is_debug(parse_sysreg_trap(sysreg_iss(2, 3, 0, 1, 0, 1, true))));     // MDCCSR_EL0 (DCC)
+namespace {
+
+// Whether a trapped access's key falls in `bank`, decoded from its ISS the way the router does.
+auto in_bank(const nova::esr::SysregBank& bank, std::uint64_t op0, std::uint64_t op1, std::uint64_t crn,
+             std::uint64_t crm, std::uint64_t op2) -> bool {
+  const std::uint16_t key =
+      nova::esr::sysreg_key(nova::esr::parse_sysreg_trap(sysreg_iss(op0, op1, crn, crm, op2, 1, false)));
+  return bank.lo <= key && key <= bank.hi;
+}
+
+} // namespace
+
+TEST(SysregKey, PacksTheTupleTheSyndromeCarries) {
+  const auto s = nova::esr::parse_sysreg_trap(sysreg_iss(3, 0, 12, 11, 5, 7, true));
+  EXPECT_EQ(nova::esr::sysreg_key(s), nova::esr::sysreg_key(3, 0, 12, 11, 5));
+  EXPECT_EQ(nova::esr::sysreg_key(3, 7, 15, 15, 7), 0xFFFFU); // every field fills its bits exactly
+  EXPECT_LT(nova::esr::sysreg_key(3, 0, 12, 11, 5), nova::esr::sysreg_key(3, 0, 12, 11, 6)); // Op2 lowest
+}
+
+TEST(SysregKey, DebugAndPmuBanksCoverExactlyTheTrappedRegisters) {
+  using nova::esr::kDebugEl0, nova::esr::kDebugEl1, nova::esr::kPmuEl0, nova::esr::kPmuEl1, nova::esr::kPmuEvents;
+  EXPECT_TRUE(in_bank(kDebugEl1, 2, 0, 0, 2, 2));    // MDSCR_EL1
+  EXPECT_TRUE(in_bank(kDebugEl1, 2, 0, 1, 0, 4));    // OSLAR_EL1
+  EXPECT_TRUE(in_bank(kDebugEl0, 2, 3, 0, 1, 0));    // MDCCSR_EL0 (DCC)
+  EXPECT_TRUE(in_bank(kPmuEl0, 3, 3, 9, 12, 0));     // PMCR_EL0
+  EXPECT_TRUE(in_bank(kPmuEl0, 3, 3, 9, 14, 0));     // PMUSERENR_EL0
+  EXPECT_TRUE(in_bank(kPmuEl1, 3, 0, 9, 14, 1));     // PMINTENSET_EL1
+  EXPECT_TRUE(in_bank(kPmuEvents, 3, 3, 14, 15, 7)); // PMCCFILTR_EL0
+  for (const nova::esr::SysregBank& bank : {kDebugEl1, kDebugEl0, kPmuEl1, kPmuEl0, kPmuEvents}) {
+    EXPECT_FALSE(in_bank(bank, 3, 0, 12, 11, 5)); // ICC_SGI1R_EL1
+    EXPECT_FALSE(in_bank(bank, 3, 3, 14, 2, 1));  // CNTP_CTL_EL0
+    EXPECT_FALSE(in_bank(bank, 3, 3, 14, 3, 1));  // CNTV_CTL_EL0
+    EXPECT_FALSE(in_bank(bank, 3, 0, 9, 10, 0));  // PMBLIMITR_EL1 (SPE)
+    EXPECT_FALSE(in_bank(bank, 3, 0, 9, 9, 0));   // PMSCR_EL1 (SPE)
+    EXPECT_FALSE(in_bank(bank, 3, 3, 9, 15, 0));  // past CRm 14
+    EXPECT_FALSE(in_bank(bank, 3, 3, 14, 7, 0));  // below the counters
+    EXPECT_FALSE(in_bank(bank, 3, 0, 14, 8, 0));  // counters are Op1 3
+    EXPECT_FALSE(in_bank(bank, 3, 1, 9, 12, 0));  // no PMU at Op1 1
+    EXPECT_FALSE(in_bank(bank, 2, 1, 0, 1, 0));   // TRCPRGCTLR_EL1 (trace)
+  }
 }
 
 TEST(ParseSysregTrap, RtThirtyOneIsZeroRegister) {
@@ -95,17 +116,11 @@ TEST(ParseSysregTrap, RtThirtyOneIsZeroRegister) {
   EXPECT_EQ(s.rt, 31U);
 }
 
-TEST(ParseSysregTrap, MatchesCntpEl1TimerBank) {
-  // CNTP_TVAL/CTL/CVAL_EL0 = S3_3_C14_C2_{0,1,2}, reads and writes alike.
-  for (std::uint64_t op2 = 0; op2 <= 2; ++op2) {
-    EXPECT_TRUE(nova::esr::is_cntp_el1_timer(nova::esr::parse_sysreg_trap(sysreg_iss(3, 3, 14, 2, op2, 1, false))));
-    EXPECT_TRUE(nova::esr::is_cntp_el1_timer(nova::esr::parse_sysreg_trap(sysreg_iss(3, 3, 14, 2, op2, 1, true))));
+TEST(SysregKey, CntpBankIsTheWholeTimerGroupAndNothingNext) {
+  // CNTP_TVAL/CTL/CVAL_EL0 = S3_3_C14_C2_{0,1,2}; Op2 3..7 are unallocated in the same group.
+  for (std::uint64_t op2 = 0; op2 <= 7; ++op2) {
+    EXPECT_TRUE(in_bank(nova::esr::kCntpTimer, 3, 3, 14, 2, op2));
   }
-}
-
-TEST(ParseSysregTrap, CntvAndCounterRegistersAreNotCntp) {
-  // CNTV_CTL_EL0 (S3_3_C14_C3_1) is the guest's live timer — never claimed.
-  EXPECT_FALSE(nova::esr::is_cntp_el1_timer(nova::esr::parse_sysreg_trap(sysreg_iss(3, 3, 14, 3, 1, 1, false))));
-  // CNTPCT_EL0 (S3_3_C14_C0_1) is the counter, not the timer bank.
-  EXPECT_FALSE(nova::esr::is_cntp_el1_timer(nova::esr::parse_sysreg_trap(sysreg_iss(3, 3, 14, 0, 1, 1, true))));
+  EXPECT_FALSE(in_bank(nova::esr::kCntpTimer, 3, 3, 14, 3, 1)); // CNTV_CTL_EL0, the guest's live timer
+  EXPECT_FALSE(in_bank(nova::esr::kCntpTimer, 3, 3, 14, 0, 1)); // CNTPCT_EL0, the counter
 }

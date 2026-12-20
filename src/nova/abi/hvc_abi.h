@@ -1,6 +1,7 @@
 /* Guest <-> hypervisor HVC IDs, shared with the guest stubs and guest assembly (plain #defines only).
- * SMCCC: ID in x0, arguments in x1..x6, result in x0, `hvc #0`. Each ID names its one server; an ID
- * whose server the composition leaves out answers NOT_SUPPORTED (-1). */
+ * SMCCC: ID in x0, arguments in x1..x6, result in x0, `hvc #0`. The server beside each ID claims it in
+ * the HVC route table at boot, a second claim stops the boot; an ID whose server the composition leaves
+ * out answers NOT_SUPPORTED (-1). */
 
 #ifndef NOVA_HVC_ABI_H
 #define NOVA_HVC_ABI_H

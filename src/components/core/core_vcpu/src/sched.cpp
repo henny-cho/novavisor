@@ -16,7 +16,6 @@
 #include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/hvc_abi.h"
-#include "nova/arch/esr.hpp"
 #include "nova/arch/sysreg_trap.hpp"
 #include "nova/panic.hpp"
 #include "soft_timer/soft_timer.hpp"
@@ -459,27 +458,19 @@ void claim_fp(VcpuSlot self) noexcept {
 
 } // namespace vcpu
 
-// The hardware stays EL2's and an unmodified OS sees "nothing armed" instead of a fault.
-void core_vcpu_component::handle_sysreg(SysregCall* call) noexcept {
-  if (!esr::is_debug(call->sysreg) && !esr::is_pmu(call->sysreg)) {
-    return;
-  }
-  call->handled = true;
-  if (!call->sysreg.write && call->sysreg.rt != esr::kSrtZeroReg) {
-    call->ctx->x[call->sysreg.rt] = 0;
+void core_vcpu_component::sysreg_routes(RouteCall<SysregRoutes>* call) noexcept {
+  for (const esr::SysregBank& bank : {esr::kDebugEl1, esr::kDebugEl0, esr::kPmuEl1, esr::kPmuEl0, esr::kPmuEvents}) {
+    call->declare(bank.lo, bank.hi, &raz_wi);
   }
 }
 
-void core_vcpu_component::handle_hvc(HvcCall* call) noexcept {
-  switch (call->func_id) {
-  case NOVA_HVC_FN_YIELD:
-    call->handled   = true;
-    call->ctx->x[0] = 0; // the exit saves the frame with it
-    vcpu::yield_current();
-    return;
-  default:
-    return; // not ours
-  }
+void core_vcpu_component::hvc_routes(RouteCall<HvcRoutes>* call) noexcept {
+  call->declare(NOVA_HVC_FN_YIELD, &core_vcpu_component::handle_yield);
+}
+
+void core_vcpu_component::handle_yield(const HvcCall& call) noexcept {
+  call.ctx->x[0] = 0; // the exit saves the frame with it
+  vcpu::yield_current();
 }
 
 } // namespace nova

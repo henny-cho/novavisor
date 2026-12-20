@@ -169,11 +169,13 @@ namespace nova {
 // Owns both lower-EL guest entries: each syncs the resident's shadow, routes, then
 // commits the switch the handlers asked for.
 struct core_vcpu_component {
-  // Claims HVC_YIELD.
-  static void handle_hvc(HvcCall* call) noexcept;
+  // HVC_YIELD: give the core to the next ready vCPU at the exit.
+  static void handle_yield(const HvcCall& call) noexcept;
+  static void hvc_routes(RouteCall<HvcRoutes>* call) noexcept;
 
-  // Debug and PMU registers read as zero and ignore writes (MDCR_EL2 traps them all).
-  static void handle_sysreg(SysregCall* call) noexcept;
+  // Debug and PMU registers are RAZ/WI (MDCR_EL2 traps them all): the hardware stays EL2's and an
+  // unmodified OS sees "nothing armed" instead of a fault.
+  static void sysreg_routes(RouteCall<SysregRoutes>* call) noexcept;
 
   // Owner-local half of the reevaluate fan-out; reevaluate_virq already skips foreign and off slots.
   static void reevaluate_local(VirqReevaluateCall* call) noexcept { vcpu::reevaluate_virq(call->slot); }
@@ -191,8 +193,8 @@ struct core_vcpu_component {
   static void commands(CommandCall* call) noexcept;
 
   constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<cib::MainLoop>(*ENTER),
-                                             cib::extend<HvcService>(&core_vcpu_component::handle_hvc),
-                                             cib::extend<SysregService>(&core_vcpu_component::handle_sysreg),
+                                             cib::extend<HvcRouteService>(&core_vcpu_component::hvc_routes),
+                                             cib::extend<SysregRouteService>(&core_vcpu_component::sysreg_routes),
                                              cib::extend<VirqReevaluateService>(&core_vcpu_component::reevaluate_local),
                                              cib::extend<CommandService>(&core_vcpu_component::commands),
                                              cib::extend<TelemetryService>(&core_vcpu_component::telemetry));

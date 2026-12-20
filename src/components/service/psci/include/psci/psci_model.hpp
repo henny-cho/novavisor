@@ -1,7 +1,7 @@
 #pragma once
 
-// Pure PSCI dispatch: maps an SMCCC function ID and its first argument to a verdict (claimed, power
-// action, x0). The whole PSCI range is claimed, so unimplemented functions answer NOT_SUPPORTED.
+// Pure PSCI dispatch: maps an SMCCC function ID in the PSCI range and its first argument to a verdict (power
+// action, x0). The whole range routes here, so unimplemented functions answer NOT_SUPPORTED.
 
 #include "nova/abi/psci.h"
 #include "psci/smccc_model.hpp"
@@ -23,20 +23,24 @@ enum class Action : std::uint8_t {
 };
 
 struct Verdict {
-  bool          claimed = false;
-  Action        action  = Action::kNone;
-  std::uint64_t ret     = 0;
+  Action        action = Action::kNone;
+  std::uint64_t ret    = 0;
 };
 
-// True for the 32 standard PSCI slots in either calling convention.
-[[nodiscard]] constexpr auto in_range(std::uint32_t fid) noexcept -> bool {
-  return (fid & ~(static_cast<std::uint32_t>(PSCI_FN_SMC64) | 0x1FU)) == PSCI_FN_VERSION;
-}
+// The 32 standard PSCI slots in their SMC32 form, routed as one closed range; the SMC64 twins are the
+// same range with PSCI_FN_SMC64 set.
+inline constexpr std::uint32_t kRangeLo = PSCI_FN_VERSION;
+inline constexpr std::uint32_t kRangeHi = PSCI_FN_VERSION | 0x1FU;
 
 // SMC64 twins are accepted alongside SMC32 — same semantics here (all
 // implemented arguments fit 32 bits).
 [[nodiscard]] constexpr auto strip_smc64(std::uint32_t fid) noexcept -> std::uint32_t {
   return fid & ~static_cast<std::uint32_t>(PSCI_FN_SMC64);
+}
+
+// True for the PSCI slots in either calling convention.
+[[nodiscard]] constexpr auto in_range(std::uint32_t fid) noexcept -> bool {
+  return kRangeLo <= strip_smc64(fid) && strip_smc64(fid) <= kRangeHi;
 }
 
 struct Entry {
@@ -85,17 +89,13 @@ inline constexpr std::array kTable{
   return (mpidr & kAff123) != 0 ? std::nullopt : std::optional{mpidr & 0xFFULL};
 }
 
-// `arg` is x1: the queried ID for FEATURES, the target affinity for
-// AFFINITY_INFO, ignored otherwise.
+// `fid` is in the range; `arg` is x1: the queried ID for FEATURES, the target affinity for AFFINITY_INFO,
+// ignored otherwise.
 [[nodiscard]] constexpr auto dispatch(std::uint32_t fid, std::uint64_t arg) noexcept -> Verdict {
-  if (!in_range(fid)) {
-    return {};
-  }
   const Entry* entry = find(fid);
   if (entry == nullptr) {
-    // In range but not ours to implement: still claimed, so the call
-    // never reaches another subscriber as an unknown HVC.
-    return {.claimed = true, .ret = static_cast<std::uint64_t>(PSCI_NOT_SUPPORTED)};
+    // A slot the table does not fill: answered here rather than reported as an unknown HVC.
+    return {.ret = static_cast<std::uint64_t>(PSCI_NOT_SUPPORTED)};
   }
   if (entry->fid == PSCI_FN_FEATURES) {
     // The queried ID is looked up in the very table dispatch answers
@@ -105,28 +105,20 @@ inline constexpr std::array kTable{
     const auto queried = static_cast<std::uint32_t>(arg);
     const bool present =
         (in_range(queried) && is_implemented(queried)) || (smccc::in_range(queried) && smccc::is_implemented(queried));
-    return {.claimed = true,
-            .ret     = present ? std::uint64_t{PSCI_SUCCESS} : static_cast<std::uint64_t>(PSCI_NOT_SUPPORTED)};
+    return {.ret = present ? std::uint64_t{PSCI_SUCCESS} : static_cast<std::uint64_t>(PSCI_NOT_SUPPORTED)};
   }
-  return {.claimed = true, .action = entry->action, .ret = entry->ret};
+  return {.action = entry->action, .ret = entry->ret};
 }
 
-// The range is claimed by its bounds, not by the table: a slot nobody
-// implements is still answered here rather than escaping as an unknown
-// HVC to another subscriber.
+// The range routes by its bounds, not by the table: a slot nobody implements is still answered here.
 static_assert(
     [] {
       const Verdict hole          = dispatch(0x84000007, 0); // reserved, inside the range
       const auto    not_supported = static_cast<std::uint64_t>(PSCI_NOT_SUPPORTED);
-      return in_range(PSCI_FN_VERSION) && in_range(PSCI_FN_CPU_ON | PSCI_FN_SMC64) &&
-             !in_range(0x84000020) &&                       // one past the 32 slots the range holds
-             !in_range(0x80000000) &&                       // the SMCCC arch service next door
-             !dispatch(0x1000, 0).claimed &&                // the NovaVisor guest ABI is somebody else's
-             hole.claimed && !is_implemented(0x84000007) && //
-             hole.action == Action::kNone &&                //
-             hole.ret == not_supported;
+      return !in_range(0x80000000) && // the SMCCC arch service next door
+             !is_implemented(0x84000007) && hole.action == Action::kNone && hole.ret == not_supported;
     }(),
-    "the PSCI range is claimed whole, and a slot the table does not fill answers NOT_SUPPORTED");
+    "a slot the table does not fill answers NOT_SUPPORTED");
 
 // Bit 30 picks the calling convention, never the function — checked
 // across the table so a row added later cannot lose its twin. The same
@@ -139,7 +131,7 @@ static_assert(
         const auto    fid64 = entry.fid | static_cast<std::uint32_t>(PSCI_FN_SMC64);
         const Verdict v32   = dispatch(entry.fid, 0);
         const Verdict v64   = dispatch(fid64, 0);
-        if (!v32.claimed || !v64.claimed || v64.action != v32.action || v64.ret != v32.ret) {
+        if (v64.action != v32.action || v64.ret != v32.ret) {
           return false;
         }
         if (dispatch(PSCI_FN_FEATURES, entry.fid).ret != std::uint64_t{PSCI_SUCCESS} ||

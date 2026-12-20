@@ -197,6 +197,7 @@ else()
     nova_add_test(trace_ring_test)      # overwriting trace ring: loss is counted, never torn
     nova_add_test(command_ring_test)    # refusing command ring: accepted means delivered once
     nova_add_test(telemetry_test)       # publishing region: a reading is one moment, a sequence one change
+    nova_add_test(route_test)           # init-time route table: one owner per key, refusals counted
     nova_add_test(stage2_builder_test)  # Stage 2 identity-map builder
     nova_add_test(vgic_model_test)      # GICD/GICR register model
     nova_add_test(vgic_delivery_test)   # pending → LR multiplexing

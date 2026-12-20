@@ -11,8 +11,8 @@
 #include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/guest_layout.h"
-#include "nova/arch/esr.hpp"
 #include "nova/arch/gicv3/vtr.hpp"
+#include "nova/arch/sysreg_trap.hpp"
 #include "nova/sync.hpp"
 #include "vgic/vgic_delivery.hpp"
 
@@ -35,7 +35,7 @@ struct HwBank {
 
 // Emulated GIC frames. The guest-platform contract fixes these IPAs
 // (independent of where the board's physical GIC sits); Stage 2 leaves
-// them unmapped on purpose so accesses trap into handle_mmio.
+// them unmapped on purpose so accesses trap into the MMIO routes (dist_mmio, redist_mmio).
 inline constexpr std::uint64_t kGicdIpaBase = NOVA_GICD_IPA_BASE;
 inline constexpr std::uint64_t kGicrIpaBase = NOVA_GICR_IPA_BASE;
 
@@ -190,29 +190,30 @@ void park() noexcept {
   }
 }
 
-void dist_mmio(MmioCall* call, std::uint64_t off) noexcept {
-  const VmId  vm   = vm_of(call->self);
-  DistState&  dist = g_dist[vm];
-  WriteResult write{};
-  bool        known = false;
+auto dist_mmio(MmioCall& call) noexcept -> Emulation {
+  const std::uint64_t off  = call.ipa - kGicdIpaBase;
+  const VmId          vm   = vm_of(call.self);
+  DistState&          dist = g_dist[vm];
+  WriteResult         write{};
+  bool                known = false;
   {
     sync::Guard guard{g_vm_lock[vm]}; // SPI banks race post/refill across cores
-    if (call->write) {
+    if (call.write) {
       // SPIs holding a live EoI token must survive an ICPENDR1 clear;
       // the model enforces it, this glue only snapshots the token set
       // inside the same critical section.
       const std::uint32_t keep_pending = off == kGicdIcpendr1 ? pending_token_mask(g_spi_tokens[vm]) : 0U;
-      write                            = dist_write(dist, off, call->size, call->value, keep_pending);
+      write                            = dist_write(dist, off, call.size, call.value, keep_pending);
       known                            = write.known;
     } else {
-      const MmioRead r = dist_read(dist, off, call->size);
+      const MmioRead r = dist_read(dist, off, call.size);
       known            = r.known;
-      call->value      = r.value;
+      call.value       = r.value;
     }
   }
   if (!known) {
     log_raz_wi(vm, "GICD", off);
-    return;
+    return Emulation::kDone;
   }
   // Fan reevaluation out only for writes that change deliverability or
   // routing — a Linux GICv3 probe issues ~100 cosmetic writes
@@ -225,50 +226,59 @@ void dist_mmio(MmioCall* call, std::uint64_t off) noexcept {
       request_reevaluate(*target);
     }
   }
+  return Emulation::kDone;
 }
 
 // The decoded frame is the vCPU index within the ACCESSING guest's VM;
 // unmapped frames complete RAZ/WI (the guest's TYPER walk stops at Last
 // and never reaches them).
-void redist_mmio(MmioCall* call, std::uint64_t off) noexcept {
-  const VmId                    vm    = vm_of(call->self);
+auto redist_mmio(MmioCall& call) noexcept -> Emulation {
+  const std::uint64_t           off   = call.ipa - kGicrIpaBase;
+  const VmId                    vm    = vm_of(call.self);
   const RedistFrameRef          frame = decode_redist_frame(off, guest_table()[vm.raw()].vcpus);
   const std::optional<VcpuSlot> slot  = frame.valid ? vcpu_slot(vm, frame.vcpu) : std::nullopt;
   if (!slot) {
-    if (!call->write) {
-      call->value = 0;
-    }
-    log_raz_wi(vm, "GICR", off);
-    return;
+    log_raz_wi(vm, "GICR", off); // a read keeps the zero the dispatcher preloads
+    return Emulation::kDone;
   }
   CpuState&           cpu    = g_cpu[*slot];
   const std::uint64_t in_off = frame.offset;
 
-  if (call->write) {
+  if (call.write) {
     WriteResult write{};
     {
       sync::Guard guard{g_vm_lock[vm]}; // sibling frames are cross-core writable
-      write = redist_write(cpu.redist, in_off, call->size, call->value);
+      write = redist_write(cpu.redist, in_off, call.size, call.value);
     }
     if (!write.known) {
       log_raz_wi(vm, "GICR", off);
-      return;
+      return Emulation::kDone;
     }
     if (write.delivery) {
       request_reevaluate(*slot);
     }
-    return;
+    return Emulation::kDone;
   }
   MmioRead r;
   {
     sync::Guard guard{g_vm_lock[vm]}; // sibling frames are cross-core writable
-    r = redist_read(cpu.redist, in_off, call->size, frame.id);
+    r = redist_read(cpu.redist, in_off, call.size, frame.id);
   }
   if (!r.known) {
     log_raz_wi(vm, "GICR", off);
   }
-  call->value = r.value;
+  call.value = r.value;
+  return Emulation::kDone;
 }
+
+// The ICC registers ICH_HCR_EL2.TC traps (those common to both groups), by encoding.
+inline constexpr std::uint16_t kIccPmr    = esr::sysreg_key(3, 0, 4, 6, 0);
+inline constexpr std::uint16_t kIccDir    = esr::sysreg_key(3, 0, 12, 11, 1);
+inline constexpr std::uint16_t kIccRpr    = esr::sysreg_key(3, 0, 12, 11, 3);
+inline constexpr std::uint16_t kIccSgi1r  = esr::sysreg_key(3, 0, 12, 11, 5);
+inline constexpr std::uint16_t kIccAsgi1r = esr::sysreg_key(3, 0, 12, 11, 6);
+inline constexpr std::uint16_t kIccSgi0r  = esr::sysreg_key(3, 0, 12, 11, 7);
+inline constexpr std::uint16_t kIccCtlr   = esr::sysreg_key(3, 0, 12, 12, 4);
 
 // A trapped ICC_SGI1R write pends the SGI on each sibling it names; an off target keeps a bit its next seed
 // clears.
@@ -284,6 +294,50 @@ void post_sgi(VcpuSlot self, std::uint64_t value) noexcept {
       static_cast<void>(post_private(*target, intid)); // an SGI INTID is always private: nothing to report
     }
   }
+}
+
+// The resident guest took the trap on its own core, so its VMCR is live in hardware. ICC_PMR_EL1: the
+// priority mask lives in ICH_VMCR_EL2.VPMR [31:24], emulated as the ICV view the trap bypassed.
+auto emulate_pmr(SysregCall& call) noexcept -> Emulation {
+  constexpr std::uint64_t kVpmrMask = 0xFFULL << 24U;
+  const std::uint64_t     vmcr      = gic_virt::read_vmcr();
+  if (call.sysreg.write) {
+    gic_virt::write_vmcr((vmcr & ~kVpmrMask) | ((call.value & 0xFFU) << 24U));
+  } else {
+    call.value = (vmcr >> 24U) & 0xFFU;
+  }
+  return Emulation::kDone;
+}
+
+// ICC_CTLR_EL1 mirrors the implemented PRIbits/IDbits from ICH_VTR (EOImode/CBPR stay 0) and ignores
+// writes. A zero answer would tell the guest "one priority bit, 16-bit INTIDs".
+auto emulate_ctlr(SysregCall& call) noexcept -> Emulation {
+  if (!call.sysreg.write) {
+    call.value = arch::gicv3::icc_ctlr_view(g_vtr);
+  }
+  return Emulation::kDone;
+}
+
+// ICC_RPR_EL1: idle priority, since no active interrupt is tracked.
+auto emulate_rpr(SysregCall& call) noexcept -> Emulation {
+  if (!call.sysreg.write) {
+    call.value = 0xFF;
+  }
+  return Emulation::kDone;
+}
+
+// The write-only ICC registers: a read is UNDEFINED and faults the guest.
+auto ignore_write(SysregCall& call) noexcept -> Emulation {
+  return call.sysreg.write ? Emulation::kDone : Emulation::kUnclaimed;
+}
+
+// ICC_SGI1R_EL1, write-only too: a write pends the SGI on each sibling it names.
+auto emulate_sgi1r(SysregCall& call) noexcept -> Emulation {
+  const Emulation verdict = ignore_write(call);
+  if (verdict == Emulation::kDone) {
+    post_sgi(call.self, call.value);
+  }
+  return verdict;
 }
 
 } // namespace
@@ -433,74 +487,20 @@ void vgic_component::telemetry(TelemetryCall* call) noexcept {
   call->declare(&vgic::g_lr_count, sizeof vgic::g_lr_count);
 }
 
-void vgic_component::handle_mmio(MmioCall* call) noexcept {
-  if (call->ipa >= vgic::kGicdIpaBase && call->ipa < vgic::kGicdIpaBase + vgic::kGicdFrameSize) {
-    call->handled = true;
-    vgic::dist_mmio(call, call->ipa - vgic::kGicdIpaBase);
-    return;
-  }
-  if (call->ipa >= vgic::kGicrIpaBase && call->ipa < vgic::kGicrIpaBase + kMaxVcpusPerVm * vgic::kGicrFrameSize) {
-    call->handled = true;
-    vgic::redist_mmio(call, call->ipa - vgic::kGicrIpaBase);
-  }
+void vgic_component::mmio_routes(RouteCall<MmioRoutes>* call) noexcept {
+  call->declare(vgic::kGicdIpaBase, vgic::kGicdIpaBase + vgic::kGicdFrameSize - 1U, &vgic::dist_mmio);
+  call->declare(vgic::kGicrIpaBase, vgic::kGicrIpaBase + (kMaxVcpusPerVm * vgic::kGicrFrameSize) - 1U,
+                &vgic::redist_mmio);
 }
 
-// ICH_HCR.TC (set for vSGI routing) traps every ICC register common to
-// Group 0 and Group 1, not just the SGI generators. The resident guest
-// took the trap on its own core, so its VMCR is live in hardware.
-void vgic_component::handle_sysreg(SysregCall* call) noexcept {
-  const esr::SysregTrap& s = call->sysreg;
-  if (s.op0 != 3 || s.op1 != 0) {
-    return;
-  }
-
-  // ICC_PMR_EL1 (S3_0_C4_C6_0): the priority mask lives in
-  // ICH_VMCR_EL2.VPMR [31:24] — emulate the ICV view the trap bypassed.
-  if (s.crn == 4 && s.crm == 6 && s.op2 == 0) {
-    call->handled                     = true;
-    constexpr std::uint64_t kVpmrMask = 0xFFULL << 24U;
-    const std::uint64_t     vmcr      = gic_virt::read_vmcr();
-    if (s.write) {
-      const std::uint64_t pmr = (s.rt == esr::kSrtZeroReg ? 0 : call->ctx->x[s.rt]) & 0xFFU;
-      gic_virt::write_vmcr((vmcr & ~kVpmrMask) | (pmr << 24U));
-    } else if (s.rt != esr::kSrtZeroReg) {
-      call->ctx->x[s.rt] = (vmcr >> 24U) & 0xFFU;
-    }
-    return;
-  }
-
-  if (s.crn != 12 || s.crm != 11) {
-    // ICC_CTLR_EL1: mirror the implemented PRIbits/IDbits from ICH_VTR
-    // (EOImode/CBPR stay 0); nothing writable we honor. A zero answer
-    // would tell the guest "one priority bit, 16-bit INTIDs".
-    if (s.crn == 12 && s.crm == 12 && s.op2 == 4) {
-      call->handled = true;
-      if (!s.write && s.rt != esr::kSrtZeroReg) {
-        call->ctx->x[s.rt] = arch::gicv3::icc_ctlr_view(vgic::g_vtr);
-      }
-    }
-    return;
-  }
-  switch (s.op2) {
-  case 1: // ICC_DIR_EL1 — deactivation is a NOP with EOImode 0
-  case 6: // ICC_ASGI1R_EL1 — no other security state
-  case 7: // ICC_SGI0R_EL1 — no Group 0 SGIs
-    call->handled = true;
-    return;
-  case 3: // ICC_RPR_EL1 — idle priority (no active interrupt tracked)
-    call->handled = true;
-    if (!s.write && s.rt != esr::kSrtZeroReg) {
-      call->ctx->x[s.rt] = 0xFF;
-    }
-    return;
-  case 5: // ICC_SGI1R_EL1 is write-only; a read stays unclaimed and faults the guest
-    if (s.write) {
-      call->handled = true;
-      vgic::post_sgi(call->self, s.rt == esr::kSrtZeroReg ? 0 : call->ctx->x[s.rt]);
-    }
-    return;
-  default:
-    return;
+void vgic_component::sysreg_routes(RouteCall<SysregRoutes>* call) noexcept {
+  call->declare(vgic::kIccPmr, &vgic::emulate_pmr);
+  call->declare(vgic::kIccCtlr, &vgic::emulate_ctlr);
+  call->declare(vgic::kIccRpr, &vgic::emulate_rpr);
+  call->declare(vgic::kIccSgi1r, &vgic::emulate_sgi1r);
+  // EOImode 0 makes DIR a NOP; one security state has no ASGI1R; no Group 0 SGIs for SGI0R.
+  for (const std::uint16_t write_only : {vgic::kIccDir, vgic::kIccAsgi1r, vgic::kIccSgi0r}) {
+    call->declare(write_only, &vgic::ignore_write);
   }
 }
 

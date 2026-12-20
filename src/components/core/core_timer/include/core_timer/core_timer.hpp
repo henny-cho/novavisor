@@ -25,9 +25,13 @@ namespace nova {
 inline constexpr std::uint32_t kGuestTimerVintid = NOVA_TIMER_VINTID;
 
 struct core_timer_component {
-  static void handle_hvc(HvcCall* call) noexcept;
+  // HVC_TIMER_SET: x1 = delay in counter ticks, the calling vCPU's own one-shot.
+  static void handle_hvc(const HvcCall& call) noexcept;
+  static void hvc_routes(RouteCall<HvcRoutes>* call) noexcept;
+  // The EL1 physical timer bank is RAZ/WI: guests keep time through CNTV only, but OS init commonly parks
+  // CNTP defensively (CVAL = ~0) before choosing a timer.
+  static void sysreg_routes(RouteCall<SysregRoutes>* call) noexcept;
   static void handle_irq(IrqCall* call) noexcept;
-  static void handle_sysreg(SysregCall* call) noexcept;
   // A vCPU's life ended: its TIMER_SET one-shot goes with it.
   static void on_vcpu_reset(VcpuResetCall* call) noexcept;
 
@@ -38,11 +42,11 @@ struct core_timer_component {
 
   // INIT touches the redistributor that core_gic_component::INIT wakes,
   // so it must run after it — the project nexus owns that edge.
-  constexpr static auto config =
-      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<HvcService>(&core_timer_component::handle_hvc),
-                  cib::extend<IrqService>(&core_timer_component::handle_irq),
-                  cib::extend<SysregService>(&core_timer_component::handle_sysreg),
-                  cib::extend<VcpuResetService>(&core_timer_component::on_vcpu_reset));
+  constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(*INIT),
+                                             cib::extend<HvcRouteService>(&core_timer_component::hvc_routes),
+                                             cib::extend<SysregRouteService>(&core_timer_component::sysreg_routes),
+                                             cib::extend<IrqService>(&core_timer_component::handle_irq),
+                                             cib::extend<VcpuResetService>(&core_timer_component::on_vcpu_reset));
 };
 
 } // namespace nova

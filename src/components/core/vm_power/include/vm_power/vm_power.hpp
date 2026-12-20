@@ -46,8 +46,9 @@ void autostart() noexcept;
 namespace nova {
 
 struct vm_power_component {
-  // HVC_VM_START, gated by the caller's `manages`.
-  static void handle_hvc(HvcCall* call) noexcept;
+  // HVC_VM_START: x1 = a VM the caller's `manages` names.
+  static void handle_hvc(const HvcCall& call) noexcept;
+  static void hvc_routes(RouteCall<HvcRoutes>* call) noexcept;
   // Warm-resets the VM a faulting vCPU belongs to; core_vcpu retires that vCPU after this returns.
   static void handle_vm_fault(VmFaultCall* call) noexcept;
   // Resets the owner of a quarantined stream; a generation check drops notices about an older instance.
@@ -60,13 +61,13 @@ struct vm_power_component {
 
   constexpr static auto AUTOSTART = flow::action<"vm_power_autostart">([]() noexcept { vm_power::autostart(); });
 
-  constexpr static auto config =
-      cib::config(cib::extend<cib::RuntimeStart>(*AUTOSTART), cib::extend<HvcService>(&vm_power_component::handle_hvc),
-                  cib::extend<VmFaultService>(&vm_power_component::handle_vm_fault),
-                  cib::extend<DmaFaultService>(&vm_power_component::handle_dma_fault),
-                  cib::extend<CommandService>(&vm_power_component::commands),
-                  cib::extend<TelemetryService>(&vm_power_component::telemetry),
-                  cib::extend<HaltVetoService>(&vm_power_component::veto_halt));
+  constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(*AUTOSTART),
+                                             cib::extend<HvcRouteService>(&vm_power_component::hvc_routes),
+                                             cib::extend<VmFaultService>(&vm_power_component::handle_vm_fault),
+                                             cib::extend<DmaFaultService>(&vm_power_component::handle_dma_fault),
+                                             cib::extend<CommandService>(&vm_power_component::commands),
+                                             cib::extend<TelemetryService>(&vm_power_component::telemetry),
+                                             cib::extend<HaltVetoService>(&vm_power_component::veto_halt));
 };
 
 } // namespace nova

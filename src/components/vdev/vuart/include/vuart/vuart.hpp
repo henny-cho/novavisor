@@ -1,6 +1,6 @@
 #pragma once
 
-// Emulated PL011: claims the frame IPA for VMs carrying UartKind::kVuart, drains guest TX into
+// Emulated PL011: emulates the frame IPA for VMs carrying UartKind::kVuart, drains guest TX into
 // console_mux, and routes host RX by input focus into the VM's FIFO, posting the SPI on a MIS edge.
 // RX injection and guest MMIO run on different cores, so one lock per VM serializes the model.
 
@@ -23,8 +23,9 @@ void init() noexcept;
 namespace nova {
 
 struct vuart_component {
-  // Claims the PL011 frame for vuart-carrying VMs.
-  static void handle_mmio(MmioCall* call) noexcept;
+  // The PL011 frame; refused for a VM that carries no vuart.
+  static auto handle_mmio(MmioCall& call) noexcept -> Emulation;
+  static void mmio_routes(RouteCall<MmioRoutes>* call) noexcept;
 
   // Claims the physical UART SPI: drain RX, route by focus, inject.
   static void handle_irq(IrqCall* call) noexcept;
@@ -40,7 +41,7 @@ struct vuart_component {
   static void telemetry(TelemetryCall* call) noexcept;
 
   constexpr static auto config = cib::config(
-      cib::extend<cib::RuntimeStart>(*INIT), cib::extend<MmioService>(&vuart_component::handle_mmio),
+      cib::extend<cib::RuntimeStart>(*INIT), cib::extend<MmioRouteService>(&vuart_component::mmio_routes),
       cib::extend<IrqService>(&vuart_component::handle_irq), cib::extend<VmResetService>(&vuart_component::on_vm_reset),
       cib::extend<TelemetryService>(&vuart_component::telemetry));
 };

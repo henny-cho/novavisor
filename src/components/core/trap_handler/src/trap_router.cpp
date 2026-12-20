@@ -1,5 +1,5 @@
-// The lower-EL EC router and the EL2 fatal-exception entry vec.S calls. Data aborts dispatch in
-// data_abort.cpp, the register dump is trap_dump.cpp.
+// The lower-EL EC router, the route tables it dispatches through, and the EL2 fatal-exception entry vec.S
+// calls. Data aborts dispatch in data_abort.cpp, the register dump is trap_dump.cpp.
 
 #include "dispatch.hpp"
 #include "hal/console.hpp"
@@ -20,46 +20,76 @@
 
 namespace nova {
 
+namespace trap {
+
+MmioRoutes g_mmio_routes;
+
+} // namespace trap
+
 namespace {
+
+HvcRoutes    g_hvc_routes;
+SysregRoutes g_sysreg_routes;
+
+// One collector for every table this component dispatches: each owner declares its keys, and a refused
+// claim (a duplicate, an empty range, a full table) stops the boot before any guest runs.
+template <typename Service, typename Table>
+void collect(Table& table, const char* kind) noexcept {
+  RouteCall<Table> call{.table = &table};
+  cib::service<Service>(&call);
+  if (call.refused != 0) {
+    panic::fail(kind, " route refused at 0x", console::Hex{call.first_refused}, " (", console::Dec{call.refused},
+                " refused)");
+  }
+}
 
 auto dispatch_hvc(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome {
   // SMCCC: the function ID is x0[31:0], not the instruction's immediate. Shared with the SMC conduit, which
   // the router has already stepped over; an HVC needs no advance at all.
   static_assert(trap::elr_policy(esr::ExceptionClass::kHvcAa64) == trap::ElrAdvance::kNone &&
                 trap::elr_policy(esr::ExceptionClass::kSmcAa64) == trap::ElrAdvance::kBeforeDispatch);
-  HvcCall call{.ctx = ctx, .func_id = static_cast<std::uint32_t>(ctx->x[0]), .self = self, .handled = false};
-  cib::service<HvcService>(&call);
-
-  if (!call.handled) {
-    // SMCCC fast calls return in x0–x3; leaving x1–x3 with the guest's
-    // arguments violates the convention a caller may rely on.
-    ctx->x[0] = kSmcccNotSupported;
-    ctx->x[1] = 0;
-    ctx->x[2] = 0;
-    ctx->x[3] = 0;
-    return {.kind = TrapOutcome::Kind::kUnclaimedHvc, .func_id = call.func_id};
+  const HvcCall call{.ctx = ctx, .func_id = static_cast<std::uint32_t>(ctx->x[0]), .self = self};
+  if (const HvcHandler handler = g_hvc_routes.find(call.func_id); handler != nullptr) {
+    handler(call);
+    return TrapExit::kDone;
   }
-  return {};
+  // SMCCC fast calls return in x0–x3; leaving x1–x3 with the guest's arguments violates the convention a
+  // caller may rely on.
+  ctx->x[0] = kSmcccNotSupported;
+  ctx->x[1] = 0;
+  ctx->x[2] = 0;
+  ctx->x[3] = 0;
+  return UnclaimedHvc{.func_id = call.func_id};
 }
 
+// The one place a trapped MRS/MSR touches the frame: xzr reads as zero and discards writes.
 auto dispatch_sysreg(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome {
-  SysregCall call{.ctx = ctx, .sysreg = esr::parse_sysreg_trap(ctx->esr), .self = self, .handled = false};
-  cib::service<SysregService>(&call);
-
-  if (!call.handled) {
-    console::write("[trap_handler] unclaimed guest sysreg trap\n");
+  const esr::SysregTrap s       = esr::parse_sysreg_trap(ctx->esr);
+  const bool            has_x   = s.rt != esr::kSrtZeroReg;
+  SysregCall            call    = {.sysreg = s, .value = s.write && has_x ? ctx->x[s.rt] : 0U, .self = self};
+  const SysregHandler   handler = g_sysreg_routes.find(esr::sysreg_key(s));
+  if (handler == nullptr || handler(call) == Emulation::kUnclaimed) {
+    console::line("[trap_handler] unclaimed guest sysreg trap\n");
     dump_trap_context(ctx);
-    return {.kind = TrapOutcome::Kind::kGuestFault};
+    return TrapExit::kGuestFault;
   }
-
+  if (!s.write && has_x) {
+    ctx->x[s.rt] = call.value;
+  }
   // ELR points AT the trapped MSR/MRS. Advance only after successful
   // emulation so fault diagnostics retain the offending instruction.
   static_assert(trap::elr_policy(esr::ExceptionClass::kMsrMrs) == trap::ElrAdvance::kOnClaim);
   ctx->elr += 4;
-  return {};
+  return TrapExit::kDone;
 }
 
 } // namespace
+
+void trap::collect_routes() noexcept {
+  collect<HvcRouteService>(g_hvc_routes, "HVC");
+  collect<SysregRouteService>(g_sysreg_routes, "sysreg");
+  collect<MmioRouteService>(trap::g_mmio_routes, "MMIO");
+}
 
 // Each supported class forwards to its dispatch; WFx, FP/SIMD, unclaimed HVCs and unhandled guest exceptions
 // go back to the guest entry.
@@ -87,16 +117,16 @@ auto trap::route_lower_sync(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOut
   switch (ec) {
   case esr::ExceptionClass::kHvcAa64:
   case esr::ExceptionClass::kSmcAa64:
-    // Both SMCCC conduits fan out to the same subscribers — HCR_EL2.TSC
+    // Both SMCCC conduits dispatch through the same HVC routes — HCR_EL2.TSC
     // traps the guest's SMC so it never reaches firmware at EL3.
     return dispatch_hvc(ctx, self);
 
   case esr::ExceptionClass::kWfx:
-    return {.kind = (ctx->esr & esr::kWfxTiWfe) != 0 ? TrapOutcome::Kind::kWfe : TrapOutcome::Kind::kWfi};
+    return (ctx->esr & esr::kWfxTiWfe) != 0 ? TrapExit::kWfe : TrapExit::kWfi;
 
   case esr::ExceptionClass::kFpSimd:
     static_assert(trap::elr_policy(esr::ExceptionClass::kFpSimd) == trap::ElrAdvance::kNever);
-    return {.kind = TrapOutcome::Kind::kFpSimd};
+    return TrapExit::kFpSimd;
 
   case esr::ExceptionClass::kMsrMrs:
     return dispatch_sysreg(ctx, self);
@@ -118,9 +148,9 @@ auto trap::route_lower_sync(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOut
                 trap::elr_policy(esr::ExceptionClass::kDataAbortCurrent) == trap::ElrAdvance::kFault &&
                 trap::elr_policy(esr::ExceptionClass::kSerror) == trap::ElrAdvance::kFault);
   if (esr::is_lower_sync_guest_fault(ec)) {
-    console::write("[trap_handler] unhandled guest synchronous exception\n");
+    console::line("[trap_handler] unhandled guest synchronous exception\n");
     dump_trap_context(ctx);
-    return {.kind = TrapOutcome::Kind::kGuestFault};
+    return TrapExit::kGuestFault;
   }
 
   panic::announce("inconsistent lower-EL exception class");

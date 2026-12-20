@@ -7,7 +7,7 @@
 #include "hal/timer.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/hvc_abi.h"
-#include "nova/arch/esr.hpp"
+#include "nova/arch/sysreg_trap.hpp"
 #include "nova/arch/trap_context.hpp"
 #include "soft_timer/soft_timer.hpp"
 
@@ -27,35 +27,21 @@ void on_timer_set(VcpuSlot slot) noexcept {
 
 } // namespace
 
-void core_timer_component::handle_hvc(HvcCall* call) noexcept {
-  if (call->handled) {
-    return;
-  }
-  if (call->func_id != NOVA_HVC_FN_TIMER_SET) {
-    return; // not ours — leave unclaimed for other subscribers
-  }
-  call->handled       = true;
-  const VcpuSlot self = call->self;
-  soft_timer::arm<&on_timer_set>(g_timer_set[self], hyp_timer::deadline_after(call->ctx->x[1]), self);
-  call->ctx->x[0] = 0; // SMCCC success: no other vCPU can hold this timer
+void core_timer_component::hvc_routes(RouteCall<HvcRoutes>* call) noexcept {
+  call->declare(NOVA_HVC_FN_TIMER_SET, &core_timer_component::handle_hvc);
+}
+
+void core_timer_component::handle_hvc(const HvcCall& call) noexcept {
+  soft_timer::arm<&on_timer_set>(g_timer_set[call.self], hyp_timer::deadline_after(call.ctx->x[1]), call.self);
+  call.ctx->x[0] = 0; // SMCCC success: no other vCPU can hold this timer
+}
+
+void core_timer_component::sysreg_routes(RouteCall<SysregRoutes>* call) noexcept {
+  call->declare(esr::kCntpTimer.lo, esr::kCntpTimer.hi, &raz_wi);
 }
 
 void core_timer_component::on_vcpu_reset(VcpuResetCall* call) noexcept {
   soft_timer::cancel(g_timer_set[call->slot]);
-}
-
-void core_timer_component::handle_sysreg(SysregCall* call) noexcept {
-  if (!esr::is_cntp_el1_timer(call->sysreg)) {
-    return; // not ours — leave unclaimed for other subscribers
-  }
-  call->handled = true;
-
-  // The EL1 physical timer bank is RAZ/WI: guests keep time through
-  // CNTV only, but OS init code commonly parks CNTP defensively (e.g.
-  // CVAL = ~0) before choosing a timer — swallow instead of halting.
-  if (!call->sysreg.write && call->sysreg.rt != esr::kSrtZeroReg) {
-    call->ctx->x[call->sysreg.rt] = 0;
-  }
 }
 
 void core_timer_component::handle_irq(IrqCall* call) noexcept {

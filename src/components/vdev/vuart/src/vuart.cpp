@@ -74,38 +74,38 @@ void vuart_component::telemetry(TelemetryCall* call) noexcept {
   call->declare(&vuart::g_uart, sizeof vuart::g_uart);
 }
 
-void vuart_component::handle_mmio(MmioCall* call) noexcept {
-  if (call->ipa < NOVA_VUART_IPA_BASE || call->ipa >= NOVA_VUART_IPA_BASE + vuart::kUartFrameSize) {
-    return;
-  }
-  const VcpuSlot slot = call->self;
+void vuart_component::mmio_routes(RouteCall<MmioRoutes>* call) noexcept {
+  call->declare(NOVA_VUART_IPA_BASE, NOVA_VUART_IPA_BASE + vuart::kUartFrameSize - 1U, &vuart_component::handle_mmio);
+}
+
+auto vuart_component::handle_mmio(MmioCall& call) noexcept -> Emulation {
+  const VcpuSlot slot = call.self;
   const VmId     vm   = vm_of(slot);
   if (guest_table()[vm.raw()].uart != UartKind::kVuart) {
-    return; // no device for this VM — the unclaimed-MMIO fault policy applies
+    return Emulation::kUnclaimed; // no device behind this frame for this VM
   }
-  call->handled = true;
 
-  const std::uint64_t off   = call->ipa - NOVA_VUART_IPA_BASE;
+  const std::uint64_t off   = call.ipa - NOVA_VUART_IPA_BASE;
   bool                known = false;
   bool                raise = false;
   vuart::WriteEffect  effect{};
   {
     sync::Guard       guard{vuart::g_lock[vm]};
     vuart::UartState& u = vuart::g_uart[vm];
-    if (call->write) {
+    if (call.write) {
       const bool was = vuart::mis(u) != 0U;
-      effect         = vuart::reg_write(u, off, call->value);
+      effect         = vuart::reg_write(u, off, call.value);
       known          = effect.known;
       raise          = !was && vuart::mis(u) != 0U; // IMSC unmasking a waiting level
     } else {
       const vuart::RegRead r = vuart::reg_read(u, off);
       known                  = r.known;
-      call->value            = r.value;
+      call.value             = r.value;
     }
   }
   if (!known) {
     vuart::log_raz_wi(vm, off);
-    return;
+    return Emulation::kDone;
   }
   if (effect.tx) {
     console_mux::guest_putc(slot, static_cast<char>(effect.tx_byte));
@@ -113,6 +113,7 @@ void vuart_component::handle_mmio(MmioCall* call) noexcept {
   if (raise) {
     vuart::post_rx(vm);
   }
+  return Emulation::kDone;
 }
 
 void vuart_component::on_vm_reset(VmResetCall* call) noexcept {

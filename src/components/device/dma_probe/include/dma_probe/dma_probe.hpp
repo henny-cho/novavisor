@@ -19,13 +19,15 @@ namespace nova {
 struct dma_probe_component {
   constexpr static auto INIT = flow::action<"dma_probe">([]() noexcept { dma_probe::run(); });
 
-  static void handle_hvc(HvcCall* call) noexcept;
+  // HVC_DMA_FAULT_INJECT: the caller's own VM, at its current generation.
+  static void handle_hvc(const HvcCall& call) noexcept;
+  static void hvc_routes(RouteCall<HvcRoutes>* call) noexcept;
 
   // Runs after dma_device (it drives a configured device) and before
   // the boot banner (the demo harness expects probe output first). The
   // project nexus places it accordingly.
-  constexpr static auto config =
-      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<HvcService>(&dma_probe_component::handle_hvc));
+  constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(*INIT),
+                                             cib::extend<HvcRouteService>(&dma_probe_component::hvc_routes));
 };
 
 } // namespace nova

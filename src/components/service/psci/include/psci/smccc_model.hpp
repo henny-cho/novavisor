@@ -1,16 +1,9 @@
 #pragma once
 
-// components/psci/include/psci/smccc_model.hpp
-//
-// Pure SMCCC Arch service dispatch (0x8000_xxxx), host-testable. This
-// is the non-PSCI half of the firmware interface a guest expects: the
-// calling-convention version, feature discovery, and the CPU
-// speculation workarounds.
-//
-// The whole 0x8000_xxxx range is claimed so unimplemented IDs answer
-// NOT_SUPPORTED instead of leaking "unknown HVC" warnings, and
-// PSCI_FEATURES must report SMCCC_VERSION as present — guest Linux
-// gates every SMCCC 1.1 call on that one probe.
+// Pure SMCCC Arch service dispatch (0x8000_xxxx), host-testable: the calling-convention version, feature
+// discovery and the CPU speculation workarounds. The whole range routes here, so unimplemented IDs answer
+// NOT_SUPPORTED instead of an "unknown HVC" line, and PSCI_FEATURES must report SMCCC_VERSION present (guest
+// Linux gates every SMCCC 1.1 call on that one probe).
 //
 // Workaround policy: NovaVisor exposes the real MIDR (VPIDR_EL2 =
 // MIDR_EL1) and runs no EL2-side mitigation sequence, so a guest applies
@@ -31,14 +24,12 @@
 
 namespace nova::smccc {
 
-struct Verdict {
-  bool          claimed = false;
-  std::uint64_t ret     = 0;
-};
+// The SMCCC Arch service owns 0x8000_0000–0x8000_FFFF, routed as one closed range.
+inline constexpr std::uint32_t kRangeLo = 0x8000'0000U;
+inline constexpr std::uint32_t kRangeHi = 0x8000'FFFFU;
 
-// The SMCCC Arch service owns 0x8000_0000–0x8000_FFFF.
 [[nodiscard]] constexpr auto in_range(std::uint32_t fid) noexcept -> bool {
-  return (fid & 0xFFFF0000U) == 0x80000000U;
+  return kRangeLo <= fid && fid <= kRangeHi;
 }
 
 struct Entry {
@@ -97,23 +88,18 @@ inline constexpr std::array kTable{
   return entry == nullptr ? static_cast<std::uint64_t>(SMCCC_NOT_SUPPORTED) : entry_answer(*entry, spec);
 }
 
-// `arg` is x1 — the queried function ID for ARCH_FEATURES, ignored
-// otherwise. `spec` is the boot-decoded ID register view.
+// x0 for `fid` in the range. `arg` is x1 — the queried function ID for ARCH_FEATURES, ignored otherwise.
+// `spec` is the boot-decoded ID register view.
 [[nodiscard]] constexpr auto dispatch(std::uint32_t fid, std::uint64_t arg, const arch::SpeculationState& spec) noexcept
-    -> Verdict {
-  if (!in_range(fid)) {
-    return {};
-  }
+    -> std::uint64_t {
   const Entry* entry = find(fid);
   if (entry == nullptr) {
-    // In range but not ours to implement: still claimed, so the call
-    // never reaches another subscriber as an unknown HVC.
-    return {.claimed = true, .ret = static_cast<std::uint64_t>(SMCCC_NOT_SUPPORTED)};
+    return static_cast<std::uint64_t>(SMCCC_NOT_SUPPORTED); // a slot the table does not fill
   }
   if (entry->fid == SMCCC_FN_ARCH_FEATURES) {
-    return {.claimed = true, .ret = feature_answer(static_cast<std::uint32_t>(arg), spec)};
+    return feature_answer(static_cast<std::uint32_t>(arg), spec);
   }
-  return {.claimed = true, .ret = entry->query != nullptr ? entry_answer(*entry, spec) : entry->ret};
+  return entry->query != nullptr ? entry_answer(*entry, spec) : entry->ret;
 }
 
 } // namespace nova::smccc

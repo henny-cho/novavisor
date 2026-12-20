@@ -10,14 +10,34 @@
 #include "vcpu_internal.hpp"
 
 #include <cstdint>
+#include <variant>
 
 namespace nova::vcpu {
 namespace {
 
-// An HVC no component claimed, charged to the trapping VM's diagnostic budget.
-void report_unclaimed_hvc(VcpuSlot self, std::uint32_t func_id) noexcept {
-  console_mux::guest_diag(vm_of(self), "trap_handler", "unknown HVC func_id=0x", console::Hex{func_id},
+// An HVC no route claimed, charged to the trapping VM's diagnostic budget.
+void report_unclaimed_hvc(VcpuSlot self, UnclaimedHvc unclaimed) noexcept {
+  console_mux::guest_diag(vm_of(self), "trap_handler", "unknown HVC func_id=0x", console::Hex{unclaimed.func_id},
                           " — SMCCC NOT_SUPPORTED");
+}
+
+void finish_trap(VcpuSlot self, TrapExit exit) noexcept {
+  switch (exit) {
+  case TrapExit::kDone:
+    return;
+  case TrapExit::kWfi:
+    wait_for_interrupt(self);
+    return;
+  case TrapExit::kWfe:
+    yield_current(); // spin-wait hint: give the core away once
+    return;
+  case TrapExit::kFpSimd:
+    claim_fp(self);
+    return;
+  case TrapExit::kGuestFault:
+    handle_guest_fault(self);
+    return;
+  }
 }
 
 } // namespace
@@ -26,24 +46,11 @@ void report_unclaimed_hvc(VcpuSlot self, std::uint32_t func_id) noexcept {
 extern "C" void el2_trap_lower_sync(nova::TrapContext* ctx) noexcept {
   const nova::VcpuSlot    self    = nova::vcpu::enter_from_guest(ctx);
   const nova::TrapOutcome outcome = nova::trap::route_lower_sync(ctx, self);
-  switch (outcome.kind) {
-  case nova::TrapOutcome::Kind::kDone:
-    break;
-  case nova::TrapOutcome::Kind::kWfi:
-    nova::vcpu::wait_for_interrupt(self);
-    break;
-  case nova::TrapOutcome::Kind::kWfe:
-    nova::vcpu::yield_current(); // spin-wait hint: give the core away once
-    break;
-  case nova::TrapOutcome::Kind::kFpSimd:
-    nova::vcpu::claim_fp(self);
-    break;
-  case nova::TrapOutcome::Kind::kGuestFault:
-    nova::vcpu::handle_guest_fault(self);
-    break;
-  case nova::TrapOutcome::Kind::kUnclaimedHvc:
-    nova::vcpu::report_unclaimed_hvc(self, outcome.func_id);
-    break;
+  static_assert(std::variant_size_v<nova::TrapOutcome> == 2, "every outcome alternative is handled below");
+  if (const auto* exit = std::get_if<nova::TrapExit>(&outcome)) {
+    nova::vcpu::finish_trap(self, *exit);
+  } else if (const auto* unclaimed = std::get_if<nova::UnclaimedHvc>(&outcome)) {
+    nova::vcpu::report_unclaimed_hvc(self, *unclaimed);
   }
   nova::vcpu::commit_switch(ctx);
 }

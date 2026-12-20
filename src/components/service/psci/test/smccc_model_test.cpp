@@ -1,5 +1,5 @@
-// Host-side tests for the SMCCC Arch service: what the 0x8000_xxxx
-// range claims, and what a workaround call may claim about the PE it
+// Host-side tests for the SMCCC Arch service: what an ID in the 0x8000_xxxx
+// range answers, and what a workaround call may claim about the PE it
 // runs on. The per-function answers are pinned by the table in
 // smccc_model.hpp and the ID field verdicts by cpu_features_test, so
 // what is tested here is the range and the binding between them.
@@ -18,16 +18,9 @@ using nova::arch::SpeculationState;
 constexpr SpeculationState kSafePe{.csv2 = 3, .csv2_frac = 0, .csv3 = 1, .ssbs = 2, .clrbhb = true};
 constexpr SpeculationState kSilentPe{};
 
-TEST(SmcccModel, ClaimsTheWholeArchRange) {
-  EXPECT_TRUE(nova::smccc::dispatch(SMCCC_FN_VERSION, 0, kSafePe).claimed);
-  EXPECT_TRUE(nova::smccc::dispatch(0x8000ABCD, 0, kSafePe).claimed);
-  EXPECT_FALSE(nova::smccc::dispatch(PSCI_FN_VERSION, 0, kSafePe).claimed);
-  EXPECT_FALSE(nova::smccc::dispatch(0x1000, 0, kSafePe).claimed);
-}
-
 TEST(SmcccModel, ArchFeaturesAnswersPerFunction) {
-  EXPECT_EQ(nova::smccc::dispatch(SMCCC_FN_ARCH_FEATURES, SMCCC_FN_VERSION, kSafePe).ret, std::uint64_t{SMCCC_SUCCESS});
-  EXPECT_EQ(nova::smccc::dispatch(SMCCC_FN_ARCH_FEATURES, SMCCC_FN_ARCH_SOC_ID, kSafePe).ret,
+  EXPECT_EQ(nova::smccc::dispatch(SMCCC_FN_ARCH_FEATURES, SMCCC_FN_VERSION, kSafePe), std::uint64_t{SMCCC_SUCCESS});
+  EXPECT_EQ(nova::smccc::dispatch(SMCCC_FN_ARCH_FEATURES, SMCCC_FN_ARCH_SOC_ID, kSafePe),
             static_cast<std::uint64_t>(SMCCC_NOT_SUPPORTED));
 }
 
@@ -39,8 +32,7 @@ TEST(SmcccModel, ArchFeaturesMatchesTheWorkaroundItDescribes) {
       continue;
     }
     for (const SpeculationState& pe : {kSafePe, kSilentPe}) {
-      EXPECT_EQ(nova::smccc::dispatch(SMCCC_FN_ARCH_FEATURES, entry.fid, pe).ret,
-                nova::smccc::dispatch(entry.fid, 0, pe).ret);
+      EXPECT_EQ(nova::smccc::dispatch(SMCCC_FN_ARCH_FEATURES, entry.fid, pe), nova::smccc::dispatch(entry.fid, 0, pe));
     }
   }
 }
@@ -53,9 +45,7 @@ TEST(SmcccModel, UndisclosedPeGetsNotSupportedNotNotRequired) {
     if (entry.query == nullptr) {
       continue;
     }
-    const auto v = nova::smccc::dispatch(entry.fid, 0, kSilentPe);
-    EXPECT_TRUE(v.claimed);
-    EXPECT_EQ(v.ret, static_cast<std::uint64_t>(SMCCC_NOT_SUPPORTED));
+    EXPECT_EQ(nova::smccc::dispatch(entry.fid, 0, kSilentPe), static_cast<std::uint64_t>(SMCCC_NOT_SUPPORTED));
   }
 }
 
@@ -65,17 +55,15 @@ TEST(SmcccModel, UndisclosedPeGetsNotSupportedNotNotRequired) {
 // one the table binds to each function ID.
 TEST(SmcccModel, GuestSideBhbMitigationIsNotAnUnaffectedPe) {
   constexpr SpeculationState kClrbhbOnly{.csv2 = 1, .csv2_frac = 1, .csv3 = 1, .ssbs = 2, .clrbhb = true};
-  EXPECT_EQ(nova::smccc::dispatch(SMCCC_FN_WORKAROUND_3, 0, kClrbhbOnly).ret,
+  EXPECT_EQ(nova::smccc::dispatch(SMCCC_FN_WORKAROUND_3, 0, kClrbhbOnly),
             static_cast<std::uint64_t>(SMCCC_NOT_SUPPORTED));
   // Branch targets are still covered by CSV2 == 1.
-  EXPECT_EQ(nova::smccc::dispatch(SMCCC_FN_WORKAROUND_1, 0, kClrbhbOnly).ret,
+  EXPECT_EQ(nova::smccc::dispatch(SMCCC_FN_WORKAROUND_1, 0, kClrbhbOnly),
             static_cast<std::uint64_t>(SMCCC_NOT_REQUIRED));
 }
 
-TEST(SmcccModel, UnknownArchIdIsClaimedNotSupported) {
-  const auto v = nova::smccc::dispatch(0x80001234, 0, kSafePe);
-  EXPECT_TRUE(v.claimed);
-  EXPECT_EQ(v.ret, static_cast<std::uint64_t>(SMCCC_NOT_SUPPORTED));
+TEST(SmcccModel, UnknownArchIdAnswersNotSupported) {
+  EXPECT_EQ(nova::smccc::dispatch(0x80001234, 0, kSafePe), static_cast<std::uint64_t>(SMCCC_NOT_SUPPORTED));
 }
 
 // The gate guest Linux uses to enable every SMCCC 1.1 call, including

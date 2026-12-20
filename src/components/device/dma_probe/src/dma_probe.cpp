@@ -185,17 +185,13 @@ auto inject_runtime_fault(VmId vm, std::uint64_t generation) noexcept -> bool {
 
 namespace nova {
 
-void dma_probe_component::handle_hvc(HvcCall* call) noexcept {
-  if (call->handled) {
-    return;
-  }
-  if (call->func_id != NOVA_HVC_FN_DMA_FAULT_INJECT) {
-    return;
-  }
-  call->handled   = true;
-  const VmId vm   = vm_of(call->self);
-  const auto gen  = vcpu::generation(vm);
-  call->ctx->x[0] = dma_probe::inject_runtime_fault(vm, gen) ? 0 : kSmcccNotSupported;
+void dma_probe_component::hvc_routes(RouteCall<HvcRoutes>* call) noexcept {
+  call->declare(NOVA_HVC_FN_DMA_FAULT_INJECT, &dma_probe_component::handle_hvc);
+}
+
+void dma_probe_component::handle_hvc(const HvcCall& call) noexcept {
+  const VmId vm  = vm_of(call.self);
+  call.ctx->x[0] = dma_probe::inject_runtime_fault(vm, vcpu::generation(vm)) ? 0 : kSmcccNotSupported;
 }
 
 } // namespace nova

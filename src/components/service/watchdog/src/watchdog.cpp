@@ -130,23 +130,19 @@ void watchdog_component::telemetry(TelemetryCall* call) noexcept {
   call->declare(&g_update_sequence, sizeof g_update_sequence);
 }
 
-void watchdog_component::handle_hvc(HvcCall* call) noexcept {
-  if (call->handled) {
-    return;
-  }
-  if (call->func_id != NOVA_HVC_FN_HEARTBEAT) {
-    return; // not ours — leave unclaimed for other subscribers
-  }
-  call->handled = true;
+void watchdog_component::hvc_routes(RouteCall<HvcRoutes>* call) noexcept {
+  call->declare(NOVA_HVC_FN_HEARTBEAT, &watchdog_component::handle_hvc);
+}
 
-  const VmId          vm        = vm_of(call->self);
-  const std::uint64_t window_ms = call->ctx->x[1];
+void watchdog_component::handle_hvc(const HvcCall& call) noexcept {
+  const VmId          vm        = vm_of(call.self);
+  const std::uint64_t window_ms = call.ctx->x[1];
   const auto          plan      = watchdog::deadline_after_ms(hyp_timer::now(), hyp_timer::freq(), window_ms);
   if (!plan.accepted || vcpu::power_state(boot_slot(vm)) != vcpu::PowerState::kOn) {
-    call->ctx->x[0] = kSmcccNotSupported;
+    call.ctx->x[0] = kSmcccNotSupported;
     return;
   }
-  call->ctx->x[0] = post_heartbeat(vm, plan.deadline) ? 0 : kSmcccNotSupported;
+  call.ctx->x[0] = post_heartbeat(vm, plan.deadline) ? 0 : kSmcccNotSupported;
 }
 
 } // namespace nova

@@ -54,7 +54,9 @@ namespace nova {
 // The project's RuntimeStart order, as one linear chain. topo_sort
 // imposes no order without edges, so every dependency in this profile
 // is spelled out here:
-//   - core_mmu first: Stage 2 must be live before anything maps.
+//   - trap_handler first: its route tables are complete before any
+//     guest can trap.
+//   - core_mmu next: Stage 2 must be live before anything maps.
 //   - core_gic before smmu/vgic/core_timer/soft_timer/vuart: they all
 //     program distributor or redistributor frames it wakes.
 //   - core_timer before soft_timer: CNTHP must be disarmed first.
@@ -75,9 +77,9 @@ namespace nova {
 //     machine it could already read.
 struct boot_order_component {
   constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(
-      trace_component::INIT >> core_mmu_component::INIT >> core_gic_component::INIT >> smmu_component::INIT >>
-      vgic_component::INIT >> core_timer_component::INIT >> soft_timer_component::INIT >> core_vcpu_component::INIT >>
-      vuart_component::INIT >> dma_device_component::INIT >> dma_probe_component::INIT >>
+      trace_component::INIT >> trap_handler_component::INIT >> core_mmu_component::INIT >> core_gic_component::INIT >>
+      smmu_component::INIT >> vgic_component::INIT >> core_timer_component::INIT >> soft_timer_component::INIT >>
+      core_vcpu_component::INIT >> vuart_component::INIT >> dma_device_component::INIT >> dma_probe_component::INIT >>
       boot_msg_component::PRINT_BOOT_MSG >> smp_component::INIT >> vm_power_component::AUTOSTART >>
       telemetry_component::INIT >> command_component::INIT));
 };

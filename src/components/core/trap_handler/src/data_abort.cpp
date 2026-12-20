@@ -1,5 +1,5 @@
-// Stage 2 Data Abort dispatch, the MMIO emulation path: the pure syndrome decode wired to MmioService,
-// or a guest-fault outcome for the guest entry.
+// Stage 2 Data Abort dispatch, the MMIO emulation path: the pure syndrome decode wired to the MMIO route
+// table, or a guest-fault outcome for the guest entry.
 
 #include "nova/arch/data_abort.hpp"
 
@@ -9,7 +9,6 @@
 #include "trap_handler/mmio.hpp"
 #include "trap_handler/trap_handler.hpp"
 
-#include <cib/top.hpp>
 #include <cstdint>
 
 namespace nova::trap {
@@ -20,43 +19,37 @@ namespace nova::trap {
 auto dispatch_data_abort(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome {
   const auto da = esr::parse_data_abort(ctx->esr);
   if (!da.isv || da.s1ptw || !esr::is_translation_fault(da.dfsc)) {
-    console::write("[trap_handler] unemulatable guest data abort\n");
+    console::line("[trap_handler] unemulatable guest data abort\n");
     dump_trap_context(ctx);
-    return {.kind = TrapOutcome::Kind::kGuestFault};
+    return TrapExit::kGuestFault;
   }
 
   std::uint64_t hpfar = 0;
   __asm__ volatile("mrs %0, hpfar_el2" : "=r"(hpfar));
 
-  MmioCall call{.ctx     = ctx,
-                .ipa     = esr::fault_ipa(hpfar, ctx->far),
-                .size    = da.size,
-                .write   = da.write,
-                .value   = 0,
-                .self    = self,
-                .handled = false};
-  if (da.write && da.srt != esr::kSrtZeroReg) {
-    call.value = esr::extend_mmio_read(ctx->x[da.srt], da.size, false, true); // truncate to size
-  }
+  const bool has_x = da.srt != esr::kSrtZeroReg; // xzr reads as zero and discards writes
+  MmioCall   call{.ipa   = esr::fault_ipa(hpfar, ctx->far),
+                  .size  = da.size,
+                  .write = da.write,
+                  .value = da.write && has_x ? esr::extend_mmio_read(ctx->x[da.srt], da.size, false, true) : 0U,
+                  .self  = self};
   // The access as the guest made it, before any device model sees it.
   trace_emit(NOVA_TRACE_EV_MMIO, static_cast<std::uint32_t>(da.size) | (da.write ? 0x100U : 0U), call.ipa, call.value);
-  cib::service<MmioService>(&call);
 
-  if (!call.handled) {
-    console::write("[trap_handler] unclaimed MMIO access at IPA=0x");
-    console::write_hex64(call.ipa);
-    console::write("\n");
+  const MmioHandler handler = g_mmio_routes.find(call.ipa);
+  if (handler == nullptr || handler(call) == Emulation::kUnclaimed) {
+    console::line("[trap_handler] unclaimed MMIO access at IPA=0x", console::Hex{call.ipa}, "\n");
     dump_trap_context(ctx);
-    return {.kind = TrapOutcome::Kind::kGuestFault};
+    return TrapExit::kGuestFault;
   }
 
-  if (!da.write && da.srt != esr::kSrtZeroReg) {
+  if (!da.write && has_x) {
     ctx->x[da.srt] = esr::extend_mmio_read(call.value, da.size, da.sign_extend, da.sixty_four);
   }
   // Unlike HVC, a Data Abort's ELR points AT the faulting instruction:
   // step over it now that the access has been emulated (A64 = 4 bytes).
   ctx->elr += 4;
-  return {};
+  return TrapExit::kDone;
 }
 
 } // namespace nova::trap

@@ -94,16 +94,16 @@ struct VirqReevaluateCall {
 struct VirqReevaluateService : public callback::service<VirqReevaluateCall*> {};
 
 struct vgic_component {
-  // Claims the GICD/GICR frame IPAs.
-  static void handle_mmio(MmioCall* call) noexcept;
+  // The GICD and GICR frame IPAs; an offset the model does not know is RAZ/WI.
+  static void mmio_routes(RouteCall<MmioRoutes>* call) noexcept;
 
   // Claims the maintenance PPI: refills the resident VCPU's LRs.
   static void handle_irq(IrqCall* call) noexcept;
 
-  // Claims the trapped ICC "common" registers (ICH_HCR.TC): PMR is virtualized through the live
-  // ICH_VMCR.VPMR, CTLR/RPR read fixed idle values, DIR and the Group 0 generators are WI, and an
-  // ICC_SGI1R write pends the SGI on each sibling it names.
-  static void handle_sysreg(SysregCall* call) noexcept;
+  // The trapped ICC "common" registers (ICH_HCR.TC): PMR is virtualized through the live ICH_VMCR.VPMR,
+  // CTLR/RPR read fixed idle values, DIR and the other generators are WI, and an ICC_SGI1R write pends the
+  // SGI on each sibling it names.
+  static void sysreg_routes(RouteCall<SysregRoutes>* call) noexcept;
 
   // SPI state is VM-global, so per-vCPU cpu_reset cannot drop it: a new instance starts from boot values.
   static void on_vm_reset(VmResetCall* call) noexcept;
@@ -115,9 +115,9 @@ struct vgic_component {
 
   constexpr static auto config = cib::config(
       cib::exports<VirtualEoiService, VirqReevaluateService>, cib::extend<cib::RuntimeStart>(*INIT),
-      cib::extend<MmioService>(&vgic_component::handle_mmio), cib::extend<IrqService>(&vgic_component::handle_irq),
-      cib::extend<SysregService>(&vgic_component::handle_sysreg),
-      cib::extend<VmResetService>(&vgic_component::on_vm_reset),
+      cib::extend<MmioRouteService>(&vgic_component::mmio_routes),
+      cib::extend<SysregRouteService>(&vgic_component::sysreg_routes),
+      cib::extend<IrqService>(&vgic_component::handle_irq), cib::extend<VmResetService>(&vgic_component::on_vm_reset),
       cib::extend<TelemetryService>(&vgic_component::telemetry));
 };
 

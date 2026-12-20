@@ -21,7 +21,7 @@ enum class ElrAdvance : std::uint8_t {
   kNone,           // arrives already past the instruction — leave it alone
   kBeforeDispatch, // step over the instruction before the handler runs
   kNever,          // stays at the instruction so returning re-executes it
-  kOnClaim,        // stepped over only after a subscriber emulated it
+  kOnClaim,        // stepped over only after its route emulated it
   kPerHandler,     // the emulation path owns the advance
   kFault,          // not routed here — escalated as a guest fault
 };
@@ -34,7 +34,7 @@ enum class ElrAdvance : std::uint8_t {
     return ElrAdvance::kNone;
 
   // Second PSCI conduit (HCR_EL2.TSC). Unlike HVC, ELR points AT the
-  // trapped smc — step over it before the shared HVC fan-out.
+  // trapped smc — step over it before the shared HVC dispatch.
   case esr::ExceptionClass::kSmcAa64:
   // Step over the wfi/wfe so the guest resumes after it, whether the
   // handler returns immediately or parks the vCPU first.
