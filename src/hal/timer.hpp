@@ -1,11 +1,8 @@
 #pragma once
 
-// hal/timer.hpp
-//
-// Generic-timer facade; the arch tree is selected at build time. The
-// hypervisor owns the EL2 physical timer, guests keep the virtual one.
+// Generic-timer facade: the hypervisor owns the EL2 physical timer, guests keep the virtual one.
 
-#include "hal/arch/aarch64/timer.hpp"
+#include "hal/arch/active/timer.hpp"
 #include "nova/arch/timebase.hpp"
 
 #include <cstdint>
@@ -16,16 +13,9 @@ namespace hyp_timer = arch::hyp_timer;
 
 namespace timer {
 
-// A bounded wait measured in time, not loop iterations. An iteration
-// count bears no relation to a silicon clock or a device's latency: the
-// same constant is generous on one part and a hang on another, and it
-// silently changes meaning with every compiler and -O level.
-//
-// Falls back to counting when no timebase has been adopted, and that
-// case is not hypothetical: the boot contract gate reports an unusable
-// CNTFRQ_EL0 through the console, whose transmit wait is one of these.
-// A budget that required the timebase could not bound the report of the
-// timebase being unusable.
+// A bounded wait measured in time, not loop iterations, which mean nothing against a device's latency.
+// Before a timebase is adopted it counts instead: the boot gate reports an unusable CNTFRQ_EL0 through
+// the console, whose transmit wait is one of these.
 class Budget {
 public:
   explicit Budget(std::uint64_t microseconds) noexcept {
@@ -42,8 +32,7 @@ public:
   }
 
 private:
-  // Pre-timebase fallback only. Sized to outlast any real handshake at
-  // one iteration per few instructions, while still ending.
+  // Pre-timebase fallback only: outlasts any real handshake at a few instructions per iteration.
   static constexpr std::uint32_t kFallbackIterations = 1'000'000;
 
   std::uint64_t deadline_   = 0;

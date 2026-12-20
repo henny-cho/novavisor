@@ -17,7 +17,6 @@
 #include "nova/abi/guest.hpp"
 #include "nova/abi/hvc_abi.h"
 #include "nova/arch/sysreg_trap.hpp"
-#include "nova/panic.hpp"
 #include "soft_timer/soft_timer.hpp"
 #include "vcpu_internal.hpp"
 #include "vgic/vgic.hpp"
@@ -94,12 +93,6 @@ void core_vcpu_component::telemetry(TelemetryCall* call) noexcept {
   call->declare(guests.data(), guests.size_bytes());
 }
 
-// Defined in hal/arch/aarch64/guest/vcpu_enter.S. x0_arg is the guest's boot
-// argument (PSCI CPU_ON context_id) — the only seeded GP register the
-// first entry must carry; the rest are zeroed.
-extern "C" [[noreturn]] void nova_vcpu_enter(std::uint64_t entry_pc, std::uint64_t sp_el1, std::uint64_t spsr_el2,
-                                             std::uint64_t x0_arg) noexcept;
-
 namespace vcpu {
 
 DomainArray<VcpuSlot, Vcpu> g_vcpus;
@@ -119,7 +112,7 @@ std::atomic<bool> g_halt_announced{false};
 // hardware may hold anything); the switch path skips a matching value
 // and lets the ERET synchronize the change.
 void seed_fp_trap(bool trap) noexcept {
-  arch::set_fp_trap(trap);
+  fpu::set_trap(trap);
   g_sched.local().fp_trap = trap;
 }
 
@@ -128,7 +121,7 @@ namespace {
 void switch_fp_trap(bool trap) noexcept {
   CpuSched& cs = g_sched.local();
   if (cs.fp_trap != trap) {
-    arch::set_fp_trap_before_eret(trap);
+    fpu::set_trap_before_eret(trap);
     cs.fp_trap = trap;
   }
 }
@@ -165,7 +158,7 @@ void switch_to(TrapContext* frame, VcpuSlot next_slot) noexcept {
   if (prev) {
     Vcpu& cur     = g_vcpus[*prev];
     cur.ctx       = *frame;
-    cur.el1       = arch::read_el1_bank();
+    cur.el1       = el1::read_bank();
     cur.synced_at = telemetry::last_turn();
     vgic::unload();
     if (cur.state == sched::State::kRunning) {
@@ -174,7 +167,7 @@ void switch_to(TrapContext* frame, VcpuSlot next_slot) noexcept {
   }
 
   *frame = next.ctx;
-  arch::write_el1_bank(next.el1);
+  el1::write_bank(next.el1);
   vgic::load(next_slot);
   mmu::switch_vm(vm_of(next_slot).raw());
   cpu::write_vmpidr(vcpu_of(next_slot));
@@ -220,7 +213,7 @@ void yield_now(TrapContext* frame) noexcept {
 // Wait at EL2 for the next physical IRQ: wfi falls through even with PSTATE.I masked and drain
 // dispatches it. Not a guest entry, so whatever the handlers requested is dropped: the caller picks.
 void wait_at_el2() noexcept {
-  __asm__ volatile("wfi");
+  cpu::wait_for_interrupt();
   core_gic::drain();
   g_switch.local() = sched::SwitchIntent::kNone;
 }
@@ -262,7 +255,7 @@ void schedule_out(TrapContext* frame) noexcept {
     if (all_off() && !halt_vetoed() && !g_halt_announced.exchange(true)) {
       console::line("[core_vcpu] all VCPUs off — halting\n");
       cib::service<HaltService>();
-      halt();
+      cpu::halt();
     }
 
     wait_at_el2();
@@ -282,7 +275,7 @@ auto enter_from_guest(TrapContext* ctx) noexcept -> VcpuSlot {
   const std::uint64_t turn = telemetry::last_turn();
   if (sched::shadow_due(v.state, turn, v.synced_at)) {
     v.ctx       = *ctx;
-    v.el1       = arch::read_el1_bank();
+    v.el1       = el1::read_bank();
     v.synced_at = turn;
   }
   return *resident;
@@ -359,13 +352,13 @@ auto set_slice_us(std::uint64_t microseconds) noexcept -> bool {
       mmu::switch_vm(vm_of(*next).raw());
       cpu::write_vmpidr(vcpu_of(*next));
       hyp_timer::write_cntvoff(cntvoff(vm_of(*next)));
-      arch::write_el1_bank(v.el1);
+      el1::write_bank(v.el1);
       vgic::load(*next);
       seed_fp_trap(cs.fp.trap_needed(*next)); // unconditional: a secondary's CPTR is untouched until here
       v.state  = sched::State::kRunning;
       cs.since = hyp_timer::now_relaxed();
       reschedule_slice();
-      nova_vcpu_enter(v.ctx.elr, v.ctx.sp, v.ctx.spsr, v.ctx.x[0]);
+      el1::enter(v.ctx.elr, v.ctx.sp, v.ctx.spsr, v.ctx.x[0]);
     }
     wait_at_el2();
   }
@@ -451,9 +444,9 @@ void claim_fp(VcpuSlot self) noexcept {
     return; // spurious — already the owner, state is already live
   }
   if (prev) {
-    nova_fp_save(&g_vcpus[*prev].fp);
+    fpu::save(g_vcpus[*prev].fp);
   }
-  nova_fp_restore(&g_vcpus[self].fp);
+  fpu::restore(g_vcpus[self].fp);
 }
 
 } // namespace vcpu

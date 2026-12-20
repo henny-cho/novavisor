@@ -1,40 +1,41 @@
 #pragma once
 
-// hal/arch/aarch64/gic/ich.hpp
-//
-// GICv3 EL2 virtual CPU interface (ICH_* system registers) — pure
-// architecture, no board dependency. This is the hardware half of
-// virtual interrupt injection; LR bit encoding and injection policy
-// live in the vgic component's pure model.
+// GICv3 EL2 virtual CPU interface (ICH_* system registers): the hardware half of virtual interrupt
+// injection. LR encoding and injection policy live in the vgic component's pure model.
 
 #include "nova/arch/gicv3/vtr.hpp"
 
 #include <cstddef>
 #include <cstdint>
 
-namespace nova::arch::gicv3 {
+namespace nova::arch::ich {
 
-inline constexpr std::uint64_t kIchHcrEn  = 1ULL << 0;
-inline constexpr std::uint64_t kIchHcrUie = 1ULL << 1;  // underflow maintenance IRQ
-inline constexpr std::uint64_t kIchHcrTc  = 1ULL << 10; // trap ICC_SGI*R/DIR (common regs)
+// vGIC maintenance interrupt (standard SBSA PPI assignment).
+inline constexpr std::uint32_t kMaintenanceIntid = 25;
 
-// Raw ICH_VTR_EL2 — field decode lives in nova/arch/gicv3/vtr.hpp.
-inline auto read_vtr() noexcept -> std::uint64_t {
+// ICH_HCR_EL2 values banked per vCPU. The base keeps SGI-generation writes trapping (vSGI routing)
+// alongside the interface enable.
+inline constexpr std::uint64_t kIchHcrEn   = 1ULL << 0;
+inline constexpr std::uint64_t kIchHcrUie  = 1ULL << 1;  // underflow maintenance IRQ
+inline constexpr std::uint64_t kIchHcrTc   = 1ULL << 10; // trap ICC_SGI*R/DIR (common regs)
+inline constexpr std::uint64_t kIchHcrBase = kIchHcrEn | kIchHcrTc;
+
+// Raw ICH_VTR_EL2; nova/arch/gicv3/vtr.hpp decodes it.
+inline auto vtr() noexcept -> std::uint64_t {
   std::uint64_t v = 0;
   __asm__ volatile("mrs %0, S3_4_C12_C11_1" : "=r"(v)); // ICH_VTR_EL2
   return v;
 }
 
 // Number of implemented list registers (ICH_VTR_EL2.ListRegs + 1).
-inline auto list_register_count() noexcept -> std::size_t {
-  return vtr_list_regs(read_vtr());
+inline auto lr_count() noexcept -> std::size_t {
+  return gicv3::vtr_list_regs(vtr());
 }
 
-// ICH_VMCR_EL2 / ICH_HCR_EL2 accessors — per-VCPU state for the
-// scheduler (guests mutate VMCR through their ICV_* view).
+// Per-vCPU interface state (guests mutate VMCR through their ICV_* view).
 inline auto read_vmcr() noexcept -> std::uint64_t {
   std::uint64_t v = 0;
-  __asm__ volatile("mrs %0, S3_4_C12_C11_7" : "=r"(v));
+  __asm__ volatile("mrs %0, S3_4_C12_C11_7" : "=r"(v)); // ICH_VMCR_EL2
   return v;
 }
 
@@ -44,14 +45,12 @@ inline void write_vmcr(std::uint64_t value) noexcept {
 
 inline auto read_hcr() noexcept -> std::uint64_t {
   std::uint64_t v = 0;
-  __asm__ volatile("mrs %0, S3_4_C12_C11_0" : "=r"(v));
+  __asm__ volatile("mrs %0, S3_4_C12_C11_0" : "=r"(v)); // ICH_HCR_EL2
   return v;
 }
 
-inline auto read_misr() noexcept -> std::uint64_t {
-  std::uint64_t v = 0;
-  __asm__ volatile("mrs %0, S3_4_C12_C11_2" : "=r"(v)); // ICH_MISR_EL2
-  return v;
+inline void write_hcr(std::uint64_t value) noexcept {
+  __asm__ volatile("msr S3_4_C12_C11_0, %0" ::"r"(value));
 }
 
 inline auto read_eisr() noexcept -> std::uint64_t {
@@ -60,18 +59,9 @@ inline auto read_eisr() noexcept -> std::uint64_t {
   return v;
 }
 
-inline void write_hcr(std::uint64_t value) noexcept {
-  __asm__ volatile("msr S3_4_C12_C11_0, %0" ::"r"(value));
-}
-
-// Indexed list-register access: ICH_LR0..7 live in c12, ICH_LR8..15 in
-// c13. No barrier — every path back into the guest ends in an ERET,
-// which is the context synchronization event that publishes them.
-// Out-of-range indices are ignored / read as zero (callers iterate up
-// to list_register_count()).
-// A macro (not constexpr) because each list register is a distinct
-// sysreg name baked into the asm template string; `op` cannot be
-// parenthesized inside an asm statement.
+// ICH_LR0..7 live in c12, ICH_LR8..15 in c13; out-of-range indices are ignored or read as zero. No
+// barrier: the ERET back into the guest publishes them. A macro, since each LR is a distinct sysreg
+// name in the asm template and `op` cannot be parenthesized inside an asm statement.
 // NOLINTBEGIN(cppcoreguidelines-macro-usage, bugprone-macro-parentheses)
 #define NOVA_GICV3_LR_CASE(n, op)                                                                                      \
   case (n):                                                                                                            \
@@ -129,4 +119,4 @@ inline auto read_lr(std::size_t index) noexcept -> std::uint64_t {
 
 #undef NOVA_GICV3_LR_CASE
 
-} // namespace nova::arch::gicv3
+} // namespace nova::arch::ich

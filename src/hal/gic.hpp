@@ -3,9 +3,11 @@
 // Physical interrupt-controller facade: components bind to the active board's GIC only here.
 // The EL2 virtual CPU interface has its own facade, hal/gic_virt.hpp.
 
-#include "hal/arch/aarch64/gic/icc.hpp"
+#include "hal/arch/active/icc.hpp"
 #include "hal/board/active/gicv3.hpp"
 #include "hal/cpu.hpp"
+#include "nova/arch/gicv3/sgi.hpp"
+#include "nova/arch/gicv3/spi.hpp"
 #include "nova/panic.hpp"
 
 #include <cstddef>
@@ -15,17 +17,16 @@ namespace nova::gic {
 
 using SpiTrigger = arch::gicv3::SpiTrigger;
 
-// INTIDs 1020..1023 are architecturally special (spurious et al.) —
-// never dispatch or EOI them.
+// INTIDs 1020..1023 are architecturally special (spurious et al.): never dispatch or EOI them.
 inline constexpr std::uint32_t kSpecialIntidBase = arch::gicv3::kSpecialIntidBase;
 
 // This core's redistributor and physical CPU interface, run by every core on itself before its banked init.
 // False when the redistributor is missing or does not wake: interrupts cannot work on this core.
 inline auto init_cpu() noexcept -> bool {
   const bool ok = board::active::Gicv3::redistributor_init();
-  arch::gicv3::cpu_interface_init();
-  // The panic-stop SGI must be deliverable on every PE from cold boot —
-  // it is what keeps a first failure's report free of neighbor output.
+  arch::icc::init();
+  // The panic-stop SGI is deliverable on every PE from cold boot: it keeps a first failure's report
+  // free of neighbor output.
   board::active::Gicv3::enable_ppi(kPanicStopSgi);
   return ok;
 }
@@ -35,9 +36,8 @@ inline void init_distributor() noexcept {
   board::active::Gicv3::distributor_init();
 }
 
-// True when the distributor runs in a single security state. With two
-// states the group registers are firmware-owned (RAZ/WI to NS EL2), so
-// SPI grouping depends on what the firmware set up.
+// True when the distributor runs in a single security state. With two, the group registers are
+// firmware-owned (RAZ/WI to NS EL2) and SPI grouping is what the firmware set up.
 [[nodiscard]] inline auto single_security_state() noexcept -> bool {
   return board::active::Gicv3::single_security_state();
 }
@@ -53,15 +53,11 @@ inline void enable_ppi(std::uint32_t intid) noexcept {
   board::active::Gicv3::enable_ppi(intid);
 }
 
-// Route a standard shared peripheral interrupt to one core and enable
-// it at the distributor. GICD state is system-wide and not serialized.
+// Route a shared peripheral interrupt to one core and enable it. GICD state is system-wide and not
+// serialized.
 inline auto enable_spi(std::uint32_t intid, cpu::CpuId target, SpiTrigger trigger = SpiTrigger::kLevel) noexcept
     -> bool {
   return board::active::Gicv3::enable_spi(intid, static_cast<std::uint32_t>(target.raw()), trigger);
-}
-
-inline auto disable_spi(std::uint32_t intid) noexcept -> bool {
-  return board::active::Gicv3::disable_spi(intid);
 }
 
 inline auto configure_spi(std::uint32_t intid, cpu::CpuId target, SpiTrigger trigger = SpiTrigger::kLevel) noexcept
@@ -90,12 +86,11 @@ inline void send_sgi(cpu::CpuId target, std::uint32_t intid) noexcept {
   if (!arch::gicv3::sgi_target_supported(affinity)) {
     return;
   }
-  arch::gicv3::send_sgi(affinity, intid);
+  arch::icc::send_sgi(affinity, intid);
 }
 
-// Ask every other PE to park at its next trap (hal/panic.hpp). Best
-// effort by design: a core spinning in EL2 with interrupts masked will
-// not take it, but cores running guests or waiting in wfi will.
+// Ask every other PE to park at its next trap (hal/panic.hpp). Best effort: a core spinning in EL2 with
+// interrupts masked does not take it; cores running guests or waiting in wfi do.
 inline void broadcast_panic_stop() noexcept {
   const cpu::CpuId me = cpu::id();
   for (std::size_t i = 0; const auto core = cpu::CpuId::from(i); ++i) {
@@ -106,12 +101,7 @@ inline void broadcast_panic_stop() noexcept {
 }
 
 // Physical interrupt handshake for the EL2 IRQ handler.
-inline auto ack() noexcept -> std::uint32_t {
-  return arch::gicv3::ack();
-}
-
-inline void eoi(std::uint32_t intid) noexcept {
-  arch::gicv3::eoi(intid);
-}
+using arch::icc::ack;
+using arch::icc::eoi;
 
 } // namespace nova::gic

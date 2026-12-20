@@ -17,8 +17,9 @@ public:
   void lock() noexcept {
     const std::uint32_t ticket = next_.fetch_add(1, std::memory_order_relaxed);
     while (serving_.load(std::memory_order_acquire) != ticket) {
+      // An inline hint, not a hal call: hal and host tests use this lock too, and it changes no meaning.
 #if defined(__aarch64__)
-      __asm__ volatile("yield"); // spin — FIFO turn is coming
+      __asm__ volatile("yield");
 #endif
     }
   }

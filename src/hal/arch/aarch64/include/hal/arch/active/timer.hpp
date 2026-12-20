@@ -1,15 +1,7 @@
 #pragma once
 
-// hal/arch/aarch64/timer.hpp
-//
-// Generic timer as the PE exposes it: CNTHP for the hypervisor, CNTV
-// for the resident guest. No board specifics — the PPI INTIDs follow
-// the standard assignment.
-//
-// The hypervisor owns the EL2 physical timer (CNTHP). Guests keep
-// unrestricted access to the virtual counter/timer (CNTV; CNTVOFF is
-// per-VM, rewritten on switch-in) and read-only access to the physical
-// counter; programming the EL1 physical timer traps to EL2.
+// The generic timer as the PE exposes it, standard PPI assignment. EL2 owns CNTHP; guests keep CNTV
+// (CNTVOFF per VM, rewritten on switch-in) and read the physical counter, and CNTP programming traps.
 
 #include "nova/arch/timebase.hpp"
 
@@ -21,9 +13,7 @@ namespace nova::arch::hyp_timer {
 // the guest-timer contract (the core_timer component).
 inline constexpr std::uint32_t kHypTimerIntid = 26; // CNTHP
 
-// CNTHCTL_EL2 (HCR_EL2.E2H = 0):
-//   EL1PCTEN (bit 0) = 1 → EL1/EL0 may read the physical counter
-//   EL1PCEN  (bit 1) = 0 → EL1 physical-timer programming traps to EL2
+// CNTHCTL_EL2 (E2H = 0): EL1PCTEN lets EL1/EL0 read the physical counter; EL1PCEN = 0 traps CNTP programming.
 inline constexpr std::uint64_t kCnthctlEl1PhysCounterRead = 1ULL << 0;
 
 // CNTHP_CTL_EL2: ENABLE (bit 0) = 1, IMASK (bit 1) = 0 → IRQ on expiry.
@@ -40,27 +30,22 @@ inline void init() noexcept {
   __asm__ volatile("isb");
 }
 
-// Install a VM's virtual-counter offset (CNTVCT = CNTPCT - offset).
-// Part of the switch-in register set, next to VTTBR/VMPIDR.
+// Install a VM's virtual-counter offset (CNTVCT = CNTPCT - offset), part of the switch-in set.
 inline void write_cntvoff(std::uint64_t offset) noexcept {
   __asm__ volatile("msr cntvoff_el2, %0" ::"r"(offset));
 }
 
-// Physical counter. The leading ISB orders the read after preceding
-// register writes so a just-reprogrammed timer never compares against
-// a stale count.
+// Physical counter. The leading ISB orders the read after preceding register writes, so a
+// just-reprogrammed timer never compares against a stale count.
 [[nodiscard]] inline auto now() noexcept -> std::uint64_t {
   std::uint64_t cnt = 0;
   __asm__ volatile("isb; mrs %0, cntpct_el0" : "=r"(cnt));
   return cnt;
 }
 
-// The same counter without the barrier, for stamping an event that has
-// already happened. Nothing is being compared against a register just
-// written, so the ordering `now()` buys is not needed — and this sits
-// on trap and injection paths, where an ISB is the expensive part of
-// the read. A few cycles of skew cannot reorder two events on one core,
-// because the stores that record them are ordered anyway.
+// The same counter without the ISB, for stamping an event that already happened on trap and injection
+// paths. Nothing compares against a just-written register, and the stores recording two events on one
+// core are ordered anyway, so a few cycles of skew cannot reorder them.
 [[nodiscard]] inline auto now_relaxed() noexcept -> std::uint64_t {
   std::uint64_t cnt = 0;
   __asm__ volatile("mrs %0, cntpct_el0" : "=r"(cnt));
@@ -73,17 +58,15 @@ namespace detail {
 inline std::uint64_t g_freq_hz = 0;
 } // namespace detail
 
-// Raw CNTFRQ_EL0. Only the boot gate and the per-PE agreement check read
-// this; everything else uses the adopted value below.
+// Raw CNTFRQ_EL0, for the boot gate and the per-PE agreement check; everything else uses freq().
 [[nodiscard]] inline auto raw_freq() noexcept -> std::uint64_t {
   std::uint64_t f = 0;
   __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(f));
   return f;
 }
 
-// Judge CNTFRQ_EL0 and adopt it as the machine timebase. Every bounded
-// wait and timer arm derives from the adopted value, so a failed
-// judgement has no safe fallback — the caller must stop the boot.
+// Judge CNTFRQ_EL0 and adopt it as the machine timebase. Every bounded wait and timer arm derives from
+// it, so a failed judgement has no safe fallback: the caller stops the boot.
 [[nodiscard]] inline auto adopt_timebase() noexcept -> TimebaseError {
   const std::uint64_t hz    = raw_freq();
   const TimebaseError error = validate_timebase(hz);
@@ -93,8 +76,7 @@ inline std::uint64_t g_freq_hz = 0;
   return error;
 }
 
-// Counter frequency in Hz — the adopted value, not a fresh read. One
-// load instead of an MRS on every slice rearm and watchdog refresh.
+// Counter frequency in Hz: the adopted value, one load instead of an MRS.
 [[nodiscard]] inline auto freq() noexcept -> std::uint64_t {
   return detail::g_freq_hz;
 }
@@ -114,8 +96,7 @@ inline std::uint64_t g_freq_hz = 0;
   return deadline_after(ms_to_ticks(ms));
 }
 
-// Arm the EL2 physical timer to fire (PPI kHypTimerIntid) at absolute
-// counter value `cval`. An already-passed cval fires immediately.
+// Arm CNTHP to fire kHypTimerIntid at absolute counter value `cval`; a passed cval fires immediately.
 inline void arm_at(std::uint64_t cval) noexcept {
   __asm__ volatile("msr cnthp_cval_el2, %0" ::"r"(cval));
   __asm__ volatile("msr cnthp_ctl_el2, %0" ::"r"(kCnthpEnable));
@@ -127,8 +108,7 @@ inline void stop() noexcept {
   __asm__ volatile("isb");
 }
 
-// The resident guest's virtual-timer registers (live in hardware only
-// while it is resident; parked VCPUs hold them in their EL1 bank).
+// The resident guest's virtual timer; a parked vCPU holds it in its EL1 bank.
 [[nodiscard]] inline auto guest_cntv_ctl() noexcept -> std::uint64_t {
   std::uint64_t ctl = 0;
   __asm__ volatile("mrs %0, cntv_ctl_el0" : "=r"(ctl));
@@ -141,10 +121,8 @@ inline void stop() noexcept {
   return cval;
 }
 
-// Mask the (level-triggered) virtual timer of the resident guest. CNTV
-// keeps asserting its PPI while the expiry condition holds; without
-// this it would re-fire forever after EL2 EOIs. The guest unmasks
-// itself by rewriting CNTV_CTL_EL0 when it re-arms.
+// Mask the resident guest's level-triggered CNTV, which asserts its PPI while expired and would re-fire
+// after every EOI. The guest unmasks it by rewriting CNTV_CTL_EL0 when it re-arms.
 inline void mask_guest_virtual_timer() noexcept {
   std::uint64_t ctl = 0;
   __asm__ volatile("mrs %0, cntv_ctl_el0" : "=r"(ctl));

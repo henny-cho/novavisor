@@ -425,7 +425,7 @@ class StopReplyTest(unittest.TestCase):
 def serve_gdb_stalling(listener: socket.socket, log: list[str]) -> None:
     """A stub whose steps never retire — the `wfi` case.
 
-    The hypervisor idles in `nova::halt()`, `wfi; b .`, and a step there
+    The hypervisor idles in `nova::cpu::halt()`, `wfi; b .`, and a step there
     completes only when an interrupt arrives. Most of the time between
     events is spent here, so this is the ordinary case, not an edge one.
     """

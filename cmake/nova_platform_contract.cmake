@@ -114,7 +114,7 @@ function(nova_validate_capabilities)
 endfunction()
 
 function(nova_validate_platform_targets)
-    foreach(target IN ITEMS nova_board nova_arch nova_arch_linker_script)
+    foreach(target IN ITEMS nova_board nova_arch nova_arch_active nova_arch_linker_script)
         if(NOT TARGET ${target})
             message(FATAL_ERROR "Selected platform is missing target '${target}'")
         endif()

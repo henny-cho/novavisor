@@ -1,12 +1,9 @@
 #pragma once
 
-// hal/cache.hpp
-//
-// Cache-maintenance facade; the arch tree is selected at build time.
-// Guest handoff cleans to the Point of Coherency, because a guest
-// enters with its MMU and caches off.
+// Cache-maintenance facade. Guest handoff cleans to the Point of Coherency: a guest enters with its MMU
+// and caches off.
 
-#include "hal/arch/aarch64/cache.hpp"
+#include "hal/arch/active/cache.hpp"
 
 namespace nova {
 

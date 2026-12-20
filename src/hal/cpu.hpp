@@ -2,7 +2,7 @@
 
 // Physical-CPU facade: core identity and the core count the board is built for.
 
-#include "hal/arch/aarch64/cpu.hpp"
+#include "hal/arch/active/cpu.hpp"
 #include "hal/board/active/board.hpp"
 #include "nova/index.hpp"
 
@@ -28,21 +28,13 @@ using CpuId = Index<struct CpuTag, kMaxCpus>;
 
 inline constexpr CpuId kBootCpu = CpuId::at<0>();
 
-// Raw ID_AA64MMFR0_EL1 for the boot-time CPU contract gate.
-[[nodiscard]] inline auto id_aa64mmfr0() noexcept -> std::uint64_t {
-  return arch::id_aa64mmfr0();
-}
-
-// Speculation-barrier features, decoded once by the boot contract gate.
-// The boot report and the guest-facing SMCCC workaround answers both
-// read this, so they cannot disagree about what the PE reported.
-inline void adopt_speculation_state() noexcept {
-  arch::adopt_speculation_state();
-}
-
-[[nodiscard]] inline auto speculation() noexcept -> const arch::SpeculationState& {
-  return arch::speculation();
-}
+using arch::adopt_speculation_state;
+using arch::id_aa64mmfr0;
+using arch::secondary_entry_pa;
+using arch::smc_call;
+using arch::speculation;
+using arch::wait_for_interrupt;
+using arch::write_vmpidr;
 
 static_assert(board::active::kCpuAffinity.size() == kMaxCpus);
 
@@ -51,16 +43,11 @@ static_assert(board::active::kCpuAffinity.size() == kMaxCpus);
   return board::active::kCpuAffinity[core.raw()];
 }
 
-// The MPIDR a guest reads at EL1 — per-vCPU, installed on switch-in.
-inline void write_vmpidr(std::uint64_t vcpu) noexcept {
-  arch::write_vmpidr(vcpu);
-}
-
-// The hypervisor's outbound firmware conduit (SMCCC over SMC). The
-// guest-facing PSCI emulation uses HVC and does not come through here.
-[[nodiscard]] inline auto smc_call(std::uint64_t fid, std::uint64_t a1, std::uint64_t a2, std::uint64_t a3) noexcept
-    -> std::uint64_t {
-  return arch::smc_call(fid, a1, a2, a3);
+// Terminal state of every stop path.
+[[noreturn]] inline void halt() noexcept {
+  for (;;) {
+    wait_for_interrupt();
+  }
 }
 
 } // namespace nova::cpu

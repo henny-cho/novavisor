@@ -3,12 +3,12 @@
 
 #include "dispatch.hpp"
 #include "hal/console.hpp"
+#include "hal/cpu.hpp"
 #include "hal/panic.hpp"
 #include "hal/trace.hpp"
 #include "nova/arch/esr.hpp"
 #include "nova/arch/sysreg_trap.hpp"
 #include "nova/arch/trap_context.hpp"
-#include "nova/panic.hpp"
 #include "trap_handler/elr_policy.hpp"
 #include "trap_handler/sysreg.hpp"
 #include "trap_handler/trap_handler.hpp"
@@ -155,7 +155,7 @@ auto trap::route_lower_sync(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOut
 
   panic::announce("inconsistent lower-EL exception class");
   dump_trap_context(ctx);
-  halt();
+  cpu::halt();
 }
 
 namespace {
@@ -179,7 +179,7 @@ void el2_trap_fatal(nova::TrapContext* ctx, std::uint64_t vector) noexcept {
   nova::panic::announce("EL2 fatal exception: vector ",
                         vector < nova::kVectorNames.size() ? nova::kVectorNames[vector] : "?");
   nova::dump_trap_context(ctx);
-  nova::halt();
+  nova::cpu::halt();
 }
 
 } // extern "C"

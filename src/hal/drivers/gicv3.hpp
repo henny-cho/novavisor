@@ -1,12 +1,9 @@
 #pragma once
 
-// hal/drivers/gicv3.hpp
-//
-// GICv3 distributor and redistributor driver, parameterized on
-// the frame bases and affinity table a board supplies. Boards
-// bind it in their active/gicv3.hpp facade.
+// GICv3 distributor and redistributor driver, parameterized on the frame bases and affinity table a
+// board supplies. Boards bind it in their active/gicv3.hpp facade.
 
-#include "hal/arch/aarch64/cpu.hpp"
+#include "hal/arch/active/cpu.hpp"
 #include "hal/timer.hpp"
 #include "nova/arch/gicv3/regs.h"
 #include "nova/arch/gicv3/spi.hpp"
@@ -305,8 +302,6 @@ struct Gicv3 {
   static auto enable_spi(std::uint32_t intid, std::uint32_t core, arch::gicv3::SpiTrigger trigger) noexcept -> bool {
     return configure_spi(intid, core, trigger) && unmask_spi(intid);
   }
-
-  static auto disable_spi(std::uint32_t intid) noexcept -> bool { return mask_spi(intid); }
 };
 
 } // namespace nova::drivers

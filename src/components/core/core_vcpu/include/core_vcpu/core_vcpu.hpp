@@ -34,9 +34,9 @@ namespace nova {
 struct Vcpu {
   using State = sched::State;
 
-  TrapContext         ctx{}; // GP regs + SP_EL1 + ELR/SPSR_EL2
-  arch::El1SysregBank el1{}; // EL1 sysregs + SP_EL0 + CNTV
-  arch::FpBank        fp{};  // Q0–Q31 + FPSR/FPCR — stale while owner (fp_model.hpp)
+  TrapContext ctx{}; // GP regs + SP_EL1 + ELR/SPSR_EL2
+  el1::Bank   el1{}; // EL1 sysregs + SP_EL0 + CNTV
+  fpu::Bank   fp{};  // Q0–Q31 + FPSR/FPCR — stale while owner (fp_model.hpp)
   // The publisher turn these two were last made true at — a lower bound
   // on their age, since the door that took them ran after that turn.
   // Zero until the first turn: a reader cannot get this from the publish

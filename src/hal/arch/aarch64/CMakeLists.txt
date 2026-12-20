@@ -1,3 +1,7 @@
+# Facade backends, selected as hal/arch/active/* the way a board's are as hal/board/active/*.
+add_library(nova_arch_active INTERFACE)
+target_include_directories(nova_arch_active INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+
 # Low-level boot + vector table for ARMv8-A EL2. The selected
 # architecture exports the canonical target consumed by the project.
 add_library(nova_arch OBJECT

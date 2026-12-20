@@ -14,9 +14,6 @@
 #include <cstddef>
 #include <cstdint>
 
-// boot.S label — PSCI CPU_ON entry point (EL2 runs flat, PC == PA).
-extern "C" void nova_secondary_entry() noexcept;
-
 namespace nova::smp {
 
 void init_cpu() noexcept {
@@ -28,7 +25,7 @@ void announce_online() noexcept {
 }
 
 void start_secondaries() noexcept {
-  const auto entry = reinterpret_cast<std::uint64_t>(&nova_secondary_entry);
+  const std::uint64_t entry = cpu::secondary_entry_pa();
 
   for (std::size_t i = 1; const auto core = cpu::CpuId::from(i); ++i) {
     // PSCI takes an MPIDR affinity, not a dense index; they differ on a multi-cluster part. The

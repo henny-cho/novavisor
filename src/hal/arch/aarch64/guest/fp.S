@@ -1,13 +1,6 @@
-// hal/arch/aarch64/guest/fp.S
-//
-// FP/SIMD register bank save/restore — the ONLY code in the EL2 image
-// permitted to touch the FP register file (novakit/image/fp_free.sh
-// enforces this post-link). Callers clear CPTR_EL2.TFP + ISB first or
-// these instructions self-trap.
-//
-// x0 = FpBank*. Offsets match nova::arch::FpBank: Q0..Q31 at [0, 512),
-// FPSR at 512, FPCR at 520; the struct is 16-byte aligned so the
-// quad-register pair accesses satisfy -mstrict-align.
+// FP/SIMD bank save/restore, the only FP code in the EL2 image (fp_free.sh checks post-link). Callers
+// clear CPTR_EL2.TFP + ISB first. x0 = nova::arch::fpu::Bank*: Q0..Q31 at [0, 512), FPSR at 512, FPCR
+// at 520; 16-byte aligned so the quad pair accesses satisfy -mstrict-align.
 
 .macro fp_bank op
     \op     q0,  q1,  [x0, #0]

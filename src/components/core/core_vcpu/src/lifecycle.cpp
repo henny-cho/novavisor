@@ -54,8 +54,8 @@ void seed_context(VcpuSlot slot, std::uint64_t entry, std::uint64_t sp, std::uin
   v.ctx.sp   = sp;
   v.ctx.x[0] = arg;
   v.ctx.spsr = kSpsrEl1h;
-  v.el1      = arch::El1SysregBank{};
-  v.fp       = arch::FpBank{};
+  v.el1      = el1::Bank{};
+  v.fp       = fpu::Bank{};
   // The bank is this VCPU's state again, exactly, from here: a reseed
   // is a write of what the guest will resume with. Leaving the old
   // stamp would date the fresh bank to the previous life.

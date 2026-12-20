@@ -5,6 +5,7 @@
 
 #include "dispatch.hpp"
 #include "hal/console.hpp"
+#include "hal/stage2.hpp"
 #include "hal/trace.hpp"
 #include "trap_handler/mmio.hpp"
 #include "trap_handler/trap_handler.hpp"
@@ -24,11 +25,8 @@ auto dispatch_data_abort(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcom
     return TrapExit::kGuestFault;
   }
 
-  std::uint64_t hpfar = 0;
-  __asm__ volatile("mrs %0, hpfar_el2" : "=r"(hpfar));
-
   const bool has_x = da.srt != esr::kSrtZeroReg; // xzr reads as zero and discards writes
-  MmioCall   call{.ipa   = esr::fault_ipa(hpfar, ctx->far),
+  MmioCall   call{.ipa   = stage2::fault_ipa(ctx->far),
                   .size  = da.size,
                   .write = da.write,
                   .value = da.write && has_x ? esr::extend_mmio_read(ctx->x[da.srt], da.size, false, true) : 0U,

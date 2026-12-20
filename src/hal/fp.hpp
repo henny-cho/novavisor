@@ -1,8 +1,11 @@
 #pragma once
 
-// hal/fp.hpp
-//
-// FP/SIMD register-bank and trap-control facade; the arch tree is
-// selected at build time.
+// FP/SIMD register bank and its trap control, the mechanism behind lazy guest FP switching.
 
-#include "hal/arch/aarch64/guest/fp.hpp"
+#include "hal/arch/active/fp.hpp"
+
+namespace nova {
+
+namespace fpu = arch::fpu;
+
+} // namespace nova

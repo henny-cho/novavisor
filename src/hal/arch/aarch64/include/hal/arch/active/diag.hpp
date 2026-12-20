@@ -1,12 +1,9 @@
 #pragma once
 
-// hal/arch/aarch64/exception/diag.hpp
-//
-// EL2 state snapshot for fatal-trap dumps — the registers a serial log
-// needs to attribute a first failure without a debugger: the stage-2
-// fault IPA, the translation/vector configuration this PE was actually
-// running with, and the image base that turns a raw ELR into a
-// symbolizable text offset (the link base is board-specific).
+// EL2 state for fatal-trap dumps: what a serial log needs to attribute a first failure without a
+// debugger, including the image base that turns a raw ELR into a text offset.
+
+#include "hal/arch/active/stage2.hpp"
 
 #include <cstdint>
 
@@ -27,7 +24,7 @@ struct El2State {
 
 [[nodiscard]] inline auto snapshot() noexcept -> El2State {
   El2State s{};
-  __asm__ volatile("mrs %0, hpfar_el2" : "=r"(s.hpfar));
+  s.hpfar = stage2::read_hpfar();
   __asm__ volatile("mrs %0, vbar_el2" : "=r"(s.vbar));
   __asm__ volatile("mrs %0, sctlr_el2" : "=r"(s.sctlr));
   __asm__ volatile("mrs %0, hcr_el2" : "=r"(s.hcr));

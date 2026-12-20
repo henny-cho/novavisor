@@ -137,11 +137,11 @@ if(CMAKE_CROSSCOMPILING)
     add_subdirectory("${NOVA_BOARD_DIR}" "${CMAKE_BINARY_DIR}/platform/board")
     add_subdirectory("${NOVA_ARCH_DIR}" "${CMAKE_BINARY_DIR}/platform/arch")
     nova_validate_platform_targets()
-    # What hal and components share: nova/ and hal/ from the src root plus the selected board's facades.
-    # A component's <name>/ headers resolve only through its owner's include/, never from here.
+    # What hal and components share: nova/ and hal/ from the src root plus the selected board's and arch's
+    # facade backends. A component's <name>/ headers resolve only through its owner's include/.
     add_library(nova_foundation INTERFACE)
     target_include_directories(nova_foundation INTERFACE ${CMAKE_SOURCE_DIR}/src)
-    target_link_libraries(nova_foundation INTERFACE nova_board)
+    target_link_libraries(nova_foundation INTERFACE nova_board nova_arch_active)
     add_library(nova_platform INTERFACE)
     target_link_libraries(nova_platform INTERFACE nova_foundation)
     # The profile name for the boot identity line. Every component links nova_platform, so it enters the

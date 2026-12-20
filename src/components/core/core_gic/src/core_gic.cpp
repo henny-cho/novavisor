@@ -4,6 +4,7 @@
 #include "core_gic/core_gic.hpp"
 
 #include "hal/console.hpp"
+#include "hal/cpu.hpp"
 #include "hal/gic.hpp"
 #include "hal/panic.hpp"
 #include "hal/trace.hpp"
@@ -36,7 +37,7 @@ void drain() noexcept {
       return; // spurious — nothing left to dispatch or EOI
     }
     if (intid == kPanicStopSgi) {
-      halt(); // another core owns a first-failure report — park silently
+      cpu::halt(); // another core owns a first-failure report — park silently
     }
     // Every physical interrupt passes here, and this is also where EL2
     // wakes from idle — so it is the definitional gate for the wire

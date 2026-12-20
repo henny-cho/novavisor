@@ -7,7 +7,6 @@
 #include "hal/cpu.hpp"
 #include "hal/gic.hpp"
 #include "hal/trace.hpp"
-#include "nova/panic.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -42,9 +41,9 @@ inline void announce(Parts... parts) noexcept {
   switch (enter()) {
   case Role::kRecursive:
     console::line("\n", kPrefix, "recursive fault inside the panic path\n");
-    halt();
+    cpu::halt();
   case Role::kBystander:
-    halt(); // the first failure owns the log
+    cpu::halt(); // the first failure owns the log
   case Role::kFirst:
     break;
   }
@@ -58,7 +57,7 @@ inline void announce(Parts... parts) noexcept {
 template <typename... Parts>
 [[noreturn]] inline void fail(Parts... parts) noexcept {
   announce(parts...);
-  halt();
+  cpu::halt();
 }
 
 // A core that cannot join the machine. The boot core has no machine without it and stops the boot; a
@@ -70,7 +69,7 @@ template <typename... Parts>
     fail(parts...);
   }
   console::line("[boot] core ", console::Dec{me.raw()}, " ", parts..., " — parking\n");
-  halt();
+  cpu::halt();
 }
 
 } // namespace nova::panic

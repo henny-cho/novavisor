@@ -1,7 +1,11 @@
 #pragma once
 
-// hal/vcpu_context.hpp
-//
-// EL1 register-bank facade; the arch tree is selected at build time.
+// Guest EL1 register bank and the ERET into it; the active arch defines both under these names.
 
-#include "hal/arch/aarch64/guest/el1_context.hpp"
+#include "hal/arch/active/el1_context.hpp"
+
+namespace nova {
+
+namespace el1 = arch::el1;
+
+} // namespace nova

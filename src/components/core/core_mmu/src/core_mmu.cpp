@@ -13,6 +13,7 @@
 #include "hal/cpu.hpp"
 #include "hal/mem.hpp"
 #include "hal/panic.hpp"
+#include "hal/stage2.hpp"
 #include "nova/abi/dma.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/guest_layout.h"
@@ -237,12 +238,6 @@ void build_guest_tables(std::size_t index, const GuestDescriptor& guest) noexcep
 
 } // namespace
 
-// activate writes VTTBR/VTCR/HCR/MDCR_EL2 with barriers and invalidates the Stage 1+2 TLB for all VMIDs;
-// switch retargets VTTBR_EL2 only (VMID tags isolate the TLB and the tables never change after build).
-extern "C" void nova_stage2_activate(std::uint64_t vttbr, std::uint64_t vtcr, std::uint64_t hcr,
-                                     std::uint64_t mdcr) noexcept;
-extern "C" void nova_stage2_switch(std::uint64_t vttbr) noexcept;
-
 namespace mmu {
 
 void build() noexcept {
@@ -306,11 +301,11 @@ void build() noexcept {
 
 void activate_cpu() noexcept {
   // The initial VTTBR is a placeholder; the first switch_vm retargets it.
-  nova_stage2_activate(g_vttbr[0], kVtcrEl2, kHcrEl2, kMdcrEl2);
+  stage2::activate(g_vttbr[0], kVtcrEl2, kHcrEl2, kMdcrEl2);
 }
 
 void switch_vm(std::size_t guest_index) noexcept {
-  nova_stage2_switch(g_vttbr[guest_index]);
+  stage2::switch_to(g_vttbr[guest_index]);
 }
 
 auto reload_guest_image(std::size_t guest_index) noexcept -> memory::RestoreStats {

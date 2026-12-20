@@ -69,7 +69,7 @@ class PlatformBoundaryTests(unittest.TestCase):
         # Components may include hal/*.hpp facades, nova/*, and DEPS'd
         # peers — never a board, arch or driver tree directly.
         for include in ('#include "hal/board/active/board.hpp"',
-                        '#include "hal/arch/aarch64/cpu.hpp"',
+                        '#include "hal/arch/active/cpu.hpp"',
                         '#include "hal/drivers/pl011.hpp"'):
             with self.subTest(include=include), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
@@ -221,6 +221,7 @@ class PlatformContractTests(unittest.TestCase):
 
         (self.arch / "CMakeLists.txt").write_text(
             "add_library(nova_arch INTERFACE)\n"
+            "add_library(nova_arch_active INTERFACE)\n"
             "add_custom_target(nova_arch_linker_script)\n"
         )
         (self.board / "CMakeLists.txt").write_text(
