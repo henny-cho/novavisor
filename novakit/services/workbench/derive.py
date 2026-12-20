@@ -44,12 +44,9 @@ _ESR = abi.read_defines(
     ["NOVA_ESR_EC_SHIFT", "NOVA_ESR_EC_MASK", "NOVA_ESR_IL_SHIFT", "NOVA_ESR_ISS_MASK"],
 )
 
-# Where SPI numbering starts, from the model the emulated distributor's
-# own accessors index by: bit 0 of every SPI word is this INTID.
-_SPI_BASE = abi.read_constexprs(
-    config.component_dir("vgic") / "include" / "vgic" / "vgic_model.hpp",
-    wanted={"kNumPrivate"},
-)["kNumPrivate"]
+# Where SPI numbering starts: bit 0 of every SPI word in the emulated
+# distributor is this INTID (vgic::kNumPrivate is the same constant).
+_SPI_BASE = abi.SPI_INTID_BASE
 
 
 def none_if_unset(value: object, info: elfsym.TypeInfo) -> object:

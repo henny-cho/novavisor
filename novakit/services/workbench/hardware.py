@@ -202,7 +202,7 @@ def _blocks(values: dict, inventory: dict) -> list[dict]:
     })
     blocks.append({
         "id": "uart0", "label": "PL011 UART0", "layer": "dev",
-        "base": values["NOVA_BOARD_UART0_BASE"], "size": 0x1000,
+        "base": values["NOVA_BOARD_UART0_BASE"], "size": abi.PAGE_SIZE,
         "intid": values["NOVA_BOARD_UART0_INTID"], "owner": "el2",
     })
     for device in inventory.get("devices", []) or []:

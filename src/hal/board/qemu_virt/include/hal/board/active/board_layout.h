@@ -45,12 +45,9 @@
 
 /* Guest CPU node exposed by the generated DT. */
 
-/* Physical CPU count (QEMU -smp must match) and the EL2 stack carved
- * out per core by the linker script; core i's SP starts at
- * __stack_top - i * NOVA_BOARD_EL2_STACK_SIZE (boot.S). */
-#define NOVA_BOARD_SMP_CPUS       2
-#define NOVA_BOARD_BOOT_MPIDR     0x0
-#define NOVA_BOARD_EL2_STACK_SIZE 0x4000 /* 16 KiB per core */
+/* Physical CPU count (QEMU -smp must match). */
+#define NOVA_BOARD_SMP_CPUS   2
+#define NOVA_BOARD_BOOT_MPIDR 0x0
 
 /* Peripheral bases. */
 #define NOVA_BOARD_UART0_BASE  0x09000000

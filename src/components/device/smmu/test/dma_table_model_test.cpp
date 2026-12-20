@@ -53,7 +53,7 @@ TEST(SmmuDmaTable, MapsOnlyGuestRam) {
   // Both ends of the guest window, translated to the PA slot backing it.
   // A device that reached the tables but found the wrong output address
   // would read another guest's memory with this guest's StreamID.
-  constexpr std::uint64_t kLastPage = guest.ipa_base + guest.ipa_size - mmu::k4KiB;
+  constexpr std::uint64_t kLastPage = guest.ipa_base + guest.ipa_size - arch::kPageSize;
   const std::uint64_t     first     = tables.l3[0][mmu::l3_index(guest.ipa_base)];
   const std::uint64_t     last      = tables.l3[0][mmu::l3_index(kLastPage)];
   EXPECT_EQ(mmu::descriptor_type(first), mmu::desc::kTypePage);

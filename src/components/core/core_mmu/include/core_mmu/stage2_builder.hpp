@@ -1,18 +1,7 @@
 #pragma once
 
-// components/core_mmu/include/core_mmu/stage2_builder.hpp
-//
-// Pure Stage 2 page table population logic — no bare-metal runtime
-// dependency, fully host-testable.
-//
-// Maps arbitrary 4 KiB-aligned IPA→PA ranges (identity or translated by
-// a constant offset): chunks whose IPA slot
-// and PA are both 2 MiB-aligned become L2 Block descriptors (no L3
-// needed); the rest goes through L3 tables drawn from a caller-provided
-// pool. Multiple disjoint ranges may be mapped into the same table set
-// (per-VM guest window + shared pages, Phase 8 guest RAM + MMIO).
-//
-// Reference: ARM ARM DDI0487 §D5.2 (VMSAv8-64 multi-level translation).
+// Pure Stage 2 table population (ARM ARM DDI0487 §D5.2), host-tested. Maps page-aligned IPA->PA ranges:
+// a chunk whose IPA slot and PA are both 2 MiB-aligned becomes an L2 Block, the rest L3 Pages from a pool.
 //
 // Level strides (4 KiB granule):
 //   L1  bits 38:30   (entry covers 1 GiB)
@@ -20,6 +9,7 @@
 //   L3  bits 20:12   (entry covers 4 KiB, always a Page)
 
 #include "core_mmu/stage2_descriptor.hpp"
+#include "nova/arch/granule.hpp"
 
 #include <array>
 #include <cstddef>
@@ -31,25 +21,19 @@ namespace nova::mmu {
 inline constexpr std::size_t kTableEntries = 512;
 
 // IPA bit positions where each level's index field starts (4 KiB granule).
-inline constexpr std::uint64_t kL1Shift = 30U; // entry covers 1 GiB
-inline constexpr std::uint64_t kL2Shift = 21U; // entry covers 2 MiB
-inline constexpr std::uint64_t kL3Shift = 12U; // entry covers 4 KiB
+inline constexpr std::uint64_t kL1Shift = 30U;              // entry covers 1 GiB
+inline constexpr std::uint64_t kL2Shift = 21U;              // entry covers 2 MiB
+inline constexpr std::uint64_t kL3Shift = arch::kPageShift; // entry covers one page
 // 9-bit index field — one entry per table slot.
 inline constexpr std::uint64_t kIndexMask = kTableEntries - 1;
 
 inline constexpr std::uint64_t k1GiB = 1ULL << kL1Shift;
 inline constexpr std::uint64_t k2MiB = 1ULL << kL2Shift;
-inline constexpr std::uint64_t k4KiB = 1ULL << kL3Shift;
 
 using Table = std::array<std::uint64_t, kTableEntries>;
 
-// Table set for one Stage 2 address space: the L1 root plus pools of L2
-// and L3 tables consumed on demand.
-//
-// The *_pa values are what gets written into Table descriptors; the
-// hypervisor passes link-time addresses, host tests pass opaque
-// sentinels. Each *_pool_pas entry must be the PA of its corresponding
-// table and must be 4 KiB-aligned.
+// Table set for one Stage 2 address space: the L1 root plus L2/L3 pools consumed on demand. Each
+// *_pool_pas entry is the page-aligned PA written into descriptors (link-time addresses, or test sentinels).
 struct Stage2Tables {
   Table*                         l1;
   std::span<Table>               l2_pool;
@@ -84,8 +68,8 @@ static_assert(
       return l1_index(0) == 0U && l1_index(k1GiB) == 1U && l1_index(2 * k1GiB) == 2U && l1_index(base) == 1U &&
              l1_index(0x4FFF'FFFFULL) == 1U && l1_index(0x7FFF'FFFFULL) == 1U && // both ends of the same 1 GiB slot
              l2_index(0) == 0U && l2_index(k2MiB) == 1U && l2_index(base) == 128U && l3_index(0) == 0U &&
-             l3_index(k4KiB) == 1U && l3_index(base) == 0U && // base is 2 MiB-aligned
-             l3_index(base + k4KiB) == 1U && l3_index(base + (255U * k4KiB)) == 255U;
+             l3_index(arch::kPageSize) == 1U && l3_index(base) == 0U && // base is 2 MiB-aligned
+             l3_index(base + arch::kPageSize) == 1U && l3_index(base + (255U * arch::kPageSize)) == 255U;
     }(),
     "each level indexes its own slice of the IPA: bits 38:30, 29:21 and 20:12");
 
@@ -127,25 +111,14 @@ inline auto find_l3(Stage2Tables& t, std::uint64_t table_pa) noexcept -> Table* 
 
 } // namespace detail
 
-// Install a mapping of IPA [ipa_base, ipa_base + size) onto PA
-// [pa_base, pa_base + size) with the given leaf attributes. Chunks whose
-// IPA slot and PA are both 2 MiB-aligned become L2 Blocks; the rest
-// becomes L3 Pages from the pool. May be called repeatedly for disjoint
-// IPA ranges (call init_tables() once first).
-//
-// Returns false — with the tables in a partially-written state that must
-// not be activated — when:
-//   - ipa_base/pa_base/size are not 4 KiB-aligned, or size == 0
-//   - the IPA or PA range exceeds the configured address width
-//   - an L2 or L3 pool is exhausted
-//   - the range overlaps an existing mapping
+// Map IPA [ipa_base, +size) onto PA [pa_base, +size) with the given leaf attributes, once per disjoint range
+// after init_tables(). False, leaving tables that must not be activated, when a bound is unaligned or past
+// the IPA/PA width, a pool runs out, or the range overlaps an existing mapping.
 [[nodiscard]] inline auto map_range(Stage2Tables& t, std::uint64_t ipa_base, std::uint64_t pa_base, std::uint64_t size,
                                     std::uint64_t leaf_attrs) noexcept -> bool {
-  constexpr std::uint64_t kIpaLimit = 1ULL << 39U;
-  constexpr std::uint64_t kPaLimit  = 1ULL << 40U;
   if (t.l1 == nullptr || t.l2_pool.size() != t.l2_pool_pas.size() || t.l3_pool.size() != t.l3_pool_pas.size() ||
-      size == 0 || (ipa_base % k4KiB) != 0 || (pa_base % k4KiB) != 0 || (size % k4KiB) != 0 || ipa_base >= kIpaLimit ||
-      size > kIpaLimit - ipa_base || pa_base >= kPaLimit || size > kPaLimit - pa_base) {
+      size == 0 || ((ipa_base | pa_base | size) & arch::kPageMask) != 0 || ipa_base >= kStage2IpaLimit ||
+      size > kStage2IpaLimit - ipa_base || pa_base >= kStage2PaLimit || size > kStage2PaLimit - pa_base) {
     return false;
   }
   // Constant IPA→PA displacement; well-defined under unsigned wraparound
@@ -209,7 +182,7 @@ inline auto find_l3(Stage2Tables& t, std::uint64_t table_pa) noexcept -> Table* 
 
       const std::uint64_t slot_end  = (addr & ~(k2MiB - 1)) + k2MiB;
       const std::uint64_t chunk_end = (region_end < slot_end) ? region_end : slot_end;
-      for (; addr < chunk_end; addr += k4KiB) {
+      for (; addr < chunk_end; addr += arch::kPageSize) {
         const std::size_t i3 = l3_index(addr);
         if (is_valid((*l3)[i3])) {
           return false;

@@ -11,6 +11,7 @@
 #include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/guest_layout.h"
+#include "nova/arch/gicv3/sgi.hpp"
 #include "nova/arch/gicv3/vtr.hpp"
 #include "nova/arch/sysreg_trap.hpp"
 #include "nova/sync.hpp"
@@ -49,12 +50,8 @@ std::size_t                     g_lr_count   = 0;
 std::uint64_t                   g_vtr        = 0; // cached ICH_VTR_EL2 (boot-immutable)
 std::uint64_t                   g_vmcr_reset = 0; // vmcr_reset(g_vtr)
 
-// One distributor view per VM — the SPI banks are VM-global state
-// (enable/pending/route shared by the VM's vCPUs). Two cores' guests
-// can MMIO their views concurrently and an SPI post can race a sibling
-// vCPU's MMIO — a per-VM lock serializes that VM's distributor and
-// redistributor register-file RMWs (MMIO write, post, refill). No path
-// touches two VMs' banks, so one VM's MMIO burst never stalls another.
+// One distributor view per VM. Its vCPUs' MMIO and SPI posts race across cores, so a per-VM lock serializes
+// that VM's register-file RMWs; no path touches two VMs, so one VM's MMIO burst never stalls another.
 DomainArray<VmId, DistState>                      g_dist;
 DomainArray<VmId, std::array<EoiToken, kNumSpis>> g_spi_tokens;
 DomainArray<VmId, sync::SpinLock>                 g_vm_lock;
@@ -215,12 +212,8 @@ auto dist_mmio(MmioCall& call) noexcept -> Emulation {
     log_raz_wi(vm, "GICD", off);
     return Emulation::kDone;
   }
-  // Fan reevaluation out only for writes that change deliverability or
-  // routing — a Linux GICv3 probe issues ~100 cosmetic writes
-  // (priority/config/group), each of which would otherwise cost every
-  // vCPU of the VM a refill or a physical cross-core SGI. Fan out after
-  // dropping the model lock; the SMP hook coalesces remote owner work
-  // and local targets refill immediately.
+  // Re-evaluate only for writes that change deliverability or routing: a Linux GICv3 probe issues ~100
+  // cosmetic writes, each otherwise a refill or cross-core SGI per vCPU. Done after dropping the lock.
   if (write.delivery) {
     for (std::size_t v = 0; const auto target = vcpu_slot(vm, v); ++v) {
       request_reevaluate(*target);
@@ -283,15 +276,15 @@ inline constexpr std::uint16_t kIccCtlr   = esr::sysreg_key(3, 0, 12, 12, 4);
 // A trapped ICC_SGI1R write pends the SGI on each sibling it names; an off target keeps a bit its next seed
 // clears.
 void post_sgi(VcpuSlot self, std::uint64_t value) noexcept {
-  const VmId          vm      = vm_of(self);
-  const std::uint32_t intid   = sgi1r_intid(value);
-  std::uint32_t       targets = sgi1r_targets(value, vcpu_of(self), guest_table()[vm.raw()].vcpus);
+  const VmId               vm      = vm_of(self);
+  const arch::gicv3::Sgi1r sgi     = arch::gicv3::decode_sgi1r(value);
+  std::uint32_t            targets = sgi1r_targets(sgi, vcpu_of(self), guest_table()[vm.raw()].vcpus);
   for (std::size_t v = 0; targets != 0U; ++v, targets >>= 1U) {
     if ((targets & 1U) == 0U) {
       continue;
     }
     if (const std::optional<VcpuSlot> target = vcpu_slot(vm, v)) {
-      static_cast<void>(post_private(*target, intid)); // an SGI INTID is always private: nothing to report
+      static_cast<void>(post_private(*target, sgi.intid)); // an SGI INTID is always private: nothing to report
     }
   }
 }

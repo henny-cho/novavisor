@@ -1,33 +1,13 @@
 #pragma once
 
-// Pure vGICv3 register model — no bare-metal runtime dependency, fully
-// host-testable. GICD / GICR frame reads and writes operating on plain
-// state structs. Unknown offsets are reported to the caller (the
-// component logs them and completes the access RAZ/WI so uncovered
-// guest accesses are visible, not fatal). LR injection lives in
-// vgic_delivery.hpp.
-//
-// Model simplifications (deliberate, documented):
-//   - One SPI word: GICD_TYPER advertises 64 INTIDs (32 private + 32
-//     SPIs); higher SPI banks are unknown-offset RAZ/WI.
-//   - GICD_CTLR and GICR_WAKER are stored and read back faithfully but
-//     do not gate delivery — the per-INTID enable bits are the single
-//     delivery gate.
-//   - ICFGR is accepted and ignored (edge/level config has no effect on
-//     the LR-injection model).
-//   - IGROUPR is stored for read-back but does not gate delivery, and
-//     every LR is injected as Group 1: with DS = 1 a secure-convention
-//     guest programs Group 0 (Zephyr writes IGROUPR0 = 0) yet enables
-//     ICC_IGRPEN1 — honoring the group bits would silently drop its
-//     entire interrupt delivery.
-//   - IROUTER keeps Aff0 only (flat virtual topology, VMPIDR Aff0 =
-//     vCPU index); IRM (1-of-N) is not honored. A pending SPI is not
-//     re-routed by a later IROUTER write — the new route applies from
-//     the next post.
-//
-// Reference: Arm IHI 0069 (GICv3/v4 Architecture Specification).
+// Pure vGICv3 register model (Arm IHI 0069): GICD/GICR frame accesses on plain state, unknown offsets
+// reported to the caller. Simplified on purpose: one SPI word; CTLR, WAKER, ICFGR and IGROUPR do not gate
+// delivery (every LR is Group 1, since a DS=1 guest may program Group 0 yet enable only Group 1);
+// IROUTER keeps Aff0 (IRM unsupported) and applies from the next post. LR injection lives in vgic_delivery.hpp.
 
 #include "nova/arch/gicv3/regs.h"
+#include "nova/arch/gicv3/sgi.hpp"
+#include "nova/arch/gicv3/spi.hpp"
 
 #include <array>
 #include <cstddef>
@@ -37,8 +17,8 @@
 
 namespace nova::vgic {
 
-inline constexpr std::uint32_t kNumPrivate = 32; // SGI 0..15 + PPI 16..31
-inline constexpr std::uint32_t kNumSpis    = 32; // SPI 32..63 (one register word)
+inline constexpr std::uint32_t kNumPrivate = arch::gicv3::kSpiIntidBase; // SGIs and PPIs end where SPIs begin
+inline constexpr std::uint32_t kNumSpis    = 32;                         // SPI 32..63 (one register word)
 inline constexpr std::uint32_t kMaxIntid   = kNumPrivate + kNumSpis;
 
 // --- Register frame layout ---------------------------------------------------
@@ -113,11 +93,8 @@ static_assert((kGicdTyperValue & 0x1FU) == 1U &&              // ITLinesNumber =
                   kPidr2GicV3 == 0x30U,
               "the distributor advertises a 64-INTID GICv3 with no LPI support");
 
-// Which redistributor frame is being emulated: `number` is the vCPU
-// index within the VM (GICR_TYPER.Processor_Number AND the Aff0 of the
-// affinity word — it must equal the vCPU's VMPIDR so the guest's
-// TYPER-affinity walk finds its own frame); `last` terminates that
-// walk on the VM's highest frame.
+// The redistributor frame emulated: `number` is the vCPU index (TYPER.Processor_Number and affinity Aff0,
+// equal to its VMPIDR so the guest's affinity walk finds its frame); `last` ends the walk.
 struct RedistId {
   std::uint32_t number = 0;
   bool          last   = true;
@@ -190,64 +167,42 @@ static_assert(
 inline constexpr std::uint32_t kWakerProcessorSleep = NOVA_GICR_WAKER_PROCESSOR_SLEEP;
 inline constexpr std::uint32_t kWakerChildrenAsleep = NOVA_GICR_WAKER_CHILDREN_ASLEEP;
 
-// --- ICC_SGI1R_EL1 decode -----------------------------------------------------
-// A trapped Group 1 SGI write (ICH_HCR_EL2.TC), emulated by the vGIC's
-// sysreg handler. Field layout (Arm IHI 0069): TargetList[15:0], Aff1[23:16],
-// INTID[27:24], Aff2[39:32], IRM[40], RS[47:44], Aff3[55:48].
+// --- Trapped ICC_SGI1R_EL1 (ICH_HCR_EL2.TC) ------------------------------------
 
-inline constexpr std::uint64_t kSgi1rTargetMask = 0xFFFFULL;
-inline constexpr std::uint64_t kSgi1rIrm        = 1ULL << 40U;
-inline constexpr std::uint64_t kSgi1rRsMask     = 0xFULL << 44U;
-
-[[nodiscard]] constexpr auto sgi1r_intid(std::uint64_t v) noexcept -> std::uint32_t {
-  return static_cast<std::uint32_t>((v >> 24U) & 0xFU);
-}
-
-// The set of target vCPU indices (bitmask) within the sender's VM.
-// IRM broadcasts to every sibling but the sender; otherwise the flat
-// virtual topology (all upper affinities zero, VMPIDR Aff0 = vCPU
-// index) means Aff3/Aff2/Aff1 must be zero and RS must be zero
-// (RangeSelector blocks past the first need 16+ vCPUs). Self-targeting
-// through TargetList is architecturally allowed and kept.
-[[nodiscard]] constexpr auto sgi1r_targets(std::uint64_t v, std::size_t sender, std::size_t vcpus) noexcept
-    -> std::uint32_t {
+// vCPU indices in the sender's VM a trapped SGI reaches. Flat topology (VMPIDR Aff0 = vCPU index): a
+// nonzero upper affinity or range selector names a CPU outside this VM, so it selects nobody.
+[[nodiscard]] constexpr auto sgi1r_targets(const arch::gicv3::Sgi1r& sgi, std::size_t sender,
+                                           std::size_t vcpus) noexcept -> std::uint32_t {
   const auto all = static_cast<std::uint32_t>((1U << vcpus) - 1U);
-  if ((v & kSgi1rIrm) != 0U) {
+  if (sgi.irm) {
     return all & ~(1U << sender);
   }
-  constexpr std::uint64_t kAff123 = (0xFFULL << 48U) | (0xFFULL << 32U) | (0xFFULL << 16U);
-  if ((v & (kAff123 | kSgi1rRsMask)) != 0U) {
+  if (sgi.aff1 != 0U || sgi.aff2 != 0U || sgi.aff3 != 0U || sgi.rs != 0U) {
     return 0;
   }
-  return static_cast<std::uint32_t>(v & kSgi1rTargetMask) & all;
+  return sgi.targets & all;
 }
 
-// Who a trapped ICC_SGI1R write reaches. Every path is clamped to the
-// VM's own width: the topology is flat, so a nonzero upper affinity or
-// RangeSelector names a CPU outside this VM and must select nobody
-// rather than wrap onto a sibling.
+// Every path is clamped to the VM's own width rather than wrapping onto a sibling.
 static_assert(
     [] {
-      const std::uint64_t to_sibling = (3ULL << 24U) | 0b10U; // INTID 3 → vCPU 1
-      return sgi1r_intid(to_sibling) == 3U && sgi1r_targets(to_sibling, 0, 2) == 0b10U &&
-             sgi1r_targets(0xFFFF, 0, 2) == 0b11U &&             // slots past the VM's vCPU count are dropped
-             sgi1r_targets(0b01U, 0, 2) == 0b01U &&              // self-targeting is architectural
-             sgi1r_targets(kSgi1rIrm | 0xFFFF, 0, 2) == 0b10U && // IRM: every sibling but the sender
-             sgi1r_targets(kSgi1rIrm, 1, 2) == 0b01U && sgi1r_targets((1ULL << 16U) | 1U, 0, 2) == 0U && // Aff1
-             sgi1r_targets((1ULL << 32U) | 1U, 0, 2) == 0U &&                                            // Aff2
-             sgi1r_targets((1ULL << 48U) | 1U, 0, 2) == 0U &&                                            // Aff3
-             sgi1r_targets((1ULL << 44U) | 1U, 0, 2) == 0U; // RangeSelector
+      using arch::gicv3::decode_sgi1r;
+      using arch::gicv3::encode_sgi1r;
+      const arch::gicv3::Sgi1r to_sibling = decode_sgi1r(encode_sgi1r({.intid = 3, .targets = 0b10})); // vCPU 1
+      return to_sibling.intid == 3U && sgi1r_targets(to_sibling, 0, 2) == 0b10U &&
+             sgi1r_targets({.targets = 0xFFFF}, 0, 2) == 0b11U &&              // slots past the VM's vCPUs drop
+             sgi1r_targets({.targets = 0b01}, 0, 2) == 0b01U &&                // self-targeting is architectural
+             sgi1r_targets({.targets = 0xFFFF, .irm = true}, 0, 2) == 0b10U && // IRM: every sibling but the sender
+             sgi1r_targets({.irm = true}, 1, 2) == 0b01U && sgi1r_targets({.targets = 1, .aff1 = 1}, 0, 2) == 0U &&
+             sgi1r_targets({.targets = 1, .aff2 = 1}, 0, 2) == 0U &&
+             sgi1r_targets({.targets = 1, .aff3 = 1}, 0, 2) == 0U && sgi1r_targets({.targets = 1, .rs = 1}, 0, 2) == 0U;
     }(),
     "an SGI reaches exactly the sibling vCPUs its target list names, and none outside the VM");
 
 // --- State ------------------------------------------------------------------
 
-// Distributor state — one per VM. The SPI banks (INTIDs 32..63) are
-// distributor-global: enable/pending/priority/route are shared by all
-// the VM's vCPUs and IROUTER Aff0 picks the delivery target. Reset
-// state: SPIs in Group 1 (like the private word), disabled, routed to
-// vCPU 0. `spi_pending` mirrors `RedistState::pending` — software
-// pending not yet in any LR.
+// Distributor state, one per VM: SPI enable/pending/priority/route shared by its vCPUs, IROUTER Aff0 the
+// target. Reset: Group 1, disabled, routed to vCPU 0. `spi_pending` is pending not yet in any LR.
 struct DistState {
   std::uint32_t                      ctlr        = 0;
   std::uint32_t                      spi_group   = ~0U;
@@ -265,12 +220,8 @@ struct DistState {
   return route < vcpus ? route : 0U;
 }
 
-// Reset state: all private interrupts in Group 1 and SGIs permanently
-// enabled (GICv3 allows SGI enables to be RAO/WI) — hypervisor-injected
-// doorbell SGIs work before the guest ever touches its redistributor.
-// PPIs start disabled: guests enable them through ISENABLER0.
-// `pending` is the ISPENDR0/ICPENDR0 view; delivery drains it into
-// list registers (vgic_delivery.hpp).
+// Reset: private interrupts in Group 1, SGIs enabled for good (RAO/WI) so injected doorbells work before
+// the guest touches its redistributor, PPIs disabled. `pending` is the ISPENDR0 view delivery drains.
 struct RedistState {
   bool                                  asleep     = true;
   std::uint32_t                         igroupr0   = ~0U;
@@ -316,11 +267,8 @@ struct MmioRead {
   std::uint64_t value = 0;
 };
 
-// Write outcome: `delivery` marks writes that can change what refill
-// would deliver or where (enable/pending/route) — the component fans
-// reevaluation out to the VM's vCPUs only for those. Priority, group,
-// config and active-state writes are stored or ignored without any
-// effect on the deliverable set.
+// Write outcome: `delivery` marks enable/pending/route writes, which can change what refill delivers or
+// where; the component re-evaluates the VM's vCPUs only for those.
 struct WriteResult {
   bool known    = false;
   bool delivery = false;
@@ -353,11 +301,8 @@ inline void prio_write(std::array<std::uint8_t, kNumPrivate>& prio, std::uint64_
 
 } // namespace detail
 
-// Offsets the guest may touch that this model deliberately does not
-// keep: configuration the DS=1 profile fixes, and active state that
-// lives in the list registers. A read answers zero and a write lands
-// nowhere, so both directions read the one list rather than each
-// carrying a copy that the other can drift from.
+// Offsets the model does not keep (DS=1 configuration, active state living in the LRs): RAZ/WI, read by
+// both directions from this one list.
 inline constexpr std::array kDistIgnored{kGicdIcfgr2, kGicdIcfgr3, kGicdIgrpmodr1, kGicdIsactiver1, kGicdIcactiver1};
 inline constexpr std::array kRedistIgnored{kGicrIcfgr0, kGicrIcfgr1, kGicrIgrpmodr0, kGicrIsactiver0, kGicrIcactiver0};
 

@@ -12,6 +12,7 @@
 #include <gtest/gtest.h>
 
 using namespace nova::mmu;
+using nova::arch::kPageSize;
 
 namespace {
 
@@ -103,7 +104,7 @@ TEST_F(IdentityMapFixture, L3HasTwoHundredFiftySixIdentityPages) {
 
   // 256 pages [0..255] map IPA → PA identity, carry the leaf attrs.
   for (std::size_t i = 0; i < 256; ++i) {
-    const std::uint64_t expected_pa = kIpaBase + (static_cast<std::uint64_t>(i) * k4KiB);
+    const std::uint64_t expected_pa = kIpaBase + (static_cast<std::uint64_t>(i) * kPageSize);
     SCOPED_TRACE("L3 page " + std::to_string(i));
     EXPECT_EQ(descriptor_type(pool[0][i]), desc::kTypePage);
     EXPECT_EQ(output_addr(pool[0][i]), expected_pa);
@@ -136,7 +137,7 @@ TEST_F(IdentityMapFixture, ZerosTablesBeforePopulating) {
 
 TEST_F(IdentityMapFixture, AcceptsXnDataAttrs) {
   // Map a single 4 KiB page with XN data attributes.
-  ASSERT_TRUE(build(kIpaBase, k4KiB, desc::kAttrNormalRwData));
+  ASSERT_TRUE(build(kIpaBase, kPageSize, desc::kAttrNormalRwData));
 
   EXPECT_TRUE(execute_never(pool[0][0]));
   EXPECT_EQ(output_addr(pool[0][0]), kIpaBase);
@@ -177,7 +178,7 @@ TEST_F(IdentityMapFixture, UnalignedTailFallsBackToPages) {
   EXPECT_EQ(output_addr(l2[129]), kFakeL3Pas[0]);
   EXPECT_EQ(tables.l3_used, 1U);
   EXPECT_EQ(output_addr(pool[0][0]), kIpaBase + k2MiB);
-  EXPECT_EQ(output_addr(pool[0][255]), kIpaBase + k2MiB + (255U * k4KiB));
+  EXPECT_EQ(output_addr(pool[0][255]), kIpaBase + k2MiB + (255U * kPageSize));
   EXPECT_EQ(pool[0][256], kInvalid);
 }
 
@@ -253,7 +254,7 @@ TEST_F(IdentityMapFixture, TranslatedPagesCarryPaOffset) {
   EXPECT_EQ(descriptor_type(l2[128]), desc::kTypeTable);
   for (std::size_t i = 0; i < 256; i += 51) { // spot-check across the window
     SCOPED_TRACE("L3 page " + std::to_string(i));
-    EXPECT_EQ(output_addr(pool[0][i]), pa_base + (static_cast<std::uint64_t>(i) * k4KiB));
+    EXPECT_EQ(output_addr(pool[0][i]), pa_base + (static_cast<std::uint64_t>(i) * kPageSize));
   }
   EXPECT_EQ(pool[0][256], kInvalid);
 }
@@ -271,21 +272,21 @@ TEST_F(IdentityMapFixture, TranslatedBlockKeepsPaAlignment) {
 TEST_F(IdentityMapFixture, MisalignedPaOffsetFallsBackToPages) {
   // IPA slot is 2 MiB-aligned but the PA is displaced by 4 KiB — a Block
   // cannot encode that, so the whole 2 MiB goes through one L3 table.
-  const std::uint64_t pa_base = kIpaBase + (2 * k2MiB) + k4KiB;
+  const std::uint64_t pa_base = kIpaBase + (2 * k2MiB) + kPageSize;
   init_tables(tables);
   ASSERT_TRUE(map_range(tables, kIpaBase, pa_base, k2MiB, desc::kAttrNormalRwx));
 
   EXPECT_EQ(descriptor_type(l2[128]), desc::kTypeTable);
   EXPECT_EQ(tables.l3_used, 1U);
   EXPECT_EQ(output_addr(pool[0][0]), pa_base);
-  EXPECT_EQ(output_addr(pool[0][511]), pa_base + (511U * k4KiB));
+  EXPECT_EQ(output_addr(pool[0][511]), pa_base + (511U * kPageSize));
 }
 
 TEST_F(IdentityMapFixture, PaBelowIpaTranslatesDownward) {
   // Negative displacement (pa < ipa) must work via modular arithmetic.
   const std::uint64_t pa_base = kIpaBase - (2 * k2MiB);
   init_tables(tables);
-  ASSERT_TRUE(map_range(tables, kIpaBase, pa_base, k4KiB, desc::kAttrNormalRwx));
+  ASSERT_TRUE(map_range(tables, kIpaBase, pa_base, kPageSize, desc::kAttrNormalRwx));
 
   EXPECT_EQ(output_addr(pool[0][0]), pa_base);
 }
@@ -324,25 +325,32 @@ TEST_F(IdentityMapFixture, RejectsPoolExhaustion) {
   init_tables(tables);
   // Five distinct sub-2 MiB fragments need five L3 tables; pool has four.
   for (std::size_t i = 0; i < kPoolSize; ++i) {
-    ASSERT_TRUE(map_identity_range(tables, kIpaBase + (i * k2MiB), k4KiB, desc::kAttrNormalRwx));
+    ASSERT_TRUE(map_identity_range(tables, kIpaBase + (i * k2MiB), kPageSize, desc::kAttrNormalRwx));
   }
-  EXPECT_FALSE(map_identity_range(tables, kIpaBase + (kPoolSize * k2MiB), k4KiB, desc::kAttrNormalRwx));
+  EXPECT_FALSE(map_identity_range(tables, kIpaBase + (kPoolSize * k2MiB), kPageSize, desc::kAttrNormalRwx));
 }
 
 TEST_F(IdentityMapFixture, RejectsPageOverlapOnExistingBlock) {
   init_tables(tables);
   ASSERT_TRUE(map_identity_range(tables, kIpaBase, k2MiB, desc::kAttrNormalRwx));
-  EXPECT_FALSE(map_identity_range(tables, kIpaBase + k4KiB, k4KiB, desc::kAttrNormalRwData));
+  EXPECT_FALSE(map_identity_range(tables, kIpaBase + kPageSize, kPageSize, desc::kAttrNormalRwData));
 }
 
 TEST_F(IdentityMapFixture, RejectsPageOverlapOnExistingPage) {
   init_tables(tables);
-  ASSERT_TRUE(map_identity_range(tables, kIpaBase, k4KiB, desc::kAttrNormalRwx));
-  EXPECT_FALSE(map_identity_range(tables, kIpaBase, k4KiB, desc::kAttrNormalRwData));
+  ASSERT_TRUE(map_identity_range(tables, kIpaBase, kPageSize, desc::kAttrNormalRwx));
+  EXPECT_FALSE(map_identity_range(tables, kIpaBase, kPageSize, desc::kAttrNormalRwData));
 }
 
 TEST_F(IdentityMapFixture, RejectsAddressSpaceOverflow) {
   init_tables(tables);
-  EXPECT_FALSE(map_range(tables, (1ULL << 39U) - k4KiB, 0, 2 * k4KiB, desc::kAttrNormalRwx));
-  EXPECT_FALSE(map_range(tables, 0, (1ULL << 40U) - k4KiB, 2 * k4KiB, desc::kAttrNormalRwx));
+  EXPECT_FALSE(map_range(tables, kStage2IpaLimit - kPageSize, 0, 2 * kPageSize, desc::kAttrNormalRwx));
+  EXPECT_FALSE(map_range(tables, 0, kStage2PaLimit - kPageSize, 2 * kPageSize, desc::kAttrNormalRwx));
+  EXPECT_FALSE(map_range(tables, 0, kStage2PaLimit, kPageSize, desc::kAttrNormalRwx));
+}
+
+TEST_F(IdentityMapFixture, MapsTheLastPageBelowEachLimit) {
+  init_tables(tables);
+  EXPECT_TRUE(
+      map_range(tables, kStage2IpaLimit - kPageSize, kStage2PaLimit - kPageSize, kPageSize, desc::kAttrNormalRwx));
 }

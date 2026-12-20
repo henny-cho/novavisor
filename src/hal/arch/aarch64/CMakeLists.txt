@@ -22,19 +22,18 @@ target_link_libraries(nova_arch PRIVATE nova_foundation nova_warnings)
 # to that one TU so no other source silently loses builtin lowering.
 set_source_files_properties(lib/string.cpp PROPERTIES COMPILE_OPTIONS "-fno-builtin")
 
-# The linker script is preprocessed from a template so the RAM window
-# comes from the board's board_layout.h (same lds.S pattern as
-# demo/CMakeLists.txt). -P strips linemarkers; -x c treats the template
-# as C for the preprocessor only.
+# The linker script is preprocessed from a template so the RAM window comes from the board's
+# board_layout.h. -P strips linemarkers, -x c preprocesses it as C; the depfile lists every header read.
 set(NOVA_LINKER_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/linker.ld")
 add_custom_command(
     OUTPUT ${NOVA_LINKER_SCRIPT}
     COMMAND ${CMAKE_C_COMPILER} -E -P -x c
             -I${NOVA_BOARD_INCLUDE_DIR}
             -I${CMAKE_SOURCE_DIR}/src
+            -MD -MF ${NOVA_LINKER_SCRIPT}.d -MT ${NOVA_LINKER_SCRIPT}
             ${CMAKE_CURRENT_SOURCE_DIR}/boot/linker.ld.S -o ${NOVA_LINKER_SCRIPT}
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/boot/linker.ld.S
-            ${NOVA_BOARD_INCLUDE_DIR}/hal/board/active/board_layout.h
+    DEPFILE ${NOVA_LINKER_SCRIPT}.d
     COMMENT "Preprocessing hypervisor linker script"
 )
 add_custom_target(nova_arch_linker_script DEPENDS ${NOVA_LINKER_SCRIPT})

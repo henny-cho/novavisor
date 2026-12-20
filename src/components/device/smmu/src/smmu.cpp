@@ -11,6 +11,7 @@
 #include "nova/abi/dma.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/guest_layout.h"
+#include "nova/arch/granule.hpp"
 #include "nova/arch/smmuv3/regs.hpp"
 #include "nova/fmt.hpp"
 #include "nova/sync.hpp"
@@ -53,12 +54,12 @@ inline constexpr std::size_t kStreamTableAlign  = kStreamCount * kStreamTableEnt
 inline constexpr std::size_t kCommandQueueAlign = kCommandCount * sizeof(CommandEntry);
 inline constexpr std::size_t kEventQueueAlign   = kEventCount * sizeof(EventRecord);
 
-struct alignas(mmu::k4KiB) DmaTableSet {
+struct alignas(arch::kPageSize) DmaTableSet {
   mmu::Table                             l1;
   std::array<mmu::Table, 1>              l2_pool;
   std::array<mmu::Table, kDmaL3PoolSize> l3_pool;
 };
-static_assert(sizeof(DmaTableSet) % mmu::k4KiB == 0);
+static_assert(sizeof(DmaTableSet) % arch::kPageSize == 0);
 
 struct FaultBatch {
   BoundedVec<std::uint32_t, kEventCount> stream_ids;
@@ -77,7 +78,7 @@ struct HalHw {
 alignas(kStreamTableAlign) std::array<StreamTableEntry, kStreamCount> g_stream_table{};
 alignas(kCommandQueueAlign) std::array<CommandEntry, kCommandCount> g_command_queue{};
 alignas(kEventQueueAlign) std::array<EventRecord, kEventCount> g_event_queue{};
-alignas(mmu::k4KiB) std::array<DmaTableSet, kMaxGuests> g_dma_tables{};
+alignas(arch::kPageSize) std::array<DmaTableSet, kMaxGuests> g_dma_tables{};
 
 std::array<TranslationContext, kMaxGuests> g_contexts{};
 std::array<StreamBinding, kStreamCount>    g_bindings{};
@@ -211,16 +212,10 @@ CommandRing<HalHw> g_commands{
   return g_commands.submit(commands);
 }
 
-// SMMUv3 §3.21 configuration update: an STE may not be rewritten in
-// place while valid. Take it invalid, invalidate the config cache, fill
-// the body, then make it valid and invalidate again. The abort STE this
-// replaces is itself V=1, so writing words 1..7 under it relied on the
-// SMMU not having cached fields it is architecturally allowed to cache.
+// SMMUv3 §3.21: a valid STE (the abort STE is one) is not rewritten in place. Take it invalid, invalidate
+// the config cache, fill the body, then make it valid and invalidate again.
 [[nodiscard]] auto install_stream(std::uint32_t stream_id, const TranslationContext& context) noexcept -> bool {
-  const SteEncoding encoding = make_stage2_ste(context.root_pa, context.vmid);
-  if (!encoding.ok()) {
-    return false;
-  }
+  const StreamTableEntry entry = make_stage2_ste(context);
   // The route from this stream to memory, as it is established. The
   // walk itself is the SMMU's, in hardware with no instruction to
   // record; this is the moment its tables become these.
@@ -233,11 +228,11 @@ CommandRing<HalHw> g_commands{
     return false;
   }
 
-  for (std::size_t i = 1; i < encoding.entry.size(); ++i) {
-    g_stream_table[stream_id][i] = encoding.entry[i];
+  for (std::size_t i = 1; i < entry.size(); ++i) {
+    g_stream_table[stream_id][i] = entry[i];
   }
   hw::publish_memory();
-  g_stream_table[stream_id][0] = encoding.entry[0];
+  g_stream_table[stream_id][0] = entry[0];
   hw::publish_memory();
 
   const std::array commands{make_cfgi_ste(stream_id), make_tlbi_s12_vmall(context.vmid)};

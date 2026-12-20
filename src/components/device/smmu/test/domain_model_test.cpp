@@ -53,11 +53,11 @@ TEST(SmmuDomain, RejectsInvalidOrSharedRoots) {
   EXPECT_EQ(validate_contexts(contexts, kGuests, false), ContextError::kUnalignedRoot);
 
   contexts            = kContexts;
-  contexts[1].root_pa = 1ULL << 40U;
+  contexts[1].root_pa = mmu::kStage2PaLimit;
   EXPECT_EQ(validate_contexts(contexts, kGuests, false), ContextError::kRootOutOfRange);
 
   auto guests       = kGuests;
-  guests[1].load_pa = (1ULL << 40U) - 0x10'0000;
+  guests[1].load_pa = mmu::kStage2PaLimit - 0x10'0000;
   EXPECT_EQ(validate_contexts(kContexts, guests, false), ContextError::kGuestPaOutOfRange);
 
   // An empty window fits inside every address space, so containment

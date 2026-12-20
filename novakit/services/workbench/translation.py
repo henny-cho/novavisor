@@ -25,12 +25,14 @@ from ...image import abi
 _CORE_MMU = config.component_dir("core_mmu") / "include" / "core_mmu"
 STAGE2_DESCRIPTOR = _CORE_MMU / "stage2_descriptor.hpp"
 STAGE2_BUILDER = _CORE_MMU / "stage2_builder.hpp"
-STAGE1_TABLES = config.REPO / "src" / "hal" / "arch" / "aarch64" / "vmsa" / "stage1_tables.hpp"
+STAGE1_TABLES = config.REPO / "src" / "nova" / "arch" / "vmsa" / "stage1_tables.hpp"
 STE_MODEL = config.component_dir("smmu") / "include" / "smmu" / "ste_model.hpp"
 
-_S2 = abi.read_constexprs(STAGE2_DESCRIPTOR)
-_S2.update(abi.read_constexprs(STAGE2_BUILDER, _S2))
-_S1 = abi.read_constexprs(STAGE1_TABLES)
+# The granule seeds the readers that spell kPageShift/kPageSize.
+_GRANULE = abi.read_constexprs(abi.GRANULE, abi.read_defines(abi.GRANULE_H, ["NOVA_PAGE_SHIFT"]))
+_S2 = abi.read_constexprs(STAGE2_DESCRIPTOR, _GRANULE)
+_S2.update(abi.read_constexprs(STAGE2_BUILDER, _GRANULE | _S2))
+_S1 = abi.read_constexprs(STAGE1_TABLES, _GRANULE)
 # Which table set a device stream walks. Its geometry fields come from
 # the Stage 2 definition, so that dictionary seeds the read.
 STE = abi.read_constexprs(STE_MODEL, _S2)
@@ -155,7 +157,7 @@ STAGE2 = _geometry(
 STAGE1 = _geometry(
     "el2-stage1",
     tuple(
-        block.bit_length() - 1 for block in (_S1["kBlockL1"], _S1["kBlockL2"], _S1["kPageSize"])
+        block.bit_length() - 1 for block in (_S1["kBlockL1"], _S1["kBlockL2"], _GRANULE["kPageSize"])
     ),
     _S1["kEntries"],
     _S1["kVaLimit"].bit_length() - 1,

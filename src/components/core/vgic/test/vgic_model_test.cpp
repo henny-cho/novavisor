@@ -241,3 +241,11 @@ TEST(VgicDist, IcpendrClearKeepsTokenProtectedSpis) {
   EXPECT_TRUE(dist_write(d, kGicdIcpendr1, 4, 0b0001U));
   EXPECT_EQ(d.spi_pending, 0b0100U);
 }
+
+TEST(VgicModel, Sgi1rTargetsStayInsideTheVm) {
+  using nova::arch::gicv3::Sgi1r;
+  EXPECT_EQ(sgi1r_targets(Sgi1r{.targets = 0xFFFF}, 0, 2), 0b11U);
+  EXPECT_EQ(sgi1r_targets(Sgi1r{.irm = true}, 1, 2), 0b01U);
+  EXPECT_EQ(sgi1r_targets(Sgi1r{.targets = 1, .aff1 = 1}, 0, 2), 0U);
+  EXPECT_EQ(sgi1r_targets(Sgi1r{.targets = 1, .rs = 1}, 0, 2), 0U);
+}

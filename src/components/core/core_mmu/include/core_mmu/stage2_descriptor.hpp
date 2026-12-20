@@ -1,11 +1,6 @@
 #pragma once
 
-// components/core_mmu/include/core_mmu/stage2_descriptor.hpp
-//
-// Stage 2 page table descriptor encoding for ARMv8-A, 4KB granule.
-// Header-only, constexpr — host-testable.
-//
-// Reference: ARM ARM DDI0487 §D5.3 (VMSAv8-64 Translation Table Format).
+// Stage 2 descriptor encoding (ARM ARM DDI0487 §D5.3), constexpr and host-tested.
 //
 // Descriptor bit layout (64-bit):
 //   [1:0]   type       00=Invalid, 01=Block (L1/L2), 11=Table (L0/L1/L2) or Page (L3)
@@ -18,23 +13,28 @@
 //   [53:52] contiguous hint
 //   [54]    XN (execute-never)
 //
-// Stage 2 does NOT index through MAIR_EL1; MemAttr[3:0] encodes the
-// memory type directly. Normal WB inner+outer cacheable = 0xF,
+// MemAttr[3:0] encodes the memory type directly (Stage 2 does not index MAIR): Normal WB = 0xF,
 // Device-nGnRE = 0x1.
+
+#include "nova/arch/cpu_contract.hpp"
+#include "nova/arch/granule.hpp"
 
 #include <cstdint>
 
 namespace nova::mmu {
 
 // --- Stage 2 walk geometry (single source) -----------------------------------
-//
-// The CPU's VTCR_EL2 and the SMMU's Stage-2 STE fields must encode the
-// identical geometry: both walk the tables map_range builds.
+// VTCR_EL2 and the SMMU's Stage-2 STE encode this one geometry: both walk the tables map_range builds.
+// T0SZ is 25, not 24: a 40-bit IPA from L1 needs a concatenated 8 KiB L1, and each set has one 4 KiB L1.
 
-inline constexpr std::uint64_t kStage2T0sz      = 25;   // 39-bit IPA
+inline constexpr std::uint64_t kStage2T0sz      = 25; // 39-bit IPA
+inline constexpr std::uint64_t kStage2IpaLimit  = 1ULL << (64U - kStage2T0sz);
 inline constexpr std::uint64_t kStage2Sl0       = 0b01; // walk starts at L1
 inline constexpr std::uint64_t kStage2Granule4k = 0b00;
-inline constexpr std::uint64_t kStage2Pa40      = 0b010; // 40-bit PA size
+inline constexpr std::uint64_t kStage2PaBits    = 40;
+inline constexpr std::uint64_t kStage2PaLimit   = 1ULL << kStage2PaBits;
+inline constexpr std::uint64_t kStage2PaSize    = 0b010; // the PS code for kStage2PaBits
+static_assert(arch::pa_range_bits(kStage2PaSize) == kStage2PaBits);
 
 namespace desc {
 
@@ -94,10 +94,7 @@ inline constexpr std::uint64_t kAttrDeviceRw = (kMemAttrDeviceNGnRE << kMemAttrS
 
 } // namespace desc
 
-// --- Builders ---------------------------------------------------------------
-//
-// These helpers build descriptor values; they do not write to memory.
-// stage2_builder.hpp uses them to populate the L1/L2/L3 tables.
+// --- Builders: descriptor values only; stage2_builder.hpp writes them ----------
 
 // Block descriptor, valid at L1 (1 GiB) or L2 (2 MiB). The caller is
 // responsible for ensuring output_pa is block-aligned for the level.
@@ -153,11 +150,8 @@ inline constexpr std::uint64_t kInvalid = 0;
   return (d & desc::kXnBit) != 0;
 }
 
-// Attributes a leaf builder may be handed: the lower-attribute block
-// (bits 11:2) plus the upper-attribute bits, and nothing else. A value
-// with a bit outside that would land in the type field or the output
-// address make_block/make_page wraps around it, silently remapping the
-// frame or changing what kind of descriptor it is.
+// Attributes a leaf builder may be handed: bits 11:2 plus the upper attributes. Any other bit would land in
+// the type field or the output address and silently remap the frame or change the descriptor kind.
 [[nodiscard]] constexpr auto attrs_well_formed(std::uint64_t attrs) noexcept -> bool {
   constexpr std::uint64_t kLowerAttrs = 0x3FFULL << desc::kMemAttrShift;
   return (attrs & ~(kLowerAttrs | desc::kXnBit | desc::kContigBit)) == 0U;
@@ -175,7 +169,7 @@ static_assert(desc::kTypeInvalid == 0b00ULL && desc::kTypeBlock == 0b01ULL && de
 
 // The frame address is bits 47:12 exactly: the page offset below it
 // belongs to the access, the upper attributes above it to the descriptor.
-static_assert(desc::kOutputAddrMask == 0x0000'FFFF'FFFF'F000ULL && (desc::kOutputAddrMask & 0xFFFULL) == 0U &&
+static_assert(desc::kOutputAddrMask == 0x0000'FFFF'FFFF'F000ULL && (desc::kOutputAddrMask & arch::kPageMask) == 0U &&
                   (desc::kOutputAddrMask & 0xFFFF'0000'0000'0000ULL) == 0U,
               "the output address field covers the 4 KiB frame bits and nothing around them");
 
@@ -205,22 +199,21 @@ static_assert(attrs_well_formed(desc::kAttrNormalRwx) && attrs_well_formed(desc:
                   !attrs_well_formed(desc::kOutputAddrMask), // and so does the frame address
               "no attribute preset reaches the type field or the output address");
 
-// Builders and extractors are inverses. The frame is taken from the
-// caller's address and the offset inside it dropped, because a Stage 2
-// walk resolves the offset itself — carrying it into the descriptor
-// would double it.
+// Builders and extractors are inverses. The offset inside the caller's frame is dropped: the walk
+// resolves it, so carrying it into the descriptor would double it.
 static_assert(
     [] {
       const std::uint64_t frame = 0x0000'0000'5000'0000ULL;
       const std::uint64_t next  = 0x0000'0000'0100'0000ULL;
       const std::uint64_t block = make_block(frame | 0xABCULL, desc::kAttrNormalRwx);
-      const std::uint64_t page  = make_page(frame + 0x1000ULL, desc::kAttrNormalRwData);
+      const std::uint64_t page  = make_page(frame + arch::kPageSize, desc::kAttrNormalRwData);
       const std::uint64_t table = make_table(next);
       return descriptor_type(block) == desc::kTypeBlock && is_valid(block) && output_addr(block) == frame &&
              mem_attr(block) == desc::kMemAttrNormalWB && s2ap(block) == desc::kS2apReadWrite &&
-             descriptor_type(page) == desc::kTypePage && is_valid(page) && output_addr(page) == frame + 0x1000ULL &&
-             execute_never(page) && descriptor_type(table) == desc::kTypeTable && output_addr(table) == next &&
-             mem_attr(table) == 0U && s2ap(table) == 0U && !access_flag(table) && // a table carries no attributes
+             descriptor_type(page) == desc::kTypePage && is_valid(page) &&
+             output_addr(page) == frame + arch::kPageSize && execute_never(page) &&
+             descriptor_type(table) == desc::kTypeTable && output_addr(table) == next && mem_attr(table) == 0U &&
+             s2ap(table) == 0U && !access_flag(table) && // a table carries no attributes
              kInvalid == 0U && !is_valid(kInvalid) && descriptor_type(kInvalid) == desc::kTypeInvalid;
     }(),
     "each builder encodes the frame, the attributes and the type its level requires");

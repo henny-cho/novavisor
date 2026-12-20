@@ -42,9 +42,8 @@
 
 /* Guest CPU node exposed by the generated DT. */
 
-#define NOVA_BOARD_SMP_CPUS       2
-#define NOVA_BOARD_BOOT_MPIDR     0x0
-#define NOVA_BOARD_EL2_STACK_SIZE 0x4000 /* 16 KiB per core */
+#define NOVA_BOARD_SMP_CPUS   2
+#define NOVA_BOARD_BOOT_MPIDR 0x0
 
 /* Peripheral bases — identical to qemu_virt (same machine). */
 #define NOVA_BOARD_UART0_BASE  0x09000000

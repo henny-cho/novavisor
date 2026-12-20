@@ -1,15 +1,10 @@
 #pragma once
 
-// nova/arch/cpu_contract.hpp
-//
-// Boot-time CPU contract: the translation parameters the hypervisor
-// hardcodes (VTCR_EL2 PS and the 4 KiB stage-2 granule) must be
-// implemented by the silicon. Programming an unimplemented PS or
-// granule is CONSTRAINED UNPREDICTABLE — the hardware never reports
-// it, so the boot path validates the ID registers and refuses to run
-// with a diagnosable reason instead. Pure and host-testable; the raw
-// register value comes in through the hal facade.
+// Boot-time CPU contract: the silicon must implement the VTCR_EL2 PS and 4 KiB Stage 2 granule the
+// hypervisor hardcodes. Programming either unimplemented is CONSTRAINED UNPREDICTABLE and never reported,
+// so boot validates the ID register and refuses with a reason.
 
+#include <array>
 #include <cstdint>
 #include <string_view>
 
@@ -21,9 +16,13 @@ enum class CpuContractError : std::uint8_t {
   kNoStage2Gran4,   // 4 KiB granule not implemented for stage-2 walks
 };
 
-// ID_AA64MMFR0_EL1 fields. PARange encodings order by size (0b0000 =
-// 32-bit .. 0b0110 = 52-bit) and VTCR_EL2.PS uses the same encoding,
-// so the two compare directly.
+// ID_AA64MMFR0_EL1.PARange, VTCR_EL2.PS, STE.S2PS and SMMU_IDR5.OAS share this code, ordered by size.
+[[nodiscard]] constexpr auto pa_range_bits(std::uint64_t code) noexcept -> std::uint32_t {
+  constexpr std::array<std::uint32_t, 7> kBits{32, 36, 40, 42, 44, 48, 52};
+  return code < kBits.size() ? kBits[code] : 0U;
+}
+
+// PARange [3:0], comparable with a PS code directly.
 [[nodiscard]] constexpr auto mmfr0_pa_range(std::uint64_t mmfr0) noexcept -> std::uint64_t {
   return mmfr0 & 0xFU;
 }
@@ -51,10 +50,7 @@ enum class CpuContractError : std::uint8_t {
   return CpuContractError::kNone;
 }
 
-// The gate against the ID register it reads. The encoder here is the
-// field layout named above: PARange [3:0], TGran4 [31:28], TGran4_2
-// [43:40]; the required PARange is 0b010, the 40-bit VTCR_EL2.PS both
-// boards configure.
+// The gate against the ID register it reads, encoded with the field layout above; 0b010 is the 40-bit PS.
 static_assert(
     [] {
       const auto mmfr0 = [](std::uint64_t pa_range, std::uint64_t tgran4, std::uint64_t tgran4_2) {

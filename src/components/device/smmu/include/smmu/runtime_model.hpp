@@ -2,6 +2,7 @@
 
 // Pure capability and memory-structure encoding for the runtime driver.
 
+#include "core_mmu/stage2_descriptor.hpp"
 #include "nova/arch/smmuv3/regs.hpp"
 
 #include <cstdint>
@@ -77,10 +78,8 @@ struct RuntimeLayout {
   std::uint8_t  event_log2       = 0;
 };
 
-// Queue and table walks alike: write-back cacheable, inner shareable.
-// Must stay attribute-identical to the EL2 Stage-1 normal mapping so
-// device and hypervisor views of the rings and stream table are
-// coherent on real silicon.
+// Queue and table walks: write-back cacheable, inner shareable, like the EL2 Stage-1 normal mapping, so
+// the device's and the hypervisor's views of rings and stream table stay coherent on silicon.
 inline constexpr std::uint32_t kCr1Cacheable =
     (regs::kCr1WriteBack << regs::kCr1QueueIcShift) | (regs::kCr1WriteBack << regs::kCr1QueueOcShift) |
     (regs::kCr1InnerShareable << regs::kCr1QueueShShift) | (regs::kCr1WriteBack << regs::kCr1TableIcShift) |
@@ -89,11 +88,8 @@ inline constexpr std::uint32_t kCr2Protected = regs::kCr2Protected | regs::kCr2R
 inline constexpr std::uint32_t kFaultIrqs    = regs::kIrqEvent | regs::kIrqGerror;
 inline constexpr std::uint32_t kEnabledCr0   = regs::kCr0CmdqEnable | regs::kCr0EvtqEnable | regs::kCr0SmmuEnable;
 
-// The words that reach the device. Composed from named fields above,
-// which says the intent but not the placement: a field shifted to the
-// wrong offset still reads as the same sentence and programs a
-// different SMMU, so the profile is pinned to the values a register
-// dump shows.
+// The words that reach the device, pinned to the values a register dump shows: a field at the wrong offset
+// still reads as the same sentence above and programs a different SMMU.
 static_assert(kCr1Cacheable == 0x0D75 &&  // write-back inner+outer, inner shareable, for queues [5:0] and table [11:6]
                   kCr2Protected == 0x6 && // private TLB maintenance, and record the SID of a faulting stream
                   kFaultIrqs == 0x5 &&    // GERROR and the event queue
@@ -134,7 +130,7 @@ static_assert(kCr1Cacheable == 0x0D75 &&  // write-back inner+outer, inner share
   if (!caps.granule4k) {
     return RuntimeError::kMissingGranule4k;
   }
-  if (caps.output_size < 2U) {
+  if (caps.output_size < mmu::kStage2PaSize) {
     return RuntimeError::kInsufficientOutputSize;
   }
   if (layout.sid_bits == 0U || layout.sid_bits >= std::numeric_limits<std::uint32_t>::digits ||
@@ -173,11 +169,8 @@ static_assert(kCr1Cacheable == 0x0D75 &&  // write-back inner+outer, inner share
   return sid_bits;
 }
 
-// A base register carries the structure's address, the hint the device
-// walks it with, and — for a queue — its size, all in one word. Getting
-// a field's position wrong points the device at memory nobody wrote
-// while every capability check still passes, so the encodings are
-// pinned to the words themselves.
+// A base register carries the address, the walk hint and (for a queue) the size in one word. A misplaced
+// field points the device at memory nobody wrote while every capability check passes, so words are pinned.
 static_assert(stream_table_base(0x4000'0000) == 0x4000'0000'4000'0000 && // address, plus read-allocate at bit 62
                   queue_base(0x4000'1000, 4) == 0x4000'0000'4000'1004 && // and log2 entries in the low bits
                   queue_base(0x4000'2000, 4) == 0x4000'0000'4000'2004 && //

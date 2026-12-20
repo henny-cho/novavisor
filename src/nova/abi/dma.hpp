@@ -3,6 +3,7 @@
 // Static DMA ownership shared by board policy and the SMMU component.
 
 #include "nova/abi/guest.hpp"
+#include "nova/arch/granule.hpp"
 #include "nova/range.hpp"
 
 #include <cstddef>
@@ -14,9 +15,8 @@ namespace nova::dma {
 
 using DeviceId = std::uint16_t;
 
-inline constexpr std::size_t   kNoVm     = std::numeric_limits<std::size_t>::max();
-inline constexpr DeviceId      kNoDevice = std::numeric_limits<DeviceId>::max();
-inline constexpr std::uint64_t kPageSize = 4096;
+inline constexpr std::size_t kNoVm     = std::numeric_limits<std::size_t>::max();
+inline constexpr DeviceId    kNoDevice = std::numeric_limits<DeviceId>::max();
 
 // How many devices the runtime registry holds. The device component
 // sizes its tables from this and the image generator rejects a board
@@ -142,7 +142,7 @@ struct PolicyCheck {
 }
 
 [[nodiscard]] constexpr auto guest_range_valid(std::uint64_t base, std::uint64_t size) noexcept -> bool {
-  return range_well_formed(base, size) && (base % kPageSize) == 0 && (size % kPageSize) == 0;
+  return range_well_formed(base, size) && (base & arch::kPageMask) == 0 && (size & arch::kPageMask) == 0;
 }
 
 [[nodiscard]] constexpr auto validate_policy(std::span<const Assignment>      assignments,

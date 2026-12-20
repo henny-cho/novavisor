@@ -28,9 +28,8 @@
 #define NOVA_BOARD_PRISTINE_PA   0xA2100000
 #define NOVA_BOARD_PRISTINE_SIZE 0x3DF00000 /* below the EL2 image at RAM_BASE */
 
-#define NOVA_BOARD_SMP_CPUS       4
-#define NOVA_BOARD_BOOT_MPIDR     0x0
-#define NOVA_BOARD_EL2_STACK_SIZE 0x4000
+#define NOVA_BOARD_SMP_CPUS   4
+#define NOVA_BOARD_BOOT_MPIDR 0x0
 
 /* Non-secure SoC PL011 exposed as serial0 by the platform DT. */
 #define NOVA_BOARD_UART0_BASE  0x2A400000

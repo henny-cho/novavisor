@@ -33,6 +33,9 @@ HVC_ABI = REPO / "src" / "nova" / "abi" / "hvc_abi.h"
 HAL_PANIC = REPO / "src" / "hal" / "panic.hpp"
 TELEMETRY_COMPONENT = component_dir("telemetry") / "include" / "telemetry" / "telemetry.hpp"
 DMA = REPO / "src" / "nova" / "abi" / "dma.hpp"
+GRANULE_H = REPO / "src" / "nova" / "arch" / "granule.h"
+GRANULE = REPO / "src" / "nova" / "arch" / "granule.hpp"
+GIC_SPI = REPO / "src" / "nova" / "arch" / "gicv3" / "spi.hpp"
 
 
 def _text(path: Path) -> str:
@@ -208,6 +211,12 @@ MAX_VCPUS_PER_VM = LIMITS["NOVA_MAX_VCPUS_PER_VM"]
 # Every guest links against this window; its backing PA differs by slot.
 GUEST_IPA_BASE = LIMITS["NOVA_GUEST_IPA_BASE"]
 UART_KINDS = ("none", "vuart")  # UartKind (nova/abi/guest.hpp)
+# The translation granule of every regime: page alignment and the smallest mapping.
+PAGE_SIZE = 1 << read_define(GRANULE_H, "NOVA_PAGE_SHIFT")
+# Where shared peripheral interrupts start, and the special INTIDs that end them.
+_SPI = read_constexprs(GIC_SPI, wanted={"kSpiIntidBase", "kSpecialIntidBase"})
+SPI_INTID_BASE = _SPI["kSpiIntidBase"]
+SPECIAL_INTID_BASE = _SPI["kSpecialIntidBase"]
 
 # What the firmware prints when it has failed, and when a guest exits.
 # Read here so a verifier, a console classifier and the firmware cannot

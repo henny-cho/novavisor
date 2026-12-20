@@ -1,8 +1,5 @@
 // Stage 2: one table set per guest_table() entry built once, the guest regime each core activates, and the
 // VTTBR switch the scheduler uses.
-//
-// References: ARM ARM DDI0487 §D13.2.138 (VTCR_EL2), §D13.2.137 (VTTBR_EL2),
-// §D13.2.48 (HCR_EL2), MDCR_EL2.
 
 #include "core_mmu/core_mmu.hpp"
 
@@ -19,6 +16,8 @@
 #include "nova/abi/guest_layout.h"
 #include "nova/abi/payload.hpp"
 #include "nova/arch/cpu_contract.hpp"
+#include "nova/arch/el2_regs.hpp"
+#include "nova/arch/granule.hpp"
 #include "nova/range.hpp"
 
 #include <array>
@@ -29,14 +28,8 @@
 namespace nova {
 namespace {
 
-// Stage 2 page tables, one set per possible guest. 4 KiB-aligned tables
-// live in BSS; their link-time addresses serve as the physical addresses
-// written into Table descriptors (VTTBR points at l1; l1→l2 and l2→l3
-// are populated by map_range).
-//
-// The L3 pool serves sub-2 MiB fragments only, one table per distinct
-// 2 MiB slot that needs page granularity: the guest window, the IVC
-// shared page, and one spare for a passed-through MMIO region.
+// One page-aligned table set per possible guest in BSS; link-time addresses are the PAs descriptors carry.
+// L3 tables serve the 2 MiB slots needing pages: guest window, IVC page, one passed-through MMIO region.
 inline constexpr std::size_t kL2PoolSize = 2;
 inline constexpr std::size_t kL3PoolSize = 3;
 
@@ -46,72 +39,15 @@ struct TableSet {
   std::array<mmu::Table, kL3PoolSize> l3_pool;
 };
 
-alignas(mmu::k4KiB) std::array<TableSet, kMaxGuests> g_stage2_sets;
+alignas(arch::kPageSize) std::array<TableSet, kMaxGuests> g_stage2_sets;
 
 // VTTBR_EL2 value per guest, precomputed at build time for the switch
 // path. Index parallels guest_table().
 std::array<std::uint64_t, kMaxGuests> g_vttbr{};
 
-// VTCR_EL2 field encoding:
-//   T0SZ  = 25    → 39-bit IPA (64 - 25)              bits 5:0
-//   SL0   = 0b01  → start translation at L1            bits 7:6
-//   IRGN0 = 0b11  → Normal WB RA WA (inner)            bits 9:8
-//   ORGN0 = 0b11  → Normal WB RA WA (outer)            bits 11:10
-//   SH0   = 0b11  → Inner Shareable                    bits 13:12
-//   TG0   = 0b00  → 4 KiB granule                      bits 15:14
-//   PS    = 0b010 → 40-bit physical address size       bits 18:16
-//   VS    = 0     → 8-bit VMID                         bit 19
-//   RES1                                               bit 31
-//
-// T0SZ must be 25, not 24: a 40-bit IPA starting at L1 would index IPA
-// bits [39:30] — a 1024-entry (8 KiB, 8 KiB-aligned) concatenated L1 table,
-// while the TableSet L1s and l1_index() provide single 512-entry 4 KiB
-// tables. With T0SZ=24 the VTTBR alignment check raises an Address size
-// fault (level 1) whenever the linker happens to place an L1 on a 4 KiB
-// but not 8 KiB boundary.
-inline constexpr std::uint64_t kVtcrEl2 = mmu::kStage2T0sz | (mmu::kStage2Sl0 << 6U) | (0b11ULL << 8U) |
-                                          (0b11ULL << 10U) | (0b11ULL << 12U) | (mmu::kStage2Granule4k << 14U) |
-                                          (mmu::kStage2Pa40 << 16U) | (1ULL << 31U);
-
-// HCR_EL2:  VM=1  (Stage 2 translation enable, bit 0)
-//           FMO=1 (route physical FIQ to EL2, bit 3)
-//           IMO=1 (route physical IRQ to EL2, bit 4)
-//           AMO=1 (route physical SError to EL2, bit 5)
-//           TWI=1 (trap EL1/EL0 WFI to EL2, bit 13)
-//           TWE=1 (trap EL1/EL0 WFE to EL2, bit 14)
-//           TSC=1 (trap EL1 SMC to EL2, bit 19)
-//           RW=1  (EL1 is AArch64, bit 31)
-//           TEA=1 (route synchronous external aborts to EL2, bit 37)
-// IMO/FMO make the hypervisor the sole owner of physical interrupts —
-// guests see only vINTIDs injected via ICH_LR (the core_gic component) —
-// and additionally expose the virtual interrupt registers (ICV_*) to
-// EL1 in place of the physical ICC_* ones. TWI/TWE hand guest waits to
-// the scheduler (the guest entry's WFx outcome) instead of stalling the physical core.
-// TSC keeps guest SMCs inside the hypervisor: where EL3 exists an
-// untrapped guest SMC would reach firmware directly, and where it does
-// not the instruction is UNDEFINED. Either way we trap it and serve the
-// same dispatch as HVC.
-//
-// AMO/TEA own the external-abort story (real silicon only — QEMU virt
-// generates neither; TEA is RES0 without FEAT_RAS, so pre-v8.2 parts
-// simply ignore it): a *synchronous* external abort on a guest access
-// is precise and attributable, so it lands in the lower-EL abort
-// router and isolates that VM like any other guest fault. An *SError*
-// is imprecise — without FEAT_RAS syndrome evidence the faulting agent
-// is unknowable, so the policy is to stop the whole machine through
-// the fatal-vector path (vector el2h_serror / lower_serror) rather
-// than blame whichever VM happened to be running.
-inline constexpr std::uint64_t kHcrEl2 = (1ULL << 0U) | (1ULL << 3U) | (1ULL << 4U) | (1ULL << 5U) | (1ULL << 13U) |
-                                         (1ULL << 14U) | (1ULL << 19U) | (1ULL << 31U) | (1ULL << 37U);
-
-// MDCR_EL2: TPMCR(5) TPM(6) TDA(9) TDOSA(10) TDRA(11). Every guest debug and PMU access traps and
-// core_vcpu answers RAZ/WI, so no VM reaches the shared hardware. TDE=0: BRK stays at EL1.
-inline constexpr std::uint64_t kMdcrEl2 = (1ULL << 5U) | (1ULL << 6U) | (1ULL << 9U) | (1ULL << 10U) | (1ULL << 11U);
-
-// VTTBR_EL2 layout:
-//   bits 47:1  BADDR (L1 table PA; bit 0 is always 0 for 4K-aligned)
-//   bits 55:48 VMID (8-bit when VTCR_EL2.VS == 0)
-inline constexpr std::uint64_t kVttbrVmidShift = 48U;
+// The Stage 2 geometry every core activates; HCR_EL2 and MDCR_EL2 take the guest values.
+inline constexpr std::uint64_t kVtcrEl2 =
+    arch::vtcr::encode(mmu::kStage2T0sz, mmu::kStage2Sl0, mmu::kStage2Granule4k, mmu::kStage2PaSize);
 
 // Pristine slot backing guest `index` — EL2's flat view of the PAs
 // reserved by the board layout. Slots pack with the same alignment
@@ -149,7 +85,7 @@ auto pristine_slot(std::size_t index) noexcept -> void* {
 // implement — a too-small PARange or a missing 4 KiB stage-2 granule
 // is CONSTRAINED UNPREDICTABLE, not a reportable fault.
 void enforce_cpu_contract() noexcept {
-  const arch::CpuContractError error = arch::validate_cpu_contract(cpu::id_aa64mmfr0(), mmu::kStage2Pa40);
+  const arch::CpuContractError error = arch::validate_cpu_contract(cpu::id_aa64mmfr0(), mmu::kStage2PaSize);
   if (error != arch::CpuContractError::kNone) {
     panic::fail("CPU contract: ", arch::to_string(error));
   }
@@ -233,7 +169,7 @@ void build_guest_tables(std::size_t index, const GuestDescriptor& guest) noexcep
   }
 
   g_vttbr[index] =
-      reinterpret_cast<std::uint64_t>(&set.l1) | (static_cast<std::uint64_t>(guest.vmid) << kVttbrVmidShift);
+      reinterpret_cast<std::uint64_t>(&set.l1) | (static_cast<std::uint64_t>(guest.vmid) << arch::vttbr::kVmidShift);
 }
 
 } // namespace
@@ -301,7 +237,7 @@ void build() noexcept {
 
 void activate_cpu() noexcept {
   // The initial VTTBR is a placeholder; the first switch_vm retargets it.
-  stage2::activate(g_vttbr[0], kVtcrEl2, kHcrEl2, kMdcrEl2);
+  stage2::activate(g_vttbr[0], kVtcrEl2, arch::hcr::kGuest, arch::mdcr::kGuest);
 }
 
 void switch_vm(std::size_t guest_index) noexcept {

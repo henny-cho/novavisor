@@ -1,31 +1,20 @@
-// hal/arch/aarch64/vmsa/el2_mmu.cpp
-//
-// EL2 Stage-1 identity map construction and activation.
-//
-// EL2 previously ran with its own MMU off, which makes every EL2
-// access Device-nGnRnE: exclusives (locks, atomics) lose their
-// architectural guarantee, EL2's uncached writes race guests' cached
-// views of the same RAM, and unaligned accesses fault. QEMU models
-// none of this — real silicon does. The map here turns EL2 into an
-// ordinary cacheable, W^X-enforced translation regime:
+// EL2 Stage-1 identity map, built by the boot core with the MMU off (boot.S invalidated the caches, so the
+// cacheable walk sees exactly what was written) and enabled per core. It makes EL2 cacheable (exclusives
+// need it) and W^X:
 //
 //   [0, ram_lo)                  Device-nGnRE   all board MMIO
 //   [ram_lo, __text_start)       Normal RW XN
 //   [__text_start, __text_end)   Normal RO exec .text (+ vectors)
 //   [__text_end, __rodata_end)   Normal RO XN   .rodata
-//   [__rodata_end, ram_hi)       Normal RW XN   data/bss/stacks/guest RAM
+//   [__rodata_end, ram_hi)       Normal RW XN   data/bss/stacks/guest RAM (each stack's guard page unmapped)
 //
-// The primary builds the tables with the MMU still off; those writes
-// land in RAM directly, and boot.S invalidated the caches at entry, so
-// the cacheable table walk that follows sees exactly what was written.
-// Secondaries never read tables or globals before their own enable:
-// boot.S passes the root symbol and register constants directly to
-// nova_el2_stage1_enable, so no pre-MMU stack or data access exists on
-// that path at all.
+// Secondaries enable it from boot.S with link-time constants before touching any data.
 
-#include "hal/arch/aarch64/vmsa/stage1_tables.hpp"
+#include "hal/arch/aarch64/boot/el2_stack.h"
 #include "hal/board/active/board_layout.h"
 #include "hal/board/active/uart.hpp"
+#include "nova/arch/granule.hpp"
+#include "nova/arch/vmsa/stage1_tables.hpp"
 
 #include <algorithm>
 #include <array>
@@ -56,7 +45,7 @@ static_assert(NOVA_BOARD_PCIE_MMIO_BASE < kRamLo);
 // Worst case today is one L2 (partial-GiB RAM) plus a few L3 tables
 // around the page-aligned section boundaries; eight leaves headroom.
 constexpr std::size_t kPoolTables = 8;
-alignas(4096) std::array<stage1::Table, kPoolTables> g_pool;
+alignas(nova::arch::kPageSize) std::array<stage1::Table, kPoolTables> g_pool;
 
 } // namespace
 
@@ -77,12 +66,10 @@ void nova_el2_stage1_enable(std::uint64_t ttbr0, std::uint64_t tcr, std::uint64_
 
 // Root L1 table. Named C-linkage so boot.S can pass its address on the
 // secondary path without touching any runtime-initialized state.
-alignas(4096) stage1::Table nova_el2_l1_root; // NOLINT(readability-identifier-naming)
+alignas(nova::arch::kPageSize) stage1::Table nova_el2_l1_root; // NOLINT(readability-identifier-naming)
 
-// Primary boot path (boot.S, after BSS zeroing): build the identity
-// map, then enable this core's translation regime. The per-core stack
-// guard pages stay unmapped so an EL2 stack overflow faults instead of
-// silently corrupting the neighbor stack or .bss.
+// Boot core, after BSS zeroing: build the identity map and enable this core's regime. Stack guard pages
+// stay unmapped, so an EL2 stack overflow faults instead of corrupting its neighbor.
 void nova_el2_mmu_init() noexcept {
   stage1::Stage1Builder builder{nova_el2_l1_root, std::span{g_pool}};
 
@@ -96,24 +83,18 @@ void nova_el2_mmu_init() noexcept {
             builder.map(text_start, text_end, stage1::desc::kAttrNormalRx) &&
             builder.map(text_end, rodata_end, stage1::desc::kAttrNormalRo);
 
-  // RW tail in fragments, skipping each stack's guard page (linker.ld.S
-  // reserves SIZE + 4 KiB per core, guard below the stack).
-  constexpr std::uintptr_t kGuardSize = 0x1000;
-  constexpr std::uintptr_t kStride    = NOVA_BOARD_EL2_STACK_SIZE + kGuardSize;
-  std::uintptr_t           cursor     = rodata_end;
+  // RW tail in fragments, leaving each core's guard page unmapped.
+  std::uintptr_t cursor = rodata_end;
   for (std::size_t k = NOVA_BOARD_SMP_CPUS; k >= 1; --k) {
-    const std::uintptr_t guard = stack_top - (k * kStride);
+    const std::uintptr_t guard = stack_top - (k * NOVA_EL2_STACK_STRIDE);
     ok                         = ok && builder.map(cursor, guard, stage1::desc::kAttrNormalRw);
-    cursor                     = guard + kGuardSize;
+    cursor                     = guard + NOVA_EL2_STACK_GUARD;
   }
   ok = ok && builder.map(cursor, kRamHi, stage1::desc::kAttrNormalRw);
 
   if (!ok) {
-    // Pre-console: the shared console does not exist yet, but the
-    // board UART does — leave a breadcrumb so this park is
-    // distinguishable from a dead board, then stop instead of running
-    // uncached forever. The geometry is static per board, so reaching
-    // this is a build-time layout bug.
+    // Pre-console breadcrumb on the board UART, then stop instead of running uncached. The geometry is
+    // static per board, so reaching this is a build-time layout bug.
     nova::board::active::Uart::write("[boot] halt: EL2 stage-1 map build failed\n");
     for (;;) {
       __asm__ volatile("wfi");

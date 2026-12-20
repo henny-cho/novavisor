@@ -1,19 +1,11 @@
 #pragma once
 
-// components/vuart/include/vuart/vuart_model.hpp
-//
-// Pure PL011 register model — no bare-metal runtime dependency, fully
-// host-testable. One emulated UART per VM: an RX FIFO the hypervisor
-// pushes host input into, and a stateless TX (a DR write is reported
-// to the caller, which drains it into the console mux synchronously —
-// the TX FIFO is never full and never interrupts).
-//
-// Interrupt semantics are level-shaped: RIS.RX follows FIFO occupancy,
-// MIS = RIS & IMSC. The component posts the UART SPI on a MIS rising
-// edge; a guest drains DR until FR.RXFE to consume the level (ICR is
-// accepted but cannot clear an RX level the FIFO still asserts).
-//
-// Reference: Arm DDI 0183 (PL011 TRM), QEMU hw/char/pl011 ID values.
+// Pure PL011 model, one per VM: an RX FIFO host input is pushed into, and a stateless TX whose DR writes
+// the caller drains into the console mux. RIS.RX follows FIFO occupancy and MIS = RIS & IMSC; the
+// component posts the SPI on a MIS rising edge and a guest consumes the level by draining DR.
+
+#include "nova/abi/guest_layout.h"
+#include "nova/arch/pl011/regs.h"
 
 #include <array>
 #include <cstddef>
@@ -21,28 +13,25 @@
 
 namespace nova::vuart {
 
-inline constexpr std::uint64_t kUartFrameSize = 0x1000;
+inline constexpr std::uint64_t kUartFrameSize = NOVA_VUART_IPA_SIZE;
 
-// Register offsets (DDI 0183 §3.2).
-inline constexpr std::uint64_t kUartDr    = 0x000;
-inline constexpr std::uint64_t kUartRsr   = 0x004;
-inline constexpr std::uint64_t kUartFr    = 0x018;
-inline constexpr std::uint64_t kUartIbrd  = 0x024;
-inline constexpr std::uint64_t kUartFbrd  = 0x028;
-inline constexpr std::uint64_t kUartLcrH  = 0x02C;
-inline constexpr std::uint64_t kUartCr    = 0x030;
-inline constexpr std::uint64_t kUartIfls  = 0x034;
-inline constexpr std::uint64_t kUartImsc  = 0x038;
-inline constexpr std::uint64_t kUartRis   = 0x03C;
-inline constexpr std::uint64_t kUartMis   = 0x040;
-inline constexpr std::uint64_t kUartIcr   = 0x044;
-inline constexpr std::uint64_t kUartDmacr = 0x048;
-inline constexpr std::uint64_t kUartIds   = 0xFE0; // PeriphID0..CellID3, 4 bytes apart
+inline constexpr std::uint64_t kUartDr    = NOVA_PL011_DR;
+inline constexpr std::uint64_t kUartRsr   = NOVA_PL011_RSR;
+inline constexpr std::uint64_t kUartFr    = NOVA_PL011_FR;
+inline constexpr std::uint64_t kUartIbrd  = NOVA_PL011_IBRD;
+inline constexpr std::uint64_t kUartFbrd  = NOVA_PL011_FBRD;
+inline constexpr std::uint64_t kUartLcrH  = NOVA_PL011_LCR_H;
+inline constexpr std::uint64_t kUartCr    = NOVA_PL011_CR;
+inline constexpr std::uint64_t kUartIfls  = NOVA_PL011_IFLS;
+inline constexpr std::uint64_t kUartImsc  = NOVA_PL011_IMSC;
+inline constexpr std::uint64_t kUartRis   = NOVA_PL011_RIS;
+inline constexpr std::uint64_t kUartMis   = NOVA_PL011_MIS;
+inline constexpr std::uint64_t kUartIcr   = NOVA_PL011_ICR;
+inline constexpr std::uint64_t kUartDmacr = NOVA_PL011_DMACR;
+inline constexpr std::uint64_t kUartIds   = NOVA_PL011_PERIPHID0;
 
-// Line, baud, flow and DMA configuration: the model keeps none of it,
-// because none of it changes what a byte does on the way to the console
-// mux. Both directions ask this one predicate, so a read and a write
-// cannot come to disagree about which registers exist.
+// Line, baud, flow and DMA configuration change nothing a byte does on its way to the console mux, so the
+// model keeps none of it. Reads and writes ask this one predicate about which registers exist.
 [[nodiscard]] constexpr auto is_config_reg(std::uint64_t off) noexcept -> bool {
   switch (off) {
   case kUartRsr:
@@ -58,15 +47,10 @@ inline constexpr std::uint64_t kUartIds   = 0xFE0; // PeriphID0..CellID3, 4 byte
   }
 }
 
-// FR bits.
-inline constexpr std::uint32_t kFrRxfe = 1U << 4U;
-inline constexpr std::uint32_t kFrTxfe = 1U << 7U;
-
-// Interrupt bit shared by IMSC/RIS/MIS/ICR.
-inline constexpr std::uint32_t kIntRx = 1U << 4U;
-
-// All maskable interrupt bits a guest may set in IMSC (DDI 0183: [10:1]).
-inline constexpr std::uint32_t kImscMask = 0x7FFU;
+inline constexpr std::uint32_t kFrRxfe   = NOVA_PL011_FR_RXFE;
+inline constexpr std::uint32_t kFrTxfe   = NOVA_PL011_FR_TXFE;
+inline constexpr std::uint32_t kIntRx    = NOVA_PL011_INT_RX;
+inline constexpr std::uint32_t kImscMask = NOVA_PL011_INT_ALL; // every bit a guest may set in IMSC
 
 inline constexpr std::size_t kFifoDepth = 16;
 
@@ -81,8 +65,7 @@ struct UartState {
   return u.count == 0;
 }
 
-// False when the FIFO is full — the byte is dropped, like a hardware
-// overrun (minus the RSR error bit nobody reads).
+// False when the FIFO is full: the byte is dropped, like a hardware overrun.
 [[nodiscard]] constexpr auto rx_push(UartState& u, std::uint8_t b) noexcept -> bool {
   if (u.count == kFifoDepth) {
     return false;
@@ -124,10 +107,8 @@ struct WriteEffect {
 // QEMU's PL011 identification block (PeriphID0..3, CellID0..3).
 inline constexpr std::array<std::uint8_t, 8> kUartIdValues{0x11, 0x10, 0x14, 0x00, 0x0D, 0xF0, 0x05, 0xB1};
 
-// These bytes are how a guest decides what this device is: Linux's
-// AMBA bus matches the driver by the periphid it reads here, and the
-// cell ID is the fixed PrimeCell signature that says a periphid is even
-// there to read. Pinned to their values, not to the array holding them.
+// How a guest decides what this device is: Linux's AMBA bus matches the driver by this periphid, and the
+// PrimeCell cell ID says a periphid is there to read. Pinned to values, not to the array holding them.
 static_assert(kUartIdValues[0] == 0x11 && kUartIdValues[1] == 0x10 && // part number 0x011
                   kUartIdValues[2] == 0x14 &&                         // designer 0x41 (Arm), revision 1
                   kUartIdValues[3] == 0x00 &&                         // no configuration options
@@ -159,9 +140,8 @@ static_assert(kUartIdValues[0] == 0x11 && kUartIdValues[1] == 0x10 && // part nu
 }
 
 [[nodiscard]] constexpr auto reg_write(UartState& u, std::uint64_t off, std::uint64_t value) noexcept -> WriteEffect {
-  // ICR joins the ignored set on the write side only: RX is a level the
-  // FIFO asserts, so draining DR is the clear, and the register itself
-  // reads back nothing (write-only in the TRM).
+  // ICR is ignored on writes only: RX is a level the FIFO asserts, so draining DR is the clear, and the
+  // register is write-only in the TRM.
   if (is_config_reg(off) || off == kUartIcr) {
     return {.known = true};
   }
@@ -176,9 +156,8 @@ static_assert(kUartIdValues[0] == 0x11 && kUartIdValues[1] == 0x10 && // part nu
   }
 }
 
-// The identification block is one table indexed by its own offset, and
-// an address the model does not cover stays unknown in both directions
-// so the trap handler reports it instead of inventing an answer.
+// The identification block is one table indexed by its own offset; an address the model does not cover
+// stays unknown both ways, so the trap handler reports it instead of inventing an answer.
 static_assert(
     [] {
       UartState  u{};

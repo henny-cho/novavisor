@@ -1,20 +1,8 @@
 #pragma once
 
-// nova/arch/data_abort.hpp
-//
-// Data Abort syndrome decode and MMIO access reconstruction — the pure
-// half of the Stage 2 MMIO trap path (the dispatch lives in
-// trap_handler). Split from esr.hpp: generic EC routing is consumed by
-// the trap router, while everything here is consumed only by the
-// data-abort/MMIO emulation path.
-//
-// Reference: Arm ARM D17.2.37, "ISS encoding for an exception from a
-// Data Abort". Only the fields the MMIO emulation path consumes are
-// decoded; ISV must be 1 for SAS/SSE/SRT/SF to be meaningful (single
-// general-purpose-register load/store without writeback).
-//
-// Depends only on esr.hpp (shared ISS decode constants) and <cstdint>,
-// so it stays safe to include in host-side GTest builds.
+// Data Abort syndrome decode and MMIO access reconstruction (Arm ARM D17.2.37): the pure half of the
+// Stage 2 MMIO trap path. Only the fields MMIO emulation consumes are decoded; ISV must be 1 for
+// SAS/SSE/SRT/SF to mean anything.
 
 #include "nova/arch/esr.hpp"
 
@@ -103,28 +91,23 @@ static_assert(
     }(),
     "only an unmapped IPA reaches the MMIO emulation path");
 
-// ---------------------------------------------------------------------------
-// Fault IPA composition
-//
-// HPFAR_EL2 bits 43:4 hold IPA bits 51:12 of the faulting access;
-// FAR_EL2 supplies the page offset. FAR alone would be the guest VA —
-// wrong once a guest enables its own Stage 1 MMU.
-// ---------------------------------------------------------------------------
+// Fault IPA: HPFAR_EL2[43:4] holds IPA[51:12], FAR_EL2 the page offset. FAR alone is the guest VA, wrong
+// once the guest enables its own Stage 1.
 
 inline constexpr std::uint64_t kHpfarFipaMask  = 0x0000'0FFF'FFFF'FFF0ULL; // bits 43:4
 inline constexpr std::uint64_t kHpfarFipaShift = 4U;
-inline constexpr std::uint64_t kPageOffsetMask = 0xFFFULL;
-inline constexpr std::uint64_t kPageShift      = 12U;
+inline constexpr std::uint64_t kHpfarIpaShift  = 12U; // FIPA holds IPA[51:12] whatever the granule
+inline constexpr std::uint64_t kFarOffsetMask  = (1ULL << kHpfarIpaShift) - 1;
 
 [[nodiscard]] inline constexpr auto fault_ipa(std::uint64_t hpfar, std::uint64_t far) noexcept -> std::uint64_t {
-  return (((hpfar & kHpfarFipaMask) >> kHpfarFipaShift) << kPageShift) | (far & kPageOffsetMask);
+  return (((hpfar & kHpfarFipaMask) >> kHpfarFipaShift) << kHpfarIpaShift) | (far & kFarOffsetMask);
 }
 
 // The page from HPFAR_EL2 and the offset from FAR_EL2, with everything
 // each register carries outside its contribution discarded.
 static_assert(
     [] {
-      const auto hpfar_of = [](std::uint64_t ipa) { return (ipa >> kPageShift) << kHpfarFipaShift; };
+      const auto hpfar_of = [](std::uint64_t ipa) { return (ipa >> kHpfarIpaShift) << kHpfarFipaShift; };
       return fault_ipa(hpfar_of(0x0800'0104), 0xFFFF'0000'0000'0104) ==
                  0x0800'0104 && // FAR contributes the offset only
              fault_ipa((1ULL << 63U) | hpfar_of(0x080A'0000) | 0xF, 0) == 0x080A'0000; // HPFAR's reserved bits do not

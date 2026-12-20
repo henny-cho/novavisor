@@ -1,17 +1,8 @@
 #pragma once
 
-// hal/arch/aarch64/vmsa/stage1_tables.hpp
-//
-// EL2 Stage-1 identity page tables for ARMv8-A, 4KB granule.
-// Header-only, no privileged instructions — host-testable.
-//
-// Reference: ARM ARM DDI0487 §D8.3 (VMSAv8-64 descriptor formats),
-// §D8.2.8 (EL2 translation regime).
-//
-// Geometry: T0SZ=32 (4 GiB VA = PA, identity), walk starts at L1 with
-// four 1 GiB entries. Both boards keep every EL2-visible physical
-// address below 4 GiB (el2_mmu.cpp static_asserts this), so a single
-// L1 table plus a small pool of L2/L3 tables covers the whole map.
+// EL2 Stage-1 identity tables (ARM ARM DDI0487 §D8), pure and host-tested. T0SZ=32 walks from L1 over
+// four 1 GiB entries: every EL2-visible PA sits below 4 GiB (asserted where the map is built), so one L1 plus a
+// small L2/L3 pool covers the map.
 //
 // Descriptor bit layout (Stage 1, MAIR-indexed — distinct from the
 // Stage 2 encoding in core_mmu/stage2_descriptor.hpp):
@@ -23,7 +14,8 @@
 //   [47:12] output address
 //   [54]    XN         execute-never
 
-#include "hal/arch/aarch64/vmsa/stage1_regs.h"
+#include "nova/arch/granule.hpp"
+#include "nova/arch/vmsa/stage1_regs.h"
 
 #include <array>
 #include <cstdint>
@@ -33,13 +25,12 @@ namespace nova::arch::stage1 {
 
 // --- Walk geometry ------------------------------------------------------------
 
-inline constexpr std::uint64_t kVaLimit  = 1ULL << 32; // T0SZ=32
-inline constexpr std::uint64_t kPageSize = 1ULL << 12;
-inline constexpr std::uint64_t kBlockL2  = 1ULL << 21;
-inline constexpr std::uint64_t kBlockL1  = 1ULL << 30;
-inline constexpr std::size_t   kEntries  = 512;
+inline constexpr std::uint64_t kVaLimit = 1ULL << 32; // T0SZ=32
+inline constexpr std::uint64_t kBlockL2 = 1ULL << 21;
+inline constexpr std::uint64_t kBlockL1 = 1ULL << 30;
+inline constexpr std::size_t   kEntries = 512;
 
-struct alignas(4096) Table {
+struct alignas(kPageSize) Table {
   std::array<std::uint64_t, kEntries> entry;
 };
 
@@ -122,11 +113,8 @@ inline constexpr std::uint64_t kSctlrEl2 = 0x30C50830ULL  // RES1
                                            | kSctlrWxn;
 static_assert(kSctlrEl2 == NOVA_EL2_SCTLR);
 
-// The span the builder refuses to map past and the span the hardware
-// walks are one fact: T0SZ is where the walker learns it. W^X is stated
-// twice for the same reason — the attribute presets place XN on every
-// writable mapping, and WXN makes the MMU enforce it whatever a future
-// preset says.
+// The span the builder refuses to map past is the span T0SZ makes the hardware walk. W^X is stated twice:
+// the presets put XN on every writable mapping, and WXN enforces it whatever a future preset says.
 static_assert(
     [] {
       const std::uint64_t t0sz = kTcrEl2 & 0x3FU; // TCR_EL2.T0SZ [5:0]
@@ -135,12 +123,8 @@ static_assert(
     "the EL2 translation registers describe the map this builder produces");
 
 // --- Identity map builder ------------------------------------------------------
-//
-// Maps disjoint [base, end) ranges over a caller-provided root + table
-// pool, picking the largest block size alignment allows (1 GiB → 2 MiB
-// → 4 KiB). Ranges must not overlap anything already mapped; a mapped
-// entry in the way is an error, so a bad range list fails loudly
-// instead of silently changing attributes.
+// Maps disjoint [base, end) ranges over a caller's root and pool with the largest block alignment allows.
+// A mapped entry in the way is an error, so a bad range list fails instead of changing attributes.
 
 class Stage1Builder {
 public:

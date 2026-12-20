@@ -2,8 +2,10 @@
 
 // Stream ownership and translation-context lifecycle.
 
+#include "core_mmu/stage2_descriptor.hpp"
 #include "nova/abi/dma.hpp"
 #include "nova/abi/guest.hpp"
+#include "nova/arch/granule.hpp"
 #include "nova/bounded_vec.hpp"
 #include "nova/index.hpp"
 #include "nova/range.hpp"
@@ -47,10 +49,8 @@ struct StreamBinding {
   [[nodiscard]] constexpr auto configured() const noexcept -> bool { return owner_vm.has_value(); }
 };
 
-// Per-VM stream lists derived once from the configured bindings: owner
-// assignment is fixed at build time while only state/generation mutate,
-// so every domain operation walks its own streams instead of rescanning
-// the whole stream table.
+// Per-VM stream lists, derived once: owners are fixed at build time and only state and generation change,
+// so a domain operation walks its own streams instead of the whole table.
 template <std::size_t MaxStreams>
 struct StreamIndex {
   DomainArray<VmId, std::array<std::uint16_t, MaxStreams>> sids{};
@@ -102,10 +102,7 @@ template <std::size_t Capacity, typename Quarantine>
   return FaultNotice{.owner_vm = *binding.owner_vm, .stream_id = stream_id, .generation = binding.generation};
 }
 
-// Output address space the Stage-2 contexts are encoded for: 40 bits.
-// A root table and a guest's whole PA window have to sit below it.
-inline constexpr std::uint64_t kOutputAddressLimit = std::uint64_t{1} << 40U;
-
+// The one check of the DMA contexts: make_stage2_ste encodes only what passes here.
 [[nodiscard]] constexpr auto validate_contexts(std::span<const TranslationContext> contexts,
                                                std::span<const GuestDescriptor> guests, bool vmid16) noexcept
     -> ContextError {
@@ -120,10 +117,10 @@ inline constexpr std::uint64_t kOutputAddressLimit = std::uint64_t{1} << 40U;
     if (context.vmid == 0U || context.vmid != guests[i].vmid || (!vmid16 && context.vmid > 0xFFU)) {
       return ContextError::kInvalidVmid;
     }
-    if ((context.root_pa & 0xFFFU) != 0U) {
+    if ((context.root_pa & arch::kPageMask) != 0U) {
       return ContextError::kUnalignedRoot;
     }
-    if (context.root_pa >= kOutputAddressLimit) {
+    if (context.root_pa >= mmu::kStage2PaLimit) {
       return ContextError::kRootOutOfRange;
     }
     // The window must be a range at all before it can fit inside the
@@ -131,7 +128,7 @@ inline constexpr std::uint64_t kOutputAddressLimit = std::uint64_t{1} << 40U;
     // contract states it here rather than inheriting it from the DMA
     // policy having run first.
     if (!range_well_formed(guests[i].load_pa, guests[i].ipa_size) ||
-        !range_contains(0, kOutputAddressLimit, guests[i].load_pa, guests[i].ipa_size)) {
+        !range_contains(0, mmu::kStage2PaLimit, guests[i].load_pa, guests[i].ipa_size)) {
       return ContextError::kGuestPaOutOfRange;
     }
     for (std::size_t j = 0; j < i; ++j) {

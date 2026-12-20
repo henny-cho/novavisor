@@ -1,13 +1,5 @@
-/* hal/arch/aarch64/vmsa/stage1_regs.h
- *
- * EL2 Stage-1 translation register values — the single source shared
- * by boot.S (secondary entry enables the MMU before any C++ or stack
- * access) and stage1_tables.hpp (which re-derives them from named
- * fields and static_asserts equality).
- *
- * Plain #defines only: this header must survive the assembler's C
- * preprocessor.
- */
+/* EL2 Stage-1 translation register values, shared by boot.S (a secondary enables its MMU before any C++
+ * or stack access) and stage1_tables.hpp, which re-derives them from named fields and asserts equality. */
 
 #ifndef NOVA_STAGE1_REGS_H
 #define NOVA_STAGE1_REGS_H

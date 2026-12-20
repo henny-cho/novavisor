@@ -35,7 +35,7 @@ class ConstexprReaderTest(unittest.TestCase):
         cross-references the way the compiler does.
         """
         folded = abi.read_constexprs(translation.STAGE1_TABLES)
-        regs = REPO / "src" / "hal" / "arch" / "aarch64" / "vmsa" / "stage1_regs.h"
+        regs = REPO / "src" / "nova" / "arch" / "vmsa" / "stage1_regs.h"
         for constant, define in (
             ("kMairEl2", "NOVA_EL2_MAIR"),
             ("kTcrEl2", "NOVA_EL2_TCR"),

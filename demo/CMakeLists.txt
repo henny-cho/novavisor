@@ -48,13 +48,15 @@ target_include_directories(demo_common PUBLIC ${DEMO_COMMON_DIR}/include ${NOVA_
 # The guest linker script is preprocessed from a template so its memory
 # window comes from nova/abi/guest_layout.h — the same single source the
 # hypervisor's Stage 2 map uses. -P strips linemarkers; -x c treats the
-# .ld.S template as C for the preprocessor only.
+# .ld.S template as C for the preprocessor only; the depfile lists every header read.
 set(DEMO_LINKER_SCRIPT ${CMAKE_CURRENT_BINARY_DIR}/linker.ld)
 add_custom_command(
     OUTPUT ${DEMO_LINKER_SCRIPT}
     COMMAND ${CMAKE_C_COMPILER} -E -P -x c -I${NOVA_ROOT}
+            -MD -MF ${DEMO_LINKER_SCRIPT}.d -MT ${DEMO_LINKER_SCRIPT}
             ${DEMO_COMMON_DIR}/linker.ld.S -o ${DEMO_LINKER_SCRIPT}
-    DEPENDS ${DEMO_COMMON_DIR}/linker.ld.S ${NOVA_ROOT}/nova/abi/guest_layout.h
+    DEPENDS ${DEMO_COMMON_DIR}/linker.ld.S
+    DEPFILE ${DEMO_LINKER_SCRIPT}.d
     COMMENT "Preprocessing demo guest linker script"
 )
 add_custom_target(demo_linker_script DEPENDS ${DEMO_LINKER_SCRIPT})

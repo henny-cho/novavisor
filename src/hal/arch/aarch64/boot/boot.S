@@ -11,10 +11,11 @@
 //                          all shared state were initialized by the
 //                          primary before CPU_ON was issued.
 
-#include "hal/arch/aarch64/vmsa/stage1_regs.h"
+#include "hal/arch/aarch64/boot/el2_stack.h"
 #include "hal/board/active/board_layout.h"
-#include "hal/drivers/pl011_regs.h"
 #include "nova/arch/mpidr.h"
+#include "nova/arch/pl011/regs.h"
+#include "nova/arch/vmsa/stage1_regs.h"
 
 .global _start
 .type   _start, @function
@@ -101,7 +102,7 @@ _start:
 // enabled, but a UART handed over disabled swallows every byte and the
 // park becomes indistinguishable from a dead board — so enable what we
 // need first. Register layout is shared with the C++ driver
-// (hal/drivers/pl011_regs.h); only the baud rate stays firmware's.
+// (nova/arch/pl011/regs.h); only the baud rate stays firmware's.
 .Lhang_not_el2:
     adr x0, .Lmsg_not_el2
     bl  boot_puts
@@ -168,11 +169,9 @@ nova_secondary_entry:
     ldr x3, =NOVA_EL2_SCTLR
     bl  nova_el2_stage1_enable
 
-    // Carve the core's stack out of the shared region:
-    // SP = __stack_top - index * (stack size + 4 KiB guard page).
+    // SP = __stack_top - index * NOVA_EL2_STACK_STRIDE.
     ldr x1, =__stack_top
-    mov x2, #NOVA_BOARD_EL2_STACK_SIZE
-    add x2, x2, #0x1000
+    ldr x2, =NOVA_EL2_STACK_STRIDE
     mul x2, x2, x9
     sub x1, x1, x2
     mov sp, x1

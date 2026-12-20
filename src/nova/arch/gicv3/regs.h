@@ -113,6 +113,19 @@
 #define NOVA_ICH_LR_PRIORITY_SHIFT 48
 #define NOVA_ICH_LR_VINTID_MASK    0xFFFFFFFF
 
+/* ICC_SGI1R_EL1 fields (IHI 0069), shared by the EL2 encoder and decoder and the guests' encoder:
+ * TargetList[15:0], Aff1[23:16], INTID[27:24], Aff2[39:32], IRM[40], RS[47:44], Aff3[55:48]. */
+#define NOVA_ICC_SGI1R_TARGETS_MASK 0xFFFF
+#define NOVA_ICC_SGI1R_AFF1_SHIFT   16
+#define NOVA_ICC_SGI1R_INTID_SHIFT  24
+#define NOVA_ICC_SGI1R_INTID_MASK   0xF
+#define NOVA_ICC_SGI1R_AFF2_SHIFT   32
+#define NOVA_ICC_SGI1R_IRM_SHIFT    40
+#define NOVA_ICC_SGI1R_RS_SHIFT     44
+#define NOVA_ICC_SGI1R_RS_MASK      0xF
+#define NOVA_ICC_SGI1R_AFF3_SHIFT   48
+#define NOVA_ICC_SGI1R_AFF_MASK     0xFF
+
 // NOLINTEND(cppcoreguidelines-macro-usage, cppcoreguidelines-macro-to-enum, modernize-macro-to-enum)
 
 #endif /* NOVA_GICV3_REGS_H */

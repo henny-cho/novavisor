@@ -4,6 +4,7 @@
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/diag.hpp"
+#include "nova/arch/data_abort.hpp"
 #include "nova/arch/esr.hpp"
 #include "nova/arch/trap_context.hpp"
 #include "trap_handler/trap_handler.hpp"
@@ -74,7 +75,7 @@ void dump_trap_context(const TrapContext* ctx) noexcept {
   write("HPFAR   : 0x");
   write_hex64(state.hpfar);
   write("  (IPA 0x");
-  write_hex64((state.hpfar >> 4U) << 12U); // HPFAR_EL2.FIPA[43:4] → IPA[51:12]
+  write_hex64(esr::fault_ipa(state.hpfar, 0));
   write(")\n");
 
   write("ELR_EL2 : 0x");

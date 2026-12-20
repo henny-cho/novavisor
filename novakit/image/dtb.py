@@ -236,8 +236,8 @@ def build_guest_dtb(
         uart_base = layout["NOVA_VUART_IPA_BASE"]
         w.begin_node(f"uart@{uart_base:x}")
         w.prop_str("compatible", "arm,pl011", "arm,primecell")
-        w.prop_u64("reg", uart_base, 0x1000)
-        w.prop_u32("interrupts", GIC_SPI, layout["NOVA_VUART_SPI"] - 32, LEVEL_HIGH)
+        w.prop_u64("reg", uart_base, layout["NOVA_VUART_IPA_SIZE"])
+        w.prop_u32("interrupts", GIC_SPI, layout["NOVA_VUART_SPI"] - abi.SPI_INTID_BASE, LEVEL_HIGH)
         w.prop_u32("clocks", PHANDLE_CLK, PHANDLE_CLK)
         w.prop_str("clock-names", "uartclk", "apb_pclk")
         w.end_node()
@@ -248,7 +248,7 @@ def build_guest_dtb(
         w.prop_str("compatible", device["compatible"])
         w.prop_u64("reg", guest_ipa, device["mmio_size"])
         irq_flags = LEVEL_HIGH if device["trigger"] == "level" else EDGE_RISING
-        w.prop_u32("interrupts", GIC_SPI, device["virtual_intid"] - 32, irq_flags)
+        w.prop_u32("interrupts", GIC_SPI, device["virtual_intid"] - abi.SPI_INTID_BASE, irq_flags)
         w.prop_u64("nova,dma-window", ipa_base, guest["memory_size"])
         if device["coherent"]:
             w.prop("dma-coherent")
@@ -313,7 +313,7 @@ def load_inventory(path: Path, layout: dict[str, int]) -> dict:
 
     protected = [
         ("EL2 RAM", layout["NOVA_BOARD_RAM_BASE"], layout["NOVA_BOARD_RAM_SIZE"]),
-        ("UART", layout["NOVA_BOARD_UART0_BASE"], 0x1000),
+        ("UART", layout["NOVA_BOARD_UART0_BASE"], abi.PAGE_SIZE),
         ("GICD", layout["NOVA_BOARD_GICD_BASE"], layout["NOVA_GICD_FRAME_SIZE"]),
         ("GICR", layout["NOVA_BOARD_GICR_BASE"],
          layout["NOVA_GICR_FRAME_SIZE"] * layout["NOVA_BOARD_SMP_CPUS"]),
@@ -363,7 +363,7 @@ def load_inventory(path: Path, layout: dict[str, int]) -> dict:
             config_error(path, f"{name}.mmio must be a mapping")
         mmio_base = integer(mmio.get("base"), path, f"{name}.mmio.base")
         mmio_size = integer(mmio.get("size"), path, f"{name}.mmio.size")
-        if not range_valid(mmio_base, mmio_size) or mmio_base % 0x1000 or mmio_size % 0x1000:
+        if not range_valid(mmio_base, mmio_size) or mmio_base % abi.PAGE_SIZE or mmio_size % abi.PAGE_SIZE:
             config_error(path, f"{name}.mmio must be a page-aligned non-empty range")
         for protected_name, base, size in protected:
             if ranges_overlap(mmio_base, mmio_size, base, size):
@@ -377,7 +377,7 @@ def load_inventory(path: Path, layout: dict[str, int]) -> dict:
             config_error(path, f"{name}.interrupt must be a mapping")
         intid = integer(irq.get("intid"), path, f"{name}.interrupt.intid")
         trigger = irq.get("trigger")
-        if not 32 <= intid < 1020 or intid in interrupts:
+        if not abi.SPI_INTID_BASE <= intid < abi.SPECIAL_INTID_BASE or intid in interrupts:
             config_error(path, f"{name}.interrupt.intid is invalid or duplicated")
         if trigger not in ("level", "edge"):
             config_error(path, f"{name}.interrupt.trigger must be level or edge")
@@ -522,9 +522,9 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
         guest_ipa = integer(assignment.get("guest_ipa"), path, f"{name}.guest_ipa")
         virtual_intid = integer(assignment.get("virtual_intid"), path, f"{name}.virtual_intid")
         device = inventory["by_id"][name]
-        if not range_valid(guest_ipa, device["mmio_size"]) or guest_ipa % 0x1000:
+        if not range_valid(guest_ipa, device["mmio_size"]) or guest_ipa % abi.PAGE_SIZE:
             config_error(path, f"{name}.guest_ipa must be a page-aligned valid range")
-        if not 32 <= virtual_intid < 1020:
+        if not abi.SPI_INTID_BASE <= virtual_intid < abi.SPECIAL_INTID_BASE:
             config_error(path, f"{name}.virtual_intid must be an SPI")
 
         reserved_ipa = [

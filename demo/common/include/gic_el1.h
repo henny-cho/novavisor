@@ -96,7 +96,8 @@ static inline void gicd_enable_spi(unsigned intid) {
 // vCPU index). The write is trapped (ICH_HCR.TC) and routed by the
 // hypervisor — this is the guest's cross-vCPU IPI.
 static inline void icc_send_sgi(uint32_t target_list, uint32_t intid) {
-  const uint64_t v = ((uint64_t)(intid & 0xFU) << 24) | (target_list & 0xFFFFU);
+  const uint64_t v = ((uint64_t)(intid & NOVA_ICC_SGI1R_INTID_MASK) << NOVA_ICC_SGI1R_INTID_SHIFT) |
+                     (target_list & NOVA_ICC_SGI1R_TARGETS_MASK);
   __asm__ volatile("dsb ishst\n\tmsr S3_0_C12_C11_5, %0\n\tisb" ::"r"(v)); // ICC_SGI1R_EL1
 }
 

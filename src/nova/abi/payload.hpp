@@ -1,13 +1,9 @@
 #pragma once
 
-// nova/abi/payload.hpp
-//
-// Embedded guest-payload metadata and the CRC32 the loader validates it
-// with. Metadata mirrors, field for field, the record that
-// novakit.image.payload emits into the generated guest_dtbs.S — the
-// static_asserts below pin that layout so a change on either side fails
-// the build instead of misreading the image at boot.
+// Embedded guest-payload metadata and the CRC32 the loader validates it with. Metadata mirrors the record
+// novakit.image.payload emits into guest_dtbs.S field for field; the static_asserts below pin that layout.
 
+#include "nova/arch/granule.hpp"
 #include "nova/range.hpp"
 
 #include <array>
@@ -16,8 +12,6 @@
 #include <span>
 
 namespace nova::payload {
-
-inline constexpr std::uint64_t kLoadAlignment = 0x1000;
 
 struct Metadata {
   const std::uint8_t* image;
@@ -91,7 +85,7 @@ struct Layout {
   if (layout.image_size == 0) {
     return layout.source == 0 && layout.checksum == 0;
   }
-  if (layout.source == 0 || layout.load_pa % kLoadAlignment != 0 ||
+  if (layout.source == 0 || (layout.load_pa & arch::kPageMask) != 0 ||
       !range_well_formed(layout.source, layout.image_size) || !range_well_formed(layout.load_pa, layout.image_size) ||
       !range_well_formed(layout.ipa_base, layout.ipa_size) || layout.image_size > layout.ipa_size ||
       layout.entry < layout.ipa_base || layout.entry >= layout.ipa_base + layout.ipa_size ||

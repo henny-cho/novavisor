@@ -3,7 +3,7 @@
 // translation register values are pinned by static_asserts alongside
 // their definitions, where every build checks them.
 
-#include "hal/arch/aarch64/vmsa/stage1_tables.hpp"
+#include "nova/arch/vmsa/stage1_tables.hpp"
 
 #include <cstdint>
 #include <gtest/gtest.h>
@@ -12,6 +12,7 @@
 namespace {
 
 using namespace nova::arch::stage1;
+using nova::arch::kPageSize;
 
 constexpr std::uint64_t kGiB = 1ULL << 30;
 constexpr std::uint64_t kMiB = 1ULL << 20;
