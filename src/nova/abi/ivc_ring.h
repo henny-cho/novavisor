@@ -1,13 +1,6 @@
-/* nova/abi/ivc_ring.h
- *
- * Lock-free SPSC ring layout inside the IVC shared page — the single
- * source consumed by the hypervisor-side C++ model
- * (the ivc component's ring.hpp, host-tested) and the guest C
- * helper (demo/common/include/guest_ring.h).
- *
- * Two directional rings (one producer, one consumer each — no RMW
- * anywhere, so the protocol needs only load-acquire/store-release and
- * works on memory the guests see as Device):
+/* SPSC ring layout inside the IVC shared page, the single source for the guest helper guest_ring.h (also
+ * host-tested). Two directional rings, each with one producer and one consumer and no read-modify-write, so
+ * load-acquire/store-release suffices even on memory the guests map as Device:
  *
  *   ring 0 at +NOVA_IVC_RING0_OFF   (convention: lower VM index -> higher)
  *   ring 1 at +NOVA_IVC_RING1_OFF   (the reverse direction)
@@ -17,15 +10,9 @@
  *   +0x40  ridx (u32) — slots consumed;                     consumer-owned
  *   +0x80  slots[NOVA_IVC_RING_SLOTS] of u64 payloads
  *
- * widx/ridx sit on separate 64-byte lines so the two sides never write
- * the same line. Indices wrap naturally (power-of-two slot count);
- * empty: widx == ridx, full: widx - ridx == NOVA_IVC_RING_SLOTS.
- *
- * The tail of the page (0xF80..) stays free for demo scratch state
- * (e.g. the lifecycle demo's boot counters).
- *
- * Plain #defines only: this header must survive C and C++ alike.
- */
+ * widx and ridx sit on separate 64-byte lines; indices wrap naturally (power-of-two slots): empty when
+ * widx == ridx, full when widx - ridx == NOVA_IVC_RING_SLOTS. The page tail (0xF80..) is demo scratch state.
+ * Plain #defines only: this header must survive C and C++ alike. */
 
 #ifndef NOVA_IVC_RING_H
 #define NOVA_IVC_RING_H

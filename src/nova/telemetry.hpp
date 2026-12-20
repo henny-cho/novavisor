@@ -1,22 +1,13 @@
 #pragma once
 
-// nova/telemetry.hpp
-//
-// The publisher of the S layer's region, over the layout in
-// nova/abi/telemetry.h — and the reader beside it, so the seqlock is
-// proven under real host-thread concurrency before anything decodes
-// what it hands out. The Python reader mirrors this one.
-//
-// Pure and host-testable. Nothing here knows what a slot means; this
-// file guarantees two things and no more: bytes a reader accepts were
-// all one reading, and a sequence moves exactly when its bytes do.
-//
-// Explicitly no memcpy: EL2 must stay FP-free, and the libc mem*
-// routines reach for SIMD. The copy is written out.
+// EL2's publisher of the telemetry region over the nova/abi/telemetry.h layout, host-tested under real threads.
+// It never interprets a slot; it guarantees that bytes a reader accepts are one reading and that a sequence
+// moves exactly when its bytes do.
 
 #include "nova/abi/telemetry.h"
 #include "nova/sync.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -24,9 +15,7 @@
 
 namespace nova::telemetry {
 
-// The descriptor and header layouts, mirrored from the ABI header. The
-// static_asserts are what make these mirrors rather than second
-// opinions: change a #define and the build stops here.
+// Mirrors of the ABI layouts: a moved #define stops the build at these static_asserts.
 struct Descriptor {
   std::uint64_t source = 0;
   std::uint64_t seq    = 0;
@@ -65,26 +54,14 @@ static_assert(offsetof(Header, bytes) == NOVA_TLM_BYTES_OFF);
 static_assert(offsetof(Header, freq) == NOVA_TLM_FREQ_OFF);
 static_assert(sizeof(Header) <= NOVA_TLM_HEADER_SIZE);
 
-// The table cannot reach the payloads, and the payloads start where a
-// word copy can begin. Checked rather than asserted in prose, so the
-// constants carry their own justification.
+// The table cannot reach the payloads, and the payloads start where a word copy can begin.
 static_assert(NOVA_TLM_HEADER_SIZE + (NOVA_TLM_MAX_SLOTS * NOVA_TLM_DESC_SIZE) <= NOVA_TLM_PAYLOAD_OFF,
               "the descriptor table overruns the payload area");
 static_assert(NOVA_TLM_PAYLOAD_OFF % NOVA_TLM_ALIGN == 0);
 static_assert(NOVA_TLM_REGION_SIZE == NOVA_TLM_PAYLOAD_OFF + NOVA_TLM_PAYLOAD_BYTES);
 
-// Copy `bytes` from `source` over `destination`, reporting whether any
-// byte differed.
-//
-// One pass answers both questions. The destination already holds the
-// previous reading, so the comparison reads a word the copy has to
-// write anyway — which is what lets the sequence mean "the value moved"
-// without a second walk to find out.
-//
-// Words while both sides are aligned and a whole one remains, then
-// bytes. The spans are whole C++ objects and not all of them are a
-// multiple of a word, so the tail is what the smallest of them leave
-// behind rather than an edge case.
+// Copy `bytes` from `source` over `destination` and report whether any byte differed, in one pass: the
+// destination holds the previous reading. Words while both sides are aligned, then the tail in bytes.
 [[nodiscard]] inline auto copy_changed(void* destination, const void* source, std::size_t bytes) noexcept -> bool {
   auto*                 out   = static_cast<unsigned char*>(destination);
   const auto*           in    = static_cast<const unsigned char*>(source);
@@ -106,57 +83,37 @@ static_assert(NOVA_TLM_REGION_SIZE == NOVA_TLM_PAYLOAD_OFF + NOVA_TLM_PAYLOAD_BY
   return moved;
 }
 
-// One publisher over one region. Default-constructed it is inert, which
-// is what EL2 runs with before the region is placed — a turn copies
-// nothing rather than faulting.
+// One publisher over one region. Default-constructed it is inert: a turn copies nothing rather than faulting.
 class Publisher {
 public:
   Publisher() = default;
 
-  // Bind to a region and lay out its header: geometry, an empty slot
-  // table, and nothing else. Deliberately not the magic — that flag
-  // means "everything beside me is now true", and the slots are
-  // declared after this.
-  //
-  // A method rather than a constructor because this object holds a lock
-  // and so cannot be assigned; binding in place is what the one caller
-  // wanted anyway.
+  // Bind to a region and lay out its geometry with an empty slot table; open() releases the magic once the
+  // slots are declared. A method, not a constructor: the lock makes this object unassignable.
   void bind(void* base, std::uint32_t period_us, std::uint32_t budget, std::uint32_t freq) noexcept {
-    base_ = static_cast<unsigned char*>(base);
-    // The region is laid out again, so what this object remembers about
-    // it goes too. Only one caller binds once today, and that is why
-    // this has to be here rather than because of it.
+    base_  = static_cast<unsigned char*>(base);
     slots_ = used_ = copied_ = cursor_ = 0;
-    // Header and table back to zero. The payloads are not cleared: a
-    // slot's first turn writes it whole, and until then no descriptor
-    // points at it.
-    for (std::size_t offset = 0; offset < NOVA_TLM_PAYLOAD_OFF; ++offset) {
-      base_[offset] = 0;
-    }
-    Header& header   = *reinterpret_cast<Header*>(base_);
-    header.version   = NOVA_TLM_VERSION;
-    header.max_slots = NOVA_TLM_MAX_SLOTS;
-    header.desc_size = NOVA_TLM_DESC_SIZE;
-    header.period_us = period_us;
-    header.budget    = budget;
-    header.freq      = freq;
+    // Payloads are not cleared: no descriptor points at one until its first turn writes it whole.
+    std::fill_n(base_, NOVA_TLM_PAYLOAD_OFF, std::uint8_t{0});
+    *reinterpret_cast<Header*>(base_) = Header{.version   = NOVA_TLM_VERSION,
+                                               .max_slots = NOVA_TLM_MAX_SLOTS,
+                                               .desc_size = NOVA_TLM_DESC_SIZE,
+                                               .period_us = period_us,
+                                               .budget    = budget,
+                                               .freq      = freq};
   }
 
   [[nodiscard]] auto placed() const noexcept -> bool { return base_ != nullptr; }
   [[nodiscard]] auto slots() const noexcept -> std::size_t { return slots_; }
   [[nodiscard]] auto bytes() const noexcept -> std::size_t { return copied_; }
 
-  // Register one span, identified by the address of the global it
-  // copies. False when the region cannot hold it: that slot is simply
-  // not published, which a reader sees as a symbol it cannot find,
-  // rather than a payload landing on top of another one's.
+  // Register one span, identified by the address of the global it copies. False when the region cannot hold
+  // it: the slot is not published, which a reader sees as a symbol it cannot find.
   [[nodiscard]] auto declare(const void* source, std::size_t bytes) noexcept -> bool {
     if (!placed() || slots_ >= NOVA_TLM_MAX_SLOTS || bytes == 0) {
       return false;
     }
-    // Padded to the copy's granularity so the next payload starts where
-    // a word loop may begin; the descriptor still names the object's
-    // own size, which is what travels.
+    // Padded so the next payload starts word-aligned; the descriptor keeps the object's own size.
     const std::size_t stride = (bytes + NOVA_TLM_ALIGN - 1) & ~(static_cast<std::size_t>(NOVA_TLM_ALIGN) - 1);
     if (used_ + stride > NOVA_TLM_PAYLOAD_BYTES) {
       return false;
@@ -171,8 +128,7 @@ public:
     return true;
   }
 
-  // Make the region findable, last: a reader that finds the magic finds
-  // every slot this build declares, already sized and placed.
+  // Release the magic last: a reader that finds it finds every declared slot, already sized and placed.
   void open() noexcept {
     if (!placed()) {
       return;
@@ -183,16 +139,8 @@ public:
     std::atomic_ref{header.magic}.store(NOVA_TLM_MAGIC, std::memory_order_release);
   }
 
-  // Copy from wherever the last turn stopped until the budget is spent,
-  // and leave the cursor there.
-  //
-  // A budget rather than "every slot every turn" so the cost of a turn
-  // is a number this layer states instead of a consequence of how many
-  // slots happen to be registered. Today's spans fit in one turn; a
-  // later set that does not degrades into more turns rather than into a
-  // longer interrupt. A slot is never split, so the last one of a turn
-  // may cross the line — the budget bounds a turn, it does not divide
-  // a reading.
+  // Copy from where the last turn stopped until the budget is spent, bounding a turn's cost however many
+  // slots exist. A slot is never split, so a turn's last slot may overrun the budget.
   auto publish(std::uint64_t stamp) noexcept -> std::size_t {
     if (!placed() || slots_ == 0) {
       return 0;
@@ -207,13 +155,7 @@ public:
     return spent;
   }
 
-  // Every slot, once, whatever the budget says.
-  //
-  // For the moment the machine stops. A publisher's readings are only
-  // as fresh as its next turn, and there is no next turn after a halt —
-  // so without this, the one state a reader most wants is the one state
-  // never published. The budget exists to bound a recurring interrupt;
-  // there is nothing left to bound here.
+  // Every slot once, ignoring the budget: at halt there is no next turn, so the final state is published here.
   auto publish_all(std::uint64_t stamp) noexcept -> std::size_t {
     if (!placed()) {
       return 0;
@@ -235,8 +177,7 @@ private:
   auto publish_slot(std::size_t index, std::uint64_t stamp) noexcept -> std::size_t {
     Descriptor&         descriptor = table()[index];
     const std::uint64_t start      = std::atomic_ref{descriptor.seq}.load(std::memory_order_relaxed);
-    // Odd first, so a reader arriving mid-copy retries rather than
-    // assembling one value out of two readings.
+    // Odd first, so a reader arriving mid-copy retries instead of mixing two readings.
     std::atomic_ref{descriptor.seq}.store(start + 1, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_release);
     const bool moved =
@@ -245,22 +186,14 @@ private:
       descriptor.stamp = stamp;
     }
     std::atomic_thread_fence(std::memory_order_release);
-    // Back where it was when nothing moved. The window did open and the
-    // bytes were rewritten, but with the values already there, so a
-    // reader that retried across it reads what it would have read
-    // before — and the sequence goes on meaning "the value moved"
-    // rather than "a period elapsed".
+    // Back where it was when nothing moved: the bytes were rewritten with their own values, so the sequence
+    // keeps meaning "the value moved" rather than "a period elapsed".
     std::atomic_ref{descriptor.seq}.store(moved ? start + 2 : start, std::memory_order_relaxed);
     return descriptor.bytes;
   }
 
-  // A sequence is single-writer by construction, and there are two
-  // callers on different cores: the periodic turn on the primary, and
-  // the final turn on whichever core finds the machine empty. Two of
-  // them interleaved would leave a sequence even with bytes from both
-  // — the one thing this layer promises cannot happen. The wait is
-  // bounded because a turn calls nothing that can block and no core
-  // ever holds this while entering the scheduler.
+  // Keeps each sequence single-writer between the periodic turn (primary) and the final turn (whichever core
+  // finds the machine empty). Bounded: a turn never blocks and no core holds it into the scheduler.
   sync::SpinLock turn_{};
 
   unsigned char* base_   = nullptr;
@@ -270,45 +203,7 @@ private:
   std::size_t    cursor_ = 0;
 };
 
-// What one attempt at a slot came back with. `stable` false means the
-// writer was inside the window or crossed it: the bytes are not a
-// reading and the caller tries again.
-struct Reading {
-  bool          stable = false;
-  std::uint64_t seq    = 0;
-  std::uint64_t stamp  = 0;
-  std::size_t   bytes  = 0;
-};
-
-// Reader side, mirrored by the Python one. Takes a mutable base because
-// reading the sequence goes through atomic_ref, which needs a non-const
-// lvalue; nothing here writes to the region.
-[[nodiscard]] inline auto read_slot(void* base, std::size_t index, void* out, std::size_t capacity) noexcept
-    -> Reading {
-  Reading     reading{};
-  auto*       bytes      = static_cast<unsigned char*>(base);
-  Descriptor& descriptor = reinterpret_cast<Descriptor*>(bytes + NOVA_TLM_HEADER_SIZE)[index];
-
-  const std::uint64_t before = std::atomic_ref{descriptor.seq}.load(std::memory_order_acquire);
-  if ((before & 1U) != 0U || descriptor.bytes > capacity) {
-    return reading;
-  }
-  auto* out_bytes = static_cast<unsigned char*>(out);
-  for (std::uint32_t index_in_slot = 0; index_in_slot < descriptor.bytes; ++index_in_slot) {
-    out_bytes[index_in_slot] = bytes[descriptor.at + index_in_slot];
-  }
-  const std::uint64_t stamp = descriptor.stamp;
-  std::atomic_thread_fence(std::memory_order_acquire);
-
-  reading.stable = std::atomic_ref{descriptor.seq}.load(std::memory_order_relaxed) == before;
-  reading.seq    = before;
-  reading.stamp  = stamp;
-  reading.bytes  = descriptor.bytes;
-  return reading;
-}
-
-// Aligned to the payload boundary so the whole region is a whole number
-// of pages: a host maps exactly this much read-only and nothing else.
+// Aligned to the payload boundary so the region is whole pages: a host maps exactly this much read-only.
 struct alignas(NOVA_TLM_PAYLOAD_OFF) Region {
   std::array<unsigned char, NOVA_TLM_REGION_SIZE> byte{};
 };

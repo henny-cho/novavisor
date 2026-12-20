@@ -1,23 +1,8 @@
 #pragma once
 
-// nova/trace.hpp
-//
-// The T layer's writer: per-CPU overwriting event rings over the
-// nova/abi/trace_ring.h layout.
-//
-// Pure and host-testable. The base address is injected rather than read
-// from a board header, so this file has no platform dependency and the
-// ordering protocol can be proven under real host-thread concurrency
-// before two cores rely on it — the same split ivc/ring.hpp uses.
-//
-// The write path is a handful of stores and one release. It never
-// fails, never blocks, and never consults the reader: a core owns its
-// ring outright, so there is no cross-core atomic here, and a host that
-// stops reading costs nothing but overwritten history. That property is
-// the point — observation must not be able to stall what it observes.
-//
-// Explicitly no memcpy: EL2 must stay FP-free, and the libc mem*
-// routines reach for SIMD. Fields are stored one at a time.
+// Per-CPU overwriting trace rings over the nova/abi/trace_ring.h layout; the base is injected, so the
+// protocol is host-tested under real threads. A core owns its ring: emit() never fails, blocks or reads the
+// reader, and a reader that stops costs only overwritten history.
 
 #include "nova/abi/trace_ring.h"
 
@@ -29,9 +14,7 @@
 
 namespace nova::trace {
 
-// The record and region layouts, mirrored from the ABI header. The
-// static_asserts are what make this a mirror rather than a second
-// opinion: change a #define and the build stops here.
+// Mirrors of the ABI layouts: a moved #define stops the build at these static_asserts.
 struct Record {
   std::uint64_t ts    = 0;
   std::uint16_t type  = 0;
@@ -75,11 +58,7 @@ static_assert(offsetof(Header, freq_hz) == NOVA_TRACE_FREQ_OFF);
 static_assert(offsetof(Header, early) == NOVA_TRACE_EARLY_OFF);
 static_assert(sizeof(Header) <= NOVA_TRACE_HEADER_SIZE);
 
-// The floor a board is held to stays the rule it was derived from.
-// Respelled as a literal it would build clean while accepting
-// reservations the rule refuses — the drift the derivation replaced.
-// A zero on either side would satisfy the equality and leave the floor
-// vacuous, so the terms are held above zero too.
+// The capacity floor stays the rule it derives from; nonzero terms keep the equality from holding vacuously.
 static_assert(NOVA_TRACE_PEAK_PER_SEC > 0 && NOVA_TRACE_HORIZON_MS > 0 &&
                   NOVA_TRACE_MIN_CAPACITY == NOVA_TRACE_PEAK_PER_SEC * NOVA_TRACE_HORIZON_MS / 1000,
               "the minimum capacity is the declared peak over the declared horizon");
@@ -93,15 +72,8 @@ static_assert(NOVA_TRACE_PEAK_PER_SEC > 0 && NOVA_TRACE_HORIZON_MS > 0 &&
   return NOVA_TRACE_HEADER_SIZE + rings * ring_stride(capacity);
 }
 
-// How deep a ring gets, given the region it shares and how many share
-// it. The inverse of region_size(), and the direction the real system
-// runs in: a board reserves bytes, a build fixes the core count, and
-// the capacity is what those two divide into. Nothing declares it, so
-// nothing can declare it wrong.
-//
-// Floored to a power of two so indexing stays a mask, which is why a
-// region wants slack above the arithmetic minimum: landing one record
-// short of a boundary halves every ring.
+// Ring depth from the region size and ring count (the inverse of region_size()), floored to a power of two so
+// indexing stays a mask: a region one record short of a boundary halves every ring.
 [[nodiscard]] constexpr auto records_per_ring(std::size_t size, std::size_t rings) noexcept -> std::size_t {
   if (rings == 0 || size < NOVA_TRACE_HEADER_SIZE) {
     return 0;
@@ -113,39 +85,29 @@ static_assert(NOVA_TRACE_PEAK_PER_SEC > 0 && NOVA_TRACE_HORIZON_MS > 0 &&
   return std::bit_floor((per_ring - NOVA_TRACE_RECORDS_OFF) / NOVA_TRACE_REC_SIZE);
 }
 
-// Events emitted before any ring was placed. Lost by construction,
-// since there is nowhere to put them, but an uncounted loss reads as
-// nothing having happened — and these fall in early boot. place() folds
-// the total into the region header.
+// Events emitted before any ring was placed: lost, but counted so early boot does not read as silent.
+// place() folds the total into the region header.
 inline std::atomic<std::uint32_t> g_early{};
 
-// One core's ring. Default-constructed it is inert, which is what a
-// core runs with before the region is placed and what a host test gets
-// for free — an unplaced ring counts events rather than faulting.
+// One core's ring. Default-constructed it is inert: an unplaced ring counts events rather than faulting.
 class Ring {
 public:
   Ring() = default;
 
-  // The mask travels with the ring rather than sitting in a constant
-  // beside it: the depth is a property of the region this ring was cut
-  // from, and reading it from anywhere else would be a second opinion.
+  // The mask travels with the ring: the depth belongs to the region this ring was cut from.
   Ring(void* base, std::size_t capacity) noexcept
       : head_(reinterpret_cast<std::uint64_t*>(static_cast<char*>(base) + NOVA_TRACE_HEAD_OFF)),
         records_(reinterpret_cast<Record*>(static_cast<char*>(base) + NOVA_TRACE_RECORDS_OFF)), mask_(capacity - 1) {}
 
   [[nodiscard]] auto placed() const noexcept -> bool { return head_ != nullptr; }
 
-  // Records produced since the region was formatted. Monotonic: it is
-  // never reduced, so the reader can tell a lap from a rewind.
+  // Records produced since the region was formatted; monotonic, so a reader tells a lap from a rewind.
   [[nodiscard]] auto head() const noexcept -> std::uint64_t {
     return placed() ? std::atomic_ref{*head_}.load(std::memory_order_acquire) : 0;
   }
 
-  // The write path. `head` is core-private, so the load is relaxed; the
-  // store is a release, and it is what publishes the body written just
-  // above it. A reader never looks at or past `head`, so it cannot see
-  // a half-written record unless the writer laps it during the copy —
-  // which the reader detects by re-reading `head` afterwards.
+  // `head` is core-private, so its load is relaxed; the release store publishes the record. A reader that
+  // the writer laps mid-copy detects it by re-reading `head`.
   void emit(std::uint64_t ts, std::uint16_t type, std::uint8_t cpu, std::uint32_t a, std::uint64_t b,
             std::uint64_t c) noexcept {
     if (!placed()) {
@@ -153,14 +115,7 @@ public:
       return;
     }
     const std::uint64_t index = std::atomic_ref{*head_}.load(std::memory_order_relaxed);
-    Record&             slot  = records_[index & mask_];
-    slot.ts                   = ts;
-    slot.type                 = type;
-    slot.cpu                  = cpu;
-    slot.flags                = 0;
-    slot.a                    = a;
-    slot.b                    = b;
-    slot.c                    = c;
+    records_[index & mask_]   = Record{.ts = ts, .type = type, .cpu = cpu, .flags = 0, .a = a, .b = b, .c = c};
     std::atomic_ref{*head_}.store(index + 1, std::memory_order_release);
   }
 
@@ -170,11 +125,8 @@ private:
   std::uint64_t  mask_    = 0;
 };
 
-// The rings themselves, one per core, filled in by whoever places the
-// region. An inline variable rather than a component global: the hot
-// paths that emit must not acquire a link dependency on the component
-// that happens to do the placing, and a profile without it simply
-// leaves these unplaced, where emit() drops.
+// One ring per core, bound by place(). Inline rather than a component global so emitters need no link
+// dependency on the placer; a profile without one leaves every ring unplaced.
 inline std::array<Ring, NOVA_TRACE_MAX_RINGS> g_ring{};
 
 // Where ring `index` begins inside a region at `base`.
@@ -182,13 +134,8 @@ inline std::array<Ring, NOVA_TRACE_MAX_RINGS> g_ring{};
   return static_cast<char*>(base) + NOVA_TRACE_HEADER_SIZE + index * ring_stride(capacity);
 }
 
-// Lay out the region: geometry fields, and every head back to zero.
-//
-// Deliberately not the magic. That flag means "everything beside me is
-// now true", and one header field — the count of events that had no
-// ring to land in — cannot be final until the rings are bound. Writing
-// it after the magic would leave a reader free to sample it early and
-// cache a zero, so the magic is publish()'s to release.
+// Lay out the region: geometry and every head back to zero. Not the magic: `early` is final only once the
+// rings are bound, so publish() writes it and then releases the magic.
 inline void format(void* base, std::uint32_t rings, std::uint32_t capacity, std::uint32_t freq_hz) noexcept {
   auto* header        = reinterpret_cast<Header*>(base);
   header->version     = NOVA_TRACE_VERSION;
@@ -198,10 +145,7 @@ inline void format(void* base, std::uint32_t rings, std::uint32_t capacity, std:
   header->capacity    = capacity;
   header->freq_hz     = freq_hz;
   header->early       = 0;
-  // Heads only. Clearing the records would put a multi-megabyte memset
-  // on the boot path to hide bytes the reader's own window arithmetic
-  // already excludes — the window starts at head - capacity, so a
-  // previous boot's tail is never inside it.
+  // Heads only: a reader's window starts at head - capacity, so a previous boot's records never fall inside it.
   for (std::uint32_t index = 0; index < rings; ++index) {
     auto* head =
         reinterpret_cast<std::uint64_t*>(static_cast<char*>(ring_at(base, index, capacity)) + NOVA_TRACE_HEAD_OFF);
@@ -209,43 +153,21 @@ inline void format(void* base, std::uint32_t rings, std::uint32_t capacity, std:
   }
 }
 
-// Make a formatted region findable, and account for what preceded it.
-//
-// The magic goes last, so a region caught mid-format reads as absent
-// rather than as a ring with a plausible but wrong stride.
+// Record the early-event count and release the magic last, so a region caught mid-format reads as absent.
 inline void publish(void* base, std::uint32_t early) noexcept {
   auto* header  = reinterpret_cast<Header*>(base);
   header->early = early;
   std::atomic_ref{header->magic}.store(NOVA_TRACE_MAGIC, std::memory_order_release);
 }
 
-// Divide `size` bytes at `base` into `rings` rings, bind every core's
-// ring to one, then make the region findable.
-//
-// The depth is computed here and nowhere else. The caller supplies the
-// two facts it actually owns — how much the board reserved and how many
-// cores will write — and everything else is arithmetic, so there is no
-// value for a board header and this file to disagree about.
-//
-// The order is the point. Heads are zeroed before any ring is bound, so
-// no event lands at a stale index that the zeroing then discards; the
-// rings are bound before the magic, so an event in that window is
-// recorded rather than counted as early; and `early` is read once the
-// last ring is placed, after which no core can add to it — the board
-// seam in the trace component asserts that every core has a ring.
-//
-// Runs once, on the primary, before any secondary exists — the same
-// ordering premise the boot CTR_EL0 snapshot relies on, so a secondary
-// that starts later reads rings that are already placed.
+// Split `size` bytes into `rings` rings, bind each core's ring, then publish. Heads are zeroed before any ring
+// is bound and `early` is read after the last, so no event lands where the zeroing discards it and `early`
+// cannot grow once read. Boot context, primary core, before any secondary starts.
 inline void place(void* base, std::size_t size, std::size_t rings, std::uint32_t freq_hz) noexcept {
   const std::size_t count    = rings < NOVA_TRACE_MAX_RINGS ? rings : NOVA_TRACE_MAX_RINGS;
   const std::size_t capacity = records_per_ring(size, count);
   if (capacity == 0) {
-    // Too little room for even one record. Left unformatted on purpose:
-    // an unplaced ring already counts what it drops, and publishing a
-    // magic over a geometry nothing can be read from would trade a
-    // truthful "nothing here" for a region a reader must reject. The
-    // board seam's floor is what keeps a real build off this path.
+    // No room for one record: left unpublished, so readers see no region and the rings keep counting drops.
     return;
   }
   format(base, static_cast<std::uint32_t>(count), static_cast<std::uint32_t>(capacity), freq_hz);

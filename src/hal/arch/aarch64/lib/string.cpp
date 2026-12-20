@@ -1,18 +1,6 @@
-// hal/arch/aarch64/lib/string.cpp
-//
-// Strict-alignment memcpy/memmove/memset/strlen overriding the newlib
-// versions. EL2 runs with its Stage 1 MMU off, so every access is
-// treated as Device memory and must be size-aligned — newlib's
-// optimized routines use unaligned wide loads (and DC ZVA in memset,
-// which requires Normal cacheable memory) and alignment-fault here.
-// newlib's strlen additionally uses SIMD registers, which EL2 must
-// never touch (guest FP state is switched lazily). Our own code is
-// compiled -mstrict-align -mgeneral-regs-only; these cover the
-// libcalls the compiler emits for aggregate copies and zeroing.
-//
-// Word-sized chunks when co-aligned, byte loop otherwise. This TU is
-// compiled -fno-builtin so the loops cannot be pattern-matched back
-// into the very libcalls they implement.
+// GPR-only memcpy/memmove/memset/memcmp/strlen replacing newlib's SIMD versions: EL2 must not touch FP/SIMD
+// registers (guest FP state switches lazily). Word lanes run only co-aligned (-mstrict-align, MMU-off boot), and
+// -fno-builtin keeps the loops from becoming these calls.
 
 #include "hal/arch/aarch64/lib/word.hpp"
 

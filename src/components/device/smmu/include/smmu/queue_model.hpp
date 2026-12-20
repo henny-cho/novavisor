@@ -68,25 +68,8 @@ private:
   return ((queue.producer ^ queue.consumer) & kEventQueueOverflow) != 0U;
 }
 
-constexpr void mark_event_overflow(QueueState& queue) noexcept {
-  if (!event_overflow_pending(queue)) {
-    queue.producer ^= kEventQueueOverflow;
-  }
-}
-
 constexpr void acknowledge_event_overflow(QueueState& queue) noexcept {
   queue.consumer = (queue.consumer & ~kEventQueueOverflow) | (queue.producer & kEventQueueOverflow);
-}
-
-constexpr auto try_record_event(QueueState& queue) noexcept -> bool {
-  if (!queue.consistent()) {
-    return false;
-  }
-  if (queue.full()) {
-    mark_event_overflow(queue);
-    return false;
-  }
-  return queue.try_produce();
 }
 
 } // namespace nova::smmu

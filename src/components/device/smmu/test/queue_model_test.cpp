@@ -6,6 +6,20 @@ namespace {
 
 using nova::smmu::QueueState;
 
+// The SMMU's side of the event queue: record one event, or flag overflow once when full.
+[[nodiscard]] constexpr auto record_event(QueueState& queue) noexcept -> bool {
+  if (!queue.consistent()) {
+    return false;
+  }
+  if (queue.full()) {
+    if (!nova::smmu::event_overflow_pending(queue)) {
+      queue.producer ^= nova::smmu::kEventQueueOverflow;
+    }
+    return false;
+  }
+  return queue.try_produce();
+}
+
 TEST(SmmuQueue, EmptyQueueTransitionsThroughOneEntry) {
   QueueState queue{.log2_entries = 2};
   EXPECT_TRUE(queue.empty());
@@ -74,20 +88,18 @@ TEST(SmmuQueue, RejectsImpossibleProducerDistance) {
 
 TEST(SmmuQueue, EventOverflowTogglesOnceAndAcknowledgesProducer) {
   QueueState queue{.log2_entries = 1};
-  ASSERT_TRUE(nova::smmu::try_record_event(queue));
-  ASSERT_TRUE(nova::smmu::try_record_event(queue));
+  ASSERT_TRUE(record_event(queue));
+  ASSERT_TRUE(record_event(queue));
   ASSERT_TRUE(queue.full());
 
-  EXPECT_FALSE(nova::smmu::try_record_event(queue));
+  EXPECT_FALSE(record_event(queue));
   EXPECT_TRUE(nova::smmu::event_overflow_pending(queue));
   const std::uint32_t overflowed = queue.producer;
 
-  EXPECT_FALSE(nova::smmu::try_record_event(queue));
+  EXPECT_FALSE(record_event(queue));
   EXPECT_EQ(queue.producer, overflowed);
 
-  // Acknowledging is about the flag alone. A consumer that has read an
-  // entry keeps its place across it — the flag and the read pointer
-  // share a register, so clearing one must not rewind the other and
+  // Acknowledging clears only the flag: it shares a register with the read pointer, which must not rewind and
   // re-present an event the driver already handled.
   ASSERT_TRUE(queue.try_consume());
   const std::uint32_t position = queue.consumer & queue.pointer_mask();

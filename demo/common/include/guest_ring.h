@@ -1,16 +1,4 @@
-/* demo/common/include/guest_ring.h
- *
- * Guest-side SPSC ring over the IVC shared page — the C twin of the
- * hypervisor's host-tested model (the ivc component's ring.hpp),
- * both speaking the nova/abi/ivc_ring.h layout.
- *
- * One VM produces into a ring, exactly one other consumes it — no
- * read-modify-write, only load-acquire/store-release, so the protocol
- * is sound even on memory the guest maps as Device (EL1 MMU off).
- *
- * Convention: ring 0 carries lower VM index -> higher, ring 1 the
- * reverse. A pingpong pair therefore agrees on direction by role.
- */
+/* Guest-side SPSC ring over the IVC shared page (nova/abi/ivc_ring.h layout); host-tested as C++. */
 
 #ifndef GUEST_RING_H
 #define GUEST_RING_H

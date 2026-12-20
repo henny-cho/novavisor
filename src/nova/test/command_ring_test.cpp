@@ -1,12 +1,5 @@
-// Host-side tests for nova/command.hpp — the refusing ring, under real
-// thread concurrency.
-//
-// The trace ring's contract turned around: there the writer must never
-// be stopped by the reader and loss is the price, here a command that
-// was accepted must arrive exactly once and in order and one that
-// cannot be accepted must be told so. So these cases are about what the
-// ring refuses as much as what it carries — and about what a consumer
-// does when the producer is not following the protocol at all.
+// The command ring's consumer against the host's producer, under real thread concurrency: an accepted command
+// arrives exactly once and in order, a refused one is told so, and a producer off the protocol is not obeyed.
 
 #include "nova/command.hpp"
 
@@ -23,13 +16,26 @@ using nova::command::Page;
 using nova::command::Record;
 using nova::command::Ring;
 
-// The drain period a placed page would carry. Any value: these tests
-// are about the protocol, and the number only has to survive format().
+// Any drain period: it only has to survive format().
 constexpr std::uint32_t kPeriodUs = 10'000;
 
-// One page, formatted and published, with the two indices reachable —
-// the tests that break the protocol need to write `widx` the way a
-// broken producer would, which is by address and not through push().
+// The host's producer (the Python one mirrors it); EL2 only drains.
+[[nodiscard]] auto push(void* base, Record command) -> bool {
+  auto* const page    = static_cast<char*>(base);
+  auto&       widx    = *reinterpret_cast<std::uint64_t*>(page + NOVA_CMD_WIDX_OFF);
+  auto&       ridx    = *reinterpret_cast<std::uint64_t*>(page + NOVA_CMD_RIDX_OFF);
+  auto* const records = reinterpret_cast<Record*>(page + NOVA_CMD_RECORDS_OFF);
+
+  const std::uint64_t write = std::atomic_ref{widx}.load(std::memory_order_relaxed);
+  if (write - std::atomic_ref{ridx}.load(std::memory_order_acquire) >= NOVA_CMD_SLOTS) {
+    return false;
+  }
+  records[write % NOVA_CMD_SLOTS] = command;
+  std::atomic_ref{widx}.store(write + 1, std::memory_order_release);
+  return true;
+}
+
+// One page, formatted and published, with both indices reachable by address the way a broken producer writes them.
 struct Fixture {
   Page page{};
 
@@ -47,11 +53,7 @@ struct Fixture {
   auto ridx() noexcept -> std::uint64_t& { return at(NOVA_CMD_RIDX_OFF); }
 };
 
-// Everything a drain handed over, in the order it arrived. The tally the
-// drain returns is checked here rather than in each case: it is a count
-// of the records the caller was handed, so it has to be exactly that —
-// including on the resynchronisation path, which moves the read index
-// and hands over nothing.
+// Everything a drain handed over, in order; the drain's tally must equal it, resynchronisation included.
 auto take(Ring& ring) -> std::vector<Record> {
   std::vector<Record> got;
   const std::size_t   handed = ring.drain([&got](const Record& command) { got.push_back(command); });
@@ -71,19 +73,15 @@ TEST(CommandRingFormat, GeometryIsPublishedAndTheMagicComesLast) {
   EXPECT_EQ(header->version, NOVA_CMD_VERSION);
   EXPECT_EQ(header->record_size, NOVA_CMD_REC_SIZE);
   EXPECT_EQ(header->slots, NOVA_CMD_SLOTS);
-  // The wait EL2 promises, read by the host rather than assumed.
   EXPECT_EQ(header->period_us, kPeriodUs);
-  // A page caught between the two reads as absent, so nothing can write
-  // a command into indices that are about to be cleared.
+  // A page caught between the two reads as absent.
   EXPECT_EQ(header->magic, 0U);
 
   nova::command::publish(page.byte.data());
   EXPECT_EQ(header->magic, NOVA_CMD_MAGIC);
 }
 
-// One op with distinct non-zero values in every field: a member written
-// from the wrong source, or not written at all, shows up as a different
-// number rather than as the same default the rest of the page has.
+// Distinct non-zero values in every field, so a member written from the wrong source or not at all shows.
 auto stub(Record /*command*/) noexcept -> std::uint64_t {
   return NOVA_CMD_RESULT_OK;
 }
@@ -101,8 +99,7 @@ TEST(CommandRingFormat, WhatThisBuildCarriesOutReachesThePageAsRows) {
   Page page{};
   nova::command::format(page.byte.data(), kPeriodUs, ops);
 
-  // Read at the ABI offsets rather than through the mirror structs,
-  // because what the Python producer parses is the page and not these.
+  // Read at the ABI offsets, as the Python producer parses the page, not through the mirror structs.
   const auto* bytes = page.byte.data();
   const auto  u32   = [bytes](std::size_t offset) { return *reinterpret_cast<const std::uint32_t*>(bytes + offset); };
   EXPECT_EQ(u32(NOVA_CMD_NROWS_OFF), 1U);
@@ -120,9 +117,7 @@ TEST(CommandRingFormat, WhatThisBuildCarriesOutReachesThePageAsRows) {
   };
   EXPECT_EQ(band(NOVA_CMD_ROW_A_OFF), (std::array<std::uint32_t, 3>{0, 3, 1}));
   EXPECT_EQ(band(NOVA_CMD_ROW_B_OFF), (std::array<std::uint32_t, 3>{32, 991, 33}));
-  // The version the rows arrived in. A host that read an older page's
-  // records as rows would offer whatever those bytes happened to be, so
-  // the version is what has to refuse it.
+  // The version is what stops a host from reading an older page's records as rows.
   EXPECT_EQ(u32(NOVA_CMD_VERSION_OFF), std::uint32_t{NOVA_CMD_VERSION});
 }
 
@@ -132,16 +127,14 @@ TEST(CommandOpTable, AnOpNobodyClaimedIsUnknownRatherThanCarriedOut) {
 
   EXPECT_EQ(ops.dispatch(command(NOVA_CMD_OP_SPI)), NOVA_CMD_RESULT_OK);
   EXPECT_EQ(ops.dispatch(command(NOVA_CMD_OP_SLICE)), NOVA_CMD_RESULT_UNKNOWN);
-  // Too wide to name in the answering record, so it cannot be claimed
-  // either — otherwise the answer would carry some other op's name.
+  // Too wide to name in the answering record, so it cannot be claimed either.
   EXPECT_EQ(ops.dispatch(command(NOVA_CMD_ANSWER_MASK + 1)), NOVA_CMD_RESULT_UNKNOWN);
 }
 
 TEST(CommandOpTable, OneOpHasOneOwnerAndTheTableIsBoundedByThePage) {
   nova::command::OpTable ops;
   ASSERT_TRUE(ops.declare(kSpi));
-  // A second claimant would make which handler runs depend on init
-  // order; the first keeps it and the loser is counted by its caller.
+  // A second claimant would make the handler depend on init order; the first keeps the op.
   EXPECT_FALSE(ops.declare(kSpi));
   // Nothing to run and nothing to name are both nothing to publish.
   EXPECT_FALSE(ops.declare({.op = NOVA_CMD_OP_SLICE, .run = nullptr}));
@@ -157,10 +150,7 @@ TEST(CommandOpTable, OneOpHasOneOwnerAndTheTableIsBoundedByThePage) {
 }
 
 TEST(CommandRing, WhetherAnythingOutsideTheGuestsHasDrivenThisMachine) {
-  // What the halt decision asks. Halting is irreversible and takes the
-  // drain with it, so a machine a host has spoken to must not end just
-  // because no guest is running — and one nothing ever drove must end
-  // exactly as it did before.
+  // A machine a host has spoken to must not halt just because no guest runs; one never driven halts as before.
   Ring unplaced;
   EXPECT_FALSE(unplaced.spoken_to()) << "a profile without the ring must read false";
 
@@ -168,11 +158,10 @@ TEST(CommandRing, WhetherAnythingOutsideTheGuestsHasDrivenThisMachine) {
   Ring    ring = fixture.ring();
   EXPECT_FALSE(ring.spoken_to()) << "placed is not spoken to";
 
-  ASSERT_TRUE(ring.push(command(NOVA_CMD_OP_MARK)));
+  ASSERT_TRUE(push(fixture.base(), command(NOVA_CMD_OP_MARK)));
   EXPECT_TRUE(ring.spoken_to());
 
-  // Still true once drained: the question is whether anyone ever
-  // spoke, not whether anything is waiting.
+  // Still true once drained: whether anyone ever spoke, not whether anything waits.
   static_cast<void>(take(ring));
   EXPECT_TRUE(ring.spoken_to());
 }
@@ -180,17 +169,15 @@ TEST(CommandRing, WhetherAnythingOutsideTheGuestsHasDrivenThisMachine) {
 TEST(CommandRing, AnUnplacedRingRefusesRatherThanFaults) {
   Ring ring;
   EXPECT_FALSE(ring.placed());
-  EXPECT_FALSE(ring.push(command(NOVA_CMD_OP_MARK)));
-  auto got = take(ring);
-  EXPECT_TRUE(got.empty());
+  EXPECT_TRUE(take(ring).empty());
 }
 
 TEST(CommandRing, CommandsArriveOnceInOrderWithTheirArguments) {
   Fixture fixture;
   Ring    ring = fixture.ring();
 
-  ASSERT_TRUE(ring.push(command(NOVA_CMD_OP_MARK, 7, 9)));
-  ASSERT_TRUE(ring.push(command(NOVA_CMD_OP_SPI, 1, 42)));
+  ASSERT_TRUE(push(fixture.base(), command(NOVA_CMD_OP_MARK, 7, 9)));
+  ASSERT_TRUE(push(fixture.base(), command(NOVA_CMD_OP_SPI, 1, 42)));
 
   auto got = take(ring);
   ASSERT_EQ(got.size(), 2U);
@@ -210,32 +197,29 @@ TEST(CommandRing, AFullRingRefusesAndKeepsWhatItAlreadyHas) {
   Ring    ring = fixture.ring();
 
   for (std::uint64_t index = 0; index < NOVA_CMD_SLOTS; ++index) {
-    ASSERT_TRUE(ring.push(command(NOVA_CMD_OP_MARK, index)));
+    ASSERT_TRUE(push(fixture.base(), command(NOVA_CMD_OP_MARK, index)));
   }
-  // The refusal is the contract: the ring is at depth, and the command
-  // that did not fit does not silently replace one that did.
-  EXPECT_FALSE(ring.push(command(NOVA_CMD_OP_MARK, 0xDEAD)));
+  // At depth the command that did not fit is refused, never written over one that did.
+  EXPECT_FALSE(push(fixture.base(), command(NOVA_CMD_OP_MARK, 0xDEAD)));
 
   auto got = take(ring);
   ASSERT_EQ(got.size(), std::size_t{NOVA_CMD_SLOTS});
   for (std::size_t index = 0; index < got.size(); ++index) {
     EXPECT_EQ(got[index].a, index);
   }
-  // And a drained ring accepts again — the refusal was about depth, not
-  // about the ring being spent.
-  EXPECT_TRUE(ring.push(command(NOVA_CMD_OP_MARK, 0xBEEF)));
+  // A drained ring accepts again: the refusal was about depth.
+  EXPECT_TRUE(push(fixture.base(), command(NOVA_CMD_OP_MARK, 0xBEEF)));
 }
 
 TEST(CommandRing, IndicesWrapWithoutDisturbingOrder) {
   Fixture fixture;
   Ring    ring = fixture.ring();
 
-  // Several times the depth, so every slot is reused and the modulo is
-  // exercised rather than assumed.
+  // Several times the depth, so every slot is reused.
   std::uint64_t next = 0;
   for (int round = 0; round < 5; ++round) {
     for (std::uint64_t index = 0; index < NOVA_CMD_SLOTS; ++index) {
-      ASSERT_TRUE(ring.push(command(NOVA_CMD_OP_MARK, next++)));
+      ASSERT_TRUE(push(fixture.base(), command(NOVA_CMD_OP_MARK, next++)));
     }
     auto got = take(ring);
     ASSERT_EQ(got.size(), std::size_t{NOVA_CMD_SLOTS});
@@ -251,7 +235,7 @@ TEST(CommandRing, IndicesWrapWithoutDisturbingOrder) {
 TEST(CommandRing, AHandlerSeesACopyTheProducerCannotRewrite) {
   Fixture fixture;
   Ring    ring = fixture.ring();
-  ASSERT_TRUE(ring.push(command(NOVA_CMD_OP_SPI, 1, 42)));
+  ASSERT_TRUE(push(fixture.base(), command(NOVA_CMD_OP_SPI, 1, 42)));
   const std::size_t handed = ring.drain([&](const Record& taken) {
     // A hostile producer between the handler's check and its use.
     fixture.at(NOVA_CMD_RECORDS_OFF + NOVA_CMD_REC_OP_OFF) = NOVA_CMD_OP_MARK;
@@ -268,20 +252,18 @@ TEST(CommandRing, ADrainStopsAtTheIndexItReadOnEntry) {
   Fixture fixture;
   Ring    ring = fixture.ring();
 
-  ASSERT_TRUE(ring.push(command(NOVA_CMD_OP_MARK, 1)));
+  ASSERT_TRUE(push(fixture.base(), command(NOVA_CMD_OP_MARK, 1)));
   std::vector<std::uint64_t> seen;
   const std::size_t          handed = ring.drain([&](const Record& taken) {
     seen.push_back(taken.a);
-    // What a producer racing this drain does. The bound is what keeps a
-    // timer callback from being lengthened by a host that keeps writing.
+    // A producer racing this drain must not lengthen it.
     if (taken.a < 4) {
-      EXPECT_TRUE(ring.push(command(NOVA_CMD_OP_MARK, taken.a + 1)));
+      EXPECT_TRUE(push(fixture.base(), command(NOVA_CMD_OP_MARK, taken.a + 1)));
     }
   });
   EXPECT_EQ(handed, 1U); // the entry index, not whatever the ring grew to
   EXPECT_EQ(seen, std::vector<std::uint64_t>{1});
-  // Not lost, only deferred: the next drain takes what arrived during
-  // this one.
+  // Not lost, only deferred to the next drain.
   auto got = take(ring);
   ASSERT_EQ(got.size(), 1U);
   EXPECT_EQ(got[0].a, 2U);
@@ -291,21 +273,18 @@ TEST(CommandRing, AProducerPastTheDepthIsResynchronisedNotObeyed) {
   Fixture fixture;
   Ring    ring = fixture.ring();
 
-  // push() cannot produce this; only a broken or hostile writer can.
-  // Executing what the slots happen to hold would be acting on stale
-  // records, so the pass consumes nothing and catches up instead.
+  // Only a broken or hostile writer gets past the depth; the pass runs nothing stale and catches up.
   fixture.widx() = NOVA_CMD_SLOTS + 1;
   EXPECT_TRUE(take(ring).empty());
   EXPECT_EQ(fixture.ridx(), fixture.widx());
 
-  // A producer that goes backwards — a fresh bridge that kept its own
-  // count — reads the same way and is answered the same way.
+  // A producer that goes backwards (a fresh bridge with its own count) is answered the same way.
   fixture.widx() = 1;
   EXPECT_TRUE(take(ring).empty());
   EXPECT_EQ(fixture.ridx(), 1U);
 
   // Recovered: the ring works from wherever the two agreed again.
-  ASSERT_TRUE(ring.push(command(NOVA_CMD_OP_SLICE, 500)));
+  ASSERT_TRUE(push(fixture.base(), command(NOVA_CMD_OP_SLICE, 500)));
   auto got = take(ring);
   ASSERT_EQ(got.size(), 1U);
   EXPECT_EQ(got[0].op, NOVA_CMD_OP_SLICE);
@@ -313,20 +292,16 @@ TEST(CommandRing, AProducerPastTheDepthIsResynchronisedNotObeyed) {
 }
 
 TEST(CommandRing, EveryAcceptedCommandArrivesExactlyOnceUnderConcurrency) {
-  // The property the ordering protocol exists for, checked against a
-  // producer and a consumer on separate cores: what push() said yes to
-  // is delivered whole, once, in the order it was accepted. A refusal
-  // is not a loss — it is retried, which is what a bridge does.
+  // What push() accepted is delivered whole, once, in order; a refusal is retried, as a bridge does.
   constexpr std::uint64_t kCommands = 20000;
 
   Fixture           fixture;
-  Ring              producer = fixture.ring();
   Ring              consumer = fixture.ring();
   std::atomic<bool> writing{true};
 
   std::thread writer([&] {
     for (std::uint64_t index = 0; index < kCommands; ++index) {
-      while (!producer.push(command(NOVA_CMD_OP_MARK, index, index * 3))) {
+      while (!push(fixture.base(), command(NOVA_CMD_OP_MARK, index, index * 3))) {
         std::this_thread::yield();
       }
     }
@@ -342,14 +317,12 @@ TEST(CommandRing, EveryAcceptedCommandArrivesExactlyOnceUnderConcurrency) {
   writer.join();
 
   ASSERT_EQ(got.size(), kCommands);
-  // Summed over however many passes it took: the tallies account for
-  // every record and count none of them twice.
+  // Summed over every pass, the tallies count each record once.
   EXPECT_EQ(handed, got.size());
   for (std::uint64_t index = 0; index < kCommands; ++index) {
     EXPECT_EQ(got[index].op, NOVA_CMD_OP_MARK);
     EXPECT_EQ(got[index].a, index);
-    // The second word travels with the first. A torn record would show
-    // up here as a pair that was never written together.
+    // A torn record shows as a pair never written together.
     EXPECT_EQ(got[index].b, index * 3);
   }
 }

@@ -182,8 +182,8 @@ else()
         )
     endif()
 
-    # Every host test lives beside the headers it exercises, under
-    # src/**/test/, and is registered here by name alone.
+    # Every host test lives under src/**/test/ beside the code it exercises and is registered here by
+    # name; a test of guest code adds that code's include directory.
     nova_add_test(esr_parse_test)       # nova/arch/esr.hpp + sysreg_trap.hpp
     nova_add_test(data_abort_test)      # nova/arch/data_abort.hpp MMIO decode
     nova_add_test(spin_lock_test)       # nova/sync.hpp mutual exclusion
@@ -212,7 +212,8 @@ else()
     nova_add_test(device_lifecycle_model_test) # per-device lifecycle registry
     nova_add_test(lifecycle_model_test) # VM quiesce tracker, restart budget, finish decision
     nova_add_test(claim_model_test)     # VM lifecycle claim word: owner, stop, epoch
-    nova_add_test(ring_test)            # SPSC ring protocol (threads)
+    nova_add_test(guest_ring_test)      # the guests' SPSC ring (threads)
+    target_include_directories(guest_ring_test PRIVATE ${CMAKE_SOURCE_DIR}/demo/common/include)
     nova_add_test(vuart_model_test)     # PL011 register model
     nova_add_test(queue_model_test)     # CMDQ/EVTQ phase transitions
     nova_add_test(fault_model_test)     # SID/address fault records

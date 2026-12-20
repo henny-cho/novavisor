@@ -1,24 +1,10 @@
 #pragma once
 
-// nova/command.hpp
+// EL2's consumer of the host command ring over the nova/abi/command_ring.h layout, host-tested under real
+// threads. It never interprets an opcode; each record is copied out of the shared page once before it is decoded.
 //
-// The consumer of the host's command ring, over the layout in
-// nova/abi/command_ring.h — and the producer beside it, so the protocol
-// can be proven under real host-thread concurrency before EL2 acts on
-// anything it delivers. The Python producer mirrors this one.
-//
-// Pure and host-testable. Nothing here knows what an opcode means; this
-// file only guarantees that what EL2 reads is what the host wrote,
-// once, in order.
-//
-// The consumer treats the producer as untrusted. The slot index is
-// taken modulo a compile-time power of two, so it cannot leave the
-// page; a drain stops at the index it read on entry and at the ring's
-// depth, so it cannot be lengthened; and a producer that has broken the
-// protocol outright is resynchronised rather than obeyed.
-//
-// Explicitly no memcpy: EL2 must stay FP-free, and the libc mem*
-// routines reach for SIMD. Fields are stored one at a time.
+// The producer is untrusted: slot indices stay inside the page, a drain stops at its entry index and the
+// ring depth, and a producer that broke the protocol is resynchronised rather than obeyed.
 
 #include "nova/abi/command_ring.h"
 
@@ -30,9 +16,7 @@
 
 namespace nova::command {
 
-// The record and page layouts, mirrored from the ABI header. The
-// static_asserts are what make this a mirror rather than a second
-// opinion: change a #define and the build stops here.
+// Mirrors of the ABI layouts: a moved #define stops the build at these static_asserts.
 struct Record {
   std::uint64_t op = 0;
   std::uint64_t a  = 0;
@@ -63,9 +47,7 @@ static_assert(offsetof(Header, rows) == NOVA_CMD_NROWS_OFF);
 static_assert(offsetof(Header, row_size) == NOVA_CMD_ROWSZ_OFF);
 static_assert(sizeof(Header) <= NOVA_CMD_WIDX_OFF);
 
-// One published row: what an op accepts, in the page. Mirrored from the
-// ABI like Record and Header are, so a moved field stops the build here
-// rather than shifting what a host reads.
+// One published row: what an op accepts, mirrored from the ABI like Record and Header.
 struct Row {
   std::uint16_t op     = 0;
   std::uint8_t  words  = 0;
@@ -91,9 +73,7 @@ static_assert(offsetof(Row, b_lo) == NOVA_CMD_ROW_B_OFF);
 static_assert(NOVA_CMD_OPS_OFF + NOVA_CMD_OPS_CAP * NOVA_CMD_OPS_ROW == NOVA_CMD_RECORDS_OFF,
               "the rows end where the records begin");
 
-// The depth is a mask, and the deepest the page allows: doubling it
-// would not fit. Checked rather than asserted in prose, so the constant
-// carries its own justification.
+// The depth is a power-of-two mask and the deepest the page allows.
 static_assert((NOVA_CMD_SLOTS & (NOVA_CMD_SLOTS - 1)) == 0);
 static_assert(NOVA_CMD_RECORDS_OFF + NOVA_CMD_SLOTS * NOVA_CMD_REC_SIZE <= NOVA_CMD_PAGE);
 static_assert(NOVA_CMD_RECORDS_OFF + 2 * NOVA_CMD_SLOTS * NOVA_CMD_REC_SIZE > NOVA_CMD_PAGE,
@@ -103,10 +83,8 @@ static_assert(NOVA_CMD_RECORDS_OFF + 2 * NOVA_CMD_SLOTS * NOVA_CMD_REC_SIZE > NO
 // mask is exactly what fits below the shift.
 static_assert(NOVA_CMD_ANSWER_MASK == (1U << NOVA_CMD_ANSWER_SHIFT) - 1);
 
-// What one argument word means and what it accepts, declared by
-// whoever reads it. `kind` is the argument's meaning, not its width: a
-// reader offers a VM index as this run's guests and microseconds as a
-// duration. lo > hi is a free argument — any value the op takes.
+// One argument word's meaning and band, declared by its reader. `kind` is a meaning, not a width (a VM index,
+// a duration); lo > hi accepts any value.
 struct Arg {
   std::uint8_t  kind = NOVA_CMD_ARG_PLAIN;
   std::uint32_t lo   = 1;
@@ -127,13 +105,11 @@ struct Op {
   Handler       run = nullptr;
 };
 
-// The ops one build carries out. Dispatch walks it and format() projects
-// it into the page, so what is advertised and what is accepted are one
-// table asked two ways.
+// The ops one build carries out: dispatch() walks it and format() projects it into the page, so what is
+// advertised and what is accepted are one table.
 class OpTable {
 public:
-  // False when the table is full or the opcode is already claimed. The
-  // caller counts refusals rather than deciding what to do about one.
+  // False when the table is full or the opcode is already claimed; the caller counts refusals.
   [[nodiscard]] auto declare(const Op& entry) noexcept -> bool {
     if (count_ == row_.size() || entry.op == 0 || entry.run == nullptr || find(entry.op) != nullptr) {
       return false;
@@ -166,16 +142,13 @@ private:
   std::size_t                      count_ = 0;
 };
 
-// One object rather than a reserved physical range: the host maps
-// exactly this much read-write, so its size bounds what a bridge can
-// reach and `alignas` keeps anything else out of that mapping.
+// The host maps exactly this object read-write, so its size bounds what a bridge reaches and `alignas` keeps
+// anything else out of the mapping.
 struct alignas(NOVA_CMD_PAGE) Page {
   std::array<unsigned char, NOVA_CMD_PAGE> byte{};
 };
 
-// One ring over one page. Default-constructed it is inert, which is
-// what EL2 runs with before the page is placed — a drain finds nothing
-// rather than faulting.
+// One ring over one page. Default-constructed it is inert: a drain finds nothing rather than faulting.
 class Ring {
 public:
   Ring() = default;
@@ -187,49 +160,15 @@ public:
 
   [[nodiscard]] auto placed() const noexcept -> bool { return widx_ != nullptr; }
 
-  // Whether anything outside the guests has ever driven this machine.
-  // Not "is a host connected" — nothing here can know that — but the
-  // question a halt decision actually has: with every vCPU off, is
-  // there still someone who could start one?
-  //
-  // The producer owns this index and is not trusted, which bounds what
-  // a false answer buys: the machine idles instead of halting. It
-  // cannot make anything run.
+  // Whether a host has ever written a command: with every vCPU off, could someone still start one? A lying
+  // producer can only make the machine idle instead of halting, never run anything.
   [[nodiscard]] auto spoken_to() const noexcept -> bool {
     return placed() && std::atomic_ref{*widx_}.load(std::memory_order_relaxed) != 0;
   }
 
-  // Producer side. False when full: the caller's cue to say so.
-  [[nodiscard]] auto push(Record command) noexcept -> bool {
-    if (!placed()) {
-      return false;
-    }
-    const std::uint64_t write = std::atomic_ref{*widx_}.load(std::memory_order_relaxed); // producer-owned
-    const std::uint64_t read  = std::atomic_ref{*ridx_}.load(std::memory_order_acquire);
-    if (write - read >= NOVA_CMD_SLOTS) {
-      return false;
-    }
-    Record& slot = records_[write % NOVA_CMD_SLOTS];
-    slot.op      = command.op;
-    slot.a       = command.a;
-    slot.b       = command.b;
-    std::atomic_ref{*widx_}.store(write + 1, std::memory_order_release); // publishes the body
-    return true;
-  }
-
-  // Consumer side: hand every command written since the last drain to
-  // `consume`, oldest first, and free their slots in one store.
-  //
-  // The bound is structural. `write` is read once on entry, so commands
-  // arriving mid-drain wait for the next one; and a producer that has
-  // run past the ring's depth has broken the protocol push() enforces,
-  // so it is resynchronised to and nothing stale is executed. Neither
-  // branch can make this callback longer than a ring.
-  //
-  // The count is how many commands this pass handed over — the same
-  // number as the bound it computed. Discarding it is a decision the
-  // caller states, like push()'s refusal, rather than one it can drop
-  // by accident.
+  // Hand each command written since the last drain to `consume`, oldest first, then free their slots in one
+  // store. `write` is read once on entry and a producer past the depth is resynchronised with nothing run, so
+  // a drain never exceeds one ring. Returns how many commands were handed over.
   template <typename Fn>
   [[nodiscard]] auto drain(Fn&& consume) noexcept -> std::size_t {
     if (!placed()) {
@@ -264,37 +203,31 @@ private:
   Record*        records_ = nullptr;
 };
 
-// Lay out the page: geometry, the rows this build carries out, and both
-// indices back to zero. Deliberately not the magic — that flag means
-// "everything beside me is now true", and a producer sampling it early
-// would write into indices about to be cleared.
-//
-// Fields one at a time, no memcpy: EL2 stays FP-free and the libc mem*
-// routines reach for SIMD.
+// Lay out the page with the magic still clear: geometry, this build's rows, and both indices back to zero.
+// publish() sets the magic last, since a producer sampling it early would write into indices about to be cleared.
 inline void format(void* base, std::uint32_t period_us, const OpTable& ops) noexcept {
-  auto* header        = reinterpret_cast<Header*>(base);
-  header->version     = NOVA_CMD_VERSION;
-  header->record_size = NOVA_CMD_REC_SIZE;
-  header->slots       = NOVA_CMD_SLOTS;
-  header->period_us   = period_us;
-  header->row_size    = NOVA_CMD_OPS_ROW;
+  const std::span<const Op> entries = ops.entries();
+  *reinterpret_cast<Header*>(base)  = Header{.version     = NOVA_CMD_VERSION,
+                                             .record_size = NOVA_CMD_REC_SIZE,
+                                             .slots       = NOVA_CMD_SLOTS,
+                                             .period_us   = period_us,
+                                             .rows        = static_cast<std::uint32_t>(entries.size()),
+                                             .row_size    = NOVA_CMD_OPS_ROW};
 
-  auto*         row   = reinterpret_cast<Row*>(static_cast<char*>(base) + NOVA_CMD_OPS_OFF);
-  std::uint32_t count = 0;
-  for (const Op& entry : ops.entries()) {
-    row[count].op     = entry.op;
-    row[count].words  = entry.words;
-    row[count].a_kind = entry.a.kind;
-    row[count].b_kind = entry.b.kind;
-    row[count].a_lo   = entry.a.lo;
-    row[count].a_hi   = entry.a.hi;
-    row[count].a_def  = entry.a.def;
-    row[count].b_lo   = entry.b.lo;
-    row[count].b_hi   = entry.b.hi;
-    row[count].b_def  = entry.b.def;
-    ++count;
+  auto*       row   = reinterpret_cast<Row*>(static_cast<char*>(base) + NOVA_CMD_OPS_OFF);
+  std::size_t count = 0;
+  for (const Op& entry : entries) {
+    row[count++] = Row{.op     = entry.op,
+                       .words  = entry.words,
+                       .a_kind = entry.a.kind,
+                       .b_kind = entry.b.kind,
+                       .a_lo   = entry.a.lo,
+                       .a_hi   = entry.a.hi,
+                       .a_def  = entry.a.def,
+                       .b_lo   = entry.b.lo,
+                       .b_hi   = entry.b.hi,
+                       .b_def  = entry.b.def};
   }
-  header->rows = count;
 
   auto* write = reinterpret_cast<std::uint64_t*>(static_cast<char*>(base) + NOVA_CMD_WIDX_OFF);
   auto* read  = reinterpret_cast<std::uint64_t*>(static_cast<char*>(base) + NOVA_CMD_RIDX_OFF);
@@ -302,10 +235,8 @@ inline void format(void* base, std::uint32_t period_us, const OpTable& ops) noex
   std::atomic_ref{*read}.store(0, std::memory_order_relaxed);
 }
 
-// Make a formatted page findable. Last, so a page caught mid-format
-// reads as absent rather than as a ring with plausible but wrong
-// geometry — and so no command can be written before EL2 is able to
-// take it.
+// Release the magic last, so a page caught mid-format reads as absent and no command is written before EL2
+// can take it.
 inline void publish(void* base) noexcept {
   auto* header = reinterpret_cast<Header*>(base);
   std::atomic_ref{header->magic}.store(NOVA_CMD_MAGIC, std::memory_order_release);
