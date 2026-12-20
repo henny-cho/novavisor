@@ -171,10 +171,10 @@ template <typename Fn>
 [[nodiscard]] constexpr auto count_children(const View& v, std::size_t node, std::string_view name) noexcept
     -> std::uint32_t {
   std::uint32_t count = 0;
-  (void)detail::for_each_child(v, node, [&](std::size_t, std::string_view n) {
+  static_cast<void>(detail::for_each_child(v, node, [&](std::size_t, std::string_view n) { // visits every child
     count += name_matches(n, name) ? 1U : 0U;
     return false;
-  });
+  }));
   return count;
 }
 

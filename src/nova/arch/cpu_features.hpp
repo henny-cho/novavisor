@@ -1,21 +1,7 @@
 #pragma once
 
-// nova/arch/cpu_features.hpp
-//
-// Speculation-barrier feature discovery for the guest-facing SMCCC arch
-// service and the boot report. The distinction the ID registers let us
-// draw is the one SMCCC cares about: NOT_REQUIRED asserts "this PE is
-// unaffected", which the hypervisor may only claim with evidence, while
-// NOT_SUPPORTED states the plain fact that this conduit adds no
-// mitigation of its own. Answering NOT_REQUIRED without reading the ID
-// registers tells an affected guest to stop mitigating.
-//
-// NovaVisor applies no EL2-side sequence and exposes the real MIDR
-// (VPIDR_EL2 = MIDR_EL1), so anything short of "provably unaffected"
-// resolves to "the guest decides from its own tables".
-//
-// Pure and host-testable; the raw register values come in through the
-// hal facade.
+// Speculation-barrier discovery for the guest-facing SMCCC service and the boot report: NOT_REQUIRED claims the
+// PE is unaffected and needs ID-register evidence; anything less leaves a guest to its own mitigation tables.
 
 #include <cstdint>
 #include <string_view>

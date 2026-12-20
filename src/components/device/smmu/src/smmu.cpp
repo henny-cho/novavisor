@@ -13,7 +13,6 @@
 #include "nova/abi/guest_layout.h"
 #include "nova/arch/granule.hpp"
 #include "nova/arch/smmuv3/regs.hpp"
-#include "nova/fmt.hpp"
 #include "nova/sync.hpp"
 #include "smmu/command_model.hpp"
 #include "smmu/dma_table_model.hpp"
@@ -308,11 +307,11 @@ void log_fault(const DecodedEvent& event) noexcept {
         }
       });
   if (stats.corrupt) {
-    console::write("[smmu] corrupt event queue pointers\n");
+    console::line("[smmu] corrupt event queue pointers\n");
     return batch;
   }
   if (stats.overflow) {
-    console::write("[smmu] event queue overflow\n");
+    console::line("[smmu] event queue overflow\n");
   }
   batch.processed = stats.processed;
   return batch;
@@ -327,7 +326,7 @@ void dispatch_faults(const FaultBatch& batch) noexcept {
     DmaFaultCall call{.notice = notice};
     cib::service<DmaFaultService>(&call);
     if (!call.handled) {
-      console::write("[smmu] DMA fault recovery unavailable\n");
+      console::line("[smmu] DMA fault recovery unavailable\n");
     }
   }
 }
@@ -337,8 +336,7 @@ void acknowledge_global_error() noexcept {
   const std::uint32_t active = error ^ hw::read32(regs::kGerrorN);
   hw::write32(regs::kGerrorN, error);
 
-  fmt::HexBuf active_text{};
-  console::write_parts(std::array{"[smmu] global error=0x"sv, fmt::to_hex64(active, active_text), "\n"sv});
+  console::line("[smmu] global error=0x", console::Hex{active}, "\n");
 }
 
 } // namespace
@@ -397,7 +395,7 @@ void init() noexcept {
   }
 
   g_enabled = true;
-  console::write("[smmu] stage-2 isolation active\n");
+  console::line("[smmu] stage-2 isolation active\n");
 }
 
 auto attach_vm(VmId vm, std::uint64_t generation) noexcept -> bool {

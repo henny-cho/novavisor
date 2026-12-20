@@ -1,53 +1,10 @@
-/* nova/abi/trace_ring.h
+/* Trace region wire format: per-CPU overwriting event rings (no cross-core atomic) written by EL2 and read by the
+ * host, which keeps its own cursor, re-reads `head` after copying and drops whatever the writer lapped meanwhile:
  *
- * The T layer's wire format: per-CPU overwriting event rings in a
- * reserved physical region, written by EL2 and read by the host.
- *
- * Why a ring at all. The S layer samples state, so an event resident
- * for a few dozen cycles is absent rather than merely hard to catch —
- * the interrupt bind was never seen by polling, at 10 Hz or 500 Hz. A
- * ring records the event instead of the state it briefly left behind,
- * which turns the drain interval from a limit on *coverage* into a
- * budget for *latency*.
- *
- * Why overwriting, and why the host owns no index. Observation must not
- * be able to stall what it observes. If the reader held a read cursor
- * here, a closed browser tab would fill the ring and EL2 would have to
- * block or drop; instead the writer always writes, laps when full, and
- * the reader keeps its cursor on its own side and computes what it
- * missed:
- *
- *   window = [max(cursor, head - capacity + 1), head)
+ *   window = [max(cursor, head - capacity + 1), head)   +1: the writer at H is inside record H - capacity's slot
  *   lost   = (head - cursor) - |window|
  *
- * The `+ 1`: head at H means the writer has published H records and is
- * inside the slot for index H, which is the slot index H - capacity
- * occupies. That record is already being destroyed, so the recoverable
- * depth is capacity - 1; keeping the `capacity`th would hand out one
- * record assembled from two events.
- *
- * A record body is written before `head` is published with a release
- * store, so a slot at or beyond `head` is never read. A reader re-reads
- * `head` after copying: anything the writer lapped during the copy has
- * fallen out of the window and is discarded rather than trusted.
- *
- * One ring per CPU, so the write path needs no cross-core atomic — a
- * core owns its ring outright. Timestamps come from CNTPCT_EL0, which
- * is common to all PEs, so merging the streams by `ts` recovers the
- * real global order.
- *
- * The region carries a header describing its own geometry. A reader
- * that finds the wrong magic or version fails loudly rather than
- * decoding a stale layout into plausible nonsense.
- *
- * It also carries the one loss the ring protocol cannot express: events
- * emitted before the region was placed have no ring to land in. They
- * fall in early boot, where a reader is most likely to be looking, so
- * they are counted and published beside the geometry.
- *
- * Plain #defines only: this header is the single source for the C++
- * writer and the Python reader alike.
- */
+ * CNTPCT_EL0 stamps merge rings by `ts`. Plain #defines: the single source for the C++ writer and Python reader. */
 
 #ifndef NOVA_TRACE_RING_H
 #define NOVA_TRACE_RING_H
@@ -76,13 +33,8 @@
 #define NOVA_TRACE_HEAD_OFF    0x00
 #define NOVA_TRACE_RECORDS_OFF 0x40
 
-/* One record. A power of two, so indexing is a mask and no record
- * straddles a cache line.
- *
- * 32 bytes rather than 16: three argument words mean an event can carry
- * {vm, vintid, pintid, generation} as itself. Folding four values into
- * six spare bytes would be the kind of packing this layer exists to
- * avoid, and the region has room to spare. */
+/* One record: a power of two, so indexing is a mask and no record straddles a cache line. Three argument
+ * words let an event carry {vm, vintid, pintid, generation} unpacked. */
 #define NOVA_TRACE_REC_SIZE 32
 #define NOVA_TRACE_TS_OFF   0x00 /* u64 CNTPCT_EL0 */
 #define NOVA_TRACE_TYPE_OFF 0x08 /* u16 NOVA_TRACE_EV_* */
@@ -92,45 +44,22 @@
 #define NOVA_TRACE_B_OFF    0x10 /* u64 */
 #define NOVA_TRACE_C_OFF    0x18 /* u64 */
 
-/* Capacity is deliberately not a constant. It is the region a board
- * reserves divided by the rings that board fills, published by the
- * writer in the header the reader already parses, so the sizing
- * decision is one number per board with no second number to keep in
- * agreement. A two-core board gets twice the depth of a four-core one
- * from the same reservation, because the divisor is the real ring
- * count rather than the ceiling.
- *
- * These two terms decide whether a reservation is big enough: the peak
- * fill of one ring, and the host stall this design declares it will
- * survive. A board is sized before it has ever run, so these are the
- * figures it is sized against; every run then measures and publishes
- * its own through the bridge's budget.
- *
- * Both terms are per second, and the measurement is taken over that
- * same second — a rate has no meaning without the window it is counted
- * in, and the densest microsecond of a guest boot runs hundreds of
- * times faster than its busiest second. Measured that way, a Linux boot
- * peaks at ~42k/s/ring and mixed recovery at ~35k, so the figure below
- * is a ceiling above them rather than one of them. */
+/* Ring capacity is not a constant: the writer divides a board's reservation by its real ring count and
+ * publishes the result. A reservation must hold one ring's peak fill over the host stall the design survives;
+ * the peak is a per-second ceiling above measured boots (Linux ~42k/s/ring, mixed recovery ~35k), and each
+ * run publishes its own figure through the bridge's budget. */
 #define NOVA_TRACE_PEAK_PER_SEC 133000
 #define NOVA_TRACE_HORIZON_MS   1000
 
-/* The smallest ring the rule above permits, in records. Derived from
- * the two terms rather than typed, so it cannot drift away from the
- * rule it enforces. This is what makes reserving too little a build
- * failure instead of a ring that laps inside one drain interval. */
+/* The smallest ring that rule permits, derived so reserving too little fails the build. */
 #define NOVA_TRACE_MIN_CAPACITY (NOVA_TRACE_PEAK_PER_SEC * NOVA_TRACE_HORIZON_MS / 1000)
 
-/* The ABI ceiling on the header's `rings` field, and the number of
- * rings the writer keeps inline storage for. A reader sizes nothing
- * from a header it has not yet vetted, so this is also what an
- * implausible `rings` is checked against. */
+/* The ABI ceiling on the header's `rings` and the writer's inline ring storage; a reader vets `rings`
+ * against it before sizing anything. */
 #define NOVA_TRACE_MAX_RINGS 4
 
-/* How a record word carries two values: the first in its low half, the
- * second above this shift. The catalogue spells such a word `x|y`, and
- * the packing is declared once here so the writer and the reader cannot
- * disagree about which half is which. */
+/* A word carrying two values (`x|y` in the catalogue): the first in the low half, the second above this
+ * shift. */
 #define NOVA_TRACE_PAIR_SHIFT 32
 #define NOVA_TRACE_PAIR_MASK  0xFFFFFFFF
 
@@ -161,10 +90,7 @@
 #define NOVA_TRACE_EV_SMMU_ATTACH  15
 #define NOVA_TRACE_EV_DMA_START    16
 
-/* A command the host asked for, and what became of it. The only event
- * here that answers something rather than reporting it: EL2 emits no
- * acknowledgement of its own, so this record is the answer — which puts
- * a command and the effects it caused on one axis in one clock. */
+/* A host command and what became of it: EL2's only answer to the host, on one clock with its effects. */
 #define NOVA_TRACE_EV_COMMAND 17
 
 /* A soft timer serviced late. `b` is the deadline it was armed for, `c` the
@@ -202,22 +128,13 @@
  * failed on follows in the console report. `a`, `c` unused. */
 #define NOVA_TRACE_EV_PANIC 22
 
-/* Codes the host writes into the same stream, far above the firmware's
- * numbering and read as a separate family, so one can never be mistaken
- * for an unimplemented hook.
- *
- * The ring protocol says how much a reader missed but not where, and a
- * drain holds both ends of the hole. Written as a record, a hole sorts
- * by timestamp, decodes, lands in a lane and answers a window like
- * anything else, so nothing downstream needs a second path for the
- * missing part of the run. */
+/* Codes the host writes into the same stream, a separate family far above the firmware's. A drain knows both
+ * ends of a hole, so it writes the hole as a record that sorts, decodes and lands in a lane like any other. */
 #define NOVA_TRACE_HOST_CODE_BASE 0x8000
 
-/* A stretch nothing was watching: a ring lapped before a drain reached
- * it, or the events predate the region entirely. `ts` closes the hole
- * at the first record that survived it, `cpu` names the ring, `a`
- * counts what was lost, and `b` opens it at the last record handed out
- * before — zero when even that is unknown. */
+/* A stretch nothing watched: a ring lapped before a drain, or events before the region existed. `ts` closes
+ * the hole at the first surviving record, `cpu` names the ring, `a` counts the loss, and `b` opens it at the
+ * last record handed out before (zero when unknown). */
 #define NOVA_TRACE_HOST_EV_GAP 0x8000
 
 // NOLINTEND(cppcoreguidelines-macro-usage, cppcoreguidelines-macro-to-enum, modernize-macro-to-enum)

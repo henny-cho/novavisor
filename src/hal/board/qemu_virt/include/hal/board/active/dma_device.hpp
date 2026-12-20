@@ -5,7 +5,6 @@
 #include "hal/board/active/board.hpp"
 #include "nova/abi/dma.hpp"
 #include "nova/abi/edu.h"
-#include "nova/abi/guest_layout.h"
 #include "nova/arch/pci/config_space.hpp"
 
 #include <cstdint>
@@ -13,17 +12,11 @@
 namespace nova::board::active::pci_edu {
 
 inline constexpr arch::pci::Bdf kBdf{.bus = 0, .device = 2, .function = 0};
-inline constexpr std::uint16_t  kDmaDeviceId = NOVA_BOARD_EDU_DEVICE_ID;
-inline constexpr std::uint16_t  kStreamId    = arch::pci::requester_id(kBdf);
-inline constexpr std::uint32_t  kPciDeviceId = 0x11E8'1234;
-inline constexpr std::uint64_t  kBar0        = NOVA_BOARD_PCIE_MMIO_BASE;
-// The guest-visible BAR0 window and physical SPI are ABI (nova/abi/
-// guest_layout.h) — the passthrough mapping and the vIRQ route both
-// depend on these exact values, so derive rather than restate them.
-inline constexpr std::uint64_t kBar0Size       = NOVA_EDU_BAR0_SIZE;
-inline constexpr std::uint32_t kPhysicalIntid  = NOVA_EDU_SPI;
-inline constexpr std::uint64_t kInternalBuffer = NOVA_EDU_INTERNAL_BUFFER;
-inline constexpr std::uint64_t kBufferSize     = NOVA_EDU_BUFFER_SIZE;
+inline constexpr std::uint16_t  kDmaDeviceId    = NOVA_BOARD_EDU_DEVICE_ID;
+inline constexpr std::uint32_t  kPciDeviceId    = 0x11E8'1234;
+inline constexpr std::uint64_t  kBar0           = NOVA_BOARD_PCIE_MMIO_BASE;
+inline constexpr std::uint64_t  kInternalBuffer = NOVA_EDU_INTERNAL_BUFFER;
+inline constexpr std::uint64_t  kBufferSize     = NOVA_EDU_BUFFER_SIZE;
 // The EDU has no function reset, so it resets by draining (bus-master off, its transfer finished).
 inline constexpr dma::ResetCapability kResetCapability = dma::ResetCapability::kQuiesce;
 
@@ -38,7 +31,6 @@ inline constexpr std::uint16_t kCommand        = 0x04;
 inline constexpr std::uint16_t kBar0           = 0x10;
 inline constexpr std::uint64_t kIdentity       = NOVA_EDU_IDENTITY_REG;
 inline constexpr std::uint64_t kIrqStatus      = NOVA_EDU_IRQ_STATUS;
-inline constexpr std::uint64_t kIrqRaise       = NOVA_EDU_IRQ_RAISE;
 inline constexpr std::uint64_t kIrqAcknowledge = NOVA_EDU_IRQ_ACK;
 inline constexpr std::uint64_t kDmaSource      = NOVA_EDU_DMA_SOURCE;
 inline constexpr std::uint64_t kDmaDestination = NOVA_EDU_DMA_DEST;
@@ -128,9 +120,7 @@ inline void clear_interrupts() noexcept {
   if (internal < kInternalBuffer || internal - kInternalBuffer > kBufferSize - count) {
     return false;
   }
-  // Publish before the doorbell, not after: the barrier orders the
-  // buffer stores the device is about to read against the kDmaRun write
-  // that lets it start. Trailing it left that ordering to the caller.
+  // Publish before the doorbell: the barrier orders the buffer stores the device reads against the kDmaRun write.
   publish_memory();
   write_mmio64(reg::kDmaSource, source);
   write_mmio64(reg::kDmaDestination, destination);

@@ -1,19 +1,10 @@
-/* nova/arch/gicv3/regs.h
- *
- * GICv3 memory-mapped register layout — offsets and bit fields fixed by
- * the GIC architecture. The single source shared by everything that
- * programs or emulates a GICv3 frame:
- *   - the board GIC driver        (EL2, physical GIC bring-up)
+/* GICv3 memory-mapped register layout: offsets and bit fields fixed by the GIC architecture, shared by
+ *   - the board GIC driver    (EL2, physical GIC bring-up)
  *   - the vgic component      (EL2, register emulation)
- *   - demo guest helpers          (EL1, guest programming the vGIC)
+ *   - demo guest helpers      (EL1, guest programming the vGIC)
  *
- * Only architecture facts belong here; frame base addresses are board /
- * guest-platform decisions and advertised identification values are
- * emulation policy.
- *
- * Plain #defines only: this header must survive the assembler and the
- * C/C++ compilers alike.
- */
+ * Frame bases (board/guest platform) and advertised IDs (emulation policy) stay out. Plain #defines only: this
+ * header must survive the assembler and the C/C++ compilers alike. */
 
 #ifndef NOVA_GICV3_REGS_H
 #define NOVA_GICV3_REGS_H
@@ -97,14 +88,9 @@
 #define NOVA_GICR_ICFGR1     (NOVA_GICR_SGI_FRAME + 0x0C04)
 #define NOVA_GICR_IGRPMODR0  (NOVA_GICR_SGI_FRAME + 0x0D00)
 
-/* Virtual CPU interface list registers: ICH_LR<n>_EL2 (IHI 0069 §9.4.6).
- * The state field is the entire contract between whatever fills a list
- * register and whatever reads one back — the delivery logic that writes
- * them, the entry path that loads them into hardware, and the bridge
- * that decodes the shadow copy for a reader.
- *
- * Bare hex: no ULL suffix survives the assembler, so bit positions stay
- * in the comments. */
+/* Virtual CPU interface list registers: ICH_LR<n>_EL2 (IHI 0069 §9.4.6). The state field is the contract
+ * between the delivery logic, the entry path that loads LRs and the bridge that decodes their shadow.
+ * Bare hex: no ULL suffix survives the assembler, so bit positions stay in the comments. */
 #define NOVA_ICH_LR_STATE_MASK     0xC000000000000000 /* bits 63:62; 00 = inactive */
 #define NOVA_ICH_LR_STATE_PENDING  0x4000000000000000
 #define NOVA_ICH_LR_STATE_ACTIVE   0x8000000000000000 /* acknowledged, not deactivated */

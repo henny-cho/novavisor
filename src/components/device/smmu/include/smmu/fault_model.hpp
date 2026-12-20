@@ -111,11 +111,8 @@ struct DecodedEvent {
   return false;
 }
 
-// A record as the device writes it, spelled in literal words. The field
-// positions are the architecture's, so they are pinned against literals
-// rather than against the constants the decoder reads them with: a shift
-// that moved would still decode self-consistently, and the quarantine it
-// triggers would isolate a VM that never issued the transaction.
+// A record as the device writes it, in literal words: pinned against the architecture, not the decoder's
+// constants, since a moved shift would decode self-consistently and quarantine an innocent VM.
 static_assert(
     [] {
       const DecodedEvent fault =

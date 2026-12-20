@@ -1,11 +1,5 @@
-/* nova/abi/guest_layout.h
- *
- * Guest memory window shared by the selected project configuration and
- * guest linker script for Stage 2 mapping, entry, stack, and DTB placement.
- *
- * Plain #defines only: this header must survive the assembler, the
- * linker-script preprocessor, and the C/C++ compilers alike.
- */
+/* Guest memory window shared by the project configuration and the guest linker script: Stage 2 mapping,
+ * entry, stack and DTB placement. Plain #defines: assembler, linker-script preprocessor and C/C++ alike. */
 
 #ifndef NOVA_GUEST_LAYOUT_H
 #define NOVA_GUEST_LAYOUT_H
@@ -54,13 +48,8 @@
 #define NOVA_EDU_BAR0_SIZE 0x00100000
 #define NOVA_EDU_SPI       37
 
-/* Guest DTB: each guest's configuration blob (built by novakit.image.dtb)
- * is copied to the top of that guest's configured window before the
- * pristine snapshot, and its IPA is handed to the boot vCPU in x0
- * (Linux boot protocol shape). The runtime guest table computes the
- * per-guest IPA (window end - this reservation); the demo linker
- * script derives its link-time __stack_top from the same reservation
- * at the minimum (NOVA_GUEST_IPA_SIZE) window top. */
+/* Each guest's DTB sits at the top of its window, copied before the pristine snapshot, with its IPA in the
+ * boot vCPU's x0. The guest table and the demo linker script's __stack_top both derive from this size. */
 #define NOVA_GUEST_DTB_SIZE 0x00002000 /* 8 KiB */
 
 // NOLINTEND(cppcoreguidelines-macro-usage, cppcoreguidelines-macro-to-enum, modernize-macro-to-enum)

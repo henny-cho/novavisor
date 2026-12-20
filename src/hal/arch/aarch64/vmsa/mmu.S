@@ -1,23 +1,15 @@
-// hal/arch/aarch64/vmsa/mmu.S
-//
 // MMU primitives: EL2's own Stage-1 regime (called from boot paths)
 // and Stage 2 (called from the core_mmu component).
 //
 // Contract:
-//   void nova_el2_stage1_enable(uint64_t ttbr0, uint64_t tcr,
-//                               uint64_t mair, uint64_t sctlr);
-//       Loads the EL2 Stage-1 translation registers, discards stale
-//       EL2 TLB and I-cache contents, then writes SCTLR_EL2 as a
-//       whole (M+C+I+WXN — never a read-modify of firmware state).
-//       Leaf and stack-free: the secondary entry calls it before the
-//       core has a stack, so only x0-x3 and lr may be used.
+//   void nova_el2_stage1_enable(uint64_t ttbr0, uint64_t tcr, uint64_t mair, uint64_t sctlr);
+//       Loads the EL2 Stage-1 registers, drops stale EL2 TLB and I-cache contents, then writes SCTLR_EL2 whole
+//       (M+C+I+WXN, never a read-modify of firmware state). Leaf and stack-free (secondaries call it before
+//       they have a stack): only x0-x3 and lr.
 //
 //   void nova_dcache_inv_all(void);
-//       Invalidate (no writeback) every data/unified cache level to
-//       the point of coherency, by set/way. Cold-boot only, before
-//       BSS zeroing: discards whatever firmware left in the hierarchy
-//       so nothing stale can evict over EL2's pre-MMU RAM writes.
-//       Leaf and stack-free; clobbers x0-x10.
+//       Invalidates (no writeback) every data/unified level to PoC by set/way. Cold boot only, before BSS
+//       zeroing, so nothing firmware left can evict over EL2's pre-MMU RAM writes. Leaf, stack-free; x0-x10.
 //
 //   void nova_stage2_activate(uint64_t vttbr, uint64_t vtcr, uint64_t hcr, uint64_t mdcr);
 //       x0 = VTTBR_EL2 value (L1 table PA | VMID<<48)
@@ -28,12 +20,8 @@
 //
 //   void nova_stage2_switch(uint64_t vttbr);
 //       x0 = VTTBR_EL2 value of the target guest
-//     VM switch on the trap path. No TLB maintenance: entries are
-//     VMID-tagged and the static tables never change after build.
-//     No ISB either: VTTBR affects only EL1&0 translation, which EL2
-//     code never uses, and the ERET back into the guest is itself
-//     context-synchronizing (same contract as VMPIDR/CNTVOFF on the
-//     switch path).
+//     VM switch on the trap path. No TLBI (entries are VMID-tagged; tables never change after build) and no ISB
+//     (VTTBR affects only EL1&0 translation; the ERET into the guest synchronizes, as for VMPIDR/CNTVOFF).
 //
 // Activation barrier ordering (ARM ARM D5.10.1 "TLB maintenance
 // requirements"):

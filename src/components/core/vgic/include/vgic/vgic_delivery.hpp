@@ -1,12 +1,7 @@
 #pragma once
 
-// Pure vGICv3 delivery logic — no bare-metal runtime dependency, fully
-// host-testable. Multiplexes the per-VCPU pending bitmap (register
-// model state, vgic_model.hpp) onto a shadow array of ICH list
-// registers: refill() moves deliverable INTIDs into free LRs in
-// priority order.
-//
-// Reference: Arm IHI 0069 (GICv3/v4 Architecture Specification).
+// Pure vGICv3 delivery: multiplexes each vCPU's pending bitmap (vgic_model.hpp) onto a shadow of the ICH list
+// registers; refill() moves deliverable INTIDs into free LRs in priority order (Arm IHI 0069).
 
 #include "vgic/vgic_model.hpp"
 
@@ -21,10 +16,7 @@ namespace nova::vgic {
 inline constexpr std::size_t kMaxLrs = 16; // architectural maximum
 
 // --- ICH_LR<n>_EL2 field encoding --------------------------------------------
-// Field positions are architecture, so they live in the GICv3 register
-// header everything that programs or emulates a frame already shares.
-// Anything that reads a list register back — including the workbench
-// bridge, which cannot see this file — decodes from that one definition.
+// Field positions come from the shared GICv3 register header, which the workbench bridge decodes too.
 
 inline constexpr std::uint64_t kLrStateMask     = NOVA_ICH_LR_STATE_MASK;
 inline constexpr std::uint64_t kLrStatePending  = NOVA_ICH_LR_STATE_PENDING;
@@ -50,11 +42,8 @@ inline constexpr std::uint64_t kLrVintidMask    = NOVA_ICH_LR_VINTID_MASK;
   return static_cast<std::uint32_t>(lr & kLrVintidMask);
 }
 
-// The list register a refill writes, read back through the accessors
-// that decode it. Group 1 is unconditional (the guest's IGROUPR never
-// reaches here), and EOI maintenance is armed only when the caller asks
-// — an unasked-for maintenance interrupt re-enters EL2 on every
-// deactivate the guest performs.
+// The LR a refill writes, read back through its accessors. Group 1 is unconditional, and EOI maintenance is
+// armed only on request: an unrequested one re-enters EL2 on every guest deactivate.
 static_assert(
     [] {
       const std::uint64_t injected = make_lr(27, 0x80);
@@ -131,11 +120,8 @@ static_assert(
     }(),
     "a live EoI token protects its SPI's pending bit against a guest clear, and nothing else does");
 
-// Harvest EoI'd list registers from the shadow after the caller synced
-// hardware into it: EISR bit i marks LR i as invalid-with-EOI. Consumes
-// the slot's token (valid ones are emitted) and zeroes the shadow LR.
-// `cleared` reports which slots were emptied so the glue can zero the
-// hardware copies.
+// Harvest EOI'd LRs from the shadow the caller synced (EISR bit i: LR i invalid-with-EOI): consume each slot's
+// token, zero the shadow LR, and report the emptied slots in `cleared` for the hardware copies.
 struct EoiHarvest {
   std::array<EoiToken, kMaxLrs> tokens{};
   std::size_t                   count   = 0;
@@ -161,13 +147,8 @@ struct EoiHarvest {
 
 // --- Delivery -----------------------------------------------------------------
 
-// Pending INTIDs the guest is currently willing to take. The enable
-// bit is the single delivery gate — group configuration is stored for
-// read-back only. Every LR is injected as Group 1 (make_lr) no matter
-// how IGROUPR programs the INTID: a secure-convention guest (Zephyr
-// writes IGROUPR0 = 0) would otherwise never receive anything, while
-// its ICC_IGRPEN1 enable takes the Group 1 delivery just fine under
-// DS = 1.
+// Pending INTIDs the guest will take: the enable bit is the only gate. Every LR is Group 1 whatever IGROUPR
+// says, so a secure-convention guest (Zephyr writes IGROUPR0 = 0) still receives under DS = 1.
 [[nodiscard]] inline auto deliverable(const RedistState& r) noexcept -> std::uint32_t {
   return r.pending & r.isenabler0;
 }
@@ -184,21 +165,10 @@ struct EoiHarvest {
   return d.spi_pending & d.spi_enabled & routed;
 }
 
-// Move deliverable pending INTIDs into free list registers, highest
-// priority (lowest value, then lowest INTID) first. An INTID already in
-// flight in an LR cannot be injected twice, so it stays pending until
-// the guest retires the copy it has. It must not arm underflow
-// maintenance by itself: QEMU reports an immediate underflow while free
-// LRs exist, creating an IRQ storm. With a distributor bank, the vCPU's
-// routed SPI set joins the private candidates. Returns true only when a
-// distinct deliverable INTID could not fit because every LR is occupied.
-//
-// Every INTID left pending that way gets EOI maintenance armed on the LR
-// holding it, so the guest's deactivate re-enters EL2 and this refill
-// runs again. Nothing else guarantees that retry: a compute-bound vCPU
-// never reaches the wfi that would re-derive delivery, and the virtual
-// timer is masked at injection time — its dropped copy would leave the
-// guest with no re-arm, no further assertion, and no timekeeping at all.
+// Move deliverable pending INTIDs (with a distributor bank, also the vCPU's routed SPIs) into free LRs, lowest
+// priority value then INTID first. Returns true when an INTID not yet in an LR found none free (the caller arms UIE).
+// One already in an LR stays pending and gets EOI maintenance on that LR instead of UIE, which QEMU raises at once
+// while LRs are free; the guest's deactivate then re-runs this refill even on a vCPU that never reaches wfi.
 inline auto refill(CpuState& c, std::size_t lr_count, DistState* dist = nullptr, std::uint32_t vcpu = 0,
                    std::size_t vcpus = 1, std::array<EoiToken, kNumSpis>* spi_tokens = nullptr) noexcept -> bool {
   constexpr std::uint32_t kPriorityLimit = 0x100; // above every 8-bit priority

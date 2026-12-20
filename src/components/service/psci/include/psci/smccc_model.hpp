@@ -1,20 +1,9 @@
 #pragma once
 
-// Pure SMCCC Arch service dispatch (0x8000_xxxx), host-testable: the calling-convention version, feature
-// discovery and the CPU speculation workarounds. The whole range routes here, so unimplemented IDs answer
-// NOT_SUPPORTED instead of an "unknown HVC" line, and PSCI_FEATURES must report SMCCC_VERSION present (guest
-// Linux gates every SMCCC 1.1 call on that one probe).
-//
-// Workaround policy: NovaVisor exposes the real MIDR (VPIDR_EL2 =
-// MIDR_EL1) and runs no EL2-side mitigation sequence, so a guest applies
-// its own EL1-local mitigations from what it reads. Two answers are
-// therefore available and they are not interchangeable. NOT_REQUIRED
-// asserts *the PE is unaffected* — a claim about the hardware, which
-// only the ID registers can support; a guest that believes it stops
-// mitigating. NOT_SUPPORTED states the plain fact that this conduit
-// carries no mitigation, which leaves the guest on its own tables. So
-// the verdict comes from ID_AA64PFR0/PFR1/ISAR2 and anything short of
-// provably unaffected resolves to NOT_SUPPORTED.
+// Pure SMCCC Arch service dispatch (0x8000_xxxx), host-testable. The whole range routes here, so unimplemented
+// IDs answer NOT_SUPPORTED; PSCI_FEATURES must report SMCCC_VERSION, the probe guest Linux gates SMCCC 1.1 on.
+// Guests see the real MIDR and EL2 runs no mitigation, so a workaround answers NOT_REQUIRED only on
+// ID_AA64PFR0/PFR1/ISAR2 evidence and NOT_SUPPORTED otherwise.
 
 #include "nova/abi/smccc.h"
 #include "nova/arch/cpu_features.hpp"

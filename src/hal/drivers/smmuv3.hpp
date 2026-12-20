@@ -1,10 +1,7 @@
 #pragma once
 
-// hal/drivers/smmuv3.hpp
-//
-// SMMUv3 register-frame accessor, parameterized on the base a
-// board supplies. The command/event protocol lives in the smmu
-// component; this is the seam that reaches the hardware.
+// SMMUv3 register-frame accessor on a board-supplied base; the command and event protocol lives in the smmu
+// component.
 
 #include <cstdint>
 

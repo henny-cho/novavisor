@@ -33,7 +33,7 @@ void emit(VcpuSlot slot) noexcept {
   // path would amplify itself, tens of thousands of records deep, every
   // time a guest printed its boot log.
   trace_emit(NOVA_TRACE_EV_UART_LINE, static_cast<std::uint32_t>(slot.raw()), l.len);
-  console::write(line);
+  console::line(line);
   l.len = 0;
 }
 

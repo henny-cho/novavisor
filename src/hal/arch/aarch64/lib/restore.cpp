@@ -1,9 +1,5 @@
-// hal/arch/aarch64/lib/restore.cpp
-//
-// Warm-reset pristine restore: rewrite a guest window from its
-// snapshot while skipping stores for blocks that already match. The
-// skip is what keeps a restore practical under TCG, where a blind copy
-// of the whole window dominates the reboot latency.
+// Warm-reset pristine restore: rewrite a guest window from its snapshot, skipping stores for blocks that already
+// match, which keeps a restore practical under TCG.
 
 #include "hal/arch/aarch64/lib/word.hpp"
 #include "hal/mem.hpp"

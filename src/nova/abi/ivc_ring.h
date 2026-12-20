@@ -1,17 +1,15 @@
-/* SPSC ring layout inside the IVC shared page, the single source for the guest helper guest_ring.h (also
- * host-tested). Two directional rings, each with one producer and one consumer and no read-modify-write, so
- * load-acquire/store-release suffices even on memory the guests map as Device:
+/* SPSC ring layout inside the IVC shared page, the single source for the guest helper guest_ring.h. Each ring has
+ * one producer and one consumer and no read-modify-write, so acquire/release suffices even on Device memory:
  *
  *   ring 0 at +NOVA_IVC_RING0_OFF   (convention: lower VM index -> higher)
  *   ring 1 at +NOVA_IVC_RING1_OFF   (the reverse direction)
+ *   page tail from +0xF80           demo scratch state
  *
- * Ring layout (per ring, offsets from the ring base):
- *   +0x00  widx (u32) — slots produced, mod-free monotonic; producer-owned
- *   +0x40  ridx (u32) — slots consumed;                     consumer-owned
+ * Ring layout (offsets from the ring base; widx and ridx on separate 64-byte lines; indices wrap naturally):
+ *   +0x00  widx (u32) — slots produced, monotonic; producer-owned   empty when widx == ridx
+ *   +0x40  ridx (u32) — slots consumed;            consumer-owned   full when widx - ridx == NOVA_IVC_RING_SLOTS
  *   +0x80  slots[NOVA_IVC_RING_SLOTS] of u64 payloads
  *
- * widx and ridx sit on separate 64-byte lines; indices wrap naturally (power-of-two slots): empty when
- * widx == ridx, full when widx - ridx == NOVA_IVC_RING_SLOTS. The page tail (0xF80..) is demo scratch state.
  * Plain #defines only: this header must survive C and C++ alike. */
 
 #ifndef NOVA_IVC_RING_H

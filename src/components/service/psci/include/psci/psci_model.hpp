@@ -120,11 +120,8 @@ static_assert(
     }(),
     "a slot the table does not fill answers NOT_SUPPORTED");
 
-// Bit 30 picks the calling convention, never the function — checked
-// across the table so a row added later cannot lose its twin. The same
-// walk asks PSCI_FEATURES about each row: discovery and dispatch read
-// one table, so a function that dispatches must also be reported, in
-// either convention.
+// Across the table, bit 30 picks the calling convention and never the function, and PSCI_FEATURES reports
+// every dispatched row in either convention: discovery and dispatch read one table.
 static_assert(
     [] {
       for (const Entry& entry : kTable) {

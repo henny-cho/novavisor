@@ -41,8 +41,8 @@ TEST(VuartIrq, MisIsRisGatedByImsc) {
 
   u.imsc = kIntRx;
   EXPECT_EQ(mis(u), kIntRx);
-  (void)rx_pop(u);
-  EXPECT_EQ(mis(u), 0U); // draining DR clears the level
+  static_cast<void>(rx_pop(u)); // the byte itself is not under test
+  EXPECT_EQ(mis(u), 0U);        // draining DR clears the level
 }
 
 TEST(VuartReg, DrReadPopsAndFrTracksFifo) {

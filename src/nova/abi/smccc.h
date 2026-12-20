@@ -1,21 +1,7 @@
-/* nova/abi/smccc.h
- *
- * SMCCC Arch service function IDs and return codes (Arm DEN0028) — the
- * range guests probe for firmware capabilities that are not PSCI:
- * calling-convention version, feature discovery, SoC identity, and the
- * CPU speculation workarounds.
- *
- * Why the hypervisor must own this: guest Linux gates all of SMCCC 1.1
- * on PSCI_FEATURES(SMCCC_VERSION). Answering NOT_SUPPORTED there makes
- * the guest fall back to 1.0, which has no conduit for the workaround
- * calls — so on a real Neoverse part the guest's Spectre-v2 and BHB
- * firmware mitigations silently do nothing and sysfs reports
- * "Vulnerable". QEMU's TCG CPU hides this because the guest sees no
- * affected MIDR.
- *
- * Plain #defines only: this header must survive the assembler and the
- * C/C++ compilers alike.
- */
+/* SMCCC Arch service IDs and return codes (Arm DEN0028): version, feature discovery, SoC identity and the
+ * speculation workarounds. EL2 answers them because guest Linux gates SMCCC 1.1 on PSCI_FEATURES, and its 1.0
+ * fallback has no workaround conduit, so Spectre-v2/BHB firmware mitigations would silently do nothing.
+ * Plain #defines only: this header must survive the assembler and the C/C++ compilers alike. */
 
 #ifndef NOVA_SMCCC_H
 #define NOVA_SMCCC_H

@@ -1,11 +1,7 @@
 #pragma once
 
-// hal/arch/aarch64/lib/word.hpp
-//
-// Word-alignment predicates shared by the strict-alignment libc
-// routines and the pristine-restore loop. Both run with the EL2 MMU
-// off, where every access is Device memory and must be size-aligned,
-// so both gate their wide paths on the same test.
+// Word-alignment predicates shared by the mem* routines and the pristine-restore loop: both take their word
+// path only when source and destination are co-aligned.
 
 #include <cstdint>
 

@@ -1,10 +1,7 @@
 #pragma once
 
-// Register-level SMMUv3 protocol: control handshakes, command-queue
-// submission, the bring-up sequence and event-queue draining. Every access
-// goes through the `Hw` seam (read32/write32/write64/publish_memory/
-// acquire_memory), so the whole sequence runs against a fake device on the
-// host. No hal/* dependency here — the runtime glue binds the real frame.
+// Register-level SMMUv3 protocol: handshakes, command submission, bring-up and event draining. Every access
+// goes through the `Hw` seam, so the whole sequence runs against a fake device on the host.
 
 #include "nova/arch/smmuv3/regs.hpp"
 #include "smmu/command_model.hpp"
@@ -64,11 +61,8 @@ template <typename Hw>
   return false;
 }
 
-// Producer side of the device-shared command queue. `entries` spans the ring
-// itself (size == 1 << queue.log2_entries); `queue` carries the ring geometry
-// and mirrors CMDQ_PROD, and is the state the caller's lock protects — a
-// submit outside that lock would corrupt it silently. Its consumer field is
-// a per-submit snapshot of CMDQ_CONS, not state this side owns.
+// Producer side of the device-shared command queue: `entries` is the ring (1 << queue.log2_entries) and `queue`
+// mirrors CMDQ_PROD under the caller's lock; its consumer field is a per-submit CMDQ_CONS snapshot.
 template <typename Hw>
 struct CommandRing {
   std::span<CommandEntry> entries;

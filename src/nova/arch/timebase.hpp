@@ -11,11 +11,8 @@
 
 namespace nova::arch {
 
-// The usable window. Arm recommends a 1–50 MHz system counter; the
-// bounds are deliberately wider so legitimate outlier silicon is not
-// refused, while a value this far outside means the register was never
-// correctly programmed — the same firmware bug as zero, just less
-// obvious. Both fail loud rather than run with collapsed deadlines.
+// The accepted counter window, wider than Arm's recommended 1–50 MHz so outlier silicon passes; a value outside
+// it is an unprogrammed register, refused like zero rather than run with collapsed deadlines.
 inline constexpr std::uint64_t kMinCounterHz = 1'000'000;
 inline constexpr std::uint64_t kMaxCounterHz = 1'000'000'000;
 
@@ -100,13 +97,8 @@ template <std::uint64_t PerSecond>
   return to_ticks<1'000'000>(hz, us);
 }
 
-// The second guard, at the exact remainder where it starts refusing.
-// The whole seconds alone fit — the first guard admitted them — and it
-// is the sub-second part that carries the sum past the end of the
-// counter. On the fastest rate EL2 accepts, the room left above those
-// seconds is kMax % hz ticks, so the largest remainder that still fits
-// is that many ticks' worth and the next one over is refused. A plan
-// that wrapped instead would arm a deadline already in the past.
+// The second guard at its exact edge: on the fastest accepted rate whole seconds fit, and the largest
+// sub-second remainder that still fits is kMax % hz ticks; one more is refused rather than wrapping.
 static_assert(
     [] {
       constexpr std::uint64_t kMax    = std::numeric_limits<std::uint64_t>::max();

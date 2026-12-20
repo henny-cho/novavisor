@@ -44,7 +44,7 @@ void inject(VmId vm, std::uint8_t byte) noexcept {
     sync::Guard guard{g_lock[vm]};
     UartState&  u   = g_uart[vm];
     const bool  was = mis(u) != 0U;
-    (void)rx_push(u, byte);
+    static_cast<void>(rx_push(u, byte));
     raise = !was && mis(u) != 0U;
   }
   if (raise) {
@@ -60,8 +60,11 @@ void log_raz_wi(VmId vm, std::uint64_t off) noexcept {
 
 void init() noexcept {
   console::rx_irq_enable();
-  (void)gic::enable_spi(kPhysicalUartSpi, cpu::kBootCpu);
-  console::write("vuart: PL011 emulation active, host RX -> focus VM\n");
+  if (gic::enable_spi(kPhysicalUartSpi, cpu::kBootCpu)) {
+    console::line("vuart: PL011 emulation active, host RX -> focus VM\n");
+  } else {
+    console::line("vuart: PL011 emulation active, host RX unavailable: console SPI not routable\n");
+  }
 }
 
 } // namespace nova::vuart

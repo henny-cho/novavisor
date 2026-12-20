@@ -49,70 +49,26 @@ namespace {
 } // namespace
 
 void dump_trap_context(const TrapContext* ctx) noexcept {
-  using console::write;
-  using console::write_dec64;
-  using console::write_hex64;
-
   const diag::El2State state = diag::snapshot();
   const auto           ec    = esr::get_ec(ctx->esr);
 
-  write("--- EL2 TRAP DUMP ---\n");
-
-  write("CPU     : ");
-  write_dec64(cpu::id().raw());
-  write("  EC : 0x");
-  write_hex64(static_cast<std::uint64_t>(ec));
-  write(" (");
-  write(ec_name(ec));
-  write(")\n");
-
-  write("ESR_EL2 : 0x");
-  write_hex64(ctx->esr);
-  write("  FAR_EL2 : 0x");
-  write_hex64(ctx->far);
-  write("\n");
-
-  write("HPFAR   : 0x");
-  write_hex64(state.hpfar);
-  write("  (IPA 0x");
-  write_hex64(esr::fault_ipa(state.hpfar, 0));
-  write(")\n");
-
-  write("ELR_EL2 : 0x");
-  write_hex64(ctx->elr);
-  write("  (text+0x");
-  write_hex64(ctx->elr - state.text_base);
-  write(")\n");
-
-  write("SPSR    : 0x");
-  write_hex64(ctx->spsr);
-  write("\n");
-
-  // The frame sits at the fault-time SP (vec.S allocates it there), so
-  // SP_EL2 is recoverable without having been saved.
-  write("SP_EL1  : 0x");
-  write_hex64(ctx->sp);
-  write("  SP_EL2  : 0x");
-  write_hex64(reinterpret_cast<std::uint64_t>(ctx) + sizeof(TrapContext));
-  write("\n");
-
-  write("VBAR    : 0x");
-  write_hex64(state.vbar);
-  write("  SCTLR : 0x");
-  write_hex64(state.sctlr);
-  write("  HCR : 0x");
-  write_hex64(state.hcr);
-  write("\n");
-
+  console::line("--- EL2 TRAP DUMP ---\n");
+  console::line("CPU     : ", console::Dec{cpu::id().raw()}, "  EC : 0x", console::Hex{static_cast<std::uint64_t>(ec)},
+                " (", ec_name(ec), ")\n");
+  console::line("ESR_EL2 : 0x", console::Hex{ctx->esr}, "  FAR_EL2 : 0x", console::Hex{ctx->far}, "\n");
+  console::line("HPFAR   : 0x", console::Hex{state.hpfar}, "  (IPA 0x", console::Hex{esr::fault_ipa(state.hpfar, 0)},
+                ")\n");
+  console::line("ELR_EL2 : 0x", console::Hex{ctx->elr}, "  (text+0x", console::Hex{ctx->elr - state.text_base}, ")\n");
+  console::line("SPSR    : 0x", console::Hex{ctx->spsr}, "\n");
+  // The frame sits at the fault-time SP (vec.S allocates it there), so SP_EL2 needs no saved copy.
+  console::line("SP_EL1  : 0x", console::Hex{ctx->sp}, "  SP_EL2  : 0x",
+                console::Hex{reinterpret_cast<std::uint64_t>(ctx) + sizeof(TrapContext)}, "\n");
+  console::line("VBAR    : 0x", console::Hex{state.vbar}, "  SCTLR : 0x", console::Hex{state.sctlr}, "  HCR : 0x",
+                console::Hex{state.hcr}, "\n");
   for (std::size_t i = 0; i < ctx->x.size(); ++i) {
-    write("x");
-    write_dec64(i);
-    write(" : 0x");
-    write_hex64(ctx->x[i]);
-    write("\n");
+    console::line("x", console::Dec{i}, " : 0x", console::Hex{ctx->x[i]}, "\n");
   }
-
-  write("---------------------\n");
+  console::line("---------------------\n");
 }
 
 } // namespace nova

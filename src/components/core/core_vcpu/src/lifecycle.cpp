@@ -42,11 +42,8 @@ auto next_generation(VmId vm) noexcept -> std::uint64_t {
   return sync::next_nonzero(g_vm_generation[vm]);
 }
 
-// Reset a vCPU to a fresh execution context at `entry`. GP registers
-// are zeroed so no EL2 (or previous-guest) values leak into it; x0
-// carries `arg` (PSCI CPU_ON context_id — zero for a descriptor boot).
-// Affinity-agnostic: touches only the slot's own banks, so the boot
-// core may run it for every slot.
+// Reset a vCPU to a fresh context at `entry` with zeroed GP registers; x0 = `arg`, the DTB IPA (0 without one)
+// at boot or the PSCI CPU_ON context_id. Touches only the slot's own banks, so the boot core may seed any slot.
 void seed_context(VcpuSlot slot, std::uint64_t entry, std::uint64_t sp, std::uint64_t arg) noexcept {
   Vcpu& v    = g_vcpus[slot];
   v.ctx      = TrapContext{};

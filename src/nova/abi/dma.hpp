@@ -35,12 +35,8 @@ struct DeviceStream {
   std::uint32_t stream_id = 0;
 };
 
-// An isolated translation fault, as the VM owner needs to hear it: which
-// VM, which stream, and which generation of that VM was live when the
-// fault was quarantined. Lives here rather than in the SMMU component
-// because the component that reports faults and the one that recovers
-// from them must compile independently — a composition can include
-// either without the other.
+// An isolated translation fault as the VM owner hears it: VM, stream, and the VM generation live at quarantine.
+// Here so the component that reports faults and the one that recovers compile without each other.
 struct FaultNotice {
   VmId          owner_vm;
   std::uint32_t stream_id  = 0;

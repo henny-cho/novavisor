@@ -28,7 +28,7 @@ constexpr std::string_view kBanner = "NovaVisor booted\n";
 inline void print_payload() noexcept {
   const std::span<const GuestDescriptor> guests = guest_table();
   if (guests.empty()) {
-    console::write("[nova] payload none\n");
+    console::line("[nova] payload none\n");
     return;
   }
   console::line("[nova] payload crc=", console::Hex{guests[0].payload_checksum},
@@ -59,7 +59,7 @@ inline void print_identity() noexcept {
                 " cores=", console::Dec{cpu::kMaxCpus}, " cntfrq=", console::Dec{hyp_timer::freq()}, "\n");
   print_payload();
   print_speculation();
-  console::write(kBanner);
+  console::line(kBanner);
 }
 
 } // namespace boot_msg_detail

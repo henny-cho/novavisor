@@ -1,12 +1,7 @@
 #pragma once
 
-// nova/arch/gicv3/vtr.hpp
-//
-// ICH_VTR_EL2-derived interface facts and the two register views that
-// must track them (Arm IHI 0069 §9.4.19): the ICC_CTLR_EL1 value the
-// vGIC emulates for guests, and the ICH_VMCR_EL2 reset value whose
-// binary points must not fall below the implemented minimum. Pure and
-// host-testable; the raw ICH_VTR value comes in through the hal facade.
+// ICH_VTR_EL2-derived interface facts and the views that track them (IHI 0069 §9.4.19): the ICC_CTLR_EL1 value
+// guests read and the ICH_VMCR_EL2 reset, whose binary points stay at or above the implemented minimum.
 
 #include <cstddef>
 #include <cstdint>

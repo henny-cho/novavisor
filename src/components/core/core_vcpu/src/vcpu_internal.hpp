@@ -26,22 +26,11 @@ namespace nova::vcpu {
 // The guest unmasks I itself once its vector table is installed.
 inline constexpr std::uint64_t kSpsrEl1h = 0x3C5ULL;
 
-// Preemption quantum. Converted to counter ticks at init from the
-// platform clock; board-specific tuning waits for a second board
-// (single-source trigger discipline).
+// Preemption quantum, converted to counter ticks at init from the platform clock.
 inline constexpr std::uint64_t kSliceMs = 10;
 
-// How far the quantum may be moved at runtime, and the ends that fall
-// out of it. A decade either side of the boot value: nearer the bottom
-// it approaches the cost of the switch it schedules and the machine
-// spends its time changing guests, nearer the top the other budgets
-// this firmware counts in milliseconds start to be decided by the
-// scheduler rather than by their own timers. An experiment moves the
-// quantum; it does not redesign the scheduler.
-//
-// The band is spelled here, once. set_slice_us() refuses outside it and
-// slice_band() publishes it, so a host offering choices is offering what
-// this machine takes rather than what its sources once said.
+// The quantum's runtime band, a decade either side of the boot value: lower approaches the switch's own cost,
+// higher lets the scheduler decide other millisecond budgets. set_slice_us() and slice_band() both read it.
 inline constexpr std::uint64_t kSliceSpan  = 10;
 inline constexpr std::uint64_t kSliceUs    = kSliceMs * 1000;
 inline constexpr std::uint64_t kSliceMinUs = kSliceUs / kSliceSpan;
@@ -72,12 +61,8 @@ static_assert(std::atomic<PowerState>::is_always_lock_free);
 // reset fan-out, and console liveness use this minimal published view.
 extern DomainArray<VcpuSlot, std::atomic<PowerState>> g_published_state;
 
-// Per-VM virtual-counter offset (CNTVCT = CNTPCT - offset), written on
-// every switch-in like VTTBR. Cold start and warm reset re-base it to
-// the current physical count, so a VM's virtual counter starts near
-// zero on every (re)boot — a rebooted guest never sees time jump.
-// A VM's vCPUs can run on different cores, so every switch-in reads a
-// release-published value instead of racing an owner-core reset write.
+// Per-VM CNTVOFF (CNTVCT = CNTPCT - offset), re-based at cold start and warm reset so a VM's counter restarts
+// near zero. Release-published, since a VM's vCPUs switch in on different cores.
 extern DomainArray<VmId, std::atomic<std::uint64_t>> g_cntvoff;
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 

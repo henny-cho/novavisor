@@ -651,12 +651,8 @@ TEST_F(SmmuHwDriver, DrainEventsDeliversRecordsInOrderAndReleasesSlots) {
   }
   EXPECT_EQ(consumer, 3U);
 
-  // The whole ordering, because each half fails differently: the
-  // acquire must precede the record reads or they may predate what the
-  // device wrote, and the release must follow them or the device may
-  // overwrite a slot still being read. Neither barrier is visible in
-  // the result, so without this both can be deleted outright and every
-  // gate stays green.
+  // Acquire before the record reads, release after them: deleting either barrier leaves the result unchanged,
+  // so only the recorded order shows it.
   const std::size_t acquire     = barrier_index(Op::kAcquire);
   const std::size_t release     = barrier_index(Op::kPublish);
   const std::size_t consumed_at = write_index(regs::kEvtqCons, 3U);

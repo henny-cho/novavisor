@@ -26,12 +26,8 @@ struct TestTables {
   }
 };
 
-// The guest's own RAM, and nothing beside it. The CPU's Stage 2 also
-// maps the IVC shared page and the assigned device's register window; a
-// device walking these tables would gain DMA access to both, so their
-// absence is the whole reason the DMA table set is built separately from
-// the CPU's. Both halves are asserted: a builder that mapped nothing at
-// all would satisfy the absences on its own.
+// The guest's RAM and nothing else: the CPU's Stage 2 also maps the IVC page and the device window, which a
+// device must not reach. Both halves are asserted, since an empty table satisfies the absences alone.
 TEST(SmmuDmaTable, MapsOnlyGuestRam) {
   TestTables                tables{};
   auto                      view = tables.view();

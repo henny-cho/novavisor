@@ -1,13 +1,7 @@
 #pragma once
 
-// hal/platform.hpp
-//
-// Build identity facade: which board and which composition this image
-// is. The boot report needs both, and generic code may not name a board
-// (the platform boundary check rejects board names in the
-// reusable trees) — so the board string comes from the board tree and
-// the profile name from the build system, and this is the one place
-// components read either.
+// Build identity facade: the board name from the board tree and the profile from the build system, the one
+// place components read either (generic code may not name a board).
 
 #include "hal/board/active/board.hpp"
 

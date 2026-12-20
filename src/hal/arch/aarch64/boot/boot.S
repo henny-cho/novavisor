@@ -1,5 +1,3 @@
-// boot.S - Hardware Initialization Assembly
-//
 // Two entry points:
 //   _start               — cold boot, primary core only. Secondaries are
 //                          held powered off by firmware (PSCI) until the
@@ -7,9 +5,9 @@
 //                          reaches _start anyway is parked.
 //   nova_secondary_entry — PSCI CPU_ON target for secondary cores.
 //                          x0 = this core's index (CPU_ON context id).
-//                          Per-core setup only: stack + vectors. BSS and
-//                          all shared state were initialized by the
-//                          primary before CPU_ON was issued.
+//                          Per-core setup only: Stage-1 MMU, stack and
+//                          vectors. BSS and all shared state were
+//                          initialized by the primary before CPU_ON.
 
 #include "hal/arch/aarch64/boot/el2_stack.h"
 #include "hal/board/active/board_layout.h"
@@ -83,11 +81,8 @@ _start:
     // everything else: from here on EL2 runs cacheable and W^X.
     bl nova_el2_mmu_init
 
-    // Unmask SError only now: the fatal-vector report path needs the
-    // console lock and panic owner word, which live in BSS — an abort
-    // surfacing earlier would have parked through garbage state. IRQ/
-    // FIQ stay masked at EL2 for good (HCR.IMO/FMO deliver them from
-    // guest context only).
+    // Unmask SError only now that the report path's BSS state (console lock, panic owner) exists. IRQ and FIQ
+    // stay masked at EL2 for good: HCR.IMO/FMO take them from guest context only.
     msr daifclr, #4
 
     // Branch to C++ main entry
@@ -97,12 +92,8 @@ _start:
     wfi
     b .Lhang
 
-// Pre-console failure breadcrumbs. The shared console does not exist
-// yet; poke the board UART directly. Firmware normally leaves it
-// enabled, but a UART handed over disabled swallows every byte and the
-// park becomes indistinguishable from a dead board — so enable what we
-// need first. Register layout is shared with the C++ driver
-// (nova/arch/pl011/regs.h); only the baud rate stays firmware's.
+// Pre-console failure breadcrumbs straight to the board UART, enabled first since a disabled one swallows every
+// byte (register layout from nova/arch/pl011/regs.h; the baud rate stays firmware's).
 .Lhang_not_el2:
     adr x0, .Lmsg_not_el2
     bl  boot_puts
@@ -157,12 +148,8 @@ nova_secondary_entry:
     mrs x0, midr_el1
     msr vpidr_el2, x0
 
-    // Enable this core's Stage-1 regime before touching the stack or
-    // any shared data: reading a runtime-set global here would be a
-    // non-cacheable access racing the primary's cached writes, so the
-    // root symbol and register values are link/compile-time constants.
-    // PSCI hands the core over with its local caches invalidated; the
-    // table walk itself is cacheable and therefore coherent.
+    // Stage 1 on before the stack or any shared data, from link-time constants only: a runtime global read now
+    // would be non-cacheable and race the primary's cached writes. The cacheable table walk is coherent.
     ldr x0, =nova_el2_l1_root
     ldr x1, =NOVA_EL2_TCR
     ldr x2, =NOVA_EL2_MAIR

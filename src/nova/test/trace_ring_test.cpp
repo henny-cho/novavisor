@@ -1,11 +1,5 @@
-// Host-side tests for nova/trace.hpp — the overwriting ring, under real
-// thread concurrency.
-//
-// The contract this has to prove is unusual: the writer must never be
-// slowed or stopped by the reader, so loss is allowed. What is *not*
-// allowed is loss the reader cannot detect, or a record it reads as
-// whole when it was half written. Both are checked below against a
-// writer running flat out on another thread.
+// The trace ring under real thread concurrency: loss is allowed, but never loss a reader cannot detect or a
+// half-written record read as whole, against a writer running flat out on another thread.
 
 #include "nova/trace.hpp"
 
@@ -24,11 +18,8 @@ using nova::trace::Ring;
 
 // One region's worth of bytes, aligned like the real reserved page.
 //
-// Sized from the capacity it wants rather than the other way round, and
-// then asserted to divide back into it: region_size() and
-// records_per_ring() are inverses, and a fixture that proves it round
-// trips is a cheaper statement of the property than a separate test.
-// The board's real depth would put megabytes on the stack per case.
+// Sized from the capacity it wants and asserted to divide back into it: region_size() and records_per_ring()
+// are inverses. The board's real depth would put megabytes on the stack.
 template <std::size_t Rings, std::size_t Capacity = 64>
 struct alignas(64) Region {
   static constexpr std::size_t kCapacity = Capacity;
@@ -46,12 +37,7 @@ struct alignas(64) Region {
   void format(std::uint32_t freq_hz) noexcept { nova::trace::format(base(), Rings, Capacity, freq_hz); }
 };
 
-// The oldest index still intact when the writer's head reads `head`.
-//
-// One short of the capacity, and that is not caution: head at H means
-// the writer has published H records and is *inside* the slot for index
-// H — which is the slot index H - capacity occupies. That record is
-// already being destroyed, so the recoverable depth is capacity - 1.
+// The oldest index still intact at `head`: the writer at H is already inside the slot record H - capacity holds.
 constexpr auto oldest_intact(std::uint64_t head, std::uint64_t capacity) noexcept -> std::uint64_t {
   return head >= capacity ? head - capacity + 1 : 0;
 }
@@ -85,11 +71,8 @@ auto drain(void* base, std::size_t index, std::uint64_t cursor, std::uint64_t ca
     out.records.erase(out.records.begin(), out.records.begin() + static_cast<long>(drop));
   }
   out.head = before;
-  // Derived, never accumulated: the cursor advanced over `before -
-  // cursor` records and kept some of them, so the rest are the loss by
-  // definition. Counting the two skipped spans separately double-counts
-  // wherever they overlap, which is exactly what a lapping writer makes
-  // them do.
+  // Derived, never accumulated: of the `before - cursor` records passed, those not kept are lost. Counting the
+  // two skipped spans separately double-counts where a lapping writer makes them overlap.
   out.lost = (before - cursor) - out.records.size();
   return out;
 }
@@ -231,11 +214,7 @@ TEST(TraceRing, TheWriterNeverStopsAndTheReaderIsToldWhatItMissed) {
   EXPECT_EQ(ring.head(), total);
 
   const Drain out = drain(region.base(), 0, 0, capacity);
-  // One short of the capacity: the slot the writer would fill next is
-  // the one holding the oldest record, and nothing in the region
-  // distinguishes "head is resting here" from "the writer is halfway
-  // through this slot". The count of the rest is reported rather than
-  // silently absent.
+  // One short of capacity: the next slot holds the oldest record and may be mid-write, so it counts as lost.
   EXPECT_EQ(out.records.size(), capacity - 1);
   EXPECT_EQ(out.lost, total - capacity + 1);
   EXPECT_EQ(out.records.front().ts, total - capacity + 1);

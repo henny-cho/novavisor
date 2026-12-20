@@ -228,11 +228,11 @@ void fail_vm(VmId vm, const char* reason) noexcept {
     return State::kUnavailable;
   }
   if (!device::configure_bar()) {
-    console::write("[dma] device configuration failed\n");
+    console::line("[dma] device configuration failed\n");
     return State::kFailed;
   }
   if (!prepare_interrupt(device_id, owner_vm)) {
-    console::write("[dma] interrupt configuration failed\n");
+    console::line("[dma] interrupt configuration failed\n");
     return State::kFailed;
   }
   return State::kQuiesced;
@@ -246,7 +246,7 @@ void init() noexcept {
     g_registry_valid = valid;
   }
   if (!valid) {
-    console::write("[dma] device registry configuration failed\n");
+    console::line("[dma] device registry configuration failed\n");
     return;
   }
 
@@ -399,11 +399,6 @@ auto resume_vm(VmId vm, std::uint64_t generation) noexcept -> bool {
 auto can_start(VmId vm) noexcept -> bool {
   sync::Guard guard{g_lock};
   return g_registry_valid && !g_registry.owner_failed(vm);
-}
-
-auto is_active(VmId vm, std::uint64_t generation) noexcept -> bool {
-  sync::Guard guard{g_lock};
-  return g_registry_valid && g_registry.owner_active(vm, generation);
 }
 
 auto start_dma(dma::DeviceId device_id, VmId vm, std::uint64_t generation, std::uint64_t source,

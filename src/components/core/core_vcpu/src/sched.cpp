@@ -143,11 +143,8 @@ auto pick_next() noexcept -> std::optional<VcpuSlot> {
   return sched::pick_next(std::span{s.data(), g_count}, vgic::resident());
 }
 
-// Swap the resident VCPU: park the outgoing guest's state (trap frame,
-// EL1 bank, vGIC CPU interface), load the incoming one, retarget
-// Stage 2. The caller returns through vec.S which restores *frame — now
-// the new guest. The outgoing state survives as set by the caller
-// (kBlocked/kOff); a still-running one becomes kReady.
+// Swap the resident vCPU: park the outgoing one (trap frame, EL1 bank, vGIC interface), load the incoming one
+// and retarget Stage 2; vec.S then restores *frame as the new guest. A still-running outgoing vCPU becomes kReady.
 void switch_to(TrapContext* frame, VcpuSlot next_slot) noexcept {
   CpuSched&                     cs   = g_sched.local();
   Vcpu&                         next = g_vcpus[next_slot];
@@ -322,12 +319,8 @@ auto slice_band() noexcept -> SliceBand {
   return {.min_us = kSliceMinUs, .default_us = kSliceUs, .max_us = kSliceMaxUs};
 }
 
-// Move the preemption quantum, machine-wide.
-//
-// Takes effect where the quantum is armed: this core re-arms now, and a
-// peer picks the new value up at its next ready-set change — the same
-// moment it would have read the old one. Nothing already armed is
-// shortened, so a guest mid-slice keeps the turn it was given.
+// Move the machine-wide preemption quantum. This core restarts its slice at the new length now; a peer keeps its
+// armed slice and takes the new value at its next ready-set change.
 auto set_slice_us(std::uint64_t microseconds) noexcept -> bool {
   if (microseconds < kSliceMinUs || microseconds > kSliceMaxUs) {
     return false;
@@ -374,11 +367,8 @@ namespace {
 void block_current(VcpuSlot self) noexcept {
   g_vcpus[self].state = sched::State::kBlocked;
 
-  // The resident CNTV is live in hardware, but once parked in the EL1
-  // bank it can never meet its condition — mirror an armed, unmasked
-  // timer into a soft-timer wake-up at the same absolute deadline.
-  // CVAL is virtual time; the CNTHP comparator is physical — re-base
-  // through the VM's CNTVOFF.
+  // A parked CNTV can never fire, so mirror an armed, unmasked one into a soft-timer wake-up at the same
+  // deadline, re-based from virtual to physical time through the VM's CNTVOFF.
   const std::uint64_t ctl = hyp_timer::guest_cntv_ctl();
   if ((ctl & hyp_timer::kCntCtlEnable) != 0 && (ctl & hyp_timer::kCntCtlImask) == 0) {
     soft_timer::arm<&on_cntv_wake>(g_cntv_wake[self],

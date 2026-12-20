@@ -177,11 +177,8 @@ static_assert(
   return end;
 }
 
-// Defined by the active project (projects/*/guest_config.cpp). Never
-// empty, at most kMaxGuests entries; entry [0] is the boot guest
-// (vcpu 0 on core 0), further entries start off and are launched via
-// HVC_VM_START. Only vcpu 0 boots with a VM; secondary vCPUs stay off
-// until the guest brings them up through PSCI CPU_ON.
+// Defined by the composition root: never empty, at most kMaxGuests. Entry [0] boots (vcpu 0 on core 0); the
+// rest start off until HVC_VM_START, and secondary vCPUs until the guest's PSCI CPU_ON.
 auto guest_table() noexcept -> std::span<const GuestDescriptor>;
 
 // The storage behind it, whole. guest_table() hands back the prefix in

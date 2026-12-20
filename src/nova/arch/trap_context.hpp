@@ -1,12 +1,7 @@
 #pragma once
 
-// nova/arch/trap_context.hpp
-//
-// TrapContext: snapshot of the CPU state at the moment an EL2 exception fires.
-//
-// This struct is laid out to match the register-save sequence in vec.S
-// exactly. Both sides consume the same offset macros from
-// nova/arch/trap_context_offsets.h; change the layout there first.
+// TrapContext: the CPU state at the moment an EL2 exception fires, laid out to match vec.S's save sequence;
+// both take their offsets from trap_context_offsets.h.
 //
 // Layout (288 bytes, 16-byte aligned):
 //   Offset   Field     Content

@@ -1,13 +1,5 @@
-/* nova/arch/trap_context_offsets.h
- *
- * Byte offsets and total size of the TrapContext frame — the single
- * source of truth for the C++ <-> assembly trap ABI. Included by both
- * hal/arch/aarch64/exception/vec.S (frame construction) and nova/arch/trap_context.hpp
- * (struct layout + static_asserts), so the two can never drift apart.
- *
- * Plain #defines only: this header must survive the assembler and the
- * C++ compiler alike.
- */
+/* Byte offsets and size of the TrapContext frame, the single source for vec.S (frame construction) and
+ * trap_context.hpp (struct layout, static_asserts). Plain #defines: the assembler and C++ alike. */
 
 #ifndef NOVA_TRAP_CONTEXT_OFFSETS_H
 #define NOVA_TRAP_CONTEXT_OFFSETS_H

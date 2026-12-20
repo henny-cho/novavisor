@@ -220,18 +220,11 @@ void build() noexcept {
                 static_cast<std::size_t>(guests[i].ipa_size));
   }
 
-  // Status line is rendered from the descriptors so it can never drift
-  // from the mappings that were actually installed.
+  // Rendered from the descriptors, so the status line cannot drift from the installed mappings.
   for (std::size_t i = 0; i < guests.size(); ++i) {
-    console::write("Stage 2: VMID=");
-    console::write_dec64(guests[i].vmid);
-    console::write(" IPA=0x");
-    console::write_hex64(guests[i].ipa_base);
-    console::write("..0x");
-    console::write_hex64(guests[i].ipa_base + guests[i].ipa_size);
-    console::write(" PA=0x");
-    console::write_hex64(guests[i].load_pa);
-    console::write(i == 0 ? " (active)\n" : "\n");
+    console::line("Stage 2: VMID=", console::Dec{guests[i].vmid}, " IPA=0x", console::Hex{guests[i].ipa_base}, "..0x",
+                  console::Hex{guests[i].ipa_base + guests[i].ipa_size}, " PA=0x", console::Hex{guests[i].load_pa},
+                  i == 0 ? " (active)\n" : "\n");
   }
 }
 

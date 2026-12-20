@@ -99,11 +99,8 @@ auto trap::route_lower_sync(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOut
   // as the exception arrived, not as the handler left them.
   trace_emit(NOVA_TRACE_EV_TRAP, static_cast<std::uint32_t>(ec), ctx->esr, ctx->far);
 
-  // Classes whose ELR must be stepped over before their handler runs
-  // (trap_handler/elr_policy.hpp owns the full matrix). Exactly the two
-  // conduits that arrive with ELR at the trapped instruction qualify —
-  // stepping an HVC here would make the guest skip the instruction after
-  // it, and stepping a data abort would skip the access being emulated.
+  // Only the conduits that trap with ELR at the instruction (SMC, WFx) are stepped over before dispatch; an
+  // HVC or a data abort stepped here would skip the next instruction or the access being emulated.
   static_assert(trap::elr_policy(esr::ExceptionClass::kSmcAa64) == trap::ElrAdvance::kBeforeDispatch &&
                 trap::elr_policy(esr::ExceptionClass::kWfx) == trap::ElrAdvance::kBeforeDispatch &&
                 trap::elr_policy(esr::ExceptionClass::kHvcAa64) != trap::ElrAdvance::kBeforeDispatch &&

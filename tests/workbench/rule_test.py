@@ -20,16 +20,11 @@ from novakit.services.workbench import anchors
 from tests import REPO
 
 SOURCE = REPO / "src"
-# Every way the firmware composes a line. Each is a sequence of pieces:
-# string literals interleaved with values.
-# Value emitters print a number in place; the rest print their pieces.
-VALUES = {"console::write_dec64(": "7", "console::write_hex64(": "1f"}
+# Every way the firmware composes a line: string literals interleaved with values.
 # A rate-limited guest line: the VM and the source tag come first, then the pieces.
 GUEST_DIAG = "console_mux::guest_diag("
-CALLS = ("console::line(", "console::write_parts(", "console::write(", GUEST_DIAG, *VALUES)
+CALLS = ("console::line(", GUEST_DIAG)
 STRING = re.compile(r'"((?:[^"\\]|\\.)*)"(?:sv)?\s*$')
-WRAPPER = re.compile(r"^\s*(?:std::(?:array|to_array)\s*[({]|\{)|[)}]\s*$")
-ARRAY = re.compile(r"(?:std::(?:array|to_array)[^{(]*)?[{(]")
 # Escapes the console literals actually use; unicode_escape would mangle
 # the em dashes they are full of.
 ESCAPES = ((r"\n", "\n"), (r"\t", "\t"), (r"\"", '"'), (r"\\\\", "\\"))
@@ -71,7 +66,7 @@ def _rendered(arguments: list[str]) -> str:
     """
     out = []
     for raw in arguments:
-        piece = WRAPPER.sub("", raw).strip()
+        piece = raw.strip()
         literal = STRING.search(piece)
         if literal and piece.startswith('"'):
             text = literal.group(1)
@@ -95,7 +90,7 @@ def _rendered(arguments: list[str]) -> str:
     return "".join(out)
 
 
-def _scan(text: str, start: int, stop_at_comma: bool) -> tuple[list[str], int]:
+def _scan(text: str, start: int) -> tuple[list[str], int]:
     """Walk C++ from `start`, tracking nesting and string literals.
 
     Returns the top-level argument slices and the index just past the
@@ -120,26 +115,11 @@ def _scan(text: str, start: int, stop_at_comma: bool) -> tuple[list[str], int]:
                 parts.append(text[begin:at])
                 return parts, at + 1
             depth -= 1
-        elif char == "," and depth == 0 and stop_at_comma:
+        elif char == "," and depth == 0:
             parts.append(text[begin:at])
             begin = at + 1
         at += 1
     return parts, at
-
-
-def _pieces(arguments: list[str]) -> list[str]:
-    """The printable pieces of one call.
-
-    `write_parts` takes them as a single `std::array{...}`, so its one
-    argument has to be opened before the pieces inside it are visible.
-    """
-    if len(arguments) != 1:
-        return arguments
-    opened = ARRAY.match(arguments[0].strip())
-    if not opened:
-        return arguments
-    inner, _ = _scan(arguments[0].strip(), opened.end(), stop_at_comma=True)
-    return inner
 
 
 def _cut(text: str, into: list[str]) -> None:
@@ -157,11 +137,10 @@ def firmware_lines() -> list[str]:
     """Every line the firmware could print, reassembled from its source.
 
     Two sources, because the firmware has two ways of printing. A
-    composed line is a run of calls — `console::write` emits one piece
-    at a time — so the calls in a file are rendered in source order and
-    concatenated. A line printed whole is just a literal, wherever it
-    sits: a banner constant, a bare Uart::write, an .asciz in the boot
-    assembler. Both become candidates; a rule need only reach one.
+    composed line is one call whose pieces are rendered in order. A line
+    printed whole is just a literal, wherever it sits: a banner constant,
+    a bare Uart::write, an .asciz in the boot assembler. Both become
+    candidates; a rule need only reach one.
     """
     lines: list[str] = []
     for path in sorted(SOURCE.rglob("*")):
@@ -172,12 +151,12 @@ def firmware_lines() -> list[str]:
         for call in CALLS:
             at = text.find(call)
             while at != -1:
-                arguments, end = _scan(text, at + len(call), stop_at_comma=True)
+                arguments, end = _scan(text, at + len(call))
                 if call == GUEST_DIAG:
                     source = _rendered(arguments[1:2])
                     found.append((at, f"[{source}] VM 7 {_rendered(arguments[2:])}\n"))
                 else:
-                    found.append((at, VALUES.get(call) or _rendered(_pieces(arguments))))
+                    found.append((at, _rendered(arguments)))
                 at = text.find(call, end)
         _cut("".join(piece for _, piece in sorted(found)), lines)
         for literal in LITERAL.findall(text):

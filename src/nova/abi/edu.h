@@ -1,10 +1,8 @@
 #ifndef NOVA_ABI_EDU_H
 #define NOVA_ABI_EDU_H
 
-// Register contract of the edu device, shared by C guests and the C++
-// board backend. Guest-side accessors live with the other EL1 device
-// helpers (demo/common/include/edu_el1.h).
-// NOVA_EDU_BAR0_IPA (the guest-visible window) is in guest_layout.h.
+// The edu device's register contract, shared by C guests and the C++ board backend; the guest-visible window
+// (NOVA_EDU_BAR0_IPA) is in guest_layout.h.
 // NOLINTBEGIN(cppcoreguidelines-macro-usage, cppcoreguidelines-macro-to-enum, modernize-macro-to-enum)
 #define NOVA_EDU_IDENTITY_REG 0x00U
 #define NOVA_EDU_IRQ_STATUS   0x24U

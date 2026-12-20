@@ -16,10 +16,8 @@
 #include <cstdint>
 #include <span>
 
-// One generated record per configured guest. The binary pointer is null
-// when the external loader compatibility mode is selected.
-// Both symbols are emitted as assembly labels by the payload generator, so
-// their spelling is a link-time contract rather than a naming choice.
+// One generated record per configured guest (null binary in external-loader mode); both symbols are assembly
+// labels from the payload generator, so their spelling is a link-time contract.
 // NOLINTBEGIN(readability-identifier-naming)
 extern "C" {
 extern const nova::payload::Metadata g_guest_payloads[];
@@ -30,11 +28,8 @@ extern const std::uint32_t           g_guest_payload_count;
 namespace nova {
 namespace {
 
-// Entry [0] boots automatically; the rest stay off until a guest
-// issues HVC_VM_START. Static affinity by slot: VMs 0/1 boot on
-// core 0 (single-core demos unchanged), VMs 2/3 on core 1; VM 0's
-// optional second vCPU lands on the other core so the boot slot can
-// run SMP via PSCI CPU_ON.
+// Static affinity by slot: VMs 0/1 on core 0, VMs 2/3 on core 1; VM 0's second vCPU lands on the other core so
+// the boot guest can run SMP through PSCI CPU_ON.
 constexpr std::array<std::array<std::uint8_t, kMaxVcpusPerVm>, kMaxGuests> kAffinity{{{0, 1}, {0, 0}, {1, 0}, {1, 1}}};
 static_assert(kAffinity[0][0] == 0, "the boot guest belongs to the primary core");
 

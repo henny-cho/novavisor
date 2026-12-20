@@ -39,10 +39,9 @@ endfunction()
 # nova_add_component(<name> [SOURCES <src>...] [PUBLIC_DEPS <component>...] [DEPS <component>...]
 #                    [REQUIRES <capability>...])
 #
-# An OBJECT library when it has sources, INTERFACE when header-only. PUBLIC_DEPS: components its include/
-# headers include, re-exported to includers. DEPS: components only its sources include. Another component's
-# <name>/ headers resolve only through these, so an undeclared include fails to compile. REQUIRES: board
-# capabilities its presence demands.
+# OBJECT library with sources, INTERFACE when header-only. PUBLIC_DEPS: components its include/ headers include
+# (re-exported); DEPS: only its sources'. Other component headers resolve only through these and what they
+# re-export. REQUIRES: board capabilities.
 function(nova_add_component name)
     cmake_parse_arguments(ARG "" "" "SOURCES;PUBLIC_DEPS;DEPS;REQUIRES" ${ARGN})
     if(ARG_SOURCES)

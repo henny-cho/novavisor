@@ -1,13 +1,7 @@
 #pragma once
 
-// nova/fmt.hpp
-//
-// Minimal unsigned-integer formatters shared by every component that
-// writes diagnostics (trap dumps, HVC exit codes, MMU status lines).
-// Pure logic — no I/O, no board dependency — so it is host-testable.
-//
-// Each formatter renders into a caller-provided buffer and returns a
-// string_view over the rendered digits. No printf/itoa, no allocation.
+// Unsigned-integer formatters for diagnostics: each renders into a caller buffer and returns a view of the
+// digits. Pure; no printf, no allocation.
 
 #include <array>
 #include <cstddef>

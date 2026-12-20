@@ -21,11 +21,8 @@ struct Gicv3 {
     return reinterpret_cast<volatile std::uint32_t*>(address);
   }
 
-  // Register-write-pending polls carry a budget: on silicon RWP takes
-  // real time (QEMU reports it always clear), and an unresponsive
-  // distributor must surface as a diagnosable failure rather than a
-  // silent hang inside an IRQ handler. The budget is time, not
-  // iterations — a loop count is unrelated to the distributor's clock.
+  // RWP polls are time-bounded (silicon takes real time, QEMU always reads clear), so a stuck distributor
+  // surfaces as a diagnosable failure rather than a hang inside an IRQ handler.
   static constexpr std::uint64_t kRwpTimeoutUs = 10'000;
 
   // The redistributor wake is the slower handshake of the two: it can
@@ -62,12 +59,8 @@ struct Gicv3 {
     return static_cast<std::uint32_t>(((affinity >> 32U) & 0xFFU) << 24U | (affinity & 0x00FFFFFFU));
   }
 
-  // Walk until GICR_TYPER.Last, not until the hypervisor's CPU count:
-  // a build for a subset of PEs still has to find its own frame in a
-  // distributor populated for all of them, and the stride is
-  // TYPER.VLPIS-dependent (GICv4 appends VLPI frames). Returns 0 when
-  // this PE has no redistributor — the caller reports it, since a trap
-  // here would land before the console exists.
+  // Walk to GICR_TYPER.Last, not the CPU count: a build for some PEs must still find its frame, and the stride
+  // depends on TYPER.VLPIS. Returns 0 without a frame; the caller reports it once the console exists.
   static auto find_redistributor_frame() noexcept -> std::uintptr_t {
     const std::uint32_t affinity = typer_affinity(arch::cpu_affinity());
 
@@ -99,12 +92,8 @@ struct Gicv3 {
     return cached;
   }
 
-  // Scrub inherited distributor state before enabling anything. On QEMU
-  // the model is always at reset; after TF-A/UEFI (or a hypervisor
-  // restart) leftover enables and pending/active bits would arrive as
-  // interrupts nobody claims — a still-asserted level SPI turns the
-  // drain loop into a livelock. Bank 0 (SGI/PPI) belongs to the
-  // redistributor and is scrubbed there.
+  // Scrub inherited distributor state before enabling anything: after TF-A/UEFI, leftover enables and pending
+  // bits arrive unclaimed and a still-asserted level SPI livelocks the drain. Bank 0 is the redistributor's.
   static void scrub_distributor() noexcept {
     const std::uint32_t banks = arch::gicv3::implemented_banks(distributor_typer());
     for (std::uint32_t bank = 1; bank < banks; ++bank) {
@@ -198,11 +187,8 @@ struct Gicv3 {
     return registers;
   }
 
-  // Serializes the read-modify-write of the shared GICD words: IGROUPR
-  // and IGRPMODR each cover 32 INTIDs and ICFGR 16, so two cores
-  // configuring unrelated SPIs in the same word would lose one update.
-  // Concurrency is real — device assignment reconfigures SPIs from
-  // whichever core owns the VM.
+  // Serializes read-modify-writes of shared GICD words (IGROUPR and IGRPMODR cover 32 INTIDs, ICFGR 16):
+  // device assignment configures SPIs from whichever core owns the VM.
   static auto config_lock() noexcept -> sync::SpinLock& {
     static sync::SpinLock lock;
     return lock;

@@ -1,12 +1,5 @@
-// Guest-side minimal FDT reader.
-//
-// The hypervisor hands the boot vCPU its configuration blob's IPA in
-// x0 (see common/startup.S). This walker extracts what a guest needs
-// to know about itself from the generated DTB schema: /memory reg size and
-// the /cpus child count. FDT is big-endian; aarch64 EL1 here runs
-// little-endian with the MMU off, so reads are 4-byte aligned u32
-// loads (the structure block is 4-aligned throughout) swapped with
-// the bswap intrinsic — a single rev instruction.
+// Guest-side FDT reader: /memory reg size and the /cpus child count from the DTB whose IPA arrives in x0
+// (common/startup.S). With the MMU off, reads are aligned u32 loads byte-swapped from big-endian (one rev).
 
 #ifndef NOVAVISOR_DEMO_FDT_EL1_H
 #define NOVAVISOR_DEMO_FDT_EL1_H

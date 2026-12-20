@@ -1,11 +1,7 @@
 #pragma once
 
-// components/console_mux/include/console_mux/line_model.hpp
-//
-// Pure line-assembly and focus-cycling logic, host-testable. The
-// component keeps only the emission glue (console facade, buffer array,
-// focus state) so the rules that decide WHEN a line leaves and WHICH VM
-// owns the input can be pinned without a console or a guest table.
+// Pure line assembly and focus cycling: when a line leaves and which VM owns the input, without a console or a
+// guest table.
 
 #include "nova/abi/guest.hpp"
 
@@ -37,12 +33,8 @@ constexpr void render_tag(LineBuf& l, std::size_t vm) noexcept {
   l.data[5] = ' ';
 }
 
-// Accumulate one guest byte; true when the line is complete and the
-// caller must emit it. '\r' is dropped (a CRLF guest would otherwise
-// print an extra blank line through the tagged path), '\n' terminates
-// the line — including an empty one — and a payload reaching kLineMax
-// flushes early, so a guest that never sends a newline still reaches
-// the console.
+// Accumulate one guest byte; true when the caller must emit the line. '\r' is dropped, '\n' ends a line (even an
+// empty one), and a full kLineMax payload flushes early so a guest that never sends a newline still prints.
 [[nodiscard]] constexpr auto put_char(LineBuf& l, char c) noexcept -> bool {
   if (c == '\r') {
     return false;

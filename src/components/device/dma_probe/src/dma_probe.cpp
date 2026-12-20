@@ -138,7 +138,7 @@ void run() noexcept {
   if (*scratch != expected) {
     fail("round-trip mismatch", resources);
   }
-  console::write("[dma] EDU round-trip ok\n");
+  console::line("[dma] EDU round-trip ok\n");
 
   *scratch = sentinel;
   device::publish_memory();
@@ -161,7 +161,7 @@ void run() noexcept {
     fail("device quiesce", resources);
   }
   static_cast<void>(smmu::poll_events());
-  console::write("[dma] EDU isolation probe passed\n");
+  console::line("[dma] EDU isolation probe passed\n");
   // The probe spent this instance; the guest boots a fresh one, which vm_power attaches before it runs.
   if (vm_power::renew_preboot(vm) == 0U) {
     fail("guest activation", resources);
@@ -177,7 +177,7 @@ auto inject_runtime_fault(VmId vm, std::uint64_t generation) noexcept -> bool {
                              guest.ipa_base + guest.ipa_size, kTransferBytes, true)) {
     return false;
   }
-  console::write("[dma] runtime fault requested\n");
+  console::line("[dma] runtime fault requested\n");
   return true;
 }
 

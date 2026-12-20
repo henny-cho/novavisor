@@ -20,28 +20,17 @@ guests:
     memory_size: 0x00100000
     vcpus: 1
 
-# Both guests schedule off the same virtual clock, so this order is
-# deterministic: sleeper tick 2 (0.8 s) precedes busy done (1.0 s) only
-# under preemption; ticks 3-5 (through 2.0 s) need wake-from-EL2-idle.
-# The budgets below are wall clock and pure slack over that schedule —
-# wide because an observed run maps its guest RAM through a file, which
-# costs the guest time without moving any of the moments being ordered.
+# Both guests run off one virtual clock, so the order is deterministic: sleeper tick 2 (0.8 s) precedes busy
+# done (1.0 s) only under preemption; ticks 3-5 (through 2.0 s) need wake-from-EL2-idle. Budgets are wall-clock
+# slack, wide because an observed run maps guest RAM through a file, slowing the guest without reordering.
 steps:
   - pattern: "wfi tick 2"
     within_seconds: 25
   - pattern: "preempt: busy done"
     within_seconds: 25
-  # Print order is what makes the two lines above evidence for
-  # preemption. These two are the mechanism, in the order the ring holds
-  # them: the scheduler's own slice timer came due, and a switch followed. The
-  # busy guest never yields and never waits, so nothing but that timer can
-  # take the core from it — but a step finds the first match after the
-  # last, so this is a sequence and not an adjacency.
-  #
-  # The switch names both ends, so which way it went is asserted too:
-  # off the busy guest (slot 0) and onto the sleeper (slot 2). Its width
-  # is not — that is how long busy held the core, which is however long
-  # the sleeper's wfi lasted.
+  # The mechanism behind the print order above, in ring order: the scheduler's slice timer came due, then a
+  # switch off busy (slot 0, which never yields or waits) onto the sleeper (slot 2). A step finds the first
+  # match after the last, so this asserts a sequence, not adjacency; the switch's width is not asserted.
   - event: "timer.late"
     where: { timer: "nova::vcpu::g_slice[0]" }
     within_seconds: 5

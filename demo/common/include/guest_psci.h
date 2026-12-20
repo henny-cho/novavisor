@@ -31,11 +31,8 @@ static inline void psci_system_reset(void) {
   smccc_park();
 }
 
-// Power on a sibling vCPU (target_mpidr Aff0 = vCPU index). The target
-// enters at `entry` with x0 = context_id and SP undefined — pass the
-// stack top as context_id and let the entry stub install it
-// (common/secondary.S). A concurrent duplicate reports ON_PENDING;
-// once active it reports ALREADY_ON.
+// Power on a sibling vCPU (target_mpidr Aff0 = vCPU index). It enters at `entry` with x0 = context_id and no SP,
+// so pass the stack top for common/secondary.S to install. A concurrent duplicate gets ON_PENDING, then ALREADY_ON.
 static inline int64_t psci_cpu_on(uint64_t target_mpidr, uint64_t entry, uint64_t context_id) {
   return smccc_call(PSCI_FN_CPU_ON, target_mpidr, entry, context_id);
 }

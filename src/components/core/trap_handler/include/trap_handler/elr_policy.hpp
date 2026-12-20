@@ -1,16 +1,7 @@
 #pragma once
 
-// components/trap_handler/include/trap_handler/elr_policy.hpp
-//
-// Pure ELR_EL2 advance policy per exception class, host-testable. Every
-// trapped class resumes the guest differently: some arrive with ELR
-// already past the instruction, some must be stepped over before the
-// handler runs, some must re-execute it. Getting one wrong makes the
-// guest skip or repeat an instruction — a silent corruption with no
-// diagnostic, so the whole matrix lives in one switch the host test
-// pins class by class.
-//
-// Reference: Arm ARM D1.11 (exception entry, ELR_EL2 semantics).
+// ELR_EL2 advance per trapped class (Arm ARM D1.11): some arrive past the instruction, some are stepped over
+// before dispatch, some re-execute it. The whole class-to-advance matrix is this one switch.
 
 #include "nova/arch/esr.hpp"
 
@@ -57,9 +48,8 @@ enum class ElrAdvance : std::uint8_t {
     return ElrAdvance::kPerHandler;
 
   default:
-    // Unrouted: the class either belongs to the guest (isolated through
-    // guest entry, which retires the vCPU and never resumes the instruction) or claims
-    // an EL2 origin the router panics on.
+    // Unrouted: a guest-origin class returns to the guest entry as a fault and is retired, never resumed;
+    // an EL2 origin panics.
     return ElrAdvance::kFault;
   }
 }

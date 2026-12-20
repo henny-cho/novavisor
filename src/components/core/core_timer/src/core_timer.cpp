@@ -49,10 +49,8 @@ void core_timer_component::irq_routes(RouteCall<IrqRoutes>* call) noexcept {
 }
 
 void core_timer_component::handle_irq(const IrqCall& /*call*/) noexcept {
-  // Native guest CNTV expiry. The firing timer is by construction the
-  // resident VCPU's (a non-resident VCPU's CNTV state sits parked in
-  // its EL1 bank and cannot meet the condition). Mask the level
-  // assertion, then reflect the PPI as its virtual counterpart; the
+  // Native guest CNTV expiry, the resident vCPU's (a parked one sits in its EL1 bank) or one a retired vCPU left
+  // armed on a now-idle core, which is dropped. Mask the level, then inject the virtual PPI to the resident; the
   // guest clears IMASK when it re-arms CNTV_CTL.
   hyp_timer::mask_guest_virtual_timer();
   if (const std::optional<VcpuSlot> resident = vcpu::resident()) {

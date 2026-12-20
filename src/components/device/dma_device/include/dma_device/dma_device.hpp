@@ -29,7 +29,6 @@ void init() noexcept;
 // Install the new Stage-2 context before allowing device requests.
 [[nodiscard]] auto resume_vm(VmId vm, std::uint64_t generation) noexcept -> bool;
 [[nodiscard]] auto can_start(VmId vm) noexcept -> bool;
-[[nodiscard]] auto is_active(VmId vm, std::uint64_t generation) noexcept -> bool;
 [[nodiscard]] auto start_dma(dma::DeviceId device_id, VmId vm, std::uint64_t generation, std::uint64_t source,
                              std::uint64_t destination, std::uint64_t count, bool to_ram) noexcept -> bool;
 

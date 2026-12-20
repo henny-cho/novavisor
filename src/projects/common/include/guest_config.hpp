@@ -10,19 +10,11 @@
 
 namespace nova::project {
 
-// Guest IPA window, from the layout header shared with the demo guest
-// linker script (demo/common/linker.ld.S). Every guest sees (and links
-// against) the same window; only the backing PA slot differs.
+// Every guest sees and links against the same IPA window (guest_layout.h); only the backing PA slot differs.
 inline constexpr std::uint64_t kGuestIpaBase = NOVA_GUEST_IPA_BASE;
-inline constexpr std::uint64_t kGuestIpaSize = NOVA_GUEST_IPA_SIZE;
 
-// EL1 entry PC. The demo's linker.ld places .text.start at IPA base.
-inline constexpr std::uint64_t kGuestEntry = kGuestIpaBase;
-
-// Per-guest DTB IPA and initial SP_EL1: the DTB reservation sits at the
-// configured window top and the stack grows down from it. For the
-// minimum window this equals the link-time __stack_top demo/common/
-// linker.ld.S derives from the same macros.
+// Per-guest DTB IPA and initial SP_EL1: the DTB sits at the configured window top and the stack grows down
+// from it; for the minimum window this is the demo linker script's __stack_top.
 [[nodiscard]] constexpr auto guest_dtb_ipa(std::uint64_t mem_size) noexcept -> std::uint64_t {
   return kGuestIpaBase + mem_size - NOVA_GUEST_DTB_SIZE;
 }

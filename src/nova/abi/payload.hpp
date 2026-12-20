@@ -58,11 +58,8 @@ inline constexpr auto kCrc32Table = make_crc32_table();
   return crc ^ 0xFFFFFFFFU;
 }
 
-// The CRC-32 check value: "123456789" hashes to 0xCBF43926 under the
-// standard polynomial in the standard bit order. What this pins is that
-// the image builder, which computes the checksum from Python's zlib,
-// and the loader, which validates it here, agree on the algorithm and
-// not merely on a table.
+// The CRC-32 check value ("123456789" -> 0xCBF43926): the image builder (Python zlib) and this loader agree on
+// the algorithm, not merely on a table.
 static_assert(
     [] {
       const std::array<std::uint8_t, 9> check{'1', '2', '3', '4', '5', '6', '7', '8', '9'};

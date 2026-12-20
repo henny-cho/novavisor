@@ -31,11 +31,8 @@ struct Entry {
 };
 
 // --- Lifecycle walk classification (pure, host-testable) ---------------------
-//
-// Every quiesce/resume walk visits the VM's entries and reacts to each
-// state; these verdicts ARE the transition table, extracted so the
-// component's locked walks reduce to classify → act and the matrix is
-// testable without hardware.
+// These verdicts are every quiesce/resume walk's per-state transition table; the component's locked walks
+// reduce to classify -> act.
 
 enum class ScanAction : std::uint8_t {
   kSkip,    // not this walk's concern (unavailable, or already at the target)

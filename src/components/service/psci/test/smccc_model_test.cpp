@@ -1,8 +1,5 @@
-// Host-side tests for the SMCCC Arch service: what an ID in the 0x8000_xxxx
-// range answers, and what a workaround call may claim about the PE it
-// runs on. The per-function answers are pinned by the table in
-// smccc_model.hpp and the ID field verdicts by cpu_features_test, so
-// what is tested here is the range and the binding between them.
+// The SMCCC Arch range (0x8000_xxxx) and what a workaround call may claim; the per-function table and the ID
+// field verdicts are pinned elsewhere, so this covers the range and the binding between them.
 
 #include "psci/psci_model.hpp"
 #include "psci/smccc_model.hpp"

@@ -57,12 +57,8 @@ struct SpiRegisters {
   };
 }
 
-// Bank arithmetic at the boundaries where the word changes: the first
-// shared INTID is bit 0 of word 1 (word 0 covers private INTIDs and
-// belongs to the redistributor), the last INTID of that word is bit 31,
-// and the next one restarts at bit 0 of the following word. ICFGR banks
-// half as many INTIDs because it spends two bits on each; IROUTER
-// spends a whole 64-bit entry.
+// Bank arithmetic where the word changes: the first SPI is bit 0 of word 1 (word 0 is the redistributor's), the
+// word's last INTID bit 31; ICFGR banks half as many (two bits each) and IROUTER one 64-bit entry each.
 static_assert(
     [] {
       const SpiRegisters first = spi_registers(kSpiIntidBase);

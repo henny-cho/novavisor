@@ -7,6 +7,7 @@
 #include "nova/fmt.hpp"
 #include "nova/sync.hpp"
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -15,24 +16,28 @@
 
 namespace nova::console {
 
-// Guarantee the device will emit what we write before the first line
-// leaves. Firmware usually hands the console over enabled; a board that
-// swallows its own output looks dead, so this does not rely on usually.
+// Sets UARTEN/TXE/RXE if firmware left them clear, so the first line leaves the device.
 inline void ensure_enabled() noexcept {
   board::active::Uart::ensure_enabled();
 }
 
-// The UART is one shared FIFO. Use write_parts for atomic multi-fragment lines.
-inline sync::SpinLock g_lock;
-
-// First-failure ownership (hal/panic.hpp claims it): while set, the
-// owning core writes raw — the normal lock may be held by a core that
-// is now parked — and every other core's output is dropped so nothing
-// splices into the failure report.
+// First-failure ownership (hal/panic.hpp claims it): while set, the owning core writes raw, since the lock
+// may be held by a core that is now parked, and every other core's output is dropped.
 inline constexpr std::size_t    kNoPanicOwner = ~std::size_t{0};
 inline std::atomic<std::size_t> g_panic_owner{kNoPanicOwner};
 
+// Integer fragments for line(): Dec in base 10, Hex as 16 lowercase digits without "0x".
+struct Dec {
+  std::uint64_t v;
+};
+struct Hex {
+  std::uint64_t v;
+};
+
 namespace detail {
+// The UART is one shared FIFO; emit_line() holds this for a whole line.
+inline sync::SpinLock g_lock;
+
 enum class Route : std::uint8_t { kLocked, kRaw, kDrop };
 
 [[nodiscard]] inline auto route() noexcept -> Route {
@@ -42,114 +47,79 @@ enum class Route : std::uint8_t { kLocked, kRaw, kDrop };
   }
   return owner == cpu::id().raw() ? Route::kRaw : Route::kDrop;
 }
-} // namespace detail
 
-// Every write below is noinline. The body carries routing, a lock and
-// an MMIO store that 174 call sites each copied inline; one copy costs
-// a call, which is nothing beside the store, and saves a quarter of .text.
-[[gnu::noinline]] inline void write(std::string_view sv) noexcept {
-  const auto route = detail::route();
-  if (route == detail::Route::kDrop) {
-    return;
-  }
-  if (route == detail::Route::kRaw) {
-    board::active::Uart::write(sv);
-    return;
-  }
-  sync::Guard guard{g_lock};
-  board::active::Uart::write(sv);
+// One fragment of a console line; emit_line() formats it under the lock.
+struct Part {
+  enum class Kind : std::uint8_t { kText, kDec, kHex };
+  Kind             kind = Kind::kText;
+  std::string_view text{};
+  std::uint64_t    value = 0;
+};
+
+[[nodiscard]] constexpr auto to_part(std::string_view text) noexcept -> Part {
+  return {.kind = Part::Kind::kText, .text = text};
+}
+[[nodiscard]] constexpr auto to_part(Dec d) noexcept -> Part {
+  return {.kind = Part::Kind::kDec, .value = d.v};
+}
+[[nodiscard]] constexpr auto to_part(Hex h) noexcept -> Part {
+  return {.kind = Part::Kind::kHex, .value = h.v};
 }
 
-// Null-terminated C strings (extern "C" boundaries, __func__-style values).
-[[gnu::noinline]] inline void write(const char* str) noexcept {
-  write(std::string_view{str});
-}
-
-// Emit one logical line from preformatted fragments under one lock.
-[[gnu::noinline]] inline void write_parts(std::span<const std::string_view> parts) noexcept {
-  const auto route = detail::route();
-  if (route == detail::Route::kDrop) {
+inline void put(const Part& part) noexcept {
+  switch (part.kind) {
+  case Part::Kind::kText:
+    board::active::Uart::write(part.text);
+    return;
+  case Part::Kind::kDec: {
+    fmt::DecBuf buf{};
+    board::active::Uart::write(fmt::to_dec64(part.value, buf));
     return;
   }
-  if (route == detail::Route::kRaw) {
-    for (const std::string_view part : parts) {
-      board::active::Uart::write(part);
+  case Part::Kind::kHex: {
+    fmt::HexBuf buf{};
+    board::active::Uart::write(fmt::to_hex64(part.value, buf));
+    return;
+  }
+  }
+}
+
+// Route, lock and write once, out of line: a call site carries only its fragment array.
+[[gnu::noinline]] inline void emit_line(std::span<const Part> parts) noexcept {
+  const Route how = route();
+  if (how == Route::kDrop) {
+    return;
+  }
+  if (how == Route::kRaw) {
+    for (const Part& part : parts) {
+      put(part);
     }
     return;
   }
-  sync::Guard guard{g_lock};
-  for (const std::string_view part : parts) {
-    board::active::Uart::write(part);
+  const sync::Guard guard{g_lock};
+  for (const Part& part : parts) {
+    put(part);
   }
-}
-
-// Typed integer fragments for line(): formatted while the lock is held,
-// so a line mixing text and numbers still leaves the UART atomically.
-struct Dec {
-  std::uint64_t v;
-};
-struct Hex {
-  std::uint64_t v;
-};
-
-namespace detail {
-inline void put(std::string_view sv) noexcept {
-  board::active::Uart::write(sv);
-}
-inline void put(const char* str) noexcept {
-  board::active::Uart::write(str);
-}
-inline void put(Dec d) noexcept {
-  fmt::DecBuf buf{};
-  board::active::Uart::write(fmt::to_dec64(d.v, buf));
-}
-inline void put(Hex h) noexcept {
-  fmt::HexBuf buf{};
-  board::active::Uart::write(fmt::to_hex64(h.v, buf));
 }
 } // namespace detail
 
-// One logical line from mixed fragments (string_view/const char*/Dec/
-// Hex) under one lock — multi-call sequences splice under SMP; this
-// cannot.
+// One logical line from string_view/const char*/Dec/Hex parts under one lock; there is no fragment API.
 template <typename... Parts>
 inline void line(Parts... parts) noexcept {
-  const auto route = detail::route();
-  if (route == detail::Route::kDrop) {
-    return;
-  }
-  if (route == detail::Route::kRaw) {
-    (detail::put(parts), ...);
-    return;
-  }
-  sync::Guard guard{g_lock};
-  (detail::put(parts), ...);
+  const std::array<detail::Part, sizeof...(Parts)> fragments{detail::to_part(parts)...};
+  detail::emit_line(fragments);
 }
 
-// 16 zero-padded lowercase hex digits, no "0x" prefix.
-[[gnu::noinline]] inline void write_hex64(std::uint64_t v) noexcept {
-  fmt::HexBuf buf{};
-  write(fmt::to_hex64(v, buf));
-}
-
-// Base 10, no leading zeros.
-[[gnu::noinline]] inline void write_dec64(std::uint64_t v) noexcept {
-  fmt::DecBuf buf{};
-  write(fmt::to_dec64(v, buf));
-}
-
-// Host input: one RX byte, or -1 when none is waiting. Single consumer
-// by construction (the UART interrupt is routed to one core), so the
-// write lock is not involved — RX and TX are separate FIFOs.
+// One RX byte, or -1 when none waits. Single consumer (the UART interrupt goes to one core) and RX is its own
+// FIFO, so the line lock is not involved.
 [[nodiscard]] inline auto try_read() noexcept -> int {
   return board::active::Uart::try_read();
 }
 
-// The active board's console SPI — the INTID rx_irq_enable() arms.
+// The active board's console SPI, the INTID rx_irq_enable() arms.
 inline constexpr std::uint32_t kRxIntid = board::active::kUartIntid;
 
-// Unmask the console's RX interrupt at the device. GIC routing of the
-// UART SPI stays with the caller (hal/gic.hpp enable_spi).
+// Unmask the console's RX interrupt at the device; GIC routing of the SPI stays with the caller.
 inline void rx_irq_enable() noexcept {
   board::active::Uart::rx_irq_enable();
 }

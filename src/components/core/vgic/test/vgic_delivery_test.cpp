@@ -1,9 +1,5 @@
-// Host-side GTest suite for the pure vGICv3 delivery logic: pending
-// bitmap → list-register multiplexing, over the multi-step sequences
-// that exposed real delivery losses (a re-asserted timer behind an
-// active copy, a duplicate INTID waiting on an EOI). The single-call
-// encodings it builds on are pinned in vgic_delivery.hpp; register
-// emulation is covered by vgic_model_test.cpp.
+// Pending bitmap to list-register multiplexing over the multi-step sequences that lost deliveries (a
+// re-asserted timer behind an active copy, a duplicate INTID waiting on an EOI).
 
 #include "vgic/vgic_delivery.hpp"
 
@@ -102,12 +98,8 @@ TEST(VgicRefill, InFlightDuplicateStaysPendingAndArmsEoiMaintenance) {
   EXPECT_EQ(c.redist.pending, 0U);
 }
 
-// The guest virtual timer re-asserting while its injected copy is still
-// active is the case that must never silently drop: EL2 masks CNTV when
-// it takes the physical PPI, so a lost re-injection costs the guest its
-// re-arm and with it every future timer interrupt. Free LRs mean no
-// underflow maintenance is coming, and a compute-bound guest issues no
-// wfi — the armed EOI maintenance is the only path back.
+// A virtual timer re-asserting while its injected copy is active must not drop: EL2 masked CNTV, free LRs bring
+// no underflow and a compute-bound guest no wfi, so the armed EOI maintenance is the only way back.
 TEST(VgicRefill, ReassertedTimerSurvivesAnActiveInFlightCopy) {
   constexpr std::uint32_t kTimer = 27;
   CpuState                c{};

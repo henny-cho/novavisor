@@ -1,4 +1,4 @@
-// vec.S — EL2 Exception Vector Table (AArch64, QEMU virt)
+// EL2 exception vector table (AArch64).
 //
 // Layout: VBAR_EL2 must be 2048-byte (2^11) aligned.
 // Each of the 16 entries occupies exactly 128 bytes (2^7).
@@ -155,11 +155,8 @@ _handle_lower_irq:
 .size _handle_lower_irq, . - _handle_lower_irq
 
 // ---------------------------------------------------------------------------
-// _handle_fatal_<n> — every vector with no recovery path (EL2 self-traps,
-// stray IRQ/FIQ/SError, AArch32). One body per slot so the report can name
-// the vector that fired; x1 carries the slot index (offset / 0x80).
-// The self-loop (not _trap_restore_and_eret) makes an accidental return
-// from the fatal handler impossible to ERET with EL2-state registers.
+// _handle_fatal_<n>: one body per vector with no recovery path (EL2 self-traps, stray IRQ/FIQ/SError, AArch32),
+// x1 = slot index (offset / 0x80). The self-loop, not an ERET, catches an accidental return from the handler.
 // ---------------------------------------------------------------------------
 
 .macro TRAP_FATAL_BODY index

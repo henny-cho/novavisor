@@ -1,7 +1,5 @@
 #pragma once
 
-// nova/arch/esr.hpp
-//
 // ESR_EL2 (Exception Syndrome Register, EL2) parsing utilities.
 //
 // Reference: Arm Architecture Reference Manual, D17.2.37
@@ -11,9 +9,6 @@
 //   [31:26]  EC  — Exception Class (6 bits): identifies the exception type
 //   [25]     IL  — Instruction Length: 1 = 32-bit, 0 = 16-bit (Thumb)
 //   [24:0]   ISS — Instruction-Specific Syndrome (25 bits)
-//
-// This header has no dependencies beyond <cstdint> and is safe to include
-// in host-side GTest builds.
 
 #include "nova/arch/esr_fields.h"
 

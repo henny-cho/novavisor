@@ -1,13 +1,7 @@
-// Guest-side GICv3 programming helpers.
+// Guest-side GICv3 helpers. GICD/GICR are not mapped in Stage 2, so every access below traps to the vGIC, the
+// path an unmodified OS takes; a guest enables the PPIs it wants (e.g. the virtual timer, INTID 27) here.
 //
-// The GICD/GICR frames sit at the QEMU virt physical addresses but are
-// NOT mapped in Stage 2: every access below traps to the hypervisor and
-// is emulated by its vGIC. This is the architecture-standard path an
-// unmodified OS takes — SGIs are enabled at reset, but a guest that
-// wants a PPI (e.g. the virtual timer, INTID 27) must enable it here.
-//
-// The CPU interface is NOT programmed through MMIO: EL1 ICC_* system
-// register accesses are hardware-virtualized into the ICV_* view.
+// The CPU interface is not MMIO: EL1 ICC_* accesses are hardware-virtualized into the ICV_* view.
 
 #ifndef NOVAVISOR_DEMO_GIC_EL1_H
 #define NOVAVISOR_DEMO_GIC_EL1_H

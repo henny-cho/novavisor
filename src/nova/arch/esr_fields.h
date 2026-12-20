@@ -1,22 +1,11 @@
-/* nova/arch/esr_fields.h
- *
- * ESR_EL2 field positions (Arm ARM D17.2.37) — the architecture facts
- * behind esr.hpp's parsing helpers, split out so a reader that is not a
- * C++ compiler can have them too.
+/* ESR_EL2 field positions (Arm ARM D17.2.37) behind esr.hpp, readable by non-C++ consumers such as the
+ * workbench bridge (class names reach it through DWARF from esr.hpp's enum):
  *
  *   [31:26]  EC  — Exception Class
  *   [25]     IL  — Instruction Length: 1 = 32-bit, 0 = 16-bit
  *   [24:0]   ISS — Instruction-Specific Syndrome
  *
- * Today's second reader is the workbench bridge, which decodes a
- * trapped syndrome out of guest RAM and would otherwise carry its own
- * copy of these shifts. The class names are not here: those come from
- * esr.hpp's own enum through DWARF, which is a definition the bridge
- * can already read.
- *
- * Plain #defines only: this header must survive the assembler and the
- * C/C++ compilers alike.
- */
+ * Plain #defines only: this header must survive the assembler and the C/C++ compilers alike. */
 
 #ifndef NOVA_ESR_FIELDS_H
 #define NOVA_ESR_FIELDS_H

@@ -1,10 +1,5 @@
-// Host GTest for the Stage 2 identity-map builder.
-//
-// Covers map_range as an algorithm over a table set: the single-window
-// scenario (IPA 0x5000_0000, 1 MiB), the L2 Block path for 2 MiB-aligned
-// chunks, multi-range composition, and the failure modes (pool
-// exhaustion, address overflow, overlap, bad alignment). The index
-// extractors are pure and pinned in the header they live in.
+// The Stage 2 identity-map builder: map_range over one window, 2 MiB L2 blocks, multi-range composition, and
+// the failures (pool exhaustion, address overflow, overlap, bad alignment).
 
 #include "core_mmu/stage2_builder.hpp"
 
@@ -38,7 +33,7 @@ constexpr std::array<std::uint64_t, kPoolSize> kFakeL3Pas{0x2'0000ULL, 0x3'0000U
   return map_identity_range(t, ipa_base, size, leaf_attrs);
 }
 
-// Phase 5/6 guest layout.
+// The demo guest window.
 constexpr std::uint64_t kIpaBase = 0x5000'0000ULL;
 constexpr std::uint64_t kIpaSize = 0x0010'0000ULL; // 1 MiB = 256 pages
 
@@ -64,7 +59,7 @@ protected:
 };
 
 // ---------------------------------------------------------------------------
-// build_identity_map — Phase 5/6 exact scenario (sub-2 MiB window)
+// build_identity_map — the demo guest's sub-2 MiB window
 // ---------------------------------------------------------------------------
 
 TEST_F(IdentityMapFixture, L1HasOnlyOneValidTableEntry) {
@@ -157,7 +152,7 @@ TEST_F(IdentityMapFixture, Exact2MibRangeBecomesOneBlock) {
 }
 
 TEST_F(IdentityMapFixture, Large32MibRangeUsesSixteenBlocks) {
-  // Phase 8-sized guest image: 32 MiB, 2 MiB-aligned.
+  // A 32 MiB, 2 MiB-aligned guest image.
   ASSERT_TRUE(build(kIpaBase, 16 * k2MiB)); // 32 MiB
 
   for (std::size_t i = 0; i < 16; ++i) {

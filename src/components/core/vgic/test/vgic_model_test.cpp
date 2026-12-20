@@ -1,9 +1,5 @@
-// Host-side GTest suite for the pure vGICv3 register model (the vgic
-// component): the stateful half of GICD/GICR frame emulation, which
-// dist_read/dist_write and redist_read/redist_write reach through
-// mutable state rather than a constant expression. Reset values,
-// identification words and the pure frame decoders are pinned in
-// vgic_model.hpp; delivery is covered by vgic_delivery_test.cpp.
+// The stateful half of GICD/GICR emulation (dist/redist read and write); reset values, identification words
+// and the frame decoders are pinned in vgic_model.hpp.
 
 #include "vgic/vgic_model.hpp"
 
@@ -97,11 +93,8 @@ TEST(VgicDist, Typer2ReadsAsZero) {
   EXPECT_EQ(dist_read(d, kGicdTyper2, 4).value, 0U);
 }
 
-// What the words hold is asserted where they are defined; what this
-// covers is the read path to them. A driver probes the distributor
-// through these three offsets and binds on what comes back, so a case
-// answering out of a neighbour's constant is a mis-identified GIC while
-// every constant in the header still reads correctly.
+// The read path to the identification words: a driver binds on these three offsets, so answering from a
+// neighbour's constant mis-identifies the GIC while every header constant still reads correctly.
 TEST(VgicDist, IdentificationWordsComeFromTheirOwnRegisters) {
   const DistState d{};
 

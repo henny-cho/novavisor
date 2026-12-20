@@ -25,23 +25,16 @@
 
 namespace nova {
 
-// Per-VCPU runtime state, owned by core_vcpu. `ctx` and `el1` shadow
-// registers that live in hardware while the VCPU is resident, so they
-// are this VCPU's state as of `synced_at` and no earlier — the writers
-// are switch-out, reseed, and the guest entries' refresh. The virtual
-// interrupt state (redistributor, pending, LR shadows) is owned by the
-// vgic component, keyed by the same index.
+// Per-vCPU runtime state, owned by core_vcpu. `ctx` and `el1` shadow registers that live in hardware while the
+// vCPU is resident, so they are current as of `synced_at`; vgic owns the virtual interrupt state per slot.
 struct Vcpu {
   using State = sched::State;
 
   TrapContext ctx{}; // GP regs + SP_EL1 + ELR/SPSR_EL2
   el1::Bank   el1{}; // EL1 sysregs + SP_EL0 + CNTV
   fpu::Bank   fp{};  // Q0–Q31 + FPSR/FPCR — stale while owner (fp_model.hpp)
-  // The publisher turn these two were last made true at — a lower bound
-  // on their age, since the door that took them ran after that turn.
-  // Zero until the first turn: a reader cannot get this from the publish
-  // stamp, which dates the copy of this struct rather than the registers
-  // it shadows.
+  // Publisher turn at which `ctx` and `el1` were last synced, a lower bound on their age; zero before the first
+  // turn. The publish stamp cannot say this: it dates the copy of this struct, not the registers.
   std::uint64_t synced_at = 0;
   State         state     = State::kOff;
 };
@@ -139,12 +132,8 @@ void reevaluate_virq(VcpuSlot slot) noexcept;
 // the window a VM reset gives it to quiesce.
 [[nodiscard]] auto set_slice_us(std::uint64_t microseconds) noexcept -> bool;
 
-// The band set_slice_us accepts, and the value it booted with. Asked
-// for rather than derived, so a caller offers what will be taken
-// instead of learning the bound by being refused.
-// Microseconds at the width the command page publishes them, so a band
-// that outgrew that field is a narrowing error where it is built rather
-// than a truncated number the host would believe.
+// The band set_slice_us accepts and its boot value, published so a host offers only what is taken. u32
+// microseconds, the command page's width, so a band that outgrew it fails to narrow where it is built.
 struct SliceBand {
   std::uint32_t min_us     = 0;
   std::uint32_t default_us = 0;
