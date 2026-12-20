@@ -3,8 +3,8 @@
 
 #include "soft_timer/soft_timer.hpp"
 
-#include "hal/cpu.hpp"
 #include "hal/gic.hpp"
+#include "hal/per_cpu.hpp"
 #include "hal/timer.hpp"
 #include "hal/trace.hpp"
 
@@ -18,22 +18,22 @@ namespace {
 // One queue per core: CNTHP and its PPI are per-core hardware, and
 // every slot's owner (slice, VM timers) lives on the arming core —
 // arm/cancel/drain never cross cores.
-DomainArray<cpu::CpuId, TimerQueue<kSlotCount>> g_queue;
+PerCpu<TimerQueue<kSlotCount>> g_queue;
 
 // The deadline last programmed into this core's CNTHP. Nearly every
 // trap re-runs reprogram() (the scheduler re-evaluates its slice), and
 // the earliest deadline rarely changes — matching values skip the
 // msr+isb pair entirely.
-DomainArray<cpu::CpuId, std::uint64_t> g_programmed; // 0 ≠ kNoDeadline: first call always programs
+PerCpu<std::uint64_t> g_programmed; // 0 ≠ kNoDeadline: first call always programs
 
 // Program this core's CNTHP to the earliest armed deadline, or park it.
 void reprogram() noexcept {
-  const cpu::CpuId    self = cpu::id();
-  const std::uint64_t next = g_queue[self].next_deadline();
-  if (next == g_programmed[self]) {
+  const std::uint64_t next       = g_queue.local().next_deadline();
+  std::uint64_t&      programmed = g_programmed.local();
+  if (next == programmed) {
     return; // hardware already matches (a met condition keeps re-firing — see header)
   }
-  g_programmed[self] = next;
+  programmed = next;
   if (next == kNoDeadline) {
     hyp_timer::stop();
   } else {
@@ -45,7 +45,7 @@ void drain_expired(TrapContext* ctx) noexcept {
   // One counter read for the whole drain (now() carries an ISB): a
   // deadline passing mid-drain is not lost — reprogram() arms it and
   // the already-met level condition retriggers the PPI immediately.
-  TimerQueue<kSlotCount>&         queue = g_queue[cpu::id()];
+  TimerQueue<kSlotCount>&         queue = g_queue.local();
   TimerQueue<kSlotCount>::Expired due;
   const std::uint64_t             now = hyp_timer::now();
   while (queue.pop_expired(now, due)) {
@@ -64,12 +64,12 @@ void init() noexcept {
 }
 
 void arm(std::size_t slot, std::uint64_t deadline, Callback fn, std::uint64_t arg) noexcept {
-  g_queue[cpu::id()].arm(slot, deadline, fn, arg);
+  g_queue.local().arm(slot, deadline, fn, arg);
   reprogram();
 }
 
 void cancel(std::size_t slot) noexcept {
-  g_queue[cpu::id()].cancel(slot);
+  g_queue.local().cancel(slot);
   reprogram();
 }
 

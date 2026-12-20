@@ -3,6 +3,7 @@
 // State and declarations the smp translation units share; under src/ so peers cannot reach it.
 
 #include "hal/cpu.hpp"
+#include "hal/per_cpu.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/bounded_vec.hpp"
 #include "nova/sync.hpp"
@@ -52,14 +53,14 @@ struct Mailbox {
   BoundedVec<Request, kMailboxCapacity> req;
 };
 
-extern DomainArray<cpu::CpuId, Mailbox> g_mail;
+extern PerCpu<Mailbox, CpuAccess::kShared> g_mail; // remote writers hold box.lock
 
-extern DomainArray<cpu::CpuId, std::atomic<std::uint32_t>> g_reevaluate;
+extern PerCpu<std::atomic<std::uint32_t>, CpuAccess::kShared> g_reevaluate; // remote fetch_or, owner exchange
 
 // Set by each secondary as its last bring-up step; the primary's
 // bounded wait reads it. acquire/release pairs the secondary's init
 // writes with the primary's continuation.
-extern DomainArray<cpu::CpuId, std::atomic<bool>> g_online;
+extern PerCpu<std::atomic<bool>, CpuAccess::kShared> g_online;
 
 // Bounded wait for one core to report online.
 inline constexpr std::uint64_t kOnlineWaitMs = 100;

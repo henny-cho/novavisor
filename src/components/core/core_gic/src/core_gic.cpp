@@ -4,8 +4,8 @@
 #include "core_gic/core_gic.hpp"
 
 #include "hal/console.hpp"
-#include "hal/cpu.hpp"
 #include "hal/gic.hpp"
+#include "hal/per_cpu.hpp"
 #include "hal/trace.hpp"
 #include "nova/arch/trap_context.hpp"
 #include "nova/panic.hpp"
@@ -17,13 +17,13 @@
 namespace nova::core_gic {
 namespace {
 
-DomainArray<cpu::CpuId, IrqEpilogue> g_epilogue;
+PerCpu<IrqEpilogue> g_epilogue;
 
 // Set from ack to EOI, where a context switch would strand the active
 // priority. A bool and not a nesting count: the point after an inner
 // drain's EOI is a legal switch point for the outer one too, so depth
 // is not what this asks.
-DomainArray<cpu::CpuId, bool> g_dispatching;
+PerCpu<bool> g_dispatching;
 
 // An INTID nobody claims must not come back. On QEMU only interrupts
 // the hypervisor configured can arrive, but a real distributor carries
@@ -52,10 +52,10 @@ void report_once(std::uint32_t intid) noexcept {
 } // namespace
 
 auto defer_if_dispatching(IrqEpilogue epilogue) noexcept -> bool {
-  if (!g_dispatching[cpu::id()]) {
+  if (!g_dispatching.local()) {
     return false;
   }
-  g_epilogue[cpu::id()] = epilogue;
+  g_epilogue.local() = epilogue;
   return true;
 }
 
@@ -68,7 +68,7 @@ void drain(TrapContext* ctx) noexcept {
     if (intid == kPanicStopSgi) {
       halt(); // another core owns a first-failure report — park silently
     }
-    g_dispatching[cpu::id()] = true;
+    g_dispatching.local() = true;
     // Every physical interrupt passes here, and this is also where EL2
     // wakes from idle — so it is the definitional gate for the wire
     // between the distributor and a PE, rather than a log line about it.
@@ -83,10 +83,10 @@ void drain(TrapContext* ctx) noexcept {
     }
 
     gic::eoi(intid);
-    g_dispatching[cpu::id()] = false; // the epilogue below is the switch point
+    g_dispatching.local() = false; // the epilogue below is the switch point
 
-    IrqEpilogue epilogue  = g_epilogue[cpu::id()];
-    g_epilogue[cpu::id()] = nullptr;
+    IrqEpilogue epilogue = g_epilogue.local();
+    g_epilogue.local()   = nullptr;
     if (epilogue != nullptr) {
       epilogue(ctx);
     }

@@ -88,3 +88,10 @@ class DecodeTest(unittest.TestCase):
         payload = (7).to_bytes(8, "little") + (0xFF).to_bytes(8, "little") + (1).to_bytes(8, "little")
 
         self.assertEqual(elfsym.decode(bounded, payload), {"count": 1, "items": [7]})
+
+    def test_padded_slot_array_strides_by_slot(self):
+        padded = TypeInfo("uint", 8, stride=64)
+        array = TypeInfo("array", 128, element=padded, count=2)
+        payload = (7).to_bytes(8, "little") + bytes(56) + (9).to_bytes(8, "little") + bytes(56)
+
+        self.assertEqual(elfsym.decode(array, payload), [7, 9])

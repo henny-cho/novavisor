@@ -101,9 +101,9 @@ extern "C" [[noreturn]] void nova_vcpu_enter(std::uint64_t entry_pc, std::uint64
 
 namespace vcpu {
 
-DomainArray<VcpuSlot, Vcpu>       g_vcpus;
-std::atomic<std::uint64_t>        g_slice_ticks{0};
-DomainArray<cpu::CpuId, CpuSched> g_sched;
+DomainArray<VcpuSlot, Vcpu> g_vcpus;
+std::atomic<std::uint64_t>  g_slice_ticks{0};
+PerCpu<CpuSched>            g_sched;
 
 bool g_scheduler_started = false;
 
@@ -116,13 +116,13 @@ std::atomic<bool>        g_halt_announced{false};
 // and lets the ERET synchronize the change.
 void seed_fp_trap(bool trap) noexcept {
   arch::set_fp_trap(trap);
-  me().fp_trap = trap;
+  g_sched.local().fp_trap = trap;
 }
 
 namespace {
 
 void switch_fp_trap(bool trap) noexcept {
-  CpuSched& cs = me();
+  CpuSched& cs = g_sched.local();
   if (cs.fp_trap != trap) {
     arch::set_fp_trap_before_eret(trap);
     cs.fp_trap = trap;
@@ -143,7 +143,7 @@ auto states() noexcept -> std::array<sched::State, kMaxVcpus> {
 
 auto pick_next() noexcept -> std::optional<VcpuSlot> {
   const auto s = states();
-  return sched::pick_next(std::span{s.data(), g_count}, me().current);
+  return sched::pick_next(std::span{s.data(), g_count}, g_sched.local().current);
 }
 
 // Swap the resident VCPU: park the outgoing guest's state (trap frame,
@@ -152,7 +152,7 @@ auto pick_next() noexcept -> std::optional<VcpuSlot> {
 // the new guest. The outgoing state survives as set by the caller
 // (kBlocked/kOff); a still-running one becomes kReady.
 void switch_to(TrapContext* live, VcpuSlot next_slot) noexcept {
-  CpuSched& cs   = me();
+  CpuSched& cs   = g_sched.local();
   Vcpu&     next = g_vcpus[next_slot];
   trace_emit(NOVA_TRACE_EV_SCHED_SWITCH, static_cast<std::uint32_t>(next_slot.raw()), cs.since,
              cs.current ? cs.current->raw() : NOVA_TRACE_NO_VCPU);
@@ -214,7 +214,7 @@ void on_slice(TrapContext* ctx, std::uint64_t /*arg*/) noexcept {
 void schedule_out(TrapContext* live) noexcept {
   for (;;) {
     if (const std::optional<VcpuSlot> next = pick_next()) {
-      if (next == me().current) {
+      if (next == g_sched.local().current) {
         // Woke itself while idling — resume without a frame swap.
         g_vcpus[*next].state = sched::State::kRunning;
         reschedule_slice();
@@ -251,14 +251,14 @@ void schedule_out(TrapContext* live) noexcept {
     // not recurse into a nested scheduler (each nesting level would
     // stack another idle frame) — this loop's own re-check picks up
     // whatever the handlers changed.
-    me().idling = true;
+    g_sched.local().idling = true;
     __asm__ volatile("wfi");
     core_gic::drain(live);
-    me().idling = false;
+    g_sched.local().idling = false;
     // An IRQ handler can retire the old resident and install a fresh
     // running context (reset quiesce followed by CPU_ON). Unwind this
     // idle frame instead of parking the new running context again.
-    if (const std::optional<VcpuSlot> resident = me().current;
+    if (const std::optional<VcpuSlot> resident = g_sched.local().current;
         resident && g_vcpus[*resident].state == sched::State::kRunning) {
       return;
     }
@@ -273,7 +273,7 @@ void schedule_out(TrapContext* live) noexcept {
 // reports the freshness cannot disagree — and the skip every door but
 // one in fifty takes is a load and a branch.
 void sync_resident(TrapContext* live) noexcept {
-  const std::optional<VcpuSlot> resident = me().current;
+  const std::optional<VcpuSlot> resident = g_sched.local().current;
   if (!resident) {
     return;
   }
@@ -293,7 +293,7 @@ void sync_resident(TrapContext* live) noexcept {
 // (no resident) arms nothing — its entry loop schedules directly.
 void reschedule_slice() noexcept {
   const auto s = states();
-  if (me().current && sched::slice_needed(std::span{s.data(), g_count})) {
+  if (g_sched.local().current && sched::slice_needed(std::span{s.data(), g_count})) {
     const std::uint64_t ticks = g_slice_ticks.load(std::memory_order_relaxed);
     soft_timer::arm(soft_timer::kSlotSlice, hyp_timer::now() + ticks, &on_slice, 0);
   } else {
@@ -330,11 +330,11 @@ auto set_slice_us(std::uint64_t microseconds) noexcept -> bool {
 }
 
 auto resident() noexcept -> std::optional<VcpuSlot> {
-  return me().current;
+  return g_sched.local().current;
 }
 
 auto current_slot() noexcept -> VcpuSlot {
-  const std::optional<VcpuSlot> resident = me().current;
+  const std::optional<VcpuSlot> resident = g_sched.local().current;
   if (!resident) {
     panic::fail("[core_vcpu] guest trap on a core with no vCPU loaded");
   }
@@ -350,7 +350,7 @@ auto current_slot() noexcept -> VcpuSlot {
   TrapContext idle{};
   for (;;) {
     if (const std::optional<VcpuSlot> next = pick_next()) {
-      CpuSched& cs = me();
+      CpuSched& cs = g_sched.local();
       Vcpu&     v  = g_vcpus[*next];
       mmu::switch_vm(vm_of(*next).raw());
       cpu::write_vmpidr(vcpu_of(*next));
@@ -364,18 +364,18 @@ auto current_slot() noexcept -> VcpuSlot {
       reschedule_slice();
       nova_vcpu_enter(v.ctx.elr, v.ctx.sp, v.ctx.spsr, v.ctx.x[0]);
     }
-    me().idling = true;
+    g_sched.local().idling = true;
     __asm__ volatile("wfi");
     core_gic::drain(&idle);
-    me().idling = false;
+    g_sched.local().idling = false;
   }
 }
 
 void yield_current(TrapContext* live) noexcept {
-  if (!me().current) {
+  if (!g_sched.local().current) {
     return; // idle core — nothing to yield away from
   }
-  if (const std::optional<VcpuSlot> next = pick_next(); next && next != me().current) {
+  if (const std::optional<VcpuSlot> next = pick_next(); next && next != g_sched.local().current) {
     switch_to(live, *next);
   }
 }
@@ -408,7 +408,7 @@ void wake(VcpuSlot index) noexcept {
 }
 
 void schedule_after_retire(TrapContext* live) noexcept {
-  if (me().idling) {
+  if (g_sched.local().idling) {
     return; // already inside the idle loop — its own re-check takes over (no nested scheduler)
   }
   if (core_gic::defer_if_dispatching(&schedule_after_retire)) {
@@ -475,7 +475,7 @@ void core_vcpu_component::handle_fp_simd(FpSimdCall* call) noexcept {
   vcpu::seed_fp_trap(false);
 
   const VcpuSlot                cur  = vcpu::current_slot();
-  const std::optional<VcpuSlot> prev = vcpu::g_sched[cpu::id()].fp.claim(cur);
+  const std::optional<VcpuSlot> prev = vcpu::g_sched.local().fp.claim(cur);
   if (prev == cur) {
     return; // spurious — already the owner, state is already live
   }

@@ -19,12 +19,12 @@
 
 namespace nova::smp {
 
-DomainArray<cpu::CpuId, Mailbox> g_mail;
+PerCpu<Mailbox, CpuAccess::kShared> g_mail;
 
 static_assert(kMaxVcpus <= 32);
-DomainArray<cpu::CpuId, std::atomic<std::uint32_t>> g_reevaluate;
+PerCpu<std::atomic<std::uint32_t>, CpuAccess::kShared> g_reevaluate;
 
-DomainArray<cpu::CpuId, std::atomic<bool>> g_online;
+PerCpu<std::atomic<bool>, CpuAccess::kShared> g_online;
 
 auto enqueue(cpu::CpuId target, Request r, bool lifecycle) noexcept -> bool {
   if (!g_online[target].load(std::memory_order_acquire)) {
@@ -135,7 +135,7 @@ void smp_component::handle_irq(IrqCall* call) noexcept {
   // Copy the batch out first — executing under the lock would deadlock
   // against a sender targeting this core from another IRQ path. Only
   // the occupied entries move (typically one), not the whole box.
-  smp::Mailbox&                                   box = smp::g_mail[cpu::id()];
+  smp::Mailbox&                                   box = smp::g_mail.local();
   BoundedVec<smp::Request, smp::kMailboxCapacity> batch;
   {
     sync::Guard guard{box.lock};
@@ -192,7 +192,7 @@ void smp_component::handle_irq(IrqCall* call) noexcept {
   // Drain until stable: a writer racing exchange(0) either joins this
   // loop or observes zero and sends another SGI.
   for (;;) {
-    const std::uint32_t dirty = smp::g_reevaluate[cpu::id()].exchange(0, std::memory_order_acq_rel);
+    const std::uint32_t dirty = smp::g_reevaluate.local().exchange(0, std::memory_order_acq_rel);
     if (dirty == 0U) {
       break;
     }

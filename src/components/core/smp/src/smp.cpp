@@ -116,7 +116,7 @@ extern "C" [[noreturn]] void novavisor_secondary(std::uint64_t cpu_index) noexce
   mmu::activate_cpu();                 // VTCR/HCR — Stage 2 for this PE
 
   console::line("[smp] core ", console::Dec{cpu_index}, " online\n");
-  smp::g_online[cpu::id()].store(true, std::memory_order_release);
+  smp::g_online.local().store(true, std::memory_order_release);
 
   vcpu::enter_cpu();
 }

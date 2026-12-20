@@ -4,9 +4,9 @@
 #include "vgic/vgic.hpp"
 
 #include "hal/console.hpp"
-#include "hal/cpu.hpp"
 #include "hal/gic.hpp"
 #include "hal/gic_virt.hpp"
+#include "hal/per_cpu.hpp"
 #include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/guest_layout.h"
@@ -41,12 +41,12 @@ inline constexpr std::uint64_t kGicrIpaBase = NOVA_GICR_IPA_BASE;
 // Per-vCPU state (flat slot-indexed), touched only by the owning core
 // (core_vcpu routes); the residency scalar is per-core — ICH_* is
 // banked per PE.
-DomainArray<VcpuSlot, CpuState>                  g_cpu;
-DomainArray<VcpuSlot, HwBank>                    g_hw;
-DomainArray<cpu::CpuId, std::optional<VcpuSlot>> g_resident; // empty until the core's first switch-in
-std::size_t                                      g_lr_count   = 0;
-std::uint64_t                                    g_vtr        = 0; // cached ICH_VTR_EL2 (boot-immutable)
-std::uint64_t                                    g_vmcr_reset = 0; // vmcr_reset(g_vtr)
+DomainArray<VcpuSlot, CpuState> g_cpu;
+DomainArray<VcpuSlot, HwBank>   g_hw;
+PerCpu<std::optional<VcpuSlot>> g_resident; // empty until the core's first switch-in
+std::size_t                     g_lr_count   = 0;
+std::uint64_t                   g_vtr        = 0; // cached ICH_VTR_EL2 (boot-immutable)
+std::uint64_t                   g_vmcr_reset = 0; // vmcr_reset(g_vtr)
 
 // One distributor view per VM — the SPI banks are VM-global state
 // (enable/pending/route shared by the VM's vCPUs). Two cores' guests
@@ -57,10 +57,6 @@ std::uint64_t                                    g_vmcr_reset = 0; // vmcr_reset
 DomainArray<VmId, DistState>                      g_dist;
 DomainArray<VmId, std::array<EoiToken, kNumSpis>> g_spi_tokens;
 DomainArray<VmId, sync::SpinLock>                 g_vm_lock;
-
-[[nodiscard]] auto resident_here() noexcept -> std::optional<VcpuSlot>& {
-  return g_resident[cpu::id()];
-}
 
 // Announce that `slot`'s deliverable set changed. Subscribers route the
 // refill to the slot's owning core; with none composed this is a no-op.
@@ -73,7 +69,7 @@ void request_reevaluate(VcpuSlot slot) noexcept {
 // — the guest retires entries as it runs, so the hardware is the truth
 // while resident. Mutates the shadow; a no-op for non-resident vCPUs.
 void sync_resident_lrs(VcpuSlot index) noexcept {
-  if (resident_here() != index) {
+  if (g_resident.local() != index) {
     return;
   }
   CpuState& cpu = g_cpu[index];
@@ -89,7 +85,7 @@ void sync_resident_lrs(VcpuSlot index) noexcept {
 // arms the underflow maintenance IRQ so draining LRs pull the queue.
 void flush(VcpuSlot index) noexcept {
   CpuState&  cpu      = g_cpu[index];
-  const bool resident = resident_here() == index;
+  const bool resident = g_resident.local() == index;
 
   sync_resident_lrs(index);
 
@@ -130,7 +126,7 @@ void flush(VcpuSlot index) noexcept {
 }
 
 void drain_eois(VcpuSlot index) noexcept {
-  if (resident_here() != index) {
+  if (g_resident.local() != index) {
     return;
   }
   const std::uint64_t eisr = gic_virt::read_eisr();
@@ -176,7 +172,7 @@ void log_raz_wi(const char* frame, std::uint64_t off) noexcept {
 }
 
 void dist_mmio(MmioCall* call, std::uint64_t off) noexcept {
-  const std::optional<VcpuSlot> slot = resident_here();
+  const std::optional<VcpuSlot> slot = g_resident.local();
   if (!slot) { // unreachable: a guest cannot trap before its first switch-in
     if (!call->write) {
       call->value = 0;
@@ -224,7 +220,7 @@ void dist_mmio(MmioCall* call, std::uint64_t off) noexcept {
 // unmapped frames complete RAZ/WI (the guest's TYPER walk stops at Last
 // and never reaches them).
 void redist_mmio(MmioCall* call, std::uint64_t off) noexcept {
-  const std::optional<VcpuSlot> resident = resident_here();
+  const std::optional<VcpuSlot> resident = g_resident.local();
   if (!resident) { // unreachable: a guest cannot trap before its first switch-in
     if (!call->write) {
       call->value = 0;
@@ -322,11 +318,11 @@ void cpu_restore(VcpuSlot index) noexcept {
   }
   gic_virt::write_vmcr(g_hw[index].vmcr);
   gic_virt::write_hcr(g_hw[index].hcr);
-  resident_here() = index;
+  g_resident.local() = index;
 }
 
 void vacate() noexcept {
-  resident_here().reset();
+  g_resident.local().reset();
 }
 
 auto post_private(VcpuSlot index, std::uint32_t vintid) noexcept -> bool {
@@ -514,7 +510,7 @@ void vgic_component::handle_irq(IrqCall* call) noexcept {
   call->handled = true;
   // Underflow: the resident guest drained its LRs while software pending remained; top them up.
   // flush() drops UIE once the queue is empty, deasserting this (level) interrupt.
-  if (const std::optional<VcpuSlot> resident = vgic::resident_here()) {
+  if (const std::optional<VcpuSlot> resident = vgic::g_resident.local()) {
     vgic::drain_eois(*resident);
     vgic::flush(*resident);
   }

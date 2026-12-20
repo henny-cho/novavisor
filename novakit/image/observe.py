@@ -240,7 +240,7 @@ def _prove(want: Want, entry: elfsym.ResolvedSymbol) -> None:
 
 # What the reader below speaks. Bumped when the document's shape changes;
 # an older reader refuses rather than interpreting a shape it predates.
-FORMAT = 2
+FORMAT = 3
 
 
 class Stale(Exception):
@@ -390,6 +390,8 @@ def _type_json(info: elfsym.TypeInfo) -> dict:
         out["element"] = _type_json(info.element)
     if info.count:
         out["count"] = info.count
+    if info.stride:
+        out["stride"] = info.stride
     if info.enumerators:
         out["enumerators"] = [[value, label] for value, label in info.enumerators]
     return out
@@ -407,6 +409,7 @@ def _type_of(data: dict) -> elfsym.TypeInfo:
         ),
         element=None if element is None else _type_of(element),
         count=data.get("count", 0),
+        stride=data.get("stride", 0),
         enumerators=tuple((value, label) for value, label in data.get("enumerators", ())),
     )
 

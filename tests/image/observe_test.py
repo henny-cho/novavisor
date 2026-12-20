@@ -10,6 +10,7 @@ The three refusals are the whole safety of skipping the walk.
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 import tempfile
@@ -47,6 +48,13 @@ def _view() -> observe.View:
                 elfsym.TypeInfo("array", 32, element=_SLOT, count=2),
             ),
             "sched.cpu": elfsym.ResolvedSymbol("nova::vcpu::g_sched", 0x4008_1000, 8, _U64),
+            # A per-core table: each element padded out to its own cache line.
+            "timer.programmed": elfsym.ResolvedSymbol(
+                "nova::soft_timer::(anonymous)::g_programmed",
+                0x4008_3000,
+                128,
+                elfsym.TypeInfo("array", 128, element=dataclasses.replace(_U64, stride=64), count=2),
+            ),
         },
         elfsym.SymbolTable({"_ZN4nova4vcpu7g_schedE": (0x4008_1000, 8)}),
         {"nova::(anonymous)::g_vttbr": elfsym.ResolvedSymbol("g_vttbr", 0x4008_2000, 8, _U64)},

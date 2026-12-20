@@ -19,7 +19,7 @@ is a torn read, and the whole snapshot is discarded rather than shown.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 _DW_OP_ADDR = 0x03
@@ -135,6 +135,7 @@ class TypeInfo:
     fields: tuple[Field, ...] = ()  # struct; optional: value, engaged flag; bounded: items, count
     element: TypeInfo | None = None  # array
     count: int = 0  # array
+    stride: int = 0  # bytes one array element occupies, when padding makes it more than `size`
     enumerators: tuple[tuple[int, str], ...] = ()  # enum
 
 
@@ -169,8 +170,9 @@ def decode(info: TypeInfo, view: bytes | memoryview, *, fields: tuple[str, ...] 
         raise TornRead(f"{info.name}: {value} is not an enumerator")
     if info.kind == "array":
         element = info.element
+        step = element.stride or element.size
         return [
-            decode(element, view[index * element.size : (index + 1) * element.size], fields=fields)
+            decode(element, view[index * step : index * step + element.size], fields=fields)
             for index in range(info.count)
         ]
     if info.kind == "optional":
@@ -182,12 +184,13 @@ def decode(info: TypeInfo, view: bytes | memoryview, *, fields: tuple[str, ...] 
         items, count = info.fields
         filled = decode(count.type, view[count.offset : count.offset + count.type.size])
         element = items.type.element
-        end = items.offset + min(filled, items.type.count) * element.size
+        step = element.stride or element.size
+        end = items.offset + min(filled, items.type.count) * step
         return {
             "count": filled,
             "items": [
                 decode(element, view[at : at + element.size], fields=fields)
-                for at in range(items.offset, end, element.size)
+                for at in range(items.offset, end, step)
             ],
         }
     if info.kind == "struct":
@@ -348,7 +351,7 @@ class ElfIndex:
                     count = child.attributes["DW_AT_count"].value
                 elif "DW_AT_upper_bound" in child.attributes:
                     count = child.attributes["DW_AT_upper_bound"].value + 1
-            return TypeInfo("array", element.size * count, element=element, count=count)
+            return TypeInfo("array", (element.stride or element.size) * count, element=element, count=count)
         if tag in ("DW_TAG_structure_type", "DW_TAG_class_type", "DW_TAG_union_type"):
             return self._build_struct(die)
         raise ValueError(f"unsupported DWARF type tag: {tag}")
@@ -358,7 +361,7 @@ class ElfIndex:
         element_die, capacity = _template_args(die)
         element = self._resolve_type(element_die)
         by_name = {member.name: member for member in members}
-        items = TypeInfo("array", element.size * capacity, element=element, count=capacity)
+        items = TypeInfo("array", (element.stride or element.size) * capacity, element=element, count=capacity)
         count = by_name["count_"]
         return TypeInfo(
             "bounded",
@@ -395,8 +398,11 @@ class ElfIndex:
         # Transparent wrappers (std::array's _M_elems, std::atomic's _M_i,
         # single-member models like Ownership or TimerQueue) add depth
         # without information: a lone member at offset 0 IS the value.
+        # A padded wrapper (a per-core slot aligned to a cache line) keeps its size as the stride.
         if len(members) == 1 and members[0].offset == 0:
-            return members[0].type
+            inner = members[0].type
+            padded = 0 if size is None else size.value
+            return replace(inner, stride=padded) if padded > inner.size else inner
         if _name_of(die).startswith("optional<"):
             return _optional(members, 0 if size is None else size.value)
         if _name_of(die).startswith("BoundedVec<"):

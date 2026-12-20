@@ -4,6 +4,7 @@
 
 #include "core_vcpu/core_vcpu.hpp"
 #include "hal/cpu.hpp"
+#include "hal/per_cpu.hpp"
 #include "nova/abi/guest.hpp"
 
 #include <atomic>
@@ -65,7 +66,7 @@ extern std::size_t                 g_count; // vCPU slots; boot-immutable after 
 // sides, since the only ordering that matters is that a core sees one
 // value or the other.
 extern std::atomic<std::uint64_t>           g_slice_ticks;
-extern DomainArray<cpu::CpuId, CpuSched>    g_sched;
+extern PerCpu<CpuSched>                     g_sched;
 extern lifecycle::RestartBudget<kMaxGuests> g_budget; // per-VM — micro-reboot is a VM-level policy
 // Refresh the resident VCPU's shadow of ctx/el1 from this core's
 // hardware, once per published turn. No-op off a running guest.
@@ -103,10 +104,6 @@ extern std::atomic<bool>        g_halt_announced;
 // is incremented on its owner. Keep idle schedulers draining IRQs until
 // each transition publishes an on VCPU, rolls back, or gives up.
 extern std::atomic<std::size_t> g_lifecycle_transitions;
-
-[[nodiscard]] inline auto me() noexcept -> CpuSched& {
-  return g_sched[cpu::id()];
-}
 
 // Each configured slot's core, parsed once from guest_table() at init(); empty for a slot past its VM's
 // vCPU count, which is never seeded, started or picked and stays kOff for the machine's life.

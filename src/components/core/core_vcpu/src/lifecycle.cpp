@@ -73,7 +73,7 @@ void seed_context(VcpuSlot slot, std::uint64_t entry, std::uint64_t sp, std::uin
 void reseed_owner_state(VcpuSlot slot) noexcept {
   // Whatever this vCPU owned in the hardware FP file is garbage now —
   // drop ownership so no one ever saves it over a fresh bank.
-  me().fp.invalidate(slot);
+  g_sched.local().fp.invalidate(slot);
   vgic::cpu_reset(slot);
   // A reseeded vCPU owes nothing to its past life: drop the parked-CNTV
   // wake-up mirror (a fresh bank has CNTV disabled).
@@ -279,7 +279,7 @@ auto retire_vcpu(VcpuSlot slot) noexcept -> bool {
     cancel_start(slot); // quiesce also cancels an accepted CPU_ON not yet executed
     return false;
   }
-  const bool was_current    = me().current == slot;
+  const bool was_current    = g_sched.local().current == slot;
   g_vcpus[slot].state       = sched::State::kOff;
   const PowerState previous = g_published_state[slot].exchange(PowerState::kOff, std::memory_order_acq_rel);
   soft_timer::cancel(soft_timer::kSlotCntvWake + slot.raw());
@@ -290,7 +290,7 @@ auto retire_vcpu(VcpuSlot slot) noexcept -> bool {
     g_alive.fetch_sub(1, std::memory_order_acq_rel);
   }
   if (was_current) {
-    CpuSched& cs = me();
+    CpuSched& cs = g_sched.local();
     cs.current.reset();
     cs.since = hyp_timer::now_relaxed();
     vgic::vacate();

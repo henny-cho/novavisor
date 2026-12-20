@@ -1,19 +1,16 @@
 #pragma once
 
-// nova/sync.hpp
-//
-// SMP synchronization primitives. Lives in the foundation tree because
-// both hal (console serialization) and components (shared emulation
-// state) need it. Critical sections are short, but a plain
-// test-and-set spin is unfair: under sustained contention (one guest
-// flooding the console while another prints a line) the same core can
-// win indefinitely and starve the other — observed under TCG. The
-// ticket handshake grants the lock in FIFO order instead.
+// SMP synchronization primitives shared by hal and components. The lock is a ticket lock: a plain
+// test-and-set spin let one core win indefinitely under contention (observed under TCG).
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 
 namespace nova::sync {
+
+// Destructive-interference size of every supported core; per-core slots and contended lock words pad to it.
+inline constexpr std::size_t kCacheLine = 64;
 
 class SpinLock {
 public:
@@ -34,8 +31,8 @@ public:
 private:
   // Separate cache lines: every waiter polls serving_, so a ticket
   // grab (fetch_add on next_) must not invalidate the polled line.
-  alignas(64) std::atomic<std::uint32_t> next_{0};
-  alignas(64) std::atomic<std::uint32_t> serving_{0};
+  alignas(kCacheLine) std::atomic<std::uint32_t> next_{0};
+  alignas(kCacheLine) std::atomic<std::uint32_t> serving_{0};
 };
 
 // Scoped ownership for the common lock-around-a-block shape.
