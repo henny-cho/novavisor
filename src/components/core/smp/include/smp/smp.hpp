@@ -53,8 +53,9 @@ template <auto Fn, typename Arg>
 namespace nova {
 
 struct smp_component {
-  // Claims the cross-call SGI: runs the queued calls, then the reevaluations marked for this core.
-  static void handle_irq(IrqCall* call) noexcept;
+  // The cross-call SGI: runs the queued calls, then the reevaluations marked for this core.
+  static void handle_irq(const IrqCall& call) noexcept;
+  static void irq_routes(RouteCall<IrqRoutes>* call) noexcept;
 
   // Remote half of the reevaluate fan-out: marks the slot dirty on its owner core and kicks it once
   // per batch (core_vcpu refills targets on this core).
@@ -68,7 +69,7 @@ struct smp_component {
   static void telemetry(TelemetryCall* call) noexcept;
 
   constexpr static auto config =
-      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<IrqService>(&smp_component::handle_irq),
+      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<IrqRouteService>(&smp_component::irq_routes),
                   cib::extend<VirqReevaluateService>(&smp_component::handle_virq_reevaluate),
                   cib::extend<TelemetryService>(&smp_component::telemetry));
 };

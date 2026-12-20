@@ -2,6 +2,7 @@
 
 #include "contracts/dma_quiesce.hpp"
 #include "contracts/telemetry.hpp"
+#include "core_gic/core_gic.hpp"
 #include "nova/abi/dma.hpp"
 #include "nova/abi/guest.hpp"
 #include "vgic/vgic.hpp"
@@ -35,7 +36,8 @@ void init() noexcept;
 namespace nova {
 
 struct dma_device_component {
-  static void handle_irq(IrqCall* call) noexcept;
+  static void handle_irq(const IrqCall& call) noexcept;
+  static void irq_routes(RouteCall<IrqRoutes>* call) noexcept;
   static void handle_virtual_eoi(VirtualEoiCall* call) noexcept;
 
   // Registers vIRQ backends, so it needs vgic and core_vcpu up first — an ordering the project nexus declares.
@@ -49,11 +51,11 @@ struct dma_device_component {
   // What this component offers the S layer.
   static void telemetry(TelemetryCall* call) noexcept;
 
-  constexpr static auto config =
-      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<IrqService>(&dma_device_component::handle_irq),
-                  cib::extend<VirtualEoiService>(&dma_device_component::handle_virtual_eoi),
-                  cib::extend<DmaQuiesceService>(&dma_device_component::handle_quiesce),
-                  cib::extend<TelemetryService>(&dma_device_component::telemetry));
+  constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(*INIT),
+                                             cib::extend<IrqRouteService>(&dma_device_component::irq_routes),
+                                             cib::extend<VirtualEoiService>(&dma_device_component::handle_virtual_eoi),
+                                             cib::extend<DmaQuiesceService>(&dma_device_component::handle_quiesce),
+                                             cib::extend<TelemetryService>(&dma_device_component::telemetry));
 };
 
 } // namespace nova

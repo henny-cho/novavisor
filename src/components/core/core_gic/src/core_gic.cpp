@@ -14,6 +14,21 @@
 
 namespace nova::core_gic {
 
+namespace {
+
+IrqRoutes g_routes;
+
+} // namespace
+
+void collect_routes() noexcept {
+  RouteCall<IrqRoutes> call{.table = &g_routes};
+  cib::service<IrqRouteService>(&call);
+  if (call.refused != 0) {
+    panic::fail("IRQ route refused at INTID ", console::Dec{call.first_refused}, " (", console::Dec{call.refused},
+                " refused)");
+  }
+}
+
 void drain() noexcept {
   for (;;) {
     const auto intid = gic::ack();
@@ -28,10 +43,9 @@ void drain() noexcept {
     // between the distributor and a PE, rather than a log line about it.
     trace_emit(NOVA_TRACE_EV_GIC_ACK, intid);
 
-    IrqCall call{.intid = intid, .handled = false};
-    cib::service<IrqService>(&call);
-
-    if (!call.handled) { // a quarantined source cannot re-arrive: once per INTID (per PE for SGI/PPI)
+    if (const IrqHandler handler = g_routes.find(intid); handler != nullptr) {
+      handler(IrqCall{.intid = intid});
+    } else { // a quarantined source cannot re-arrive: once per INTID (per PE for SGI/PPI)
       if (!gic::quarantine(intid)) {
         panic::fail("unclaimed INTID ", console::Dec{intid}, " could not be quarantined");
       }

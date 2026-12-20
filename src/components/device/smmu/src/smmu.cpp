@@ -476,24 +476,27 @@ void telemetry(TelemetryCall* call) noexcept {
   call->declare(&g_stream_table, sizeof g_stream_table);
 }
 
-void handle_irq(IrqCall* call) noexcept {
-  if (call->handled || !g_enabled) {
-    return;
-  }
-  if (call->intid == hw::kEventIntid) {
-    call->handled = true;
-    FaultBatch batch{};
-    {
-      sync::Guard guard{g_event_lock};
-      batch = drain_event_queue();
-    }
-    dispatch_faults(batch);
-  } else if (call->intid == hw::kCommandIntid) {
-    call->handled = true;
-  } else if (call->intid == hw::kErrorIntid) {
-    call->handled = true;
+namespace {
+
+void on_event(const IrqCall& /*call*/) noexcept {
+  static_cast<void>(poll_events()); // the count is the preflight probe's question, not the IRQ's
+}
+
+void on_command_sync(const IrqCall& /*call*/) noexcept {
+} // completion is polled; the edge needs only its EOI
+
+void on_global_error(const IrqCall& /*call*/) noexcept {
+  if (g_enabled) {
     acknowledge_global_error();
   }
+}
+
+} // namespace
+
+void irq_routes(RouteCall<IrqRoutes>* call) noexcept {
+  call->declare(hw::kEventIntid, &on_event);
+  call->declare(hw::kCommandIntid, &on_command_sync);
+  call->declare(hw::kErrorIntid, &on_global_error);
 }
 
 } // namespace nova::smmu

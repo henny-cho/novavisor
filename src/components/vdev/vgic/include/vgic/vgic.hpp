@@ -97,8 +97,9 @@ struct vgic_component {
   // The GICD and GICR frame IPAs; an offset the model does not know is RAZ/WI.
   static void mmio_routes(RouteCall<MmioRoutes>* call) noexcept;
 
-  // Claims the maintenance PPI: refills the resident VCPU's LRs.
-  static void handle_irq(IrqCall* call) noexcept;
+  // The maintenance PPI: refills the resident vCPU's LRs.
+  static void handle_irq(const IrqCall& call) noexcept;
+  static void irq_routes(RouteCall<IrqRoutes>* call) noexcept;
 
   // The trapped ICC "common" registers (ICH_HCR.TC): PMR is virtualized through the live ICH_VMCR.VPMR,
   // CTLR/RPR read fixed idle values, DIR and the other generators are WI, and an ICC_SGI1R write pends the
@@ -113,12 +114,13 @@ struct vgic_component {
 
   constexpr static auto INIT = flow::action<"vgic_init">([]() noexcept { vgic::init(); });
 
-  constexpr static auto config = cib::config(
-      cib::exports<VirtualEoiService, VirqReevaluateService>, cib::extend<cib::RuntimeStart>(*INIT),
-      cib::extend<MmioRouteService>(&vgic_component::mmio_routes),
-      cib::extend<SysregRouteService>(&vgic_component::sysreg_routes),
-      cib::extend<IrqService>(&vgic_component::handle_irq), cib::extend<VmResetService>(&vgic_component::on_vm_reset),
-      cib::extend<TelemetryService>(&vgic_component::telemetry));
+  constexpr static auto config =
+      cib::config(cib::exports<VirtualEoiService, VirqReevaluateService>, cib::extend<cib::RuntimeStart>(*INIT),
+                  cib::extend<MmioRouteService>(&vgic_component::mmio_routes),
+                  cib::extend<SysregRouteService>(&vgic_component::sysreg_routes),
+                  cib::extend<IrqRouteService>(&vgic_component::irq_routes),
+                  cib::extend<VmResetService>(&vgic_component::on_vm_reset),
+                  cib::extend<TelemetryService>(&vgic_component::telemetry));
 };
 
 } // namespace nova

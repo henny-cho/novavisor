@@ -44,15 +44,11 @@ void core_timer_component::on_vcpu_reset(VcpuResetCall* call) noexcept {
   soft_timer::cancel(g_timer_set[call->slot]);
 }
 
-void core_timer_component::handle_irq(IrqCall* call) noexcept {
-  if (call->handled) {
-    return;
-  }
-  if (call->intid != kGuestTimerVintid) {
-    return; // not ours (CNTHP belongs to soft_timer)
-  }
-  call->handled = true;
+void core_timer_component::irq_routes(RouteCall<IrqRoutes>* call) noexcept {
+  call->declare(kGuestTimerVintid, &core_timer_component::handle_irq);
+}
 
+void core_timer_component::handle_irq(const IrqCall& /*call*/) noexcept {
   // Native guest CNTV expiry. The firing timer is by construction the
   // resident VCPU's (a non-resident VCPU's CNTV state sits parked in
   // its EL1 bank and cannot meet the condition). Mask the level

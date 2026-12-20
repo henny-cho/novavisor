@@ -19,6 +19,7 @@
 #include <optional>
 #include <span>
 #include <string_view>
+#include <utility>
 
 namespace nova::dma_device {
 namespace {
@@ -510,15 +511,18 @@ void dma_device_component::telemetry(TelemetryCall* call) noexcept {
   call->declare(&dma_device::g_registry, sizeof dma_device::g_registry);
 }
 
-void dma_device_component::handle_irq(IrqCall* call) noexcept {
-  if (call->handled) {
-    return;
+// One route per physical INTID of the link-time device table, which the image generator keeps distinct.
+void dma_device_component::irq_routes(RouteCall<IrqRoutes>* call) noexcept {
+  for (const dma::DeviceInterrupt& interrupt : dma::device_interrupt_table()) {
+    call->declare(interrupt.physical_intid, &dma_device_component::handle_irq);
   }
-  const dma::DeviceInterrupt* interrupt = dma_device::interrupt_for_physical(call->intid);
+}
+
+void dma_device_component::handle_irq(const IrqCall& call) noexcept {
+  const dma::DeviceInterrupt* interrupt = dma_device::interrupt_for_physical(call.intid);
   if (interrupt == nullptr) {
-    return;
+    std::unreachable(); // routed only for INTIDs declared from the same table
   }
-  call->handled = true;
   static_cast<void>(gic::mask_spi(interrupt->physical_intid));
 
   std::optional<VmId> vm;

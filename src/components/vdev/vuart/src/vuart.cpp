@@ -121,14 +121,11 @@ void vuart_component::on_vm_reset(VmResetCall* call) noexcept {
   vuart::g_uart[call->vm] = vuart::UartState{};
 }
 
-void vuart_component::handle_irq(IrqCall* call) noexcept {
-  if (call->handled) {
-    return;
-  }
-  if (call->intid != vuart::kPhysicalUartSpi) {
-    return;
-  }
-  call->handled = true;
+void vuart_component::irq_routes(RouteCall<IrqRoutes>* call) noexcept {
+  call->declare(vuart::kPhysicalUartSpi, &vuart_component::handle_irq);
+}
+
+void vuart_component::handle_irq(const IrqCall& /*call*/) noexcept {
   for (int c = console::try_read(); c >= 0; c = console::try_read()) {
     if (const std::optional<VmId> vm = console_mux::input_route(static_cast<char>(c))) {
       vuart::inject(*vm, static_cast<std::uint8_t>(c));

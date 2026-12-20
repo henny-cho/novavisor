@@ -31,7 +31,8 @@ struct core_timer_component {
   // The EL1 physical timer bank is RAZ/WI: guests keep time through CNTV only, but OS init commonly parks
   // CNTP defensively (CVAL = ~0) before choosing a timer.
   static void sysreg_routes(RouteCall<SysregRoutes>* call) noexcept;
-  static void handle_irq(IrqCall* call) noexcept;
+  static void handle_irq(const IrqCall& call) noexcept;
+  static void irq_routes(RouteCall<IrqRoutes>* call) noexcept;
   // A vCPU's life ended: its TIMER_SET one-shot goes with it.
   static void on_vcpu_reset(VcpuResetCall* call) noexcept;
 
@@ -45,7 +46,7 @@ struct core_timer_component {
   constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(*INIT),
                                              cib::extend<HvcRouteService>(&core_timer_component::hvc_routes),
                                              cib::extend<SysregRouteService>(&core_timer_component::sysreg_routes),
-                                             cib::extend<IrqService>(&core_timer_component::handle_irq),
+                                             cib::extend<IrqRouteService>(&core_timer_component::irq_routes),
                                              cib::extend<VcpuResetService>(&core_timer_component::on_vcpu_reset));
 };
 

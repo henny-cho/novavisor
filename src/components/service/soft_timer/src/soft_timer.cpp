@@ -80,14 +80,11 @@ void soft_timer_component::telemetry(TelemetryCall* call) noexcept {
   call->declare(&soft_timer::g_programmed, sizeof soft_timer::g_programmed);
 }
 
-void soft_timer_component::handle_irq(IrqCall* call) noexcept {
-  if (call->handled) {
-    return;
-  }
-  if (call->intid != hyp_timer::kHypTimerIntid) {
-    return; // not ours — leave unclaimed for other subscribers
-  }
-  call->handled = true;
+void soft_timer_component::irq_routes(RouteCall<IrqRoutes>* call) noexcept {
+  call->declare(hyp_timer::kHypTimerIntid, &soft_timer_component::handle_irq);
+}
+
+void soft_timer_component::handle_irq(const IrqCall& /*call*/) noexcept {
   soft_timer::drain_expired();
 }
 

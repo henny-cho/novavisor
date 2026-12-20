@@ -13,7 +13,7 @@
 namespace nova::smmu {
 
 void               init() noexcept;
-void               handle_irq(IrqCall* call) noexcept;
+void               irq_routes(RouteCall<IrqRoutes>* call) noexcept;
 [[nodiscard]] auto attach_vm(VmId vm, std::uint64_t generation) noexcept -> bool;
 [[nodiscard]] auto detach_vm(VmId vm) noexcept -> bool;
 [[nodiscard]] auto quarantine_vm(VmId vm) noexcept -> bool;
@@ -27,7 +27,8 @@ namespace nova {
 struct smmu_component {
   constexpr static auto INIT = flow::action<"smmu_init">([]() noexcept { smmu::init(); });
 
-  static void handle_irq(IrqCall* call) noexcept { smmu::handle_irq(call); }
+  // The event, command-sync and global-error SPIs.
+  static void irq_routes(RouteCall<IrqRoutes>* call) noexcept { smmu::irq_routes(call); }
 
   // What this component offers the S layer.
   static void telemetry(TelemetryCall* call) noexcept { smmu::telemetry(call); }
@@ -35,7 +36,7 @@ struct smmu_component {
   // init() routes the SMMU event SPIs, so the physical GIC bring-up must have run first — the project nexus
   // orders it. A fault is published as DmaFaultService, which contracts exports.
   constexpr static auto config =
-      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<IrqService>(&smmu_component::handle_irq),
+      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<IrqRouteService>(&smmu_component::irq_routes),
                   cib::extend<TelemetryService>(&smmu_component::telemetry));
 };
 

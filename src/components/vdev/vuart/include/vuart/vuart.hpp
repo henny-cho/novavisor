@@ -27,8 +27,9 @@ struct vuart_component {
   static auto handle_mmio(MmioCall& call) noexcept -> Emulation;
   static void mmio_routes(RouteCall<MmioRoutes>* call) noexcept;
 
-  // Claims the physical UART SPI: drain RX, route by focus, inject.
-  static void handle_irq(IrqCall* call) noexcept;
+  // The physical UART SPI: drain RX, route by focus, inject.
+  static void handle_irq(const IrqCall& call) noexcept;
+  static void irq_routes(RouteCall<IrqRoutes>* call) noexcept;
 
   // Drops the VM's UART model (RX FIFO, IMSC) so a new instance never inherits its bytes or masks.
   static void on_vm_reset(VmResetCall* call) noexcept;
@@ -40,10 +41,11 @@ struct vuart_component {
   // What this component offers the S layer.
   static void telemetry(TelemetryCall* call) noexcept;
 
-  constexpr static auto config = cib::config(
-      cib::extend<cib::RuntimeStart>(*INIT), cib::extend<MmioRouteService>(&vuart_component::mmio_routes),
-      cib::extend<IrqService>(&vuart_component::handle_irq), cib::extend<VmResetService>(&vuart_component::on_vm_reset),
-      cib::extend<TelemetryService>(&vuart_component::telemetry));
+  constexpr static auto config =
+      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<MmioRouteService>(&vuart_component::mmio_routes),
+                  cib::extend<IrqRouteService>(&vuart_component::irq_routes),
+                  cib::extend<VmResetService>(&vuart_component::on_vm_reset),
+                  cib::extend<TelemetryService>(&vuart_component::telemetry));
 };
 
 } // namespace nova

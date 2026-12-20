@@ -66,15 +66,11 @@ void smp_component::handle_virq_reevaluate(VirqReevaluateCall* call) noexcept {
   }
 }
 
-void smp_component::handle_irq(IrqCall* call) noexcept {
-  if (call->handled) {
-    return;
-  }
-  if (call->intid != smp::kCrossCallSgi) {
-    return;
-  }
-  call->handled = true;
+void smp_component::irq_routes(RouteCall<IrqRoutes>* call) noexcept {
+  call->declare(smp::kCrossCallSgi, &smp_component::handle_irq);
+}
 
+void smp_component::handle_irq(const IrqCall& /*call*/) noexcept {
   // Copy the batch out first — executing under the lock would deadlock
   // against a sender targeting this core from another IRQ path. Only
   // the occupied entries move (typically one), not the whole box.

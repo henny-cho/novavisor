@@ -37,8 +37,9 @@ void arm(Timer& timer, std::uint64_t deadline) noexcept {
 namespace nova {
 
 struct soft_timer_component {
-  // Claims CNTHP expiry (PPI 26): drains due timers, then re-arms to the earliest remaining deadline.
-  static void handle_irq(IrqCall* call) noexcept;
+  // CNTHP expiry (PPI 26): drains due timers, then re-arms to the earliest remaining deadline.
+  static void handle_irq(const IrqCall& call) noexcept;
+  static void irq_routes(RouteCall<IrqRoutes>* call) noexcept;
 
   // What this component offers the S layer: the per-core queues and the deadline each core's CNTHP holds.
   static void telemetry(TelemetryCall* call) noexcept;
@@ -47,9 +48,9 @@ struct soft_timer_component {
   // core_timer_component::INIT: the project nexus orders it after both.
   constexpr static auto INIT = flow::action<"soft_timer_init">([]() noexcept { soft_timer::init(); });
 
-  constexpr static auto config =
-      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<IrqService>(&soft_timer_component::handle_irq),
-                  cib::extend<TelemetryService>(&soft_timer_component::telemetry));
+  constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(*INIT),
+                                             cib::extend<IrqRouteService>(&soft_timer_component::irq_routes),
+                                             cib::extend<TelemetryService>(&soft_timer_component::telemetry));
 };
 
 } // namespace nova

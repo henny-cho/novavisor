@@ -17,7 +17,7 @@
 //
 // Beyond RuntimeStart, MainLoop is claimed by core_vcpu_component
 // (ERET to EL1, [[noreturn]]); the remaining components contribute
-// only trap/IRQ service handlers, which need no ordering.
+// only route declarations and service handlers, which need no ordering.
 
 #include "boot_msg/boot_msg.hpp"
 #include "command/command.hpp"

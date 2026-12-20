@@ -504,14 +504,11 @@ void vgic_component::sysreg_routes(RouteCall<SysregRoutes>* call) noexcept {
   }
 }
 
-void vgic_component::handle_irq(IrqCall* call) noexcept {
-  if (call->handled) {
-    return;
-  }
-  if (call->intid != gic_virt::kMaintenanceIntid) {
-    return;
-  }
-  call->handled = true;
+void vgic_component::irq_routes(RouteCall<IrqRoutes>* call) noexcept {
+  call->declare(gic_virt::kMaintenanceIntid, &vgic_component::handle_irq);
+}
+
+void vgic_component::handle_irq(const IrqCall& /*call*/) noexcept {
   // unload() parks the interface, so an idle core sees at most one interrupt latched before the park.
   if (const std::optional<VcpuSlot> resident = vgic::resident()) {
     vgic::drain_eois(*resident);
