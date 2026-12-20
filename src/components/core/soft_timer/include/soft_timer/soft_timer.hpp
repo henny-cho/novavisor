@@ -2,7 +2,12 @@
 
 // Multiplexes the EL2 physical one-shot (CNTHP, PPI 26) over owner-held timers, reprogramming it to the
 // earliest armed deadline after every mutation. Callbacks run inside IRQ dispatch: they may request a
-// vCPU switch, which waits for the guest exit, but never perform one.
+// vCPU switch, which waits for the guest exit, but never perform one. Owners hold their timers in one of
+// these forms, each armed on one core:
+//   PerCpu<Timer>                  one per core, on that core
+//   DomainArray<VcpuSlot, Timer>   one per vCPU, on the vCPU's affinity core
+//   DomainArray<VmId, Timer>       one per VM, on its boot vCPU's affinity core
+//   Timer                          one machine-wide, on the primary core
 
 #include "contracts/phase.hpp"
 #include "contracts/telemetry.hpp"

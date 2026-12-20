@@ -1,6 +1,10 @@
-// One-way EL2 -> EL1 entry (nova::arch::el1::enter): x0 = guest PC -> ELR_EL2, x1 -> SP_EL1,
-// x2 -> SPSR_EL2, x3 -> guest x0 (PSCI CPU_ON context_id; 0 at boot). Every other GP register is zeroed
-// so no EL2 value leaks; control returns only through a trap, which reuses the same EL2 stack top.
+// One-way transition from EL2 into an EL1 guest (nova::arch::el1::enter):
+//     x0 = guest PC          → ELR_EL2
+//     x1 = initial SP_EL1    → SP_EL1
+//     x2 = PSTATE to restore → SPSR_EL2 (EL1h + DAIF masked, AArch64)
+//     x3 = guest x0          → boot argument (DTB IPA or 0 for a descriptor boot; PSCI CPU_ON context_id)
+// Every other GP register is zeroed so no EL2 value leaks; control returns only through a trap, which
+// reuses the same EL2 stack top.
 
 .global nova_vcpu_enter
 .type   nova_vcpu_enter, @function

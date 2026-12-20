@@ -5,7 +5,15 @@
 extern "C" [[noreturn]] void novavisor_main() noexcept;
 extern "C" [[noreturn]] void novavisor_secondary() noexcept;
 
-// The boot core, BSS zeroed and EL2 Stage 1 on: the platform, the shared state, its own banked state, go-live.
+// The boot core, BSS zeroed and EL2 Stage 1 on, runs each phase in turn; the composed components place
+// their own actions in phases 2–5:
+//   1. EarlyRuntimeInit → platform bring-up (boot_component): console, contract gate, trace,
+//                         GIC distributor and this core's interface, guest table.
+//   2. RuntimeInit      → state every core shares, built once here.
+//   3. PerCpuInit       → this core's banked registers.
+//   4. PerCpuOnline     → what this core announces, after every banked init is done.
+//   5. RuntimeStart     → go-live, ordered by the boot milestones (announced, cores online, observable).
+//   6. MainLoop         → core_vcpu_component: ERET into EL1 ([[noreturn]]).
 void novavisor_main() noexcept {
   nova::ProjectNexus::init();
   flow::run<cib::EarlyRuntimeInit>();

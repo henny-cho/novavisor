@@ -13,7 +13,9 @@ namespace nova::arch::hyp_timer {
 // the guest-timer contract (the core_timer component).
 inline constexpr std::uint32_t kHypTimerIntid = 26; // CNTHP
 
-// CNTHCTL_EL2 (E2H = 0): EL1PCTEN lets EL1/EL0 read the physical counter; EL1PCEN = 0 traps CNTP programming.
+// CNTHCTL_EL2 (HCR_EL2.E2H = 0):
+//   EL1PCTEN (bit 0) = 1 → EL1/EL0 may read the physical counter
+//   EL1PCEN  (bit 1) = 0 → EL1 physical-timer programming traps to EL2
 inline constexpr std::uint64_t kCnthctlEl1PhysCounterRead = 1ULL << 0;
 
 // CNTHP_CTL_EL2: ENABLE (bit 0) = 1, IMASK (bit 1) = 0 → IRQ on expiry.
