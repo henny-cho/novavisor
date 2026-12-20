@@ -1,7 +1,5 @@
 #pragma once
 
-// components/vgic/include/vgic/vgic_delivery.hpp
-//
 // Pure vGICv3 delivery logic — no bare-metal runtime dependency, fully
 // host-testable. Multiplexes the per-VCPU pending bitmap (register
 // model state, vgic_model.hpp) onto a shadow array of ICH list

@@ -6,12 +6,10 @@ set(NOVA_PROJECT_CAPABILITIES
 set(NOVA_PROJECT_REQUIRE_EMBEDDED_PAYLOAD TRUE)
 
 set(NOVA_COMPONENTS
-    nova_panic
     trace
     contracts
     trap_handler
     boot_msg
-    dtb_parser
     core_mmu
     core_gic
     vgic

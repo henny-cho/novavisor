@@ -1,9 +1,8 @@
-// Host tests for the FDT walker: header validation, node/prop
-// primitives and the guest-config extraction, driven by blobs the
-// real DTB generator produced (fdt_fixture.hpp).
+// Host tests for the FDT walker: header validation, node/prop primitives and guest-config extraction, driven
+// by blobs the real DTB generator produced.
 
-#include "dtb_parser/fdt_model.hpp"
 #include "fdt_fixture.hpp"
+#include "nova/fdt.hpp"
 
 #include <cstdint>
 #include <gtest/gtest.h>

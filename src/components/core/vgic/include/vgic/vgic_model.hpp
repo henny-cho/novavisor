@@ -1,7 +1,5 @@
 #pragma once
 
-// components/vgic/include/vgic/vgic_model.hpp
-//
 // Pure vGICv3 register model — no bare-metal runtime dependency, fully
 // host-testable. GICD / GICR frame reads and writes operating on plain
 // state structs. Unknown offsets are reported to the caller (the

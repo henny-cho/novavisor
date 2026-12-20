@@ -21,7 +21,7 @@ import re
 import sys
 from pathlib import Path
 
-from ..core.config import REPO
+from ..core.config import REPO, component_dir
 from . import inputs
 
 GUEST_LAYOUT = REPO / "src" / "nova" / "abi" / "guest_layout.h"
@@ -31,9 +31,7 @@ COMMAND_RING = REPO / "src" / "nova" / "abi" / "command_ring.h"
 TELEMETRY = REPO / "src" / "nova" / "abi" / "telemetry.h"
 HVC_ABI = REPO / "src" / "nova" / "abi" / "hvc_abi.h"
 HAL_PANIC = REPO / "src" / "hal" / "panic.hpp"
-TELEMETRY_COMPONENT = (
-    REPO / "src" / "components" / "service" / "telemetry" / "include" / "telemetry" / "telemetry.hpp"
-)
+TELEMETRY_COMPONENT = component_dir("telemetry") / "include" / "telemetry" / "telemetry.hpp"
 DMA = REPO / "src" / "nova" / "abi" / "dma.hpp"
 
 

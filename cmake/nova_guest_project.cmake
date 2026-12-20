@@ -1,7 +1,7 @@
 # Shared executable pipeline for guest-hosting project profiles.
 
-# Sources every profile shares: the entry point and the guest-table
-# builder. A profile supplies only its own nexus.hpp.
+# Sources every profile shares: the entry point, the guest-table builder
+# and the panic hooks. A profile supplies only its own nexus.hpp.
 set(NOVA_PROJECT_COMMON_DIR ${CMAKE_CURRENT_LIST_DIR}/../src/projects/common)
 
 function(nova_add_guest_project)
@@ -51,6 +51,7 @@ function(nova_add_guest_project)
         ${ARG_GUEST_CONFIG}
         ${guest_dtb_dir}/guest_dtbs.S
         ${guest_dtb_dir}/device_policy.hpp
+        ${NOVA_PROJECT_COMMON_DIR}/nova_panic.cpp
     )
     set_target_properties(novavisor.elf PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

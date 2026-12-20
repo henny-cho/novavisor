@@ -19,6 +19,14 @@ WEB_DIR = REPO / "web"
 WORKBENCH_UI_DIR = WEB_DIR / "workbench"
 
 
+def component_dir(name: str) -> Path:
+    """The component's directory, found by name the way the build finds it: src/components/<group>/<name>."""
+    matches = sorted((REPO / "src" / "components").glob(f"*/{name}/CMakeLists.txt"))
+    if len(matches) != 1:
+        raise RuntimeError(f"component {name!r}: expected one src/components/<group>/{name}, found {len(matches)}")
+    return matches[0].parent
+
+
 # A version, a digest, a tag, a commit. Deliberately narrower than what
 # bash would accept: `$(…)`, backticks and `${…}` are all ordinary
 # characters to this file's own grammar but commands to the shell that

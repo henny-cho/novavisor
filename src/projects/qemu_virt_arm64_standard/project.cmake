@@ -10,12 +10,10 @@ set(NOVA_PROJECT_CAPABILITIES
 # deliberately absent: VM power reaches it through DmaQuiesceService, so
 # its absence means "no DMA to isolate", not "no VM power".
 set(NOVA_COMPONENTS
-    nova_panic
     trace
     contracts
     trap_handler
     boot_msg
-    dtb_parser
     core_mmu
     core_gic
     vgic

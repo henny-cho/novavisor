@@ -22,15 +22,11 @@ from dataclasses import dataclass, replace
 from ...core import config
 from ...image import abi
 
-_CORE_MMU = (
-    config.REPO / "src" / "components" / "core" / "core_mmu" / "include" / "core_mmu"
-)
+_CORE_MMU = config.component_dir("core_mmu") / "include" / "core_mmu"
 STAGE2_DESCRIPTOR = _CORE_MMU / "stage2_descriptor.hpp"
 STAGE2_BUILDER = _CORE_MMU / "stage2_builder.hpp"
 STAGE1_TABLES = config.REPO / "src" / "hal" / "arch" / "aarch64" / "vmsa" / "stage1_tables.hpp"
-STE_MODEL = (
-    config.REPO / "src" / "components" / "device" / "smmu" / "include" / "smmu" / "ste_model.hpp"
-)
+STE_MODEL = config.component_dir("smmu") / "include" / "smmu" / "ste_model.hpp"
 
 _S2 = abi.read_constexprs(STAGE2_DESCRIPTOR)
 _S2.update(abi.read_constexprs(STAGE2_BUILDER, _S2))

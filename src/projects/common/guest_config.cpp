@@ -3,13 +3,13 @@
 #include "guest_config.hpp"
 
 #include "device_policy.hpp"
-#include "dtb_parser/fdt_model.hpp"
 #include "hal/board/active/board.hpp"
 #include "hal/console.hpp"
 #include "hal/panic.hpp"
 #include "nova/abi/dma.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/payload.hpp"
+#include "nova/fdt.hpp"
 
 #include <array>
 #include <cstddef>

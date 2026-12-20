@@ -47,7 +47,7 @@ _ESR = abi.read_defines(
 # Where SPI numbering starts, from the model the emulated distributor's
 # own accessors index by: bit 0 of every SPI word is this INTID.
 _SPI_BASE = abi.read_constexprs(
-    config.REPO / "src" / "components" / "vdev" / "vgic" / "include" / "vgic" / "vgic_model.hpp",
+    config.component_dir("vgic") / "include" / "vgic" / "vgic_model.hpp",
     wanted={"kNumPrivate"},
 )["kNumPrivate"]
 
@@ -220,7 +220,7 @@ def trap_syndrome(value: object, info: elfsym.TypeInfo) -> object:
 
 # The lifecycle claim word's fields, from the header whose pure transitions are the only writers.
 _CLAIM = abi.read_constexprs(
-    config.REPO / "src" / "components" / "core" / "vm_power" / "include" / "vm_power" / "claim_model.hpp",
+    config.component_dir("vm_power") / "include" / "vm_power" / "claim_model.hpp",
     wanted={"kPhaseShift", "kStopBit", "kEpochMask"},
 )
 

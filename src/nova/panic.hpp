@@ -1,11 +1,6 @@
 #pragma once
 
-// nova/panic.hpp
-//
-// Foundation-level terminal stop. Lives in the pure tree so hal and
-// component code can end a fatal path without depending on the
-// nova_panic component (which owns the stdx panic handler and the
-// libstdc++ assertion sink — both need the console and stay above).
+// Terminal stop below hal, so any layer can end a fatal path.
 
 #include <cstdint>
 

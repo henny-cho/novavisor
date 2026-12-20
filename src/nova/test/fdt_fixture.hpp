@@ -1,19 +1,7 @@
 #pragma once
 
-// FDT fixtures for fdt_model_test: two blobs the generator once wrote,
-// kept as bytes rather than rebuilt.
-//
-// Held still on purpose. The parser is the consumer of this format and
-// the generator is its producer; a fixture regenerated beside the parser
-// would only ever prove the two agree with each other, which is exactly
-// what a walker with a wrong offset also does. What the generator emits
-// today is checked where it is written — by dtc, which reads every blob
-// back before the build keeps it, and by the generator's own tests.
-//
-// So these bytes are a frozen sample of the wire format, and the thing
-// to notice is not that they are old but that the walker still reads
-// them: a change to the parser that needs new fixture bytes is a change
-// that stopped reading FDT v17.
+// Two blobs the DTB generator once wrote, frozen as bytes: a fixture regenerated beside the walker would only
+// prove the two agree. A walker change that needs new bytes here has stopped reading FDT v17.
 
 #include <cstdint>
 

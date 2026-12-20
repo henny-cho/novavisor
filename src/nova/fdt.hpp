@@ -1,15 +1,7 @@
 #pragma once
 
-// dtb_parser/fdt_model.hpp
-//
-// Freestanding flattened-device-tree (FDT v17) walker. Pure functions
-// over a byte span — no allocation, no exceptions, bounds-checked at
-// every read, so a truncated or corrupt blob degrades to "not ok"
-// results instead of undefined behaviour. Host-testable.
-//
-// The hypervisor parses each guest's embedded DTB with parse_guest()
-// to build the runtime guest table; the generic node/prop primitives
-// stay available for richer trees later.
+// Flattened-device-tree (FDT v17) walker over a byte span: no allocation, every read bounds-checked, so a
+// truncated or corrupt blob yields "not ok" instead of undefined behaviour. parse_guest() reads a guest's DTB.
 
 #include <array>
 #include <bit>

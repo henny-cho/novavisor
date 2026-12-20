@@ -22,9 +22,8 @@ endfunction()
 # nova_component_dir(<out-var> <name>)
 #
 # Resolve a component's directory from its name alone. Components are
-# grouped by role under src/components/<group>/, but names are unique
-# across groups, so a project manifest, a DEPS entry and a test
-# registration all keep naming just the component.
+# grouped by dependency layer under src/components/<group>/, but names are
+# unique across groups, so manifests, DEPS and test PEERS name only the component.
 function(nova_component_dir out_var name)
     file(GLOB matches "${CMAKE_SOURCE_DIR}/src/components/*/${name}/CMakeLists.txt")
     list(LENGTH matches count)

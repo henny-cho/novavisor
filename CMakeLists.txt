@@ -32,10 +32,8 @@ if(CMAKE_CROSSCOMPILING)
     target_compile_options(nova_warnings INTERFACE
         $<$<COMPILE_LANGUAGE:CXX>:-fno-rtti;-fno-exceptions>
     )
-    # Debug builds get libstdc++ hardening: std::array/string_view subscripts
-    # bounds-check at runtime and land in the freestanding
-    # __glibcxx_assert_fail panic sink (components/infra/nova_panic). Release stays
-    # unchecked — zero-cost in the shipped image.
+    # Debug builds bounds-check std::array/string_view subscripts into the
+    # composition root's __glibcxx_assert_fail panic sink; release stays unchecked.
     target_compile_definitions(nova_warnings INTERFACE
         $<$<AND:$<COMPILE_LANGUAGE:CXX>,$<CONFIG:Debug>>:_GLIBCXX_ASSERTIONS>
     )
@@ -198,6 +196,7 @@ else()
     nova_add_test(command_ring_test)    # refusing command ring: accepted means delivered once
     nova_add_test(telemetry_test)       # publishing region: a reading is one moment, a sequence one change
     nova_add_test(route_test)           # init-time route table: one owner per key, refusals counted
+    nova_add_test(fdt_test)             # FDT walker + guest extraction
     nova_add_test(stage2_builder_test)  # Stage 2 identity-map builder
     nova_add_test(vgic_model_test)      # GICD/GICR register model
     nova_add_test(vgic_delivery_test)   # pending → LR multiplexing
@@ -211,7 +210,6 @@ else()
     nova_add_test(claim_model_test)     # VM lifecycle claim word: owner, stop, epoch
     nova_add_test(ring_test)            # SPSC ring protocol (threads)
     nova_add_test(vuart_model_test)     # PL011 register model
-    nova_add_test(fdt_model_test)       # FDT walker + guest extraction
     nova_add_test(queue_model_test)     # CMDQ/EVTQ phase transitions
     nova_add_test(fault_model_test)     # SID/address fault records
     nova_add_test(runtime_model_test)   # runtime capabilities and layout
