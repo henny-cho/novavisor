@@ -33,7 +33,7 @@ DomainArray<VmId, sync::SpinLock> g_lock;
 // the pending update and its reevaluate fan-out reaches the routed
 // vCPU's core — no route pre-lookup or mailbox hop here.
 void post_rx(VmId vm) noexcept {
-  (void)vgic::post_spi(vm, kUartSpi);
+  static_cast<void>(vgic::post_spi(vm, kUartSpi)); // a fixed in-band SPI: never refused
 }
 
 // Push one host byte into a VM's RX FIFO; post on the mask-gated

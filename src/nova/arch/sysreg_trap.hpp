@@ -55,12 +55,6 @@ struct SysregTrap {
   };
 }
 
-// ICC_SGI1R_EL1 = S3_0_C12_C11_5 — the Group 1 SGI generation register
-// (trapped by ICH_HCR_EL2.TC).
-[[nodiscard]] constexpr auto is_icc_sgi1r(const SysregTrap& s) noexcept -> bool {
-  return s.op0 == 3 && s.op1 == 0 && s.crn == 12 && s.crm == 11 && s.op2 == 5;
-}
-
 // CNTP_TVAL/CTL/CVAL_EL0 = S3_3_C14_C2_{0,1,2} — the EL1 physical
 // timer bank (trapped by CNTHCTL_EL2.EL1PCEN = 0). The whole crm
 // group is the bank: op2 3..7 are unallocated and undef at EL1.

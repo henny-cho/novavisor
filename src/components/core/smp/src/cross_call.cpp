@@ -1,16 +1,13 @@
-// The cross-core mailbox and the guest SGI fan-out.
+// The cross-core mailbox and the remote half of the vIRQ reevaluate fan-out.
 
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/gic.hpp"
 #include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
-#include "nova/arch/esr.hpp"
-#include "nova/arch/trap_context.hpp"
 #include "nova/sync.hpp"
 #include "smp/smp.hpp"
 #include "smp_internal.hpp"
-#include "vgic/vgic_model.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -26,64 +23,34 @@ PerCpu<std::atomic<std::uint32_t>, CpuAccess::kShared> g_reevaluate;
 
 PerCpu<std::atomic<bool>, CpuAccess::kShared> g_online;
 
-auto enqueue(cpu::CpuId target, Request r, bool lifecycle) noexcept -> bool {
+auto enqueue(cpu::CpuId target, Request r) noexcept -> bool {
   if (!g_online[target].load(std::memory_order_acquire)) {
     return false;
   }
   Mailbox& box = g_mail[target];
   {
     sync::Guard guard{box.lock};
-    // Reserve room for one quiesce command and ACK per VM. A reset must
-    // never deadlock because ordinary notifications filled the box.
-    if (!lifecycle && box.req.size() >= kMailboxCapacity - kLifecycleReserve) {
-      return false; // burst beyond the ordinary share — caller sees a rejected call
-    }
     if (!box.req.push(r)) {
-      return false;
+      return false; // only a core that stopped draining exceeds the token bound
     }
   }
   gic::send_sgi(target, kCrossCallSgi);
   return true;
 }
 
-auto post_virq(VcpuSlot slot, std::uint32_t vintid) noexcept -> bool {
-  if (vcpu::owner(slot) == cpu::id()) {
-    return vcpu::post_virq(slot, vintid);
-  }
-  return enqueue(vcpu::owner(slot), {.op = Op::kPostVirq, .slot = slot, .a = vintid});
-}
-
-auto invoke_vm_owner(VmId vm, VmOwnerCall fn, std::uint64_t a, std::uint64_t b, std::uint64_t c) noexcept -> bool {
+auto invoke_vm_owner(VmId vm, VmOwnerCall fn) noexcept -> bool {
   if (fn == nullptr) {
     return false;
   }
   const cpu::CpuId owner = vcpu::owner(boot_slot(vm));
   if (owner == cpu::id()) {
-    fn(vm, a, b, c); // no wire crossed; nothing to record
+    fn(vm); // no wire crossed; nothing to record
     return true;
   }
   // Emitted only on the crossing branch: the edge this lights is drawn
   // between two cores, and a same-core call is not evidence for it.
   trace_emit(NOVA_TRACE_EV_CROSS_CALL, static_cast<std::uint32_t>(vm.raw()), owner.raw());
-  return enqueue(owner, {.op = Op::kVmOwnerCall, .slot = boot_slot(vm), .a = a, .b = b, .c = c, .callback = fn});
-}
-
-void reevaluate_virq(VcpuSlot slot) noexcept {
-  if (!vcpu::vcpu_on(slot)) {
-    return;
-  }
-  const cpu::CpuId owner = vcpu::owner(slot);
-  if (owner == cpu::id()) {
-    vcpu::reevaluate_virq(slot);
-    return;
-  }
-  if (!g_online[owner].load(std::memory_order_acquire)) {
-    return;
-  }
-  const std::uint32_t bit = std::uint32_t{1} << slot.raw();
-  if (g_reevaluate[owner].fetch_or(bit, std::memory_order_acq_rel) == 0U) {
-    gic::send_sgi(owner, kCrossCallSgi);
-  }
+  return enqueue(owner, {.op = Op::kVmOwnerCall, .slot = boot_slot(vm), .callback = fn});
 }
 
 } // namespace nova::smp
@@ -100,26 +67,15 @@ void smp_component::telemetry(TelemetryCall* call) noexcept {
 }
 
 void smp_component::handle_virq_reevaluate(VirqReevaluateCall* call) noexcept {
-  smp::reevaluate_virq(call->slot);
-}
-
-void smp_component::handle_sysreg(SysregCall* call) noexcept {
-  if (!call->sysreg.write || !esr::is_icc_sgi1r(call->sysreg)) {
-    return; // not ours (reads of trapped common regs stay unclaimed)
+  if (!vcpu::vcpu_on(call->slot)) {
+    return;
   }
-  call->handled = true;
-
-  const std::uint64_t value = call->sysreg.rt == esr::kSrtZeroReg ? 0 : call->ctx->x[call->sysreg.rt];
-  const VcpuSlot      self  = call->self;
-  const VmId          vm    = vm_of(self);
-  const std::uint32_t intid = vgic::sgi1r_intid(value);
-
-  std::uint32_t targets = vgic::sgi1r_targets(value, vcpu_of(self), guest_table()[vm.raw()].vcpus);
-  for (std::size_t t = 0; targets != 0U; ++t, targets >>= 1U) {
-    const std::optional<VcpuSlot> target = (targets & 1U) != 0U ? vcpu_slot(vm, t) : std::nullopt;
-    if (target) {
-      static_cast<void>(smp::post_virq(*target, intid)); // off targets drop the SGI — matches hardware
-    }
+  const cpu::CpuId owner = vcpu::owner(call->slot);
+  if (owner == cpu::id() || !smp::g_online[owner].load(std::memory_order_acquire)) {
+    return; // core_vcpu refills targets on this core; an offline owner refills at its first switch-in
+  }
+  if (smp::g_reevaluate[owner].fetch_or(std::uint32_t{1} << call->slot.raw(), std::memory_order_acq_rel) == 0U) {
+    gic::send_sgi(owner, smp::kCrossCallSgi);
   }
 }
 
@@ -152,9 +108,6 @@ void smp_component::handle_irq(IrqCall* call) noexcept {
         vcpu::cancel_start(r.slot);
       }
       break;
-    case smp::Op::kPostVirq:
-      static_cast<void>(vcpu::post_virq(r.slot, static_cast<std::uint32_t>(r.a))); // a vCPU that went off drops it
-      break;
     case smp::Op::kCpuOn:
       if (smp::lifecycle_blocks_start(vm) || !vcpu::start_vcpu(r.slot, r.a, r.b)) {
         vcpu::cancel_start(r.slot);
@@ -162,7 +115,7 @@ void smp_component::handle_irq(IrqCall* call) noexcept {
       break;
     case smp::Op::kVmOwnerCall:
       if (r.callback != nullptr) {
-        r.callback(vm, r.a, r.b, r.c);
+        r.callback(vm);
       }
       break;
     case smp::Op::kBeginReset:
@@ -178,7 +131,7 @@ void smp_component::handle_irq(IrqCall* call) noexcept {
         break; // stale command from a completed or superseded reset
       }
       vcpu::retire_vcpu(r.slot);
-      if (!smp::enqueue(vcpu::owner(boot_slot(vm)), {.op = smp::Op::kQuiesceAck, .slot = r.slot, .a = r.a}, true)) {
+      if (!smp::enqueue(vcpu::owner(boot_slot(vm)), {.op = smp::Op::kQuiesceAck, .slot = r.slot, .a = r.a})) {
         console::write("[smp] failed to return quiesce ACK\n");
       }
       break;

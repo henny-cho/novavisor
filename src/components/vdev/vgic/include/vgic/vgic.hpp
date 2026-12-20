@@ -37,17 +37,18 @@ void load(VcpuSlot slot) noexcept;
 // raises no maintenance interrupt. No-op when nothing is loaded.
 void unload() noexcept;
 
-// Mark a private INTID (SGI/PPI) pending in `index`'s redistributor
-// and deliver what fits into its list registers. Runs on the owning
-// core (core_vcpu routes). False beyond the private range.
-[[nodiscard]] auto post_private(VcpuSlot index, std::uint32_t vintid) noexcept -> bool;
+// Outcome of a virtual interrupt post. kTargetOff: the vCPU a private INTID names is powered off;
+// kConflict: the SPI is bound to another device source or generation.
+enum class PostResult : std::uint8_t { kPosted, kTargetOff, kInvalid, kConflict };
 
-// Mark an SPI pending in `vm`'s distributor bank. The current route
-// (GICD_IROUTER Aff0) is read atomically with the pending update, then
-// that owner is notified through the reevaluate fan-out — callable
-// from any core; injectors need no route pre-lookup. False outside the
-// advertised SPI range.
-[[nodiscard]] auto post_spi(VmId vm, std::uint32_t vintid) noexcept -> bool;
+// Pend a private INTID (SGI/PPI) on `slot` from any core; the slot's owner refills and wakes it through
+// the reevaluate fan-out. kInvalid beyond the private range.
+[[nodiscard]] auto post_private(VcpuSlot slot, std::uint32_t vintid) noexcept -> PostResult;
+
+// Pend an SPI in `vm`'s distributor bank from any core. The current route (GICD_IROUTER Aff0) is read
+// with the pending update and that target is notified through the reevaluate fan-out. kInvalid outside
+// the advertised SPI range.
+[[nodiscard]] auto post_spi(VmId vm, std::uint32_t vintid) noexcept -> PostResult;
 
 // The virtual INTIDs post_spi accepts, inclusive. The model advertises
 // this range in GICD_TYPER, so it is what a guest driver sizes itself
@@ -59,26 +60,19 @@ struct SpiBand {
 
 [[nodiscard]] auto spi_band() noexcept -> SpiBand;
 
-// post_spi for a hardware-backed SPI: binds an EoI token (physical
-// INTID + device generation) so the guest's EOI can be forwarded to
-// the right device incarnation. A live token makes a re-post
-// idempotent for the same source and rejects a conflicting one.
+// post_spi for a hardware-backed SPI: binds an EoI token (physical INTID + device generation) so the
+// guest's EOI reaches the right device incarnation. A live token makes a re-post by the same source
+// kPosted (idempotent) and one by another source kConflict.
 [[nodiscard]] auto post_spi_tracked(VmId vm, std::uint32_t vintid, std::uint32_t physical_intid,
-                                    std::uint64_t generation) noexcept -> bool;
+                                    std::uint64_t generation) noexcept -> PostResult;
 
-// Refill one owner-local target after a register-state change and
-// report whether it now has a deliverable interrupt.
+// Refill one owner-local target after a register-state change and report whether it now has a vIRQ the
+// hardware would signal: the wfi wake predicate, so a pending but disabled INTID keeps it asleep.
 [[nodiscard]] auto reevaluate(VcpuSlot index) noexcept -> bool;
 
 // Reset a VM's distributor bank (SPI state) to boot values — the VM
 // warm-reset path pairs this with per-vCPU cpu_reset.
 void vm_reset(VmId vm) noexcept;
-
-// True when the VCPU has a virtual interrupt that would be signaled to
-// it: software-pending and enabled, or already pending in an LR shadow.
-// This is the wfi wake-up predicate — a disabled pending INTID keeps
-// the VCPU asleep, matching what the hardware GIC would (not) signal.
-[[nodiscard]] auto has_deliverable(VcpuSlot index) noexcept -> bool;
 
 } // namespace nova::vgic
 
@@ -93,11 +87,9 @@ struct VirtualEoiCall {
 
 struct VirtualEoiService : public callback::service<VirtualEoiCall*> {};
 
-// A vCPU's deliverable set may have changed and its LRs need refilling.
-// Wired at compile time rather than through a runtime hook, so a posted
-// vIRQ can never be dropped in a pre-installation window. With no
-// subscriber (the minimal profile) the dispatch is a no-op — the vCPU
-// refills on its next switch-in.
+// A vCPU's deliverable set may have changed and its LRs need refilling. Wired at compile time, so a
+// post is never dropped in a pre-installation window: core_vcpu refills a target on this core, smp
+// marks a foreign owner dirty and kicks it.
 struct VirqReevaluateCall {
   VcpuSlot slot;
 };
@@ -111,10 +103,9 @@ struct vgic_component {
   // Claims the maintenance PPI: refills the resident VCPU's LRs.
   static void handle_irq(IrqCall* call) noexcept;
 
-  // Claims the trapped ICC "common" registers (ICH_HCR.TC catches
-  // more than the SGI generators): PMR is virtualized through the
-  // live ICH_VMCR.VPMR; CTLR/RPR read fixed idle values; DIR and the
-  // Group 0 generators are WI. ICC_SGI1R itself belongs to smp.
+  // Claims the trapped ICC "common" registers (ICH_HCR.TC): PMR is virtualized through the live
+  // ICH_VMCR.VPMR, CTLR/RPR read fixed idle values, DIR and the Group 0 generators are WI, and an
+  // ICC_SGI1R write pends the SGI on each sibling it names.
   static void handle_sysreg(SysregCall* call) noexcept;
 
   // What this component offers the S layer.

@@ -49,7 +49,8 @@ auto command_spi(const command::Record& c) noexcept -> std::uint64_t {
     // pending bit for whatever boots into that slot next.
     return NOVA_CMD_RESULT_STATE;
   }
-  return vgic::post_spi(*vm, static_cast<std::uint32_t>(c.b)) ? NOVA_CMD_RESULT_OK : NOVA_CMD_RESULT_RANGE;
+  return vgic::post_spi(*vm, static_cast<std::uint32_t>(c.b)) == vgic::PostResult::kPosted ? NOVA_CMD_RESULT_OK
+                                                                                           : NOVA_CMD_RESULT_RANGE;
 }
 
 auto command_slice(const command::Record& c) noexcept -> std::uint64_t {
@@ -411,28 +412,13 @@ void wake(VcpuSlot index) noexcept {
   reschedule_slice(); // the resident VCPU just gained a competitor
 }
 
-auto post_virq(VcpuSlot slot, std::uint32_t vintid) noexcept -> bool {
-  if (owner(slot) != cpu::id()) {
-    return false; // foreign-affinity posts arrive through the smp cross-call
-  }
+// Callable from any core: pending is VM-locked vGIC state and the wake rides the reevaluate fan-out.
+auto post_virq(VcpuSlot slot, std::uint32_t vintid) noexcept -> vgic::PostResult {
   if (vintid >= vgic::kNumPrivate) {
-    // SPI: VM-global state — the vGIC resolves the route with the
-    // pending update and the reevaluate fan-out wakes the routed
-    // target (which may be a different vCPU than `slot`).
-    return vgic::post_spi(vm_of(slot), vintid);
+    return vgic::post_spi(vm_of(slot), vintid); // VM-global: the vGIC routes it with the pending update
   }
-  if (g_vcpus[slot].state == sched::State::kOff) {
-    return false; // private state belongs to a powered-on vCPU
-  }
-  if (!vgic::post_private(slot, vintid)) {
-    return false;
-  }
-  // Wake a blocked target only when the vGIC would actually signal it
-  // — a pended-but-disabled INTID is not a wfi wake-up event.
-  if (g_vcpus[slot].state == sched::State::kBlocked && vgic::has_deliverable(slot)) {
-    wake(slot);
-  }
-  return true;
+  // A start still pending reseeds the vGIC bank before the vCPU runs, so only a published kOn takes a post.
+  return power_state(slot) == PowerState::kOn ? vgic::post_private(slot, vintid) : vgic::PostResult::kTargetOff;
 }
 
 void reevaluate_virq(VcpuSlot slot) noexcept {

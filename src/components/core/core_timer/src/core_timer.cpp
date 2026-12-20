@@ -20,12 +20,11 @@ namespace {
 
 PerCpu<core_timer::LegacySlot> g_legacy;
 
-// Legacy-slot expiry (runs in soft_timer's IRQ drain). False from
-// post_virq only when the owner exited meanwhile — nobody to notify.
+// Legacy-slot expiry (runs in soft_timer's IRQ drain).
 void on_timer_set_expiry(std::uint64_t owner) noexcept {
   core_timer::release(g_legacy.local());
   if (const std::optional<VcpuSlot> slot = VcpuSlot::from(owner)) { // armed with a slot's own raw()
-    static_cast<void>(vcpu::post_virq(*slot, kGuestTimerVintid));   // refused only when the owner exited
+    static_cast<void>(vcpu::post_virq(*slot, kGuestTimerVintid));   // a timer PPI re-asserts on the next re-arm
   }
 }
 
@@ -81,7 +80,7 @@ void core_timer_component::handle_irq(IrqCall* call) noexcept {
   // guest clears IMASK when it re-arms CNTV_CTL.
   hyp_timer::mask_guest_virtual_timer();
   if (const std::optional<VcpuSlot> resident = vcpu::resident()) {
-    static_cast<void>(vcpu::post_virq(*resident, kGuestTimerVintid)); // the resident is on and local
+    static_cast<void>(vcpu::post_virq(*resident, kGuestTimerVintid)); // a timer PPI re-asserts on the next re-arm
   }
 }
 

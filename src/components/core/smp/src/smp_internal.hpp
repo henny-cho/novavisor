@@ -18,14 +18,13 @@ namespace nova::smp {
 
 // Physical SGI announcing "your mailbox has work" — EL2's own IPI.
 // Guests never see physical SGIs (they get vINTIDs via ICH_LR).
-inline constexpr std::uint32_t kCrossCallSgi     = 0;
-inline constexpr std::size_t   kMailboxCapacity  = 16;
-inline constexpr std::size_t   kLifecycleReserve = 2 * kMaxGuests * (kMaxVcpusPerVm - 1);
-static_assert(kLifecycleReserve < kMailboxCapacity);
+inline constexpr std::uint32_t kCrossCallSgi = 0;
+// A queued request holds a token until drained, at most three per slot: the boot slot's start reservation,
+// lifecycle begin and watchdog apply; a secondary's CPU_ON reservation, quiesce and ACK.
+inline constexpr std::size_t kMailboxCapacity = 3 * kMaxVcpus;
 
 enum class Op : std::uint8_t {
   kStartVm,
-  kPostVirq,
   kCpuOn,
   kVmOwnerCall,
   kBeginReset,
@@ -35,19 +34,17 @@ enum class Op : std::uint8_t {
 };
 
 // VM-level ops (start, begin reset/stop, owner call) carry the VM's boot slot; vm_of() recovers the VM.
-// a/b carry operation arguments or the reset epoch.
+// a/b carry CPU_ON's entry and context or the lifecycle epoch.
 struct Request {
   Op            op{};
   VcpuSlot      slot;
   std::uint64_t a        = 0;
   std::uint64_t b        = 0;
-  std::uint64_t c        = 0;
   VmOwnerCall   callback = nullptr;
 };
 
-// One mailbox per core, written by any core under its lock, drained by
-// the owner in IRQ context. Capacity covers the realistic burst (a
-// couple of VMs' worth of doorbells); a full box rejects the request.
+// One mailbox per core, written by any core under its lock, drained by the owner in IRQ context. Every
+// request holds a token, so only a core that stopped draining can fill it.
 struct Mailbox {
   sync::SpinLock                        lock;
   BoundedVec<Request, kMailboxCapacity> req;
@@ -93,7 +90,7 @@ inline constexpr std::uint64_t kQuiesceTimeoutMs = 100;
 inline constexpr std::uint64_t kDmaPollMs        = 1;
 
 // Mailbox transport (cross_call.cpp).
-[[nodiscard]] auto enqueue(cpu::CpuId target, Request r, bool lifecycle = false) noexcept -> bool;
+[[nodiscard]] auto enqueue(cpu::CpuId target, Request r) noexcept -> bool;
 
 // Lifecycle coordinator entry points reached from the mailbox drain
 // (vm_lifecycle.cpp).

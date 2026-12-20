@@ -24,6 +24,16 @@ DomainArray<VmId, std::uint64_t>              g_armed_generation;
 DomainArray<VmId, std::uint64_t>              g_armed_sequence;
 DomainArray<VmId, std::atomic<std::uint64_t>> g_update_sequence;
 
+// The newest heartbeat per VM. A burst keeps one owner call queued; the owner applies whatever is newest.
+struct Pending {
+  std::uint64_t deadline   = 0;
+  std::uint64_t generation = 0;
+  std::uint64_t sequence   = 0;
+  bool          queued     = false;
+};
+DomainArray<VmId, Pending>        g_pending;
+DomainArray<VmId, sync::SpinLock> g_pending_lock; // the VM's vCPUs post from their own cores
+
 void on_expiry(std::uint64_t arg) noexcept;
 
 void apply_local(VmId vm, std::uint64_t deadline, std::uint64_t generation, std::uint64_t sequence) noexcept {
@@ -40,6 +50,37 @@ void apply_local(VmId vm, std::uint64_t deadline, std::uint64_t generation, std:
   } else {
     soft_timer::arm(soft_timer::kSlotWatchdog + vm.raw(), deadline, &on_expiry, vm.raw());
   }
+}
+
+// Owner core: take the newest heartbeat and let the next one queue another call.
+void apply_pending(VmId vm) noexcept {
+  Pending newest;
+  {
+    sync::Guard guard{g_pending_lock[vm]};
+    newest               = g_pending[vm];
+    g_pending[vm].queued = false;
+  }
+  apply_local(vm, newest.deadline, newest.generation, newest.sequence);
+}
+
+// Record the newest request; queue an owner call only when none is in flight. The sequence is issued
+// under the lock, so the stored request is always the one carrying the latest sequence.
+[[nodiscard]] auto post_heartbeat(VmId vm, std::uint64_t deadline) noexcept -> bool {
+  bool kick = false;
+  {
+    sync::Guard guard{g_pending_lock[vm]};
+    kick          = !g_pending[vm].queued;
+    g_pending[vm] = {.deadline   = deadline,
+                     .generation = vcpu::vm_generation(vm),
+                     .sequence   = sync::next_nonzero(g_update_sequence[vm]),
+                     .queued     = true};
+  }
+  if (kick && !smp::invoke_vm_owner(vm, &apply_pending)) {
+    sync::Guard guard{g_pending_lock[vm]};
+    g_pending[vm].queued = false; // owner core offline: the next heartbeat tries again
+    return false;
+  }
+  return true;
 }
 
 // Expiry runs in the soft_timer IRQ drain — even a guest hung in a
@@ -75,20 +116,14 @@ void watchdog_component::handle_hvc(HvcCall* call) noexcept {
   }
   call->handled = true;
 
-  const VmId          vm         = vm_of(call->self);
-  const std::uint64_t window_ms  = call->ctx->x[1];
-  const auto          plan       = watchdog::deadline_after_ms(hyp_timer::now(), hyp_timer::freq(), window_ms);
-  const std::uint64_t generation = vcpu::vm_generation(vm);
+  const VmId          vm        = vm_of(call->self);
+  const std::uint64_t window_ms = call->ctx->x[1];
+  const auto          plan      = watchdog::deadline_after_ms(hyp_timer::now(), hyp_timer::freq(), window_ms);
   if (!plan.accepted || vcpu::power_state(boot_slot(vm)) != vcpu::PowerState::kOn) {
     call->ctx->x[0] = kSmcccNotSupported;
     return;
   }
-  const std::uint64_t sequence = sync::next_nonzero(g_update_sequence[vm]);
-  if (!smp::invoke_vm_owner(vm, &apply_local, plan.deadline, generation, sequence)) {
-    call->ctx->x[0] = kSmcccNotSupported;
-    return;
-  }
-  call->ctx->x[0] = 0;
+  call->ctx->x[0] = post_heartbeat(vm, plan.deadline) ? 0 : kSmcccNotSupported;
 }
 
 } // namespace nova

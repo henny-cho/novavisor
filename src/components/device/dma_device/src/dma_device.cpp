@@ -534,8 +534,16 @@ void dma_device_component::handle_irq(IrqCall* call) noexcept {
   if (!vm) {
     return;
   }
-  if (!vgic::post_spi_tracked(*vm, interrupt->virtual_intid, interrupt->physical_intid, generation)) {
-    dma_device::fail_vm(*vm, "virtual interrupt post");
+  switch (vgic::post_spi_tracked(*vm, interrupt->virtual_intid, interrupt->physical_intid, generation)) {
+  case vgic::PostResult::kPosted:
+  case vgic::PostResult::kTargetOff: // an SPI is VM-global: never reported for one
+    return;
+  case vgic::PostResult::kConflict:
+    dma_device::fail_vm(*vm, "virtual interrupt held by another source");
+    return;
+  case vgic::PostResult::kInvalid:
+    dma_device::fail_vm(*vm, "virtual interrupt binding invalid");
+    return;
   }
 }
 

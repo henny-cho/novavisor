@@ -1,9 +1,9 @@
 #pragma once
 
-// vCPU state, the per-core scheduler and EL1 entry. Each vCPU slot runs only on its affinity core;
-// a switch swaps the live EL2 trap frame with the target's saved copy, so vec.S resumes whichever
-// guest is now resident. Every function naming a vCPU runs on its affinity core (smp routes
-// foreign requests); other cores see only the atomic power-state and counter-offset snapshots.
+// vCPU state, the per-core scheduler and EL1 entry. A switch swaps the live EL2 trap frame with the
+// target's saved copy, so vec.S resumes whichever guest is now resident. Every function naming a vCPU
+// runs on its affinity core (smp routes foreign requests) except post_virq; other cores see only the
+// atomic power-state and counter-offset snapshots.
 
 #include "core_vcpu/fp_model.hpp"
 #include "core_vcpu/lifecycle_model.hpp"
@@ -120,13 +120,9 @@ void end_lifecycle_transition() noexcept;
 [[nodiscard]] auto prepare_reset_quiesced_vm(VmId vm) noexcept -> std::uint64_t;
 [[nodiscard]] auto publish_reset_vm(VmId vm, std::uint64_t generation) noexcept -> bool;
 
-// Deliver a private vIRQ to a vCPU through the vGIC: pends the INTID
-// and injects it into a free list register once the guest's enable
-// bits allow it (resident targets immediately, others on switch-in).
-// SPIs are VM-global and stay pending even when the route snapshot's
-// target is off; the vGIC re-reads the current route after publishing.
-// False for foreign targets and private posts to an off vCPU.
-[[nodiscard]] auto post_virq(VcpuSlot slot, std::uint32_t vintid) noexcept -> bool;
+// Post a vIRQ from any core. A private INTID pends on `slot` (kTargetOff unless it is published kOn); an
+// SPI is VM-global and the vGIC routes it with the pending update.
+[[nodiscard]] auto post_virq(VcpuSlot slot, std::uint32_t vintid) noexcept -> vgic::PostResult;
 
 // Is this vCPU slot powered on? Safe from any core through an atomic
 // published snapshot.
@@ -144,8 +140,8 @@ void end_lifecycle_transition() noexcept;
 // value so delayed work from an old instance cannot alter a new one.
 [[nodiscard]] auto vm_generation(VmId vm) noexcept -> std::uint64_t;
 
-// Refill a local target's vGIC state after distributor or sibling
-// redistributor writes. A newly deliverable interrupt wakes kBlocked.
+// Refill a target on this core after its deliverable set changed; a newly deliverable interrupt wakes
+// kBlocked. Foreign and off slots are skipped.
 void reevaluate_virq(VcpuSlot slot) noexcept;
 
 // Move the preemption quantum, machine-wide. False outside a decade
@@ -197,6 +193,9 @@ struct core_vcpu_component {
   // Claims HVC_YIELD (HVC_VM_START belongs to smp — affinity routing).
   static void handle_hvc(HvcCall* call) noexcept;
 
+  // Owner-local half of the reevaluate fan-out; reevaluate_virq already skips foreign and off slots.
+  static void reevaluate_local(VirqReevaluateCall* call) noexcept { vcpu::reevaluate_virq(call->slot); }
+
   constexpr static auto INIT  = flow::action<"core_vcpu_init">([]() noexcept { vcpu::init(); });
   constexpr static auto ENTER = flow::action<"core_vcpu_enter">([]() noexcept { vcpu::enter_cpu(); });
 
@@ -212,6 +211,7 @@ struct core_vcpu_component {
   constexpr static auto config =
       cib::config(cib::exports<VmResetService>, cib::extend<cib::RuntimeStart>(*INIT),
                   cib::extend<cib::MainLoop>(*ENTER), cib::extend<HvcService>(&core_vcpu_component::handle_hvc),
+                  cib::extend<VirqReevaluateService>(&core_vcpu_component::reevaluate_local),
                   cib::extend<CommandService>(&core_vcpu_component::commands),
                   cib::extend<TelemetryService>(&core_vcpu_component::telemetry));
 };

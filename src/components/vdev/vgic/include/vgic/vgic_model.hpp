@@ -34,6 +34,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 
 namespace nova::vgic {
@@ -192,8 +193,8 @@ inline constexpr std::uint32_t kWakerProcessorSleep = NOVA_GICR_WAKER_PROCESSOR_
 inline constexpr std::uint32_t kWakerChildrenAsleep = NOVA_GICR_WAKER_CHILDREN_ASLEEP;
 
 // --- ICC_SGI1R_EL1 decode -----------------------------------------------------
-// A trapped Group 1 SGI write (ICH_HCR_EL2.TC), routed by the smp
-// component. Field layout (Arm IHI 0069): TargetList[15:0], Aff1[23:16],
+// A trapped Group 1 SGI write (ICH_HCR_EL2.TC), emulated by the vGIC's
+// sysreg handler. Field layout (Arm IHI 0069): TargetList[15:0], Aff1[23:16],
 // INTID[27:24], Aff2[39:32], IRM[40], RS[47:44], Aff3[55:48].
 
 inline constexpr std::uint64_t kSgi1rTargetMask = 0xFFFFULL;
@@ -292,6 +293,25 @@ static_assert(
              reset.pending == 0U && reset.asleep;
     }(),
     "a redistributor resets with the SGIs enabled and everything else quiet");
+
+// Latch a private INTID pending; a post is state, so re-posting one already pending changes nothing.
+[[nodiscard]] constexpr auto pend_private(RedistState& r, std::uint32_t vintid) noexcept -> bool {
+  if (vintid >= kNumPrivate) {
+    return false;
+  }
+  r.pending |= 1U << vintid;
+  return true;
+}
+
+// Latch an SPI pending and resolve its route in the same step (the caller holds the VM lock).
+[[nodiscard]] constexpr auto pend_spi(DistState& d, std::uint32_t vintid, std::size_t vcpus) noexcept
+    -> std::optional<std::uint32_t> {
+  if (vintid < kNumPrivate || vintid >= kMaxIntid) {
+    return std::nullopt;
+  }
+  d.spi_pending |= 1U << (vintid - kNumPrivate);
+  return spi_target(d, vintid, vcpus);
+}
 
 struct MmioRead {
   bool          known = false;

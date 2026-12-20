@@ -1,8 +1,9 @@
 #pragma once
 
-// Secondary-core bring-up over the firmware PSCI SMC conduit, and the cross-core call path: work
-// naming a foreign vCPU is queued into its owner core's mailbox, announced with a physical SGI and
-// run in that core's IRQ drain. Bring-up runs last in RuntimeStart, after all shared state is ready.
+// Secondary-core bring-up over the firmware PSCI SMC conduit, and the cross-core call path: lifecycle
+// work naming a foreign vCPU is queued into its owner core's mailbox, announced with a physical SGI and
+// run in that core's IRQ drain; vIRQ posts are vGIC state and only their wake crosses here. Bring-up
+// runs last in RuntimeStart, after all shared state is ready.
 
 #include "core_gic/core_gic.hpp"
 #include "core_vcpu/core_vcpu.hpp"
@@ -12,7 +13,6 @@
 #include "trap_handler/dma_fault.hpp"
 #include "trap_handler/guest_fault.hpp"
 #include "trap_handler/hvc.hpp"
-#include "trap_handler/sysreg.hpp"
 #include "vgic/vgic.hpp"
 
 #include <cib/top.hpp>
@@ -21,7 +21,7 @@
 
 namespace nova::smp {
 
-using VmOwnerCall = void (*)(VmId vm, std::uint64_t a, std::uint64_t b, std::uint64_t c) noexcept;
+using VmOwnerCall = void (*)(VmId vm) noexcept;
 
 // Power on every secondary core and wait (bounded) for each to report
 // online. A core that fails to start is logged and skipped — the
@@ -33,20 +33,13 @@ void start_secondaries() noexcept;
 // the owning core's mailbox otherwise. A delegated result means
 // "accepted", not "completed" — the owner may still reject it.
 [[nodiscard]] auto start_vm(VmId vm) noexcept -> bool;
-[[nodiscard]] auto post_virq(VcpuSlot slot, std::uint32_t vintid) noexcept -> bool;
 // Returns a PSCI status code (nova/abi/psci.h) so the emulated
 // CPU_ON can hand it straight back to the guest.
 [[nodiscard]] auto cpu_on(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) noexcept -> std::int32_t;
 
-// Execute idempotent VM-level work on the boot vCPU's affinity core.
-// Remote calls are accepted into the cross-call mailbox.
-[[nodiscard]] auto invoke_vm_owner(VmId vm, VmOwnerCall fn, std::uint64_t a, std::uint64_t b, std::uint64_t c) noexcept
-    -> bool;
-
-// Coalesced owner-local vGIC refill/wake request. It uses a per-core
-// dirty bitset rather than mailbox capacity because reevaluation is
-// idempotent and state-derived.
-void reevaluate_virq(VcpuSlot slot) noexcept;
+// Run `fn(vm)` on the boot vCPU's affinity core: here when it is this core, otherwise through its
+// mailbox. A caller keeps at most one call queued per VM; the callee reads the state it acts on.
+[[nodiscard]] auto invoke_vm_owner(VmId vm, VmOwnerCall fn) noexcept -> bool;
 
 // VM-wide power operations route through the boot owner and share one
 // serialized quiesce protocol. DMA is drained and detached before a
@@ -79,14 +72,8 @@ struct smp_component {
   // Claims the cross-call SGI: executes queued foreign requests.
   static void handle_irq(IrqCall* call) noexcept;
 
-  // Claims trapped ICC_SGI1R_EL1 writes (ICH_HCR.TC): decodes the
-  // guest's SGI targets and posts the vINTID to each sibling vCPU,
-  // affinity-routed — the guest's own IPIs cross physical cores here.
-  static void handle_sysreg(SysregCall* call) noexcept;
-
-  // Routes a vgic reevaluation request to the slot's owning core. Wired
-  // at compile time, so it is live before the first guest runs — no
-  // window in which a posted vIRQ wake could be dropped.
+  // Remote half of the reevaluate fan-out: marks the slot dirty on its owner core and kicks it once
+  // per batch (core_vcpu refills targets on this core).
   static void handle_virq_reevaluate(VirqReevaluateCall* call) noexcept;
 
   constexpr static auto INIT = flow::action<"smp_start_secondaries">([]() noexcept { smp::start_secondaries(); });
@@ -102,14 +89,14 @@ struct smp_component {
   // reaches through PSCI and HVC_VM_START.
   static void commands(CommandCall* call) noexcept;
 
-  constexpr static auto config = cib::config(
-      cib::exports<DmaQuiesceService>, cib::extend<cib::RuntimeStart>(*INIT),
-      cib::extend<HvcService>(&smp_component::handle_hvc),
-      cib::extend<GuestFaultService>(&smp_component::handle_guest_fault),
-      cib::extend<DmaFaultService>(&smp_component::handle_dma_fault),
-      cib::extend<IrqService>(&smp_component::handle_irq), cib::extend<SysregService>(&smp_component::handle_sysreg),
-      cib::extend<VirqReevaluateService>(&smp_component::handle_virq_reevaluate),
-      cib::extend<CommandService>(&smp_component::commands), cib::extend<TelemetryService>(&smp_component::telemetry));
+  constexpr static auto config = cib::config(cib::exports<DmaQuiesceService>, cib::extend<cib::RuntimeStart>(*INIT),
+                                             cib::extend<HvcService>(&smp_component::handle_hvc),
+                                             cib::extend<GuestFaultService>(&smp_component::handle_guest_fault),
+                                             cib::extend<DmaFaultService>(&smp_component::handle_dma_fault),
+                                             cib::extend<IrqService>(&smp_component::handle_irq),
+                                             cib::extend<VirqReevaluateService>(&smp_component::handle_virq_reevaluate),
+                                             cib::extend<CommandService>(&smp_component::commands),
+                                             cib::extend<TelemetryService>(&smp_component::telemetry));
 };
 
 } // namespace nova

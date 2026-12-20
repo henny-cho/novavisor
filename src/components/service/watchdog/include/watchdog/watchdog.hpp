@@ -1,18 +1,8 @@
 #pragma once
 
-// components/watchdog/include/watchdog/watchdog.hpp
-//
-// Per-VM heartbeat watchdog.
-//
-// A guest opts in with HVC_HEARTBEAT (x1 = window in ms): each call
-// re-arms its VM's deadline slot to now + window, so a healthy guest
-// never sees an expiry. Missing the window means the guest hung — the
-// expiry callback warm-resets the VM (smp::reset_vm, affinity-routed),
-// which also disarms the slot; the rebooted guest re-opts in with its
-// next heartbeat. Calls from any sibling are routed to the boot vCPU's
-// affinity core, which owns the VM's single deadline slot. x1 = 0
-// disarms explicitly; boot generations reject delayed old-instance
-// updates.
+// Per-VM heartbeat watchdog. HVC_HEARTBEAT (x1 = window in ms, 0 disarms) re-arms the VM's deadline on
+// its boot vCPU's core, where a burst from any sibling coalesces to its newest request. A missed window
+// warm-resets the VM; the rebooted guest re-opts in, and boot generations reject old-instance updates.
 
 #include "telemetry/telemetry.hpp"
 #include "trap_handler/hvc.hpp"

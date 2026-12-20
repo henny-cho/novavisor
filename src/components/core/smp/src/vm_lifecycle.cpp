@@ -166,8 +166,7 @@ void on_lifecycle_timeout(std::uint64_t arg) noexcept {
         vcpu::retire_vcpu(*slot);
         acknowledge_quiesce(*slot, epoch);
       } else {
-        static_cast<void>(
-            enqueue(owner, {.op = Op::kQuiesceVcpu, .slot = *slot, .a = epoch}, true)); // next retry resends
+        static_cast<void>(enqueue(owner, {.op = Op::kQuiesceVcpu, .slot = *slot, .a = epoch})); // next retry resends
       }
     }
     if (lifecycle_token(vm) == epoch && tracker.active()) {
@@ -195,7 +194,8 @@ void on_lifecycle_timeout(std::uint64_t arg) noexcept {
   }
 }
 
-void recover_dma_fault(VmId vm, std::uint64_t stream_id, std::uint64_t generation, std::uint64_t /*unused*/) noexcept {
+// Any core: the generation and power checks are atomic reads, and reset_vm routes to the boot owner.
+void recover_dma_fault(VmId vm, std::uint64_t stream_id, std::uint64_t generation) noexcept {
   if (vcpu::vm_generation(vm) != generation || !vcpu::vm_on(vm)) {
     return;
   }
@@ -234,7 +234,7 @@ auto request_stop(VmId vm) noexcept -> bool {
   if (vcpu::owner(boot) == cpu::id()) {
     return begin_lifecycle_local(vm, LifecycleMode::kStop);
   }
-  if (!enqueue(vcpu::owner(boot), {.op = Op::kBeginStop, .slot = boot}, true)) {
+  if (!enqueue(vcpu::owner(boot), {.op = Op::kBeginStop, .slot = boot})) {
     release_lifecycle(vm);
     console::write("[smp] stop rejected: coordinator mailbox unavailable\n");
     return false;
@@ -346,7 +346,7 @@ auto begin_lifecycle_local(VmId vm, LifecycleMode mode) noexcept -> bool {
       continue;
     }
     const cpu::CpuId owner = vcpu::owner(*slot);
-    if (owner != cpu::id() && !enqueue(owner, {.op = Op::kQuiesceVcpu, .slot = *slot, .a = plan.epoch}, true)) {
+    if (owner != cpu::id() && !enqueue(owner, {.op = Op::kQuiesceVcpu, .slot = *slot, .a = plan.epoch})) {
       // Keep the epoch active: the timeout path retries this exact
       // pending bit. Cancelling after another core already quiesced
       // would leave the VM only partially alive.
@@ -462,7 +462,7 @@ auto reset_vm(VmId vm) noexcept -> bool {
     return begin_lifecycle_local(vm, LifecycleMode::kReset);
   }
 
-  if (!enqueue(vcpu::owner(boot), {.op = Op::kBeginReset, .slot = boot}, true)) {
+  if (!enqueue(vcpu::owner(boot), {.op = Op::kBeginReset, .slot = boot})) {
     release_lifecycle(vm);
     console::write("[smp] reset rejected: coordinator mailbox unavailable\n");
     return false;
@@ -550,21 +550,7 @@ void smp_component::handle_dma_fault(DmaFaultCall* call) noexcept {
     return;
   }
 
-  const cpu::CpuId owner = vcpu::owner(boot_slot(notice.owner_vm));
-  if (owner == cpu::id()) {
-    smp::recover_dma_fault(notice.owner_vm, notice.stream_id, notice.generation, 0);
-    return;
-  }
-  if (!smp::enqueue(owner,
-                    {.op       = smp::Op::kVmOwnerCall,
-                     .slot     = boot_slot(notice.owner_vm),
-                     .a        = notice.stream_id,
-                     .b        = notice.generation,
-                     .c        = 0,
-                     .callback = &smp::recover_dma_fault},
-                    true)) {
-    console::write("[smp] DMA fault owner routing failed; stream remains quarantined\n");
-  }
+  smp::recover_dma_fault(notice.owner_vm, notice.stream_id, notice.generation); // reset_vm reaches the owner
 }
 
 } // namespace nova

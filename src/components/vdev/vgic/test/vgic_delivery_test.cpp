@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <gtest/gtest.h>
+#include <optional>
 
 using namespace nova::vgic;
 
@@ -365,4 +366,32 @@ TEST(VgicHarvestEois, HarvestedSlotIsReusableByTheNextRefill) {
   EXPECT_FALSE(refill(c, kLrs, &d, 0, 1, &tokens));
   EXPECT_EQ(lr_vintid(c.lr[0]), 37U);
   EXPECT_FALSE(c.lr_token[0].valid()); // token already consumed by the harvest
+}
+
+TEST(VgicPend, RepeatedPrivatePostsDeliverOnce) {
+  CpuState c{};
+  for (int i = 0; i < 1000; ++i) {
+    ASSERT_TRUE(pend_private(c.redist, 0)); // SGI 0: the IVC doorbell
+  }
+  EXPECT_FALSE(refill(c, kLrs));
+  EXPECT_EQ(lr_vintid(c.lr[0]), 0U);
+  EXPECT_FALSE(lr_in_flight(c.lr[1])); // a flood is one pending bit, not a thousand queued messages
+}
+
+TEST(VgicPend, PendRejectsTheOtherBand) {
+  RedistState r{};
+  DistState   d{};
+  EXPECT_FALSE(pend_private(r, kNumPrivate));
+  EXPECT_EQ(pend_spi(d, kNumPrivate - 1, 2), std::nullopt);
+  EXPECT_EQ(pend_spi(d, kMaxIntid, 2), std::nullopt);
+  EXPECT_EQ(r.pending | d.spi_pending, 0U);
+}
+
+TEST(VgicPend, SpiPendResolvesTheCurrentRoute) {
+  DistState d{};
+  d.spi_route[1] = 1;
+  d.spi_route[2] = 5; // beyond the VM's vCPUs: clamps to vCPU 0
+  EXPECT_EQ(pend_spi(d, kNumPrivate + 1, 2), std::optional<std::uint32_t>{1});
+  EXPECT_EQ(pend_spi(d, kNumPrivate + 2, 2), std::optional<std::uint32_t>{0});
+  EXPECT_EQ(d.spi_pending, 0b110U);
 }

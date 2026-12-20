@@ -38,9 +38,8 @@ struct HwBank {
 inline constexpr std::uint64_t kGicdIpaBase = NOVA_GICD_IPA_BASE;
 inline constexpr std::uint64_t kGicrIpaBase = NOVA_GICR_IPA_BASE;
 
-// Per-vCPU state (flat slot-indexed), touched only by the owning core
-// (core_vcpu routes); the residency scalar is per-core — ICH_* is
-// banked per PE.
+// Per-vCPU state (flat slot-indexed): the redistributor model is VM-locked and posted to from any core,
+// the LR shadow and HwBank are touched only by the owning core; residency is per core (ICH_* is banked).
 DomainArray<VcpuSlot, CpuState> g_cpu;
 DomainArray<VcpuSlot, HwBank>   g_hw;
 // Written only by load()/unload() on the owning core: the record cannot disagree with the hardware.
@@ -162,6 +161,22 @@ void drain_eois(VcpuSlot index) noexcept {
   }
 }
 
+// The wfi wake predicate: a pending vIRQ enabled for this vCPU, or one already pending in an LR. A pending
+// LR answers without the distributor lock, so the shadow is judged first.
+auto has_deliverable(VcpuSlot index) noexcept -> bool {
+  sync_resident_lrs(index);
+  CpuState& cpu = g_cpu[index];
+  for (std::size_t i = 0; i < g_lr_count; ++i) {
+    if ((cpu.lr[i] & kLrStatePending) != 0U) {
+      return true;
+    }
+  }
+  const VmId  vm = vm_of(index);
+  sync::Guard guard{g_vm_lock[vm]};
+  return deliverable(cpu.redist) != 0U ||
+         spi_deliverable(g_dist[vm], static_cast<std::uint32_t>(vcpu_of(index)), guest_table()[vm.raw()].vcpus) != 0U;
+}
+
 void log_raz_wi(const char* frame, std::uint64_t off) noexcept {
   console::write("[vgic] RAZ/WI ");
   console::write(frame);
@@ -258,6 +273,22 @@ void redist_mmio(MmioCall* call, std::uint64_t off) noexcept {
   call->value = r.value;
 }
 
+// A trapped ICC_SGI1R write pends the SGI on each sibling it names; an off target keeps a bit its next seed
+// clears.
+void post_sgi(VcpuSlot self, std::uint64_t value) noexcept {
+  const VmId          vm      = vm_of(self);
+  const std::uint32_t intid   = sgi1r_intid(value);
+  std::uint32_t       targets = sgi1r_targets(value, vcpu_of(self), guest_table()[vm.raw()].vcpus);
+  for (std::size_t v = 0; targets != 0U; ++v, targets >>= 1U) {
+    if ((targets & 1U) == 0U) {
+      continue;
+    }
+    if (const std::optional<VcpuSlot> target = vcpu_slot(vm, v)) {
+      static_cast<void>(post_private(*target, intid)); // an SGI INTID is always private: nothing to report
+    }
+  }
+}
+
 } // namespace
 
 void init_cpu() noexcept {
@@ -320,70 +351,64 @@ void unload() noexcept {
   resident.reset();
 }
 
-auto post_private(VcpuSlot index, std::uint32_t vintid) noexcept -> bool {
-  if (vintid >= kNumPrivate) {
-    return false;
-  }
+auto post_private(VcpuSlot slot, std::uint32_t vintid) noexcept -> PostResult {
   {
-    sync::Guard guard{g_vm_lock[vm_of(index)]}; // pending RMW races sibling-frame MMIO
-    g_cpu[index].redist.pending |= 1U << vintid;
+    sync::Guard guard{g_vm_lock[vm_of(slot)]}; // every redistributor RMW holds this lock
+    if (!pend_private(g_cpu[slot].redist, vintid)) {
+      return PostResult::kInvalid;
+    }
   }
-  trace_emit(NOVA_TRACE_EV_VGIC_PRIVATE, static_cast<std::uint32_t>(index.raw()), vintid);
-  flush(index);
-  return true;
+  trace_emit(NOVA_TRACE_EV_VGIC_PRIVATE, static_cast<std::uint32_t>(slot.raw()), vintid);
+  request_reevaluate(slot);
+  return PostResult::kPosted;
 }
 
 auto spi_band() noexcept -> SpiBand {
   return {.lo = kNumPrivate, .hi = kMaxIntid - 1};
 }
 
-auto post_spi(VmId vm, std::uint32_t vintid) noexcept -> bool {
-  if (vintid < kNumPrivate || vintid >= kMaxIntid) {
-    return false;
-  }
-  std::optional<VcpuSlot> target;
+auto post_spi(VmId vm, std::uint32_t vintid) noexcept -> PostResult {
+  std::optional<std::uint32_t> route;
   {
-    // Publish pending and read the route in one critical section — an
-    // injector-side route snapshot could go stale against a concurrent
-    // IROUTER write. Notify that current target after dropping the lock.
+    // Pending and route in one critical section: an injector-side route snapshot could go stale against a
+    // concurrent IROUTER write.
     sync::Guard guard{g_vm_lock[vm]};
-    g_dist[vm].spi_pending |= 1U << (vintid - kNumPrivate);
-    target = vcpu_slot(vm, spi_target(g_dist[vm], vintid, guest_table()[vm.raw()].vcpus));
+    route = pend_spi(g_dist[vm], vintid, guest_table()[vm.raw()].vcpus);
   }
-  // No token: nothing physical is behind this one, and the absence is
-  // the fact — only post_spi_tracked binds one.
+  if (!route) {
+    return PostResult::kInvalid;
+  }
+  // No token: nothing physical is behind this one; only post_spi_tracked binds one.
   trace_emit(NOVA_TRACE_EV_VGIC_POST, static_cast<std::uint32_t>(vm.raw()), vintid);
-  if (target) {
+  if (const std::optional<VcpuSlot> target = vcpu_slot(vm, *route)) {
     request_reevaluate(*target);
   }
-  return true;
+  return PostResult::kPosted;
 }
 
 auto post_spi_tracked(VmId vm, std::uint32_t vintid, std::uint32_t physical_intid, std::uint64_t generation) noexcept
-    -> bool {
+    -> PostResult {
   if (vintid < kNumPrivate || vintid >= kMaxIntid || generation == 0U) {
-    return false;
+    return PostResult::kInvalid;
   }
-  std::optional<VcpuSlot> target;
+  std::optional<std::uint32_t> route;
   {
-    sync::Guard       guard{g_vm_lock[vm]};
-    const std::size_t spi_index = vintid - kNumPrivate;
-    EoiToken&         token     = g_spi_tokens[vm][spi_index];
+    sync::Guard guard{g_vm_lock[vm]};
+    EoiToken&   token = g_spi_tokens[vm][vintid - kNumPrivate];
     if (token.valid()) {
-      return token.physical_intid == physical_intid && token.generation == generation;
+      return token.physical_intid == physical_intid && token.generation == generation ? PostResult::kPosted
+                                                                                      : PostResult::kConflict;
     }
     token = {.virtual_intid = vintid, .physical_intid = physical_intid, .generation = generation};
-    g_dist[vm].spi_pending |= 1U << spi_index;
-    target = vcpu_slot(vm, spi_target(g_dist[vm], vintid, guest_table()[vm.raw()].vcpus));
+    route = pend_spi(g_dist[vm], vintid, guest_table()[vm.raw()].vcpus);
   }
-  // Both INTIDs in one word, physical in the high half: the binding is
-  // the whole content of this event.
+  // Both INTIDs in one word, physical in the high half: the binding is the whole content of this event.
   trace_emit(NOVA_TRACE_EV_VGIC_BIND, static_cast<std::uint32_t>(vm.raw()),
              vintid | (static_cast<std::uint64_t>(physical_intid) << NOVA_TRACE_PAIR_SHIFT), generation);
-  if (target) {
+  if (const std::optional<VcpuSlot> target = route ? vcpu_slot(vm, *route) : std::nullopt) {
     request_reevaluate(*target);
   }
-  return true;
+  return PostResult::kPosted;
 }
 
 auto reevaluate(VcpuSlot index) noexcept -> bool {
@@ -395,25 +420,6 @@ void vm_reset(VmId vm) noexcept {
   sync::Guard guard{g_vm_lock[vm]};
   g_dist[vm]       = DistState{};
   g_spi_tokens[vm] = {};
-}
-
-auto has_deliverable(VcpuSlot index) noexcept -> bool {
-  // This is the wfi wake predicate — it runs on every guest wfi and on
-  // every post to a blocked target. A pending LR is real (HCR_EL2.TWI
-  // traps even a wfi that would complete immediately) and answers
-  // without touching the shared distributor bank, so judge the LR
-  // shadow first and take the lock only when it is empty.
-  sync_resident_lrs(index);
-  CpuState& cpu = g_cpu[index];
-  for (std::size_t i = 0; i < g_lr_count; ++i) {
-    if ((cpu.lr[i] & kLrStatePending) != 0U) {
-      return true;
-    }
-  }
-  const VmId  vm = vm_of(index);
-  sync::Guard guard{g_vm_lock[vm]};
-  return deliverable(cpu.redist) != 0U ||
-         spi_deliverable(g_dist[vm], static_cast<std::uint32_t>(vcpu_of(index)), guest_table()[vm.raw()].vcpus) != 0U;
 }
 
 } // namespace nova::vgic
@@ -490,8 +496,14 @@ void vgic_component::handle_sysreg(SysregCall* call) noexcept {
       call->ctx->x[s.rt] = 0xFF;
     }
     return;
+  case 5: // ICC_SGI1R_EL1 is write-only; a read stays unclaimed and faults the guest
+    if (s.write) {
+      call->handled = true;
+      vgic::post_sgi(call->self, s.rt == esr::kSrtZeroReg ? 0 : call->ctx->x[s.rt]);
+    }
+    return;
   default:
-    return; // op2 5 (ICC_SGI1R) is claimed by smp
+    return;
   }
 }
 
