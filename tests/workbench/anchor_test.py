@@ -34,15 +34,23 @@ CLASSIFY_TABLE = (
     ),
     ("[trap_handler] unhandled guest synchronous exception", Badge.TRAP, Severity.WARN, {}),
     ("[trap_handler] unclaimed MMIO access at IPA=0x9010000", Badge.TRAP, Severity.WARN, {"ipa": "9010000"}),
-    ("[vgic] RAZ/WI GICD offset 0x0f30", Badge.VGIC, Severity.INFO, {}),
-    ("[vuart] RAZ/WI offset 0x18", Badge.VUART, Severity.INFO, {}),
+    ("[vgic] VM 0 RAZ/WI GICD offset 0x0000000000000f30", Badge.VGIC, Severity.INFO, {"vm": "0"}),
+    ("[vuart] VM 1 RAZ/WI offset 0x0000000000000018", Badge.VUART, Severity.INFO, {"vm": "1"}),
+    ("[mux] VM 0 12 guest diagnostics suppressed", Badge.MUX, Severity.WARN, {"vm": "0"}),
+    ("[guest_console] VM 2 PUTS rejected: buffer outside guest window", Badge.TRAP, Severity.WARN, {"vm": "2"}),
     ("[NOVA PANIC] smmu initialization failed: stream table", Badge.FAULT, Severity.CRIT, {}),
     ("[NOVA PANIC] smmu isolation failure: stray write", Badge.FAULT, Severity.CRIT, {}),
     (
-        "[smmu] fault type=0x10 sid=5 iova=0x50000000",
+        "[smmu] VM 0 fault type=0x10 sid=5 iova=0x50000000",
         Badge.SMMU,
         Severity.WARN,
-        {"type": "10", "sid": "5"},
+        {"vm": "0", "type": "10", "sid": "5"},
+    ),
+    (
+        "[smmu] unowned fault type=0x10 sid=9",
+        Badge.SMMU,
+        Severity.WARN,
+        {"type": "10", "sid": "9"},
     ),
     ("[smmu] stage-2 isolation active", Badge.SMMU, Severity.INFO, {}),
     # As the firmware prints it: console::Hex is sixteen digits, no 0x.
@@ -58,7 +66,6 @@ CLASSIFY_TABLE = (
     ("[psci] VM 1 CPU_ON pending", Badge.PSCI, Severity.INFO, {"vm": "1"}),
     ("[dma] EDU round-trip ok", Badge.DMA, Severity.INFO, {}),
     ("[dma] device configuration failed", Badge.DMA, Severity.WARN, {}),
-    ("[guest_console] PUTS rejected: buffer outside guest window", Badge.TRAP, Severity.WARN, {}),
     ("NovaVisor booted", Badge.BOOT, Severity.INFO, {}),
     ("[NOVA PANIC] recursive fault inside the panic path", Badge.FAULT, Severity.CRIT, {}),
 )
@@ -156,13 +163,17 @@ class TagContractTest(unittest.TestCase):
     """Log-vocabulary drift in src/ must fail here, not blank a panel."""
 
     TAG_LITERAL = re.compile(r'"\[([a-z_]+)\] ')
+    # A guest-caused line names its tag as guest_diag's source argument rather than as a "[tag] " literal.
+    DIAG_SOURCE = re.compile(r'console_mux::guest_diag\([^,]*,\s*"([a-z_]+)"')
 
     def test_every_firmware_tag_has_a_badge(self):
         tags: set[str] = set()
         for path in (REPO / "src").rglob("*"):
             if path.suffix not in {".cpp", ".hpp", ".h"}:
                 continue
-            tags.update(self.TAG_LITERAL.findall(path.read_text(encoding="utf-8", errors="ignore")))
+            text = path.read_text(encoding="utf-8", errors="ignore")
+            tags.update(self.TAG_LITERAL.findall(text))
+            tags.update(self.DIAG_SOURCE.findall(text))
         self.assertTrue(tags, "no firmware log tags found under src/")
         self.assertLessEqual(tags, set(anchors.TAG_BADGES), "unmapped firmware log tags")
 

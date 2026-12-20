@@ -3,6 +3,7 @@
 
 #include "vgic/vgic.hpp"
 
+#include "console_mux/console_mux.hpp"
 #include "hal/console.hpp"
 #include "hal/gic.hpp"
 #include "hal/gic_virt.hpp"
@@ -177,12 +178,8 @@ auto has_deliverable(VcpuSlot index) noexcept -> bool {
          spi_deliverable(g_dist[vm], static_cast<std::uint32_t>(vcpu_of(index)), guest_table()[vm.raw()].vcpus) != 0U;
 }
 
-void log_raz_wi(const char* frame, std::uint64_t off) noexcept {
-  console::write("[vgic] RAZ/WI ");
-  console::write(frame);
-  console::write(" offset 0x");
-  console::write_hex64(off);
-  console::write("\n");
+void log_raz_wi(VmId vm, const char* frame, std::uint64_t off) noexcept {
+  console_mux::guest_diag(vm, "vgic", "RAZ/WI ", frame, " offset 0x", console::Hex{off});
 }
 
 // A parked interface holds no guest state and signals nothing (ICH_HCR_EL2.En = 0).
@@ -214,7 +211,7 @@ void dist_mmio(MmioCall* call, std::uint64_t off) noexcept {
     }
   }
   if (!known) {
-    log_raz_wi("GICD", off);
+    log_raz_wi(vm, "GICD", off);
     return;
   }
   // Fan reevaluation out only for writes that change deliverability or
@@ -241,7 +238,7 @@ void redist_mmio(MmioCall* call, std::uint64_t off) noexcept {
     if (!call->write) {
       call->value = 0;
     }
-    log_raz_wi("GICR", off);
+    log_raz_wi(vm, "GICR", off);
     return;
   }
   CpuState&           cpu    = g_cpu[*slot];
@@ -254,7 +251,7 @@ void redist_mmio(MmioCall* call, std::uint64_t off) noexcept {
       write = redist_write(cpu.redist, in_off, call->size, call->value);
     }
     if (!write.known) {
-      log_raz_wi("GICR", off);
+      log_raz_wi(vm, "GICR", off);
       return;
     }
     if (write.delivery) {
@@ -268,7 +265,7 @@ void redist_mmio(MmioCall* call, std::uint64_t off) noexcept {
     r = redist_read(cpu.redist, in_off, call->size, frame.id);
   }
   if (!r.known) {
-    log_raz_wi("GICR", off);
+    log_raz_wi(vm, "GICR", off);
   }
   call->value = r.value;
 }

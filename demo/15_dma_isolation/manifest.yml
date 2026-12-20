@@ -25,7 +25,7 @@ guests:
 steps:
   - pattern: "\\[dma\\] EDU round-trip ok"
     within_seconds: 10
-  - pattern: "\\[smmu\\] fault type=0x0*10 sid=16 iova=0x0*50100000"
+  - pattern: "\\[smmu\\] VM 0 fault type=0x0*10 sid=16 iova=0x0*50100000"
     within_seconds: 5
   - pattern: "\\[dma\\] EDU isolation probe passed"
     within_seconds: 5
@@ -37,7 +37,7 @@ steps:
     within_seconds: 5
   - pattern: "\\[dma\\] runtime fault requested"
     within_seconds: 5
-  - pattern: "\\[smmu\\] fault type=0x0*10 sid=16 iova=0x0*50100000"
+  - pattern: "\\[smmu\\] VM 0 fault type=0x0*10 sid=16 iova=0x0*50100000"
     within_seconds: 5
   - pattern: "\\[smp\\] DMA fault in VM 0 sid 16 generation 3"
     within_seconds: 5

@@ -26,7 +26,7 @@ void handle_puts(const HvcCall& call) noexcept {
 
   const GuestDescriptor& guest = guest_table()[vm_of(call.self).raw()];
   if (!guest.contains(ipa, len)) {
-    console::write("[guest_console] PUTS rejected: buffer outside guest window\n");
+    console_mux::guest_diag(vm_of(call.self), "guest_console", "PUTS rejected: buffer outside guest window");
     return;
   }
 

@@ -247,9 +247,20 @@ struct Gicv3 {
     return true;
   }
 
-  // Stop an INTID nobody claims from re-arriving: disable it and clear
-  // any pending/active state it left behind.
-  static auto quarantine_spi(std::uint32_t intid) noexcept -> bool {
+  // Stop an INTID nobody claims from re-arriving: disable it and clear any pending/active state it left
+  // behind. SGIs and PPIs are disabled at this PE's redistributor, SPIs at the distributor.
+  static auto quarantine(std::uint32_t intid) noexcept -> bool {
+    if (intid < arch::gicv3::kSpiIntidBase) {
+      const std::uintptr_t frame = redistributor_frame();
+      if (frame == 0U) {
+        return false;
+      }
+      *mmio32(frame + NOVA_GICR_ICENABLER0) = 1U << intid;
+      *mmio32(frame + NOVA_GICR_ICPENDR0)   = 1U << intid;
+      *mmio32(frame + NOVA_GICR_ICACTIVER0) = 1U << intid;
+      __asm__ volatile("dsb sy" ::: "memory");
+      return wait_for_redist_rwp(frame);
+    }
     const arch::gicv3::SpiRegisters registers = resolve_spi(intid);
     if (!registers.valid) {
       return false;

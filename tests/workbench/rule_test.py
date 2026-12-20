@@ -24,7 +24,9 @@ SOURCE = REPO / "src"
 # string literals interleaved with values.
 # Value emitters print a number in place; the rest print their pieces.
 VALUES = {"console::write_dec64(": "7", "console::write_hex64(": "1f"}
-CALLS = ("console::line(", "console::write_parts(", "console::write(", *VALUES)
+# A rate-limited guest line: the VM and the source tag come first, then the pieces.
+GUEST_DIAG = "console_mux::guest_diag("
+CALLS = ("console::line(", "console::write_parts(", "console::write(", GUEST_DIAG, *VALUES)
 STRING = re.compile(r'"((?:[^"\\]|\\.)*)"(?:sv)?\s*$')
 WRAPPER = re.compile(r"^\s*(?:std::(?:array|to_array)\s*[({]|\{)|[)}]\s*$")
 ARRAY = re.compile(r"(?:std::(?:array|to_array)[^{(]*)?[{(]")
@@ -171,7 +173,11 @@ def firmware_lines() -> list[str]:
             at = text.find(call)
             while at != -1:
                 arguments, end = _scan(text, at + len(call), stop_at_comma=True)
-                found.append((at, VALUES.get(call) or _rendered(_pieces(arguments))))
+                if call == GUEST_DIAG:
+                    source = _rendered(arguments[1:2])
+                    found.append((at, f"[{source}] VM 7 {_rendered(arguments[2:])}\n"))
+                else:
+                    found.append((at, VALUES.get(call) or _rendered(_pieces(arguments))))
                 at = text.find(call, end)
         _cut("".join(piece for _, piece in sorted(found)), lines)
         for literal in LITERAL.findall(text):

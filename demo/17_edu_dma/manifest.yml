@@ -39,7 +39,7 @@ steps:
     within_seconds: 5
   - pattern: "edu dma: guest fault submitted"
     within_seconds: 5
-  - pattern: "\\[smmu\\] fault type=0x0*10 sid=16 iova=0x0*50100000"
+  - pattern: "\\[smmu\\] VM 0 fault type=0x0*10 sid=16 iova=0x0*50100000"
     within_seconds: 5
   - pattern: "\\[smp\\] DMA fault in VM 0 sid 16 generation 2"
     within_seconds: 5

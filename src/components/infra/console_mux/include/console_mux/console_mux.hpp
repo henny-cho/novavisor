@@ -2,8 +2,11 @@
 
 // Guest output assembled into per-vCPU line buffers, each completed line one tagged console write
 // ("[vm0] ..."), so concurrent VMs never interleave mid-line. A slot is written only on its
-// affinity core, so buffers need no lock. Also owns host-input focus across vuart-carrying VMs.
+// affinity core, so buffers need no lock. Also owns host-input focus across vuart-carrying VMs, and
+// the per-VM budget of EL2 lines a guest can cause (guest_diag).
 
+#include "console_mux/diag_model.hpp"
+#include "hal/console.hpp"
 #include "nova/abi/guest.hpp"
 
 #include <optional>
@@ -35,5 +38,22 @@ void set_liveness_probe(LivenessProbe probe) noexcept;
 // consumed here. Single caller: the physical UART IRQ is routed to one core.
 inline constexpr char kFocusByte = 0x14; // Ctrl-T
 [[nodiscard]] auto    input_route(char c) noexcept -> std::optional<VmId>;
+
+// Charge one guest-triggered EL2 line to `vm`'s budget.
+[[nodiscard]] auto admit_diag(VmId vm) noexcept -> DiagVerdict;
+
+// One EL2 line a guest caused, as [<source>] VM n ..., rate-limited per VM so no guest floods the console or
+// spends another VM's budget.
+template <typename... Parts>
+void guest_diag(VmId vm, std::string_view source, Parts... parts) noexcept {
+  const DiagVerdict verdict = admit_diag(vm);
+  if (verdict.dropped != 0) { // the budget is the VM's, across sources, so its owner reports it
+    console::line("[mux] VM ", console::Dec{vm.raw()}, " ", console::Dec{verdict.dropped},
+                  " guest diagnostics suppressed\n");
+  }
+  if (verdict.print) {
+    console::line("[", source, "] VM ", console::Dec{vm.raw()}, " ", parts..., "\n");
+  }
+}
 
 } // namespace nova::console_mux

@@ -14,10 +14,9 @@ namespace nova::dma {
 
 using DeviceId = std::uint16_t;
 
-inline constexpr std::size_t   kNoVm            = std::numeric_limits<std::size_t>::max();
-inline constexpr DeviceId      kNoDevice        = std::numeric_limits<DeviceId>::max();
-inline constexpr std::uint32_t kFaultAuditBurst = 4;
-inline constexpr std::uint64_t kPageSize        = 4096;
+inline constexpr std::size_t   kNoVm     = std::numeric_limits<std::size_t>::max();
+inline constexpr DeviceId      kNoDevice = std::numeric_limits<DeviceId>::max();
+inline constexpr std::uint64_t kPageSize = 4096;
 
 // How many devices the runtime registry holds. The device component
 // sizes its tables from this and the image generator rejects a board

@@ -1,5 +1,6 @@
 #include "smmu/smmu.hpp"
 
+#include "console_mux/console_mux.hpp"
 #include "core_mmu/stage2_builder.hpp"
 #include "hal/console.hpp"
 #include "hal/gic.hpp"
@@ -91,7 +92,6 @@ sync::SpinLock g_event_lock;
 std::size_t    g_context_count = 0;
 bool           g_enabled       = false;
 std::uint32_t  g_event_cons    = 0;
-std::uint32_t  g_audit_events  = 0;
 
 CommandRing<HalHw> g_commands{
     .entries    = g_command_queue,
@@ -273,51 +273,33 @@ CommandRing<HalHw> g_commands{
   return notice;
 }
 
+// A fault on a stream a VM owns is charged to that VM's diagnostic budget. SIDs are hardware-fixed and every
+// device a guest reaches has an owner, so an unowned stream's fault is none a guest can cause: printed whole.
 void log_fault(const DecodedEvent& event) noexcept {
-  if (g_audit_events >= dma::kFaultAuditBurst) {
-    if (g_audit_events == dma::kFaultAuditBurst) {
-      console::write("[smmu] further fault audit suppressed\n");
+  const auto                type = console::Hex{static_cast<std::uint8_t>(event.type)};
+  const auto                sid  = console::Dec{event.stream_id};
+  const std::optional<VmId> vm =
+      event.stream_id < g_bindings.size() ? g_bindings[event.stream_id].owner_vm : std::nullopt;
+  const auto report = [&](auto... where) noexcept {
+    if (vm) {
+      console_mux::guest_diag(*vm, "smmu", "fault type=0x", type, " sid=", sid, where...);
+    } else {
+      console::line("[smmu] unowned fault type=0x", type, " sid=", sid, where..., "\n");
     }
-    if (g_audit_events != UINT32_MAX) {
-      ++g_audit_events;
-    }
-    return;
+  };
+  // The address the record carries, whichever one it is: a fault is only actionable if it says where.
+  if (event.has_input_address && event.has_ipa) {
+    report(" iova=0x", console::Hex{event.input_address}, " ipa=0x", console::Hex{event.ipa});
+  } else if (event.has_input_address) {
+    report(" iova=0x", console::Hex{event.input_address});
+  } else if (event.has_fetch_address) {
+    report(" fetch=0x", console::Hex{event.fetch_address});
+  } else if (!event.known) {
+    report(" raw=", console::Hex{event.raw[0]}, ":", console::Hex{event.raw[1]}, ":", console::Hex{event.raw[2]}, ":",
+           console::Hex{event.raw[3]});
+  } else {
+    report();
   }
-  ++g_audit_events;
-
-  fmt::HexBuf type_text{};
-  fmt::DecBuf sid_text{};
-  fmt::HexBuf address_text{};
-  fmt::HexBuf ipa_text{};
-  const auto  type = fmt::to_hex64(static_cast<std::uint8_t>(event.type), type_text);
-  const auto  sid  = fmt::to_dec64(event.stream_id, sid_text);
-
-  // Report the address the record carries, whichever one it is: the
-  // fault is only actionable if it says where.
-  if (event.has_input_address) {
-    const auto address = fmt::to_hex64(event.input_address, address_text);
-    const auto ipa     = event.has_ipa ? fmt::to_hex64(event.ipa, ipa_text) : ""sv;
-    console::write_parts(std::array{"[smmu] fault type=0x"sv, type, " sid="sv, sid, " iova=0x"sv, address,
-                                    event.has_ipa ? " ipa=0x"sv : ""sv, ipa, "\n"sv});
-    return;
-  }
-  if (event.has_fetch_address) {
-    const auto address = fmt::to_hex64(event.fetch_address, address_text);
-    console::write_parts(std::array{"[smmu] fault type=0x"sv, type, " sid="sv, sid, " fetch=0x"sv, address, "\n"sv});
-    return;
-  }
-  if (!event.known) {
-    fmt::HexBuf raw0{};
-    fmt::HexBuf raw1{};
-    fmt::HexBuf raw2{};
-    fmt::HexBuf raw3{};
-    console::write_parts(std::array{"[smmu] fault type=0x"sv, type, " sid="sv, sid, " raw="sv,
-                                    fmt::to_hex64(event.raw[0], raw0), ":"sv, fmt::to_hex64(event.raw[1], raw1), ":"sv,
-                                    fmt::to_hex64(event.raw[2], raw2), ":"sv, fmt::to_hex64(event.raw[3], raw3),
-                                    "\n"sv});
-    return;
-  }
-  console::write_parts(std::array{"[smmu] fault type=0x"sv, type, " sid="sv, sid, "\n"sv});
 }
 
 [[nodiscard]] auto drain_event_queue() noexcept -> FaultBatch {
@@ -399,7 +381,6 @@ void init() noexcept {
   g_commands.queue.producer = 0;
   g_enabled                 = false;
   g_event_cons              = 0;
-  g_audit_events            = 0;
   if (!build_dma_contexts(caps)) {
     fail_init("DMA contexts");
   }

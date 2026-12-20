@@ -1,12 +1,14 @@
-// Console and guest-table glue around line_model.hpp; the console facade's lock is the only
-// serialization a completed line needs.
+// Console and guest-table glue around line_model.hpp and diag_model.hpp: the console facade's lock serializes
+// a completed line, and each VM's diagnostic budget has its own lock (its reports come from several cores).
 
 #include "console_mux/console_mux.hpp"
 
 #include "console_mux/line_model.hpp"
 #include "hal/console.hpp"
+#include "hal/timer.hpp"
 #include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
+#include "nova/sync.hpp"
 
 #include <cstddef>
 #include <optional>
@@ -17,6 +19,12 @@ namespace {
 DomainArray<VcpuSlot, LineBuf> g_line;
 std::size_t                    g_focus = 0;       // VM receiving host input, always configured
 LivenessProbe                  g_live  = nullptr; // scheduler-injected
+
+struct DiagState {
+  sync::SpinLock lock; // a VM's vCPUs and its DMA faults report from several cores
+  DiagBudget     budget;
+};
+DomainArray<VmId, DiagState> g_diag;
 
 void emit(VcpuSlot slot) noexcept {
   LineBuf&               l    = g_line[slot];
@@ -68,6 +76,12 @@ void vm_reset(VmId vm) noexcept {
 
 void set_liveness_probe(LivenessProbe probe) noexcept {
   g_live = probe;
+}
+
+auto admit_diag(VmId vm) noexcept -> DiagVerdict {
+  DiagState&  state = g_diag[vm];
+  sync::Guard guard{state.lock};
+  return admit(state.budget, hyp_timer::now(), hyp_timer::ms_to_ticks(kDiagWindowMs));
 }
 
 auto input_route(char c) noexcept -> std::optional<VmId> {

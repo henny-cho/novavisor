@@ -49,10 +49,10 @@ inline auto init() noexcept -> bool {
   return board::active::Gicv3::single_security_state();
 }
 
-// Disable an INTID nobody claims and clear its pending/active state —
-// without this a still-asserted level source re-arrives forever.
-inline auto quarantine_spi(std::uint32_t intid) noexcept -> bool {
-  return board::active::Gicv3::quarantine_spi(intid);
+// Disable an INTID nobody claims and clear its pending/active state (an SGI or PPI at this PE): without
+// this a still-asserted level source re-arrives forever.
+inline auto quarantine(std::uint32_t intid) noexcept -> bool {
+  return board::active::Gicv3::quarantine(intid);
 }
 
 // Enable a private interrupt (SGI/PPI, INTID 0..31) for this PE.

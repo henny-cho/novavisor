@@ -52,10 +52,8 @@ void inject(VmId vm, std::uint8_t byte) noexcept {
   }
 }
 
-void log_raz_wi(std::uint64_t off) noexcept {
-  console::write("[vuart] RAZ/WI offset 0x");
-  console::write_hex64(off);
-  console::write("\n");
+void log_raz_wi(VmId vm, std::uint64_t off) noexcept {
+  console_mux::guest_diag(vm, "vuart", "RAZ/WI offset 0x", console::Hex{off});
 }
 
 } // namespace
@@ -111,7 +109,7 @@ void vuart_component::handle_mmio(MmioCall* call) noexcept {
     }
   }
   if (!known) {
-    vuart::log_raz_wi(off);
+    vuart::log_raz_wi(vm, off);
     return;
   }
   if (effect.tx) {

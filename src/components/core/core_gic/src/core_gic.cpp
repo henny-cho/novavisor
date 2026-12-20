@@ -5,41 +5,14 @@
 
 #include "hal/console.hpp"
 #include "hal/gic.hpp"
+#include "hal/panic.hpp"
 #include "hal/trace.hpp"
 #include "nova/panic.hpp"
 
-#include <array>
 #include <cib/top.hpp>
 #include <cstdint>
 
 namespace nova::core_gic {
-namespace {
-
-// An INTID nobody claims must not come back. On QEMU only interrupts
-// the hypervisor configured can arrive, but a real distributor carries
-// whatever firmware or a previous boot left enabled, and a still-
-// asserted level source would re-arrive immediately — ack/log/EOI
-// forever, at EL2, with interrupts already masked. Quarantine the
-// source and log once; the per-INTID latch keeps a storm from
-// flooding a shared console.
-std::array<std::uint32_t, 4> g_reported{};
-
-void report_once(std::uint32_t intid) noexcept {
-  for (const std::uint32_t seen : g_reported) {
-    if (seen == intid) {
-      return;
-    }
-  }
-  for (std::uint32_t& slot : g_reported) {
-    if (slot == 0U) {
-      slot = intid;
-      break;
-    }
-  }
-  console::line("[core_gic] unclaimed physical IRQ INTID=", console::Dec{intid}, " — quarantined\n");
-}
-
-} // namespace
 
 void drain() noexcept {
   for (;;) {
@@ -58,9 +31,11 @@ void drain() noexcept {
     IrqCall call{.intid = intid, .handled = false};
     cib::service<IrqService>(&call);
 
-    if (!call.handled) {
-      report_once(intid);
-      gic::quarantine_spi(intid); // no-op for SGI/PPI: those are ours by construction
+    if (!call.handled) { // a quarantined source cannot re-arrive: once per INTID (per PE for SGI/PPI)
+      if (!gic::quarantine(intid)) {
+        panic::fail("unclaimed INTID ", console::Dec{intid}, " could not be quarantined");
+      }
+      console::line("[core_gic] unclaimed physical IRQ INTID=", console::Dec{intid}, " — quarantined\n");
     }
 
     gic::eoi(intid);

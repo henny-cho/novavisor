@@ -124,7 +124,7 @@ RULES: tuple[Rule, ...] = (
     Rule("psci", re.compile(r"^VM (?P<vm>\d+)")),
     Rule(
         "smmu",
-        re.compile(r"^fault type=0x(?P<type>[0-9a-f]+) sid=(?P<sid>\S+)"),
+        re.compile(r"^(?:VM (?P<vm>\d+)|unowned) fault type=0x(?P<type>[0-9a-f]+) sid=(?P<sid>\S+)"),
         severity=Severity.WARN,
     ),
     Rule("smp", re.compile(r"^core (?P<core>\d+) online")),
@@ -141,6 +141,11 @@ RULES: tuple[Rule, ...] = (
         severity=Severity.WARN,
     ),
     Rule("trap_handler", re.compile(r"^unknown HVC func_id=0x(?P<func_id>[0-9a-f]+)")),
+    # Guest-caused lines carry their VM (console_mux::guest_diag), like dma, psci and watchdog do.
+    Rule("vgic", re.compile(r"^VM (?P<vm>\d+)")),
+    Rule("vuart", re.compile(r"^VM (?P<vm>\d+)")),
+    Rule("guest_console", re.compile(r"^VM (?P<vm>\d+)")),
+    Rule("mux", re.compile(r"^VM (?P<vm>\d+) \d+ guest diagnostics suppressed")),
     Rule("trap_handler", re.compile(r"^unclaimed MMIO access at IPA=0x(?P<ipa>[0-9a-f]+)")),
     Rule("watchdog", re.compile(r"^VM (?P<vm>\d+)")),
     # Untagged anchors: the boot banner and the panic path.
