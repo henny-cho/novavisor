@@ -84,7 +84,7 @@ TEST(CommandRingFormat, GeometryIsPublishedAndTheMagicComesLast) {
 // One op with distinct non-zero values in every field: a member written
 // from the wrong source, or not written at all, shows up as a different
 // number rather than as the same default the rest of the page has.
-auto stub(const Record&) noexcept -> std::uint64_t {
+auto stub(Record /*command*/) noexcept -> std::uint64_t {
   return NOVA_CMD_RESULT_OK;
 }
 
@@ -244,6 +244,24 @@ TEST(CommandRing, IndicesWrapWithoutDisturbingOrder) {
   }
   EXPECT_EQ(fixture.widx(), next);
   EXPECT_EQ(fixture.ridx(), next);
+}
+
+// A handler holding a reference still sees the copy drain took: the page rewritten mid-handler changes
+// nothing. The lambda takes a reference on purpose; against the page itself this would fail.
+TEST(CommandRing, AHandlerSeesACopyTheProducerCannotRewrite) {
+  Fixture fixture;
+  Ring    ring = fixture.ring();
+  ASSERT_TRUE(ring.push(command(NOVA_CMD_OP_SPI, 1, 42)));
+  const std::size_t handed = ring.drain([&](const Record& taken) {
+    // A hostile producer between the handler's check and its use.
+    fixture.at(NOVA_CMD_RECORDS_OFF + NOVA_CMD_REC_OP_OFF) = NOVA_CMD_OP_MARK;
+    fixture.at(NOVA_CMD_RECORDS_OFF + NOVA_CMD_REC_A_OFF)  = 0xBAD;
+    fixture.at(NOVA_CMD_RECORDS_OFF + NOVA_CMD_REC_B_OFF)  = 0xBAD;
+    EXPECT_EQ(taken.op, NOVA_CMD_OP_SPI);
+    EXPECT_EQ(taken.a, 1U);
+    EXPECT_EQ(taken.b, 42U);
+  });
+  EXPECT_EQ(handed, 1U);
 }
 
 TEST(CommandRing, ADrainStopsAtTheIndexItReadOnEntry) {

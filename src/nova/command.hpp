@@ -114,11 +114,10 @@ struct Arg {
   std::uint32_t def  = 0;
 };
 
-// One op this build carries out: the record's shape, plus the code that
-// carries it out. Whoever declares it owns both the band advertised and
-// the check enforcing it, so the two cannot part. It may request a vCPU
-// switch but never performs one.
-using Handler = std::uint64_t (*)(const Record&) noexcept;
+// One op this build carries out: the record's shape and the code that carries it out, declared by one owner so
+// the advertised band and its check cannot part. A handler gets drain's private copy (a producer rewriting the
+// slot cannot change a checked value) and may request a vCPU switch but never performs one.
+using Handler = std::uint64_t (*)(Record command) noexcept;
 
 struct Op {
   std::uint16_t op    = 0;
@@ -143,7 +142,7 @@ public:
     return true;
   }
 
-  [[nodiscard]] auto dispatch(const Record& command) const noexcept -> std::uint64_t {
+  [[nodiscard]] auto dispatch(Record command) const noexcept -> std::uint64_t {
     if (command.op > NOVA_CMD_ANSWER_MASK) {
       return NOVA_CMD_RESULT_UNKNOWN; // too wide to name, so nothing claims it
     }
@@ -201,7 +200,7 @@ public:
   }
 
   // Producer side. False when full: the caller's cue to say so.
-  [[nodiscard]] auto push(const Record& command) noexcept -> bool {
+  [[nodiscard]] auto push(Record command) noexcept -> bool {
     if (!placed()) {
       return false;
     }
@@ -244,7 +243,7 @@ public:
       return 0;
     }
     for (std::uint64_t index = read; index != write; ++index) {
-      consume(records_[index % NOVA_CMD_SLOTS]);
+      consume(take(records_[index % NOVA_CMD_SLOTS]));
     }
     if (write != read) {
       std::atomic_ref{*ridx_}.store(write, std::memory_order_release); // frees the slots
@@ -253,6 +252,13 @@ public:
   }
 
 private:
+  // One relaxed load per field; nothing downstream reads the host-writable page again.
+  [[nodiscard]] static auto take(Record& slot) noexcept -> Record {
+    return Record{.op = std::atomic_ref{slot.op}.load(std::memory_order_relaxed),
+                  .a  = std::atomic_ref{slot.a}.load(std::memory_order_relaxed),
+                  .b  = std::atomic_ref{slot.b}.load(std::memory_order_relaxed)};
+  }
+
   std::uint64_t* widx_    = nullptr;
   std::uint64_t* ridx_    = nullptr;
   Record*        records_ = nullptr;

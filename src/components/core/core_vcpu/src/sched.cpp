@@ -36,12 +36,10 @@ namespace nova {
 
 namespace {
 
-// Injecting an SPI needs the VM to be on, which is this component's
-// state, so the command lands here rather than in the vGIC. The wider
-// argument is checked before it is narrowed: an INTID of 2^32 + 30
-// passes a range test on the truncated value and posts an interrupt
-// nobody asked for.
-auto command_spi(const command::Record& c) noexcept -> std::uint64_t {
+// Injecting an SPI needs the VM to be on, which is this component's state, so the command lands here
+// rather than in the vGIC. `c` is drain's copy, so the values checked are the values used; the wider
+// argument is checked before it is narrowed (2^32 + 30 would pass a test on the truncated value).
+auto command_spi(command::Record c) noexcept -> std::uint64_t {
   const std::optional<VmId> vm = vm_id(c.a);
   if (!vm || c.b > std::numeric_limits<std::uint32_t>::max()) {
     return NOVA_CMD_RESULT_RANGE;
@@ -55,7 +53,7 @@ auto command_spi(const command::Record& c) noexcept -> std::uint64_t {
                                                                                            : NOVA_CMD_RESULT_RANGE;
 }
 
-auto command_slice(const command::Record& c) noexcept -> std::uint64_t {
+auto command_slice(command::Record c) noexcept -> std::uint64_t {
   return vcpu::set_slice_us(c.a) ? NOVA_CMD_RESULT_OK : NOVA_CMD_RESULT_RANGE;
 }
 

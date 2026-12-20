@@ -27,7 +27,7 @@ OpTable g_ops{};
 // The ring's own opcode: no effect by design. The record is the whole
 // of it — proof the ring runs end to end, and a bracket around a
 // stretch of timeline.
-auto mark(const Record& /*command*/) noexcept -> std::uint64_t {
+auto mark(Record /*command*/) noexcept -> std::uint64_t {
   return NOVA_CMD_RESULT_OK;
 }
 
@@ -47,14 +47,14 @@ void arm() noexcept {
 void on_tick() noexcept {
   // execute is reached through its address: taking it keeps the stop-point symbol from being inlined
   // away and collected with --gc-sections. The tally is dropped: execute() traces every command.
-  static void (*const kExecute)(const Record&) noexcept = &execute;
-  static_cast<void>(g_ring.drain([](const Record& command) { kExecute(command); }));
+  static void (*const kExecute)(Record) noexcept = &execute;
+  static_cast<void>(g_ring.drain([](Record command) { kExecute(command); }));
   arm();
 }
 
 } // namespace
 
-void execute(const Record& command) noexcept {
+void execute(Record command) noexcept {
   const std::uint64_t result = g_ops.dispatch(command);
   // A trace record rather than a channel of its own, so a command and
   // the effects it caused land on one axis in one clock. The two

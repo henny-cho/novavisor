@@ -473,7 +473,7 @@ namespace {
 // only a second caller reaches it. Out of range is told apart from
 // refused: the row advertises the VM band, and an advertised band the
 // handler answered STATE for would be a band it did not really enforce.
-auto command_stop(const command::Record& c) noexcept -> std::uint64_t {
+auto command_stop(command::Record c) noexcept -> std::uint64_t {
   const std::optional<VmId> vm = vm_id(c.a);
   if (!vm) {
     return NOVA_CMD_RESULT_RANGE;
@@ -481,7 +481,7 @@ auto command_stop(const command::Record& c) noexcept -> std::uint64_t {
   return smp::stop_vm(*vm) == smp::LifecycleResult::kAccepted ? NOVA_CMD_RESULT_OK : NOVA_CMD_RESULT_STATE;
 }
 
-auto command_reset(const command::Record& c) noexcept -> std::uint64_t {
+auto command_reset(command::Record c) noexcept -> std::uint64_t {
   const std::optional<VmId> vm = vm_id(c.a);
   if (!vm) {
     return NOVA_CMD_RESULT_RANGE;
@@ -489,7 +489,7 @@ auto command_reset(const command::Record& c) noexcept -> std::uint64_t {
   return smp::reset_vm(*vm) == smp::LifecycleResult::kAccepted ? NOVA_CMD_RESULT_OK : NOVA_CMD_RESULT_STATE;
 }
 
-auto command_start(const command::Record& c) noexcept -> std::uint64_t {
+auto command_start(command::Record c) noexcept -> std::uint64_t {
   const std::optional<VmId> vm = vm_id(c.a);
   if (!vm) {
     return NOVA_CMD_RESULT_RANGE;
