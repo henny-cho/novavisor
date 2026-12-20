@@ -2,7 +2,7 @@
 
 // One emulatable guest MMIO access (a Stage 2 fault with a valid syndrome), offered to every
 // subscriber; the claimant leaves a read's raw value in `value` and the dispatcher widens it into the
-// guest register and advances ELR. Unclaimed accesses escalate to GuestFaultService.
+// guest register and advances ELR. An unclaimed access is a guest fault.
 
 #include "nova/abi/guest.hpp"
 #include "nova/arch/trap_context.hpp"

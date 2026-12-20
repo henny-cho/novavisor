@@ -213,8 +213,13 @@ class AgainstTheImageTest(unittest.TestCase):
         view = shared_image.view()
         for name in observe.ENUMS:
             with self.subTest(enum=name):
-                self.assertGreater(len(view.enums[name]), 10)
+                self.assertTrue(view.enums[name])
         # Two the board leans on: the guest gate and the MMIO trap path.
         labels = view.enums[observe.EC_ENUM]
+        self.assertGreater(len(labels), 10)
         self.assertEqual(labels[0x16], "kHvcAa64")
         self.assertEqual(labels[0x24], "kDataAbortLower")
+        # The lifecycle claim's phases, which the PSCI·SMP drawer names.
+        self.assertEqual(
+            view.enums[observe.PHASE_ENUM], {0: "kIdle", 1: "kReserved", 2: "kActive", 3: "kIsolated"}
+        )

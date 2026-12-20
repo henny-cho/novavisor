@@ -1,14 +1,11 @@
-// Stage 2 Data Abort dispatch — the MMIO emulation path. The syndrome
-// decode itself is pure (nova/arch/data_abort.hpp, host-tested); this
-// TU wires it to MmioService and the guest-fault escalation.
+// Stage 2 Data Abort dispatch, the MMIO emulation path: the pure syndrome decode wired to MmioService,
+// or a guest-fault outcome for the guest entry.
 
 #include "nova/arch/data_abort.hpp"
 
 #include "dispatch.hpp"
 #include "hal/console.hpp"
-#include "hal/panic.hpp"
 #include "hal/trace.hpp"
-#include "trap_handler/guest_fault.hpp"
 #include "trap_handler/mmio.hpp"
 #include "trap_handler/trap_handler.hpp"
 
@@ -17,24 +14,15 @@
 
 namespace nova::trap {
 
-void dispatch_guest_fault(TrapContext* ctx, VcpuSlot self) noexcept {
-  GuestFaultCall call{.ctx = ctx, .self = self, .handled = false};
-  cib::service<GuestFaultService>(&call);
-  if (!call.handled) {
-    panic::fail("guest fault with no lifecycle owner to recover it");
-  }
-}
-
 // Anything without a full syndrome (ISV=0: load/store pair, writeback,
 // ...) or that is not a plain translation fault is not emulatable and
 // faults the VM.
-void dispatch_data_abort(TrapContext* ctx, VcpuSlot self) noexcept {
+auto dispatch_data_abort(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome {
   const auto da = esr::parse_data_abort(ctx->esr);
   if (!da.isv || da.s1ptw || !esr::is_translation_fault(da.dfsc)) {
     console::write("[trap_handler] unemulatable guest data abort\n");
     dump_trap_context(ctx);
-    dispatch_guest_fault(ctx, self);
-    return;
+    return {.kind = TrapOutcome::Kind::kGuestFault};
   }
 
   std::uint64_t hpfar = 0;
@@ -59,8 +47,7 @@ void dispatch_data_abort(TrapContext* ctx, VcpuSlot self) noexcept {
     console::write_hex64(call.ipa);
     console::write("\n");
     dump_trap_context(ctx);
-    dispatch_guest_fault(ctx, self);
-    return;
+    return {.kind = TrapOutcome::Kind::kGuestFault};
   }
 
   if (!da.write && da.srt != esr::kSrtZeroReg) {
@@ -69,6 +56,7 @@ void dispatch_data_abort(TrapContext* ctx, VcpuSlot self) noexcept {
   // Unlike HVC, a Data Abort's ELR points AT the faulting instruction:
   // step over it now that the access has been emulated (A64 = 4 bytes).
   ctx->elr += 4;
+  return {};
 }
 
 } // namespace nova::trap

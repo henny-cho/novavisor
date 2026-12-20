@@ -67,7 +67,7 @@ OBSERVED: tuple[Want, ...] = (
     # which is reserved at zero.
     Want("vm.table", "nova::(anonymous)::g_table"),
     Want("smp.lifecycle", "nova::smp::g_lifecycle"),
-    Want("smp.mode", "nova::smp::g_lifecycle_mode"),
+    Want("smp.claim", "nova::smp::g_claim"),
     Want("smp.online", "nova::smp::g_online"),
     Want("smp.mail", "nova::smp::g_mail", ("req",)),
     Want("smp.budget", "nova::vcpu::g_budget"),
@@ -119,7 +119,8 @@ TIMER = "nova::soft_timer::Timer"
 # Enums whose member names the UI speaks. A table of the same names
 # kept elsewhere drifts the first time a class is added.
 EC_ENUM = "nova::esr::ExceptionClass"
-ENUMS = (EC_ENUM,)
+PHASE_ENUM = "nova::lifecycle::Phase"
+ENUMS = (EC_ENUM, PHASE_ENUM)
 
 
 @dataclass(frozen=True)

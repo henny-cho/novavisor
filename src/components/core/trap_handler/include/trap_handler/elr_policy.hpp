@@ -58,7 +58,7 @@ enum class ElrAdvance : std::uint8_t {
 
   default:
     // Unrouted: the class either belongs to the guest (isolated through
-    // GuestFaultService, which never resumes the instruction) or claims
+    // guest entry, which retires the vCPU and never resumes the instruction) or claims
     // an EL2 origin the router panics on.
     return ElrAdvance::kFault;
   }

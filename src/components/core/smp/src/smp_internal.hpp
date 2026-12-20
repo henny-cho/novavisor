@@ -27,13 +27,12 @@ enum class Op : std::uint8_t {
   kStartVm,
   kCpuOn,
   kVmOwnerCall,
-  kBeginReset,
-  kBeginStop,
+  kBeginLifecycle, // the claim word carries reset or stop
   kQuiesceVcpu,
   kQuiesceAck,
 };
 
-// VM-level ops (start, begin reset/stop, owner call) carry the VM's boot slot; vm_of() recovers the VM.
+// VM-level ops (start, lifecycle begin, owner call) carry the VM's boot slot; vm_of() recovers the VM.
 // a/b carry CPU_ON's entry and context or the lifecycle epoch.
 struct Request {
   Op            op{};
@@ -62,26 +61,14 @@ extern PerCpu<std::atomic<bool>, CpuAccess::kShared> g_online;
 // Bounded wait for one core to report online.
 inline constexpr std::uint64_t kOnlineWaitMs = 100;
 
-// VM lifecycle state is owned by the boot vCPU's core. The atomic token
-// serializes reset, stop, cold-start, and CPU_ON across cores.
+// VM lifecycle state is owned by the boot vCPU's core; the claim word (claim_model.hpp) serializes reset,
+// stop, cold start and CPU_ON across cores.
 extern DomainArray<VmId, lifecycle::QuiesceTracker<kMaxVcpusPerVm>> g_lifecycle;
-extern DomainArray<VmId, std::atomic<std::uint64_t>>                g_lifecycle_token;
+extern DomainArray<VmId, std::atomic<std::uint64_t>>                g_claim;
+extern DomainArray<VmId, bool>                                      g_dma_pending;
+extern DomainArray<VmId, bool>                                      g_dma_failed;
 
-enum class LifecycleMode : std::uint8_t {
-  kNone,
-  kReset,
-  kStop,
-};
-
-extern DomainArray<VmId, LifecycleMode> g_lifecycle_mode;
-extern DomainArray<VmId, bool>          g_dma_pending;
-extern DomainArray<VmId, bool>          g_dma_failed;
-
-// Zero means inactive. The reserved value closes the race between a
-// caller claiming ownership and the boot owner publishing the
-// tracker epoch; remote quiesce commands carry the final epoch.
-inline constexpr std::uint64_t kLifecycleInactive = 0;
-inline constexpr std::uint64_t kLifecycleReserved = lifecycle::kUnpublishedEpoch;
+enum class LifecycleMode : std::uint8_t { kReset, kStop };
 
 // A cross-call should complete in microseconds, but emulation and
 // heavily instrumented builds need margin. Three retries make lifecycle
@@ -94,10 +81,11 @@ inline constexpr std::uint64_t kDmaPollMs        = 1;
 
 // Lifecycle coordinator entry points reached from the mailbox drain
 // (vm_lifecycle.cpp).
-[[nodiscard]] auto lifecycle_token(VmId vm) noexcept -> std::uint64_t;
 [[nodiscard]] auto lifecycle_blocks_start(VmId vm) noexcept -> bool;
+// A quiesce for `epoch` still concerns the VM's lifecycle (active, or isolated with targets left to retire).
+[[nodiscard]] auto carries_epoch(VmId vm, std::uint64_t epoch) noexcept -> bool;
 [[nodiscard]] auto start_vm_local(VmId vm) noexcept -> bool;
 void               acknowledge_quiesce(VcpuSlot slot, std::uint64_t epoch) noexcept;
-[[nodiscard]] auto begin_lifecycle_local(VmId vm, LifecycleMode mode) noexcept -> bool;
+[[nodiscard]] auto begin_lifecycle_local(VmId vm) noexcept -> LifecycleResult;
 
 } // namespace nova::smp

@@ -133,5 +133,7 @@ void request_switch(sched::SwitchIntent intent) noexcept;
 [[nodiscard]] auto enter_from_guest(TrapContext* ctx) noexcept -> VcpuSlot;
 void               commit_switch(TrapContext* frame) noexcept;
 void               claim_fp(VcpuSlot self) noexcept; // lazy FP: save the previous owner, restore `self`
+// A guest fault the router could not emulate: `self` retires, then VmFaultService may recover its VM.
+void handle_guest_fault(VcpuSlot self) noexcept;
 
 } // namespace nova::vcpu

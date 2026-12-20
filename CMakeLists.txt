@@ -205,7 +205,8 @@ else()
     nova_add_test(sched_model_test)     # scheduler pick/predicates
     nova_add_test(smccc_model_test)     # SMCCC arch service + FEATURES gate
     nova_add_test(device_lifecycle_model_test) # per-device lifecycle registry
-    nova_add_test(quiesce_model_test)   # VM quiesce-epoch tracker
+    nova_add_test(quiesce_model_test)   # VM quiesce ACK tracker
+    nova_add_test(claim_model_test)     # VM lifecycle claim word: owner, stop, epoch
     nova_add_test(ring_test)            # SPSC ring protocol (threads)
     nova_add_test(vuart_model_test)     # PL011 register model
     nova_add_test(fdt_model_test)       # FDT walker + guest extraction

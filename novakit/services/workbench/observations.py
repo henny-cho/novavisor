@@ -104,7 +104,7 @@ POLICY: dict[str, Policy] = {
     "vm.table": Policy(rate_hz=2, shape=derive.guest_table),
     # PSCI / SMP panel
     "smp.lifecycle": Policy(rate_hz=5),
-    "smp.mode": Policy(rate_hz=5),
+    "smp.claim": Policy(rate_hz=5, shape=derive.claim_words),
     "smp.online": Policy(rate_hz=2),
     "smp.mail": Policy(rate_hz=5),
     "smp.budget": Policy(rate_hz=2),

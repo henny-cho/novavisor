@@ -14,7 +14,7 @@
    carries and says which layer it came from; what is not observed today
    says so rather than being filled in plausibly. */
 
-import { accentOf, clear, ecName, el, stamp, vmAccent, vmSlot } from "./format.mjs";
+import { accentOf, clear, el, enumName, stamp, vmAccent, vmSlot } from "./format.mjs";
 import { observationOf } from "./world.mjs";
 
 const SIZE_KEY = "nv-wb-view-h";
@@ -1178,7 +1178,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     const lines = seen
       .slice(0, 2)
       .map((hit) =>
-        `s${hit.slot} EC 0x${hit.ec.toString(16)} ${ecName(topology?.taxonomy, hit.ec)}`.trim(),
+        `s${hit.slot} EC 0x${hit.ec.toString(16)} ${enumName(topology?.taxonomy, "esr_ec", hit.ec)}`.trim(),
       );
     if (seen.length > 2) lines[1] += ` +${seen.length - 2}`;
     return {

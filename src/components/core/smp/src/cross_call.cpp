@@ -63,7 +63,7 @@ void smp_component::telemetry(TelemetryCall* call) noexcept {
   call->declare(&smp::g_online, sizeof smp::g_online);
   call->declare(&smp::g_mail, sizeof smp::g_mail);
   call->declare(&smp::g_lifecycle, sizeof smp::g_lifecycle);
-  call->declare(&smp::g_lifecycle_mode, sizeof smp::g_lifecycle_mode);
+  call->declare(&smp::g_claim, sizeof smp::g_claim);
 }
 
 void smp_component::handle_virq_reevaluate(VirqReevaluateCall* call) noexcept {
@@ -118,17 +118,12 @@ void smp_component::handle_irq(IrqCall* call) noexcept {
         r.callback(vm);
       }
       break;
-    case smp::Op::kBeginReset:
-      static_cast<void>(
-          smp::begin_lifecycle_local(vm, smp::LifecycleMode::kReset)); // a refused begin leaves no lifecycle behind
-      break;
-    case smp::Op::kBeginStop:
-      static_cast<void>(
-          smp::begin_lifecycle_local(vm, smp::LifecycleMode::kStop)); // a refused begin leaves no lifecycle behind
+    case smp::Op::kBeginLifecycle:
+      static_cast<void>(smp::begin_lifecycle_local(vm)); // a refused begin released its claim and said why
       break;
     case smp::Op::kQuiesceVcpu:
-      if (smp::lifecycle_token(vm) != r.a) {
-        break; // stale command from a completed or superseded reset
+      if (!smp::carries_epoch(vm, r.a)) {
+        break; // stale command from a settled or superseded lifecycle
       }
       vcpu::retire_vcpu(r.slot);
       if (!smp::enqueue(vcpu::owner(boot_slot(vm)), {.op = smp::Op::kQuiesceAck, .slot = r.slot, .a = r.a})) {

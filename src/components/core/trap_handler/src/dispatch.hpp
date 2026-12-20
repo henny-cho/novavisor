@@ -5,16 +5,12 @@
 
 #include "nova/abi/guest.hpp"
 #include "nova/arch/trap_context.hpp"
+#include "trap_handler/trap_outcome.hpp"
 
 namespace nova::trap {
 
-// Stage 2 Data Abort from the guest (EC 0x24): decode, emulate through
-// MmioService, escalate to GuestFaultService when not emulatable.
-void dispatch_data_abort(TrapContext* ctx, VcpuSlot self) noexcept;
-
-// Escalate an unrecoverable guest fault. A subscriber that claims it
-// owns the live frame and must recover or retire the affected guest.
-// With no subscriber, nobody owns VM lifecycles: stop the machine.
-void dispatch_guest_fault(TrapContext* ctx, VcpuSlot self) noexcept;
+// Stage 2 Data Abort from the guest (EC 0x24): decode and emulate through MmioService, or report a guest
+// fault when it is not emulatable or nothing claims it.
+[[nodiscard]] auto dispatch_data_abort(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome;
 
 } // namespace nova::trap

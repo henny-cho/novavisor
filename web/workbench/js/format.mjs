@@ -60,8 +60,8 @@ export const signed = (us) => `${us >= 0 ? "+" : "-"}${elapsed(us)}`;
 /* Firmware identifiers with the k trimmed: kHvcAa64 reads as HvcAa64.
    Trimming a prefix is a rule; a table of prettier names would be a
    second vocabulary to keep in step with the first. */
-export function ecName(taxonomy, ec) {
-  return String(taxonomy?.esr_ec?.[ec] || "").replace(/^k/, "");
+export function enumName(taxonomy, family, value) {
+  return String(taxonomy?.[family]?.[value] || "").replace(/^k/, "");
 }
 
 /* A soft timer's address as the image names its holder; one it does not name stays an address. */
@@ -82,7 +82,7 @@ const RAW_CHIP = {
    Keyed by catalogue id, so an event whose breakdown has a vocabulary
    in the topology gets it and every other number reads as itself. */
 const GROUP_WORD = {
-  trap: (arg, { taxonomy }) => ecName(taxonomy, arg) || `EC ${arg}`,
+  trap: (arg, { taxonomy }) => enumName(taxonomy, "esr_ec", arg) || `EC ${arg}`,
   "timer.late": (arg, { timers }) => timerName(timers, arg),
   "vm.lifecycle": (arg) => `vm${arg}`,
 };

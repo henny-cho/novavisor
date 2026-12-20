@@ -52,19 +52,16 @@ void psci_component::handle_hvc(HvcCall* call) noexcept {
 
   switch (v.action) {
   case psci::Action::kSystemOff:
-    // Does not return to the caller — the whole VM retires here (the
-    // caller's own vCPU last; foreign siblings via cross-call).
+    // Never returns: the caller retires first, and a reset already in flight concludes as a stop.
     log_power_event(vm, " system_off\n");
-    // SYSTEM_OFF has no return value: a guest that asked to be powered
-    // off while a reset already owned the VM still ends up off.
-    static_cast<void>(smp::stop_vm(vm));
+    smp::stop_current(self);
     return;
   case psci::Action::kSystemReset:
     // Accepted resets do not return: the live frame is replaced by the
     // fresh boot context, or the caller is retired. A request collision
     // can still report INTERNAL_FAILURE to the guest.
     log_power_event(vm, " system_reset\n");
-    if (!smp::reset_vm(vm)) {
+    if (smp::reset_vm(vm) != smp::LifecycleResult::kAccepted) {
       call->ctx->x[0] = static_cast<std::uint64_t>(PSCI_INTERNAL_FAILURE);
     }
     return;

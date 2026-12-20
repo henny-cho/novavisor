@@ -13,9 +13,11 @@ from tests import REPO
 CLASSIFY_TABLE = (
     ("[smp] core 1 online", Badge.SMP, Severity.INFO, {"core": "1"}),
     ("[smp] failed to return quiesce ACK", Badge.SMP, Severity.WARN, {}),
-    ("[smp] guest fault in VM 1", Badge.FAULT, Severity.WARN, {"vm": "1"}),
+    ("[core_vcpu] guest fault in VM 1 vCPU 0", Badge.FAULT, Severity.WARN, {"vm": "1"}),
     ("[smp] DMA fault in VM 2", Badge.FAULT, Severity.WARN, {"vm": "2"}),
-    ("[smp] stop rejected: coordinator mailbox unavailable", Badge.SMP, Severity.WARN, {}),
+    ("[smp] VM 0 lifecycle refused: coordinator mailbox unavailable", Badge.SMP, Severity.WARN, {}),
+    ("[smp] VM 0 lifecycle refused: target core offline", Badge.SMP, Severity.WARN, {}),
+    ("[smp] VM 1 fault recovery refused — vCPU stays off", Badge.SMP, Severity.WARN, {}),
     ("[watchdog] VM 0 missed its heartbeat window", Badge.WDG, Severity.WARN, {"vm": "0"}),
     ("[mux] focus vm2", Badge.MUX, Severity.INFO, {"focus": "2"}),
     (

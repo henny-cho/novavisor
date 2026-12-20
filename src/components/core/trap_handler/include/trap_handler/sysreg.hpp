@@ -1,8 +1,8 @@
 #pragma once
 
 // One trapped MSR/MRS (EC 0x18), decoded, offered to every subscriber; the claimant emulates it through
-// ctx->x[rt] (rt 31 is xzr). ELR advances only on a claim; an unclaimed trap escalates to
-// GuestFaultService, since the hypervisor asked for every trap it gets.
+// ctx->x[rt] (rt 31 is xzr). ELR advances only on a claim; an unclaimed trap is a guest fault, since the
+// hypervisor asked for every trap it gets.
 
 #include "nova/abi/guest.hpp"
 #include "nova/arch/sysreg_trap.hpp"

@@ -84,6 +84,19 @@ class TimerHeadsTest(unittest.TestCase):
         self.assertEqual(derive.timer_heads([0, 0], self.QUEUE), [None, None])
 
 
+class ClaimWordsTest(unittest.TestCase):
+    """A VM's lifecycle claim word as the three facts it packs."""
+
+    WORDS = elfsym.TypeInfo("array", 0, element=U64, count=2)
+
+    def test_phase_stop_and_epoch_come_apart(self):
+        active_stop = (2 << 62) | (1 << 61) | 7  # active, stop marked, epoch 7
+        self.assertEqual(
+            derive.claim_words([0, active_stop], self.WORDS),
+            [{"phase": 0, "stop": False, "epoch": 0}, {"phase": 2, "stop": True, "epoch": 7}],
+        )
+
+
 class VgicInflightTest(unittest.TestCase):
     """A list register decoded as the interrupt it is carrying."""
 

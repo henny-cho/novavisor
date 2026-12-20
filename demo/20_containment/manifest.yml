@@ -23,3 +23,12 @@ variants:
       - { pattern: "guest fault in VM 0 vCPU 0", within_seconds: 5 }
       - { pattern: "restart budget exhausted", within_seconds: 10 }
       - { pattern: "all VCPUs off", within_seconds: 12 }
+  # No console HVC and no VM recovery here: the forbidden sysreg line proves RAZ/WI, the default fatal
+  # pattern proves no panic, and the faulting vCPU stays off.
+  - name: "minimal"
+    preset: "aarch64-minimal-release"
+    config: "configs/containment.yml"
+    steps:
+      - { pattern: "unclaimed MMIO access at IPA=0x0*1000", within_seconds: 5 }
+      - { pattern: "guest fault in VM 0 vCPU 0", within_seconds: 5 }
+      - { pattern: "all VCPUs off", within_seconds: 5 }

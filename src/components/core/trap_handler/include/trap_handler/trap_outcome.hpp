@@ -8,8 +8,9 @@
 namespace nova {
 
 // What a lower-EL synchronous trap leaves for the guest entry; the router itself never schedules.
+// kGuestFault: nothing could emulate it, so the instruction must never resume.
 struct TrapOutcome {
-  enum class Kind : std::uint8_t { kDone, kWfi, kWfe, kFpSimd } kind = Kind::kDone;
+  enum class Kind : std::uint8_t { kDone, kWfi, kWfe, kFpSimd, kGuestFault } kind = Kind::kDone;
 };
 
 namespace trap {

@@ -188,6 +188,14 @@ struct VmResetCall {
 
 struct VmResetService : public callback::service<VmResetCall*> {};
 
+// Fired after core_vcpu retired a faulting vCPU. At most one subscriber recovers the VM (smp: warm reset);
+// with none the faulting vCPU stays off and the rest of the VM keeps running.
+struct VmFaultCall {
+  VmId vm;
+};
+
+struct VmFaultService : public callback::service<VmFaultCall*> {};
+
 // Fired on a vCPU's affinity core when its life ends (retire) or restarts (reseed): owners of per-vCPU state
 // above core_vcpu drop what belonged to the previous life.
 struct VcpuResetCall {
@@ -221,7 +229,7 @@ struct core_vcpu_component {
   static void commands(CommandCall* call) noexcept;
 
   constexpr static auto config =
-      cib::config(cib::exports<VmResetService, VcpuResetService>, cib::extend<cib::RuntimeStart>(*INIT),
+      cib::config(cib::exports<VmResetService, VcpuResetService, VmFaultService>, cib::extend<cib::RuntimeStart>(*INIT),
                   cib::extend<cib::MainLoop>(*ENTER), cib::extend<HvcService>(&core_vcpu_component::handle_hvc),
                   cib::extend<SysregService>(&core_vcpu_component::handle_sysreg),
                   cib::extend<VirqReevaluateService>(&core_vcpu_component::reevaluate_local),

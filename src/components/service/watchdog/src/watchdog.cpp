@@ -35,12 +35,26 @@ struct Pending {
 DomainArray<VmId, Pending>        g_pending;
 DomainArray<VmId, sync::SpinLock> g_pending_lock; // the VM's vCPUs post from their own cores
 
+// How soon a refused reset is asked for again; the arming stays meanwhile.
+inline constexpr std::uint64_t kResetRetryMs = 10;
+
 void on_expiry(VmId vm) noexcept;
 
+// The arming still belongs to the running instance and its newest heartbeat.
+[[nodiscard]] auto armed_for_current_instance(VmId vm, std::uint64_t generation, std::uint64_t sequence) noexcept
+    -> bool {
+  return watchdog::accepts_update(generation, vcpu::vm_generation(vm), sequence,
+                                  g_update_sequence[vm].load(std::memory_order_acquire),
+                                  vcpu::power_state(boot_slot(vm)) == vcpu::PowerState::kOn);
+}
+
+void disarm(VmId vm) noexcept {
+  g_armed_generation[vm] = 0;
+  g_armed_sequence[vm]   = 0;
+}
+
 void apply_local(VmId vm, std::uint64_t deadline, std::uint64_t generation, std::uint64_t sequence) noexcept {
-  if (!watchdog::accepts_update(generation, vcpu::vm_generation(vm), sequence,
-                                g_update_sequence[vm].load(std::memory_order_acquire),
-                                vcpu::power_state(boot_slot(vm)) == vcpu::PowerState::kOn)) {
+  if (!armed_for_current_instance(vm, generation, sequence)) {
     return;
   }
 
@@ -89,15 +103,16 @@ void apply_pending(VmId vm) noexcept {
 // routes it to EL2). The reset is VM-wide and affinity-routed: the
 // hung VM's vcpu 0 may live on another core.
 void on_expiry(VmId vm) noexcept {
-  if (!watchdog::accepts_update(g_armed_generation[vm], vcpu::vm_generation(vm), g_armed_sequence[vm],
-                                g_update_sequence[vm].load(std::memory_order_acquire),
-                                vcpu::power_state(boot_slot(vm)) == vcpu::PowerState::kOn)) {
+  if (!armed_for_current_instance(vm, g_armed_generation[vm], g_armed_sequence[vm])) {
     return;
   }
-  g_armed_generation[vm] = 0;
-  g_armed_sequence[vm]   = 0;
   console::line("[watchdog] VM ", console::Dec{vm.raw()}, " missed its heartbeat window — resetting\n");
-  static_cast<void>(smp::reset_vm(vm)); // refused only when a lifecycle already owns the VM
+  if (smp::reset_vm(vm) == smp::LifecycleResult::kRefused) {
+    // Transient: keep this arming and ask again shortly instead of leaving a hung VM unwatched.
+    soft_timer::arm<&on_expiry>(g_heartbeat[vm], hyp_timer::deadline_after_ms(kResetRetryMs), vm);
+    return;
+  }
+  disarm(vm); // accepted, or a lifecycle in flight replaces this instance, or nothing runs
 }
 
 } // namespace

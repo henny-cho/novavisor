@@ -21,6 +21,9 @@ extern "C" void el2_trap_lower_sync(nova::TrapContext* ctx) noexcept {
   case nova::TrapOutcome::Kind::kFpSimd:
     nova::vcpu::claim_fp(self);
     break;
+  case nova::TrapOutcome::Kind::kGuestFault:
+    nova::vcpu::handle_guest_fault(self);
+    break;
   }
   nova::vcpu::commit_switch(ctx);
 }

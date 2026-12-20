@@ -129,8 +129,14 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule("smp", re.compile(r"^core (?P<core>\d+) online")),
     Rule(
+        "core_vcpu",
+        re.compile(r"^guest fault in VM (?P<vm>\d+)"),
+        badge=Badge.FAULT,
+        severity=Severity.WARN,
+    ),
+    Rule(
         "smp",
-        re.compile(r"^(?:guest|DMA) fault in VM (?P<vm>\d+)"),
+        re.compile(r"^DMA fault in VM (?P<vm>\d+)"),
         badge=Badge.FAULT,
         severity=Severity.WARN,
     ),
@@ -147,6 +153,7 @@ RULES: tuple[Rule, ...] = (
 _WARN_MARKERS = (
     "fail",
     "reject",
+    "refus",
     "unavailable",
     "unclaim",
     "unhandled",

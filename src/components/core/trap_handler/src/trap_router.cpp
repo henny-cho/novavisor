@@ -66,27 +66,27 @@ void dispatch_hvc(TrapContext* ctx, VcpuSlot self) noexcept {
   }
 }
 
-void dispatch_sysreg(TrapContext* ctx, VcpuSlot self) noexcept {
+auto dispatch_sysreg(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome {
   SysregCall call{.ctx = ctx, .sysreg = esr::parse_sysreg_trap(ctx->esr), .self = self, .handled = false};
   cib::service<SysregService>(&call);
 
   if (!call.handled) {
     console::write("[trap_handler] unclaimed guest sysreg trap\n");
     dump_trap_context(ctx);
-    trap::dispatch_guest_fault(ctx, self);
-    return;
+    return {.kind = TrapOutcome::Kind::kGuestFault};
   }
 
   // ELR points AT the trapped MSR/MRS. Advance only after successful
   // emulation so fault diagnostics retain the offending instruction.
   static_assert(trap::elr_policy(esr::ExceptionClass::kMsrMrs) == trap::ElrAdvance::kOnClaim);
   ctx->elr += 4;
+  return {};
 }
 
 } // namespace
 
-// Each supported class forwards to its dispatch; WFx and FP/SIMD go back to the guest entry, and
-// unhandled guest exceptions are isolated through GuestFaultService.
+// Each supported class forwards to its dispatch; WFx, FP/SIMD and unhandled guest exceptions go back to
+// the guest entry.
 auto trap::route_lower_sync(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome {
   const auto ec = esr::get_ec(ctx->esr);
   // Before the ELR policy moves anything: the syndrome and fault address
@@ -124,20 +124,17 @@ auto trap::route_lower_sync(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOut
     return {.kind = TrapOutcome::Kind::kFpSimd};
 
   case esr::ExceptionClass::kMsrMrs:
-    dispatch_sysreg(ctx, self);
-    return {};
+    return dispatch_sysreg(ctx, self);
 
   case esr::ExceptionClass::kDataAbortLower:
-    trap::dispatch_data_abort(ctx, self);
-    return {};
+    return trap::dispatch_data_abort(ctx, self);
 
   default:
     break;
   }
 
-  // Nothing below is routed, so nothing below resumes the instruction:
-  // guest classes are isolated through GuestFaultService and EL2-origin
-  // ones panic. Either way the resume rule is kFault.
+  // Nothing below is routed, so nothing below resumes the instruction: guest classes go back as a guest
+  // fault and EL2-origin ones panic. Either way the resume rule is kFault.
   static_assert(trap::elr_policy(esr::ExceptionClass::kInstAbortLower) == trap::ElrAdvance::kFault &&
                 trap::elr_policy(esr::ExceptionClass::kSvcAa64) == trap::ElrAdvance::kFault &&
                 trap::elr_policy(esr::ExceptionClass::kSve) == trap::ElrAdvance::kFault &&
@@ -148,8 +145,7 @@ auto trap::route_lower_sync(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOut
   if (esr::is_lower_sync_guest_fault(ec)) {
     console::write("[trap_handler] unhandled guest synchronous exception\n");
     dump_trap_context(ctx);
-    trap::dispatch_guest_fault(ctx, self);
-    return {};
+    return {.kind = TrapOutcome::Kind::kGuestFault};
   }
 
   panic::announce("inconsistent lower-EL exception class");

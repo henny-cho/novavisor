@@ -291,6 +291,18 @@ void retire_vcpu(VcpuSlot slot) noexcept {
   }
 }
 
+// The faulting vCPU retires first, so its instruction never resumes in any composition. The bracket keeps
+// an idle core from halting between this retire and the recovery a subscriber starts.
+void handle_guest_fault(VcpuSlot self) noexcept {
+  console::line("[core_vcpu] guest fault in VM ", console::Dec{vm_of(self).raw()}, " vCPU ",
+                console::Dec{vcpu_of(self)}, "\n");
+  begin_lifecycle_transition();
+  retire_vcpu(self); // the trap exit switches away
+  VmFaultCall fault{.vm = vm_of(self)};
+  cib::service<VmFaultService>(&fault);
+  end_lifecycle_transition();
+}
+
 auto prepare_reset_quiesced_vm(VmId vm) noexcept -> std::uint64_t {
   const VcpuSlot slot = boot_slot(vm);
   if (owner(slot) != cpu::id() || vm_has_live(vm)) {

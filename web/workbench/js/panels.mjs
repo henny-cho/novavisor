@@ -17,7 +17,7 @@
    reader's call, not a fixed cap. Only visible drawers render, and only
    those a changed topic actually feeds. */
 
-import { clear, ecName, el, elapsed, micros, signed, stamp } from "./format.mjs";
+import { clear, el, elapsed, enumName, micros, signed, stamp } from "./format.mjs";
 import {
   BareCell,
   Cell,
@@ -258,7 +258,7 @@ export function createPanels({ tabs, host }) {
         if (hit.shown) {
           const ec = hit.get("ec").shown;
           const said = [
-            `EC 0x${ec.toString(16)} ${ecName(taxonomy, ec)}`.trim(),
+            `EC 0x${ec.toString(16)} ${enumName(taxonomy, "esr_ec", ec)}`.trim(),
             `IL ${read(hit.get("il"))}`,
             `ISS ${read(hit.get("iss"))}`,
             `FAR ${read(hit.get("far"))}`,
@@ -313,9 +313,9 @@ export function createPanels({ tabs, host }) {
     {
       id: "smp",
       title: "PSCI·SMP",
-      draws: ["smp.lifecycle", "smp.mode", "smp.online", "smp.mail", "smp.budget"],
+      draws: ["smp.lifecycle", "smp.claim", "smp.online", "smp.mail", "smp.budget"],
       render(body) {
-        const mode = at("smp.mode");
+        const claim = at("smp.claim");
         const budget = at("smp.budget");
         const online = at("smp.online");
         const mail = at("smp.mail");
@@ -323,15 +323,19 @@ export function createPanels({ tabs, host }) {
         body.append(section("VM 라이프사이클"));
         body.append(
           table(
-            ["vm", "mode", "epoch", "pending", "retries", "active", "budget"],
+            ["vm", "phase", "stop", "epoch", "pending", "retries", "budget"],
             at("smp.lifecycle")
               .rows()
               .map((vm, index) => {
                 const pending = vm.get("pending_mask_");
+                const word = claim.get(index);
+                const phase = word.get("phase");
                 return [
                   plain(index),
-                  mode.get(index),
-                  vm.get("epoch_"),
+                  /* The firmware's own enum names the phase, published once in the topology. */
+                  new Cell(enumName(taxonomy, "lifecycle_phase", phase.shown), phase.moved),
+                  word.get("stop"),
+                  word.get("epoch"),
                   /* Rendered as bits, so the cell is the reading in
                      another base rather than a computed one — it keeps
                      the cursor's provenance. */
@@ -340,7 +344,6 @@ export function createPanels({ tabs, host }) {
                     pending.moved,
                   ),
                   vm.get("retries_"),
-                  vm.get("active_"),
                   budget.get(index),
                 ];
               }),

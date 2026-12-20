@@ -1,11 +1,8 @@
 #pragma once
 
-// components/smp/include/smp/quiesce_model.hpp
-//
-// Pure quiesce-epoch tracking, host-testable. QuiesceTracker prevents
-// memory restore until every live vCPU has acknowledged the current
-// reset epoch and bounds recovery attempts when an ACK is lost. Its
-// only driver is the smp lifecycle coordinator.
+// Pure quiesce tracking for one lifecycle, host-testable. QuiesceTracker holds memory restore until every
+// live vCPU has acknowledged and bounds recovery when an ACK is lost; which lifecycle an ACK belongs to is
+// the claim word's epoch (claim_model.hpp), checked before the tracker is asked.
 
 #include <cstddef>
 #include <cstdint>
@@ -13,17 +10,10 @@
 
 namespace nova::lifecycle {
 
-inline constexpr std::uint8_t  kMaxQuiesceRetries = 3;
-inline constexpr std::uint64_t kUnpublishedEpoch  = std::numeric_limits<std::uint64_t>::max();
+inline constexpr std::uint8_t kMaxQuiesceRetries = 3;
 
 enum class AckResult : std::uint8_t { kIgnored, kPending, kReady };
 enum class TimeoutResult : std::uint8_t { kIgnored, kRetry, kFailed };
-
-struct QuiescePlan {
-  bool          accepted     = false;
-  std::uint64_t epoch        = 0;
-  std::uint32_t pending_mask = 0;
-};
 
 template <std::size_t MaxVcpus>
 class QuiesceTracker {
@@ -39,22 +29,13 @@ class QuiesceTracker {
   }
 
 public:
-  [[nodiscard]] auto begin(std::uint32_t live_mask) noexcept -> QuiescePlan {
-    if (active_) {
-      return {};
-    }
-    ++epoch_;
-    if (epoch_ == 0 || epoch_ == kUnpublishedEpoch) {
-      epoch_ = 1; // zero is inactive; max is the unpublished reservation
-    }
+  void begin(std::uint32_t live_mask) noexcept {
     pending_mask_ = live_mask & allowed_mask();
     retries_      = 0;
-    active_       = true;
-    return {.accepted = true, .epoch = epoch_, .pending_mask = pending_mask_};
   }
 
-  [[nodiscard]] auto acknowledge(std::size_t vcpu, std::uint64_t epoch) noexcept -> AckResult {
-    if (!active_ || epoch != epoch_ || vcpu >= MaxVcpus) {
+  [[nodiscard]] auto acknowledge(std::size_t vcpu) noexcept -> AckResult {
+    if (vcpu >= MaxVcpus) {
       return AckResult::kIgnored;
     }
     const std::uint32_t bit = std::uint32_t{1} << vcpu;
@@ -65,17 +46,14 @@ public:
     return pending_mask_ == 0U ? AckResult::kReady : AckResult::kPending;
   }
 
-  [[nodiscard]] auto ready() const noexcept -> bool { return active_ && pending_mask_ == 0U; }
-  [[nodiscard]] auto active() const noexcept -> bool { return active_; }
-  [[nodiscard]] auto epoch() const noexcept -> std::uint64_t { return epoch_; }
+  [[nodiscard]] auto ready() const noexcept -> bool { return pending_mask_ == 0U; }
   [[nodiscard]] auto pending_mask() const noexcept -> std::uint32_t { return pending_mask_; }
   [[nodiscard]] auto retries() const noexcept -> std::uint8_t { return retries_; }
 
-  // A timeout for the current epoch asks the coordinator to resend
-  // quiesce only for the still-pending vCPUs. After a bounded number
-  // of retries the caller must fail closed without restoring memory.
-  [[nodiscard]] auto on_timeout(std::uint64_t epoch) noexcept -> TimeoutResult {
-    if (!active_ || epoch != epoch_ || ready()) {
+  // A timeout asks the coordinator to resend quiesce only for the still-pending vCPUs. After a bounded
+  // number of retries the caller must fail closed without restoring memory.
+  [[nodiscard]] auto on_timeout() noexcept -> TimeoutResult {
+    if (ready()) {
       return TimeoutResult::kIgnored;
     }
     if (retries_ >= kMaxQuiesceRetries) {
@@ -85,25 +63,9 @@ public:
     return TimeoutResult::kRetry;
   }
 
-  [[nodiscard]] auto finish() noexcept -> bool {
-    if (!ready()) {
-      return false;
-    }
-    active_ = false;
-    return true;
-  }
-
-  void cancel() noexcept {
-    active_       = false;
-    pending_mask_ = 0;
-    retries_      = 0;
-  }
-
 private:
-  std::uint64_t epoch_        = 0;
   std::uint32_t pending_mask_ = 0;
   std::uint8_t  retries_      = 0;
-  bool          active_       = false;
 };
 
 } // namespace nova::lifecycle

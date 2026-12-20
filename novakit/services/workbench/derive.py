@@ -218,8 +218,28 @@ def trap_syndrome(value: object, info: elfsym.TypeInfo) -> object:
     return out
 
 
-def syndrome_vocabulary(view: observe.View | None) -> dict[str, dict[int, str]]:
-    """Names for the syndrome's class field, out of what the build read.
+# The lifecycle claim word's fields, from the header whose pure transitions are the only writers.
+_CLAIM = abi.read_constexprs(
+    config.REPO / "src" / "components" / "core" / "smp" / "include" / "smp" / "claim_model.hpp",
+    wanted={"kPhaseShift", "kStopBit", "kEpochMask"},
+)
+
+
+def claim_words(value: object, info: elfsym.TypeInfo) -> object:
+    """Each VM's lifecycle claim as its fields: the phase number (named by the topology), stop, epoch."""
+    del info
+    return [
+        {
+            "phase": word >> _CLAIM["kPhaseShift"],
+            "stop": bool(word & _CLAIM["kStopBit"]),
+            "epoch": word & _CLAIM["kEpochMask"],
+        }
+        for word in value
+    ]
+
+
+def enum_vocabulary(view: observe.View | None) -> dict[str, dict[int, str]]:
+    """Names for the coded fields the board shows, out of what the build read.
 
     A lookup, because reading the enum costs a walk of the whole debug
     section and the build has already done it — so there is nothing here
@@ -233,8 +253,8 @@ def syndrome_vocabulary(view: observe.View | None) -> dict[str, dict[int, str]]:
     """
     if view is None:
         return {}
-    labels = view.enums.get(observe.EC_ENUM)
-    return {"esr_ec": labels} if labels else {}
+    keys = {"esr_ec": observe.EC_ENUM, "lifecycle_phase": observe.PHASE_ENUM}
+    return {key: view.enums[enum] for key, enum in keys.items() if view.enums.get(enum)}
 
 
 def guest_table(value: object, info: elfsym.TypeInfo) -> object:

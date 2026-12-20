@@ -9,7 +9,7 @@ import { describe, it } from "node:test";
 import {
   budgetWords,
   describeStep,
-  ecName,
+  enumName,
   elapsed,
   micros,
   sealedFields,
@@ -78,14 +78,14 @@ describe("elapsed", () => {
   });
 });
 
-describe("ecName", () => {
+describe("enumName", () => {
   it("reads a firmware identifier without its k", () => {
-    assert.equal(ecName({ esr_ec: { 22: "kHvcAa64" } }, 22), "HvcAa64");
+    assert.equal(enumName({ esr_ec: { 22: "kHvcAa64" } }, "esr_ec", 22), "HvcAa64");
   });
 
   it("names nothing for a class the build did not describe", () => {
-    assert.equal(ecName({}, 22), "");
-    assert.equal(ecName(undefined, 22), "");
+    assert.equal(enumName({}, "esr_ec", 22), "");
+    assert.equal(enumName(undefined, "esr_ec", 22), "");
   });
 });
 

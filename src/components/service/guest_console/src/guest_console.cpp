@@ -39,12 +39,11 @@ void handle_putc(const HvcCall& call) noexcept {
 }
 
 // x1 = exit code. Flushes the guest's partial line, prints the untagged exit line the harness
-// greps as one atomic line, then stops the whole VM.
+// greps as one atomic line, then stops the whole VM; the caller never resumes.
 void handle_exit(const HvcCall& call) noexcept {
   console_mux::flush(call.self);
   console::line(NOVA_HVC_EXIT_LOG, console::Dec{call.ctx->x[1]}, "\n");
-  // Refused only while a lifecycle already in flight owns this VM's end.
-  static_cast<void>(smp::stop_vm(vm_of(call.self)));
+  smp::stop_current(call.self);
 }
 
 } // namespace

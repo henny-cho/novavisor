@@ -133,7 +133,7 @@ def world(view: observe.View | None, elf: Path | None) -> dict:
             direct=image_capability(view), cpu_compatible=identity),
         "catalog": _catalog(),
         "stops": events.catalogue(),
-        "taxonomy": vocabulary() | derive.syndrome_vocabulary(view),
+        "taxonomy": vocabulary() | derive.enum_vocabulary(view),
         # Every soft timer by address, as the image names it: a trace record and a queue head carry only
         # the address.
         "timers": {} if view is None else {f"{address:#x}": label for address, label in view.timers.items()},
