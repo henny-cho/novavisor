@@ -1,19 +1,9 @@
 #pragma once
 
-// nova/arch/timebase.hpp
-//
-// Boot-time timebase contract plus the millisecond conversion every
-// bounded wait derives from. CNTFRQ_EL0 is programmed by firmware at the
-// highest exception level and the architecture fixes no value, so EL2
-// has to judge what it reads instead of trusting it: an unprogrammed
-// register reads zero, and every deadline computed from zero collapses
-// to "now" — the time slice expires the instant it is armed, the
-// secondary online wait times out before a core can answer, and every
-// quiesce budget fires immediately. QEMU always reports a sane
-// frequency, so nothing surfaces there.
-//
-// Pure and host-testable; the raw register value comes in through the
-// hal facade.
+// The boot-time timebase contract, the tick conversions and the one deadline addition. Firmware programs
+// CNTFRQ_EL0 and the architecture fixes no value, so EL2 judges what it reads: an unprogrammed register
+// reads zero, every conversion is refused and every deadline saturates to "never" (no slice preempts, the
+// secondary online wait never ends). Pure; the raw register value comes in through the hal facade.
 
 #include <cstdint>
 #include <limits>
@@ -78,60 +68,36 @@ struct TickPlan {
   std::uint64_t ticks    = 0;
 };
 
-struct DeadlinePlan {
-  bool          accepted = false;
-  std::uint64_t deadline = 0;
-};
+// The counter value no deadline reaches: hardware and the soft-timer queue both read it as "never".
+inline constexpr std::uint64_t kNoDeadline = std::numeric_limits<std::uint64_t>::max();
 
-// Milliseconds → counter ticks without overflowing hz * ms. Splitting
-// whole seconds from the remainder keeps sub-millisecond resolution for
-// short windows while leaving long ones exact; a rejected plan means the
-// caller must not arm anything (there is no safe fallback deadline).
-[[nodiscard]] constexpr auto ms_to_ticks(std::uint64_t hz, std::uint64_t ms) noexcept -> TickPlan {
-  if (hz == 0) {
+// `count` units of 1/PerSecond s → ticks without overflowing hz * count: whole seconds and the remainder
+// convert apart, keeping sub-unit resolution on rates that do not divide evenly. A refused plan arms
+// nothing.
+template <std::uint64_t PerSecond>
+  requires(PerSecond > 0 && PerSecond <= std::numeric_limits<std::uint32_t>::max()) // part * (hz % PerSecond) fits
+[[nodiscard]] constexpr auto to_ticks(std::uint64_t hz, std::uint64_t count) noexcept -> TickPlan {
+  constexpr std::uint64_t kMax    = std::numeric_limits<std::uint64_t>::max();
+  const std::uint64_t     seconds = count / PerSecond;
+  if (hz == 0 || seconds > kMax / hz) {
     return {};
   }
-
-  constexpr std::uint64_t kMillisPerSecond = 1000;
-  constexpr std::uint64_t kMax             = std::numeric_limits<std::uint64_t>::max();
-  const std::uint64_t     seconds          = ms / kMillisPerSecond;
-  const std::uint64_t     millis           = ms % kMillisPerSecond;
-  if (seconds > kMax / hz) {
-    return {};
-  }
-
-  const std::uint64_t whole = seconds * hz;
-  const std::uint64_t fraction =
-      (hz / kMillisPerSecond) * millis + ((hz % kMillisPerSecond) * millis) / kMillisPerSecond;
+  const std::uint64_t part     = count % PerSecond;
+  const std::uint64_t whole    = seconds * hz;
+  const std::uint64_t fraction = (hz / PerSecond) * part + ((hz % PerSecond) * part) / PerSecond;
   if (whole > kMax - fraction) {
     return {};
   }
   return {.accepted = true, .ticks = whole + fraction};
 }
 
-// Microseconds → counter ticks. Same split as above, one scale down: the
-// validated window guarantees hz >= 1 MHz, so the whole-microsecond term
-// never rounds a positive request to zero ticks.
+[[nodiscard]] constexpr auto ms_to_ticks(std::uint64_t hz, std::uint64_t ms) noexcept -> TickPlan {
+  return to_ticks<1'000>(hz, ms);
+}
+
+// The validated window guarantees hz >= 1 MHz, so a positive request never rounds to zero ticks.
 [[nodiscard]] constexpr auto us_to_ticks(std::uint64_t hz, std::uint64_t us) noexcept -> TickPlan {
-  if (hz == 0) {
-    return {};
-  }
-
-  constexpr std::uint64_t kMicrosPerSecond = 1'000'000;
-  constexpr std::uint64_t kMax             = std::numeric_limits<std::uint64_t>::max();
-  const std::uint64_t     seconds          = us / kMicrosPerSecond;
-  const std::uint64_t     micros           = us % kMicrosPerSecond;
-  if (seconds > kMax / hz) {
-    return {};
-  }
-
-  const std::uint64_t whole = seconds * hz;
-  const std::uint64_t fraction =
-      (hz / kMicrosPerSecond) * micros + ((hz % kMicrosPerSecond) * micros) / kMicrosPerSecond;
-  if (whole > kMax - fraction) {
-    return {};
-  }
-  return {.accepted = true, .ticks = whole + fraction};
+  return to_ticks<1'000'000>(hz, us);
 }
 
 // The second guard, at the exact remainder where it starts refusing.
@@ -159,15 +125,13 @@ static_assert(
     }(),
     "a remainder that would carry the tick count past the counter's end is refused, and the one below it is not");
 
-// Absolute counter value `ms` from `now`, or a rejected plan when the
-// conversion or the addition would wrap.
-[[nodiscard]] constexpr auto deadline_after_ms(std::uint64_t now, std::uint64_t hz, std::uint64_t ms) noexcept
-    -> DeadlinePlan {
-  const TickPlan plan = ms_to_ticks(hz, ms);
-  if (!plan.accepted || now > std::numeric_limits<std::uint64_t>::max() - plan.ticks) {
-    return {};
-  }
-  return {.accepted = true, .deadline = now + plan.ticks};
+// `ticks` after `base`, saturating at kNoDeadline: the one deadline addition, so none can wrap into the past.
+[[nodiscard]] constexpr auto deadline_after(std::uint64_t base, std::uint64_t ticks) noexcept -> std::uint64_t {
+  return ticks > kNoDeadline - base ? kNoDeadline : base + ticks;
 }
+
+static_assert(deadline_after(10, 5) == 15 && deadline_after(kNoDeadline - 5, 6) == kNoDeadline &&
+                  deadline_after(kNoDeadline, 0) == kNoDeadline,
+              "a deadline past the counter's end saturates to never instead of wrapping into the past");
 
 } // namespace nova::arch

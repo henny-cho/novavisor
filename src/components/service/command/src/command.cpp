@@ -34,7 +34,7 @@ auto mark(const Record& /*command*/) noexcept -> std::uint64_t {
 void on_tick(std::uint64_t arg) noexcept;
 
 void arm() noexcept {
-  soft_timer::arm(soft_timer::kSlotCommand, hyp_timer::now() + g_period_ticks, &on_tick, 0);
+  soft_timer::arm(soft_timer::kSlotCommand, hyp_timer::deadline_after(g_period_ticks), &on_tick, 0);
 }
 
 // Runs in the soft_timer IRQ drain on the primary — the single consumer

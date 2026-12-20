@@ -8,18 +8,20 @@
 
 namespace nova::watchdog {
 
-// The overflow-safe millisecond conversion this used to own now lives in
-// nova/arch/timebase.hpp, where the nine other deadline sites can reach
-// it. What stays here is the part that is watchdog policy rather than
-// arithmetic: a zero window is the explicit disarm token.
-using DeadlinePlan = arch::DeadlinePlan;
+struct DeadlinePlan {
+  bool          accepted = false;
+  std::uint64_t deadline = 0;
+};
 
+// A zero window disarms; a window the timebase cannot express is refused; the sum saturates (never expires).
 [[nodiscard]] constexpr auto deadline_after_ms(std::uint64_t now, std::uint64_t freq, std::uint64_t window_ms) noexcept
     -> DeadlinePlan {
   if (window_ms == 0) {
     return {.accepted = true, .deadline = 0};
   }
-  return arch::deadline_after_ms(now, freq, window_ms);
+  const arch::TickPlan span = arch::ms_to_ticks(freq, window_ms);
+  return span.accepted ? DeadlinePlan{.accepted = true, .deadline = arch::deadline_after(now, span.ticks)}
+                       : DeadlinePlan{};
 }
 
 [[nodiscard]] constexpr auto accepts_generation(std::uint64_t request, std::uint64_t current,
@@ -40,9 +42,10 @@ using DeadlinePlan = arch::DeadlinePlan;
 static_assert(
     [] {
       const DeadlinePlan disarm = deadline_after_ms(123, 0, 0);
-      return disarm.accepted && disarm.deadline == 0U;
+      return disarm.accepted && disarm.deadline == 0U &&
+             deadline_after_ms(arch::kNoDeadline - 1, 1'000'000, 10).deadline == arch::kNoDeadline;
     }(),
-    "a zero window disarms the watchdog instead of expiring it immediately");
+    "a zero window disarms the watchdog instead of expiring it, and a window past the counter's end never does");
 
 // What a petting request must carry to be honoured: the live boot
 // generation, from a running boot vCPU, at the sequence the watchdog is

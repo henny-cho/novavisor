@@ -8,7 +8,7 @@
 
 namespace {
 
-using nova::soft_timer::kNoDeadline;
+using nova::arch::kNoDeadline;
 using nova::soft_timer::TimerQueue;
 
 using Queue = TimerQueue<4>;

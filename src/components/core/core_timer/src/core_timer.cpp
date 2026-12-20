@@ -45,7 +45,7 @@ void core_timer_component::handle_hvc(HvcCall* call) noexcept {
     return;
   }
 
-  soft_timer::arm(soft_timer::kSlotLegacyTimer, hyp_timer::now() + call->ctx->x[1], &on_timer_set_expiry,
+  soft_timer::arm(soft_timer::kSlotLegacyTimer, hyp_timer::deadline_after(call->ctx->x[1]), &on_timer_set_expiry,
                   static_cast<std::uint64_t>(slot.owner));
   call->ctx->x[0] = 0; // SMCCC success
 }

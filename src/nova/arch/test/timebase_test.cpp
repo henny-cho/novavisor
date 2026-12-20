@@ -1,7 +1,5 @@
-// Host-side GTest suite for the tick conversions. The counter-rate
-// window is pinned by a static_assert in the header; what is tested
-// here is the arithmetic every bounded wait derives from — resolution
-// on rates that do not divide evenly, and the overflow it must refuse.
+// Host tests for the tick conversions and the deadline sum: resolution on rates that do not divide evenly,
+// the conversion overflow that is refused, and the sum that saturates instead of wrapping.
 
 #include "nova/arch/timebase.hpp"
 
@@ -10,7 +8,8 @@
 
 namespace {
 
-using nova::arch::deadline_after_ms;
+using nova::arch::deadline_after;
+using nova::arch::kNoDeadline;
 using nova::arch::ms_to_ticks;
 using nova::arch::us_to_ticks;
 
@@ -67,16 +66,11 @@ TEST(Timebase, MicrosecondConversionRejectsBadInput) {
   EXPECT_EQ(us_to_ticks(kBoardHz, 0).ticks, 0U);
 }
 
-TEST(Timebase, DeadlineAddsTicksToNow) {
-  const auto plan = deadline_after_ms(100, 24'000'000, 1'250);
-  EXPECT_TRUE(plan.accepted);
-  EXPECT_EQ(plan.deadline, 100 + 24'000'000 + 6'000'000);
-}
-
-TEST(Timebase, DeadlineRejectsWrapAroundAndBadFrequency) {
-  EXPECT_FALSE(deadline_after_ms(kMax - 10, 1'000'000, 20).accepted);
-  EXPECT_FALSE(deadline_after_ms(0, kMax, 2'000).accepted);
-  EXPECT_FALSE(deadline_after_ms(123, 0, 10).accepted);
+TEST(Timebase, ADeadlineAddsUntilTheCounterEndAndIsNeverPastIt) {
+  EXPECT_EQ(deadline_after(100, 30'000'000), 30'000'100U);
+  EXPECT_EQ(deadline_after(kMax - 10, 11), kNoDeadline); // TIMER_SET x1 near ~0, CVAL + CNTVOFF
+  EXPECT_EQ(deadline_after(1, kMax), kNoDeadline);
+  EXPECT_EQ(deadline_after(kMax - 10, 9), kMax - 1);
 }
 
 } // namespace

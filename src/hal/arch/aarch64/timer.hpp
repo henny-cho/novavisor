@@ -103,19 +103,19 @@ inline std::uint64_t g_freq_hz = 0;
   return detail::g_freq_hz;
 }
 
-// Milliseconds → counter ticks, overflow-safe (nova/arch/timebase.hpp).
-// A rejected conversion yields 0, which would place a deadline at now —
-// reachable only before the boot gate adopts a timebase, or for windows
-// no caller arms. The gate exists so the first case cannot happen at
-// runtime; do not add a path that arms timers ahead of it.
+// Ticks in `ms`; a span the timebase cannot express saturates to kNoDeadline (never, not now).
 [[nodiscard]] inline auto ms_to_ticks(std::uint64_t ms) noexcept -> std::uint64_t {
-  return nova::arch::ms_to_ticks(freq(), ms).ticks;
+  const TickPlan plan = nova::arch::ms_to_ticks(freq(), ms);
+  return plan.accepted ? plan.ticks : kNoDeadline;
 }
 
-// Absolute counter value `ms` milliseconds from now — the shape every
-// bounded wait and timer arm needs.
+// Absolute counter value `ticks` from now, saturating.
+[[nodiscard]] inline auto deadline_after(std::uint64_t ticks) noexcept -> std::uint64_t {
+  return nova::arch::deadline_after(now(), ticks);
+}
+
 [[nodiscard]] inline auto deadline_after_ms(std::uint64_t ms) noexcept -> std::uint64_t {
-  return now() + ms_to_ticks(ms);
+  return deadline_after(ms_to_ticks(ms));
 }
 
 // Arm the EL2 physical timer to fire (PPI kHypTimerIntid) at absolute

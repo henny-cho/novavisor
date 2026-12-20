@@ -3,6 +3,8 @@
 // Fixed-slot deadline queue, the pure core of soft_timer: each client owns a compile-time slot, arming
 // an armed slot overwrites it, and the driver drains pop_expired() after programming next_deadline().
 
+#include "nova/arch/timebase.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -12,8 +14,6 @@ namespace nova::soft_timer {
 // Expiry callback with the client's arm-time value. It runs in IRQ context: it may request a vCPU switch
 // but never performs one.
 using Callback = void (*)(std::uint64_t arg) noexcept;
-
-inline constexpr std::uint64_t kNoDeadline = ~0ULL;
 
 template <std::size_t N>
 class TimerQueue {
@@ -41,9 +41,9 @@ public:
     }
   }
 
-  // Earliest armed deadline; kNoDeadline when nothing is armed.
+  // Earliest armed deadline; arch::kNoDeadline when nothing is armed.
   [[nodiscard]] auto next_deadline() const noexcept -> std::uint64_t {
-    std::uint64_t next = kNoDeadline;
+    std::uint64_t next = arch::kNoDeadline;
     for (const Slot& s : slots_) {
       if (s.armed && s.deadline < next) {
         next = s.deadline;
@@ -57,7 +57,7 @@ public:
   // Callers loop — a callback may re-arm slots mid-drain.
   [[nodiscard]] auto pop_expired(std::uint64_t now, Expired& out) noexcept -> bool {
     std::size_t   due_idx      = N;
-    std::uint64_t due_deadline = kNoDeadline;
+    std::uint64_t due_deadline = arch::kNoDeadline;
     for (std::size_t i = 0; i < N; ++i) {
       if (slots_[i].armed && slots_[i].deadline <= now && slots_[i].deadline < due_deadline) {
         due_idx      = i;

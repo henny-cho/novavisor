@@ -34,7 +34,7 @@ void reprogram() noexcept {
     return; // hardware already matches (a met condition keeps re-firing — see header)
   }
   programmed = next;
-  if (next == kNoDeadline) {
+  if (next == arch::kNoDeadline) {
     hyp_timer::stop();
   } else {
     hyp_timer::arm_at(next);

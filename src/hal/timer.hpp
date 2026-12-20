@@ -30,7 +30,7 @@ class Budget {
 public:
   explicit Budget(std::uint64_t microseconds) noexcept {
     if (const auto plan = arch::us_to_ticks(hyp_timer::freq(), microseconds); plan.accepted) {
-      deadline_ = hyp_timer::now() + plan.ticks;
+      deadline_ = arch::deadline_after(hyp_timer::now(), plan.ticks);
     }
   }
 

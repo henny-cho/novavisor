@@ -313,7 +313,7 @@ void reschedule_slice() noexcept {
   const auto s = states();
   if (vgic::resident() && sched::slice_needed(std::span{s.data(), g_count})) {
     const std::uint64_t ticks = g_slice_ticks.load(std::memory_order_relaxed);
-    soft_timer::arm(soft_timer::kSlotSlice, hyp_timer::now() + ticks, &on_slice, 0);
+    soft_timer::arm(soft_timer::kSlotSlice, hyp_timer::deadline_after(ticks), &on_slice, 0);
   } else {
     soft_timer::cancel(soft_timer::kSlotSlice);
   }
@@ -387,8 +387,9 @@ void block_current(VcpuSlot self) noexcept {
   // through the VM's CNTVOFF.
   const std::uint64_t ctl = hyp_timer::guest_cntv_ctl();
   if ((ctl & hyp_timer::kCntCtlEnable) != 0 && (ctl & hyp_timer::kCntCtlImask) == 0) {
-    soft_timer::arm(soft_timer::kSlotCntvWake + self.raw(), hyp_timer::guest_cntv_cval() + cntvoff(vm_of(self)),
-                    &on_cntv_wake, self.raw());
+    soft_timer::arm(soft_timer::kSlotCntvWake + self.raw(),
+                    arch::deadline_after(cntvoff(vm_of(self)), hyp_timer::guest_cntv_cval()), &on_cntv_wake,
+                    self.raw());
   }
   request_switch(sched::SwitchIntent::kScheduleOut);
 }

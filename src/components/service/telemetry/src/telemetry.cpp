@@ -26,7 +26,7 @@ std::atomic<std::uint64_t> g_last_turn{0};
 void on_tick(std::uint64_t arg) noexcept;
 
 void arm() noexcept {
-  soft_timer::arm(soft_timer::kSlotTelemetry, hyp_timer::now() + g_period_ticks, &on_tick, 0);
+  soft_timer::arm(soft_timer::kSlotTelemetry, hyp_timer::deadline_after(g_period_ticks), &on_tick, 0);
 }
 
 // Runs in the soft_timer IRQ drain on the primary. The stamp is read
