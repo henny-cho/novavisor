@@ -9,6 +9,7 @@
 #include "nova/sync.hpp"
 #include "smp/smp.hpp"
 #include "soft_timer/soft_timer.hpp"
+#include "vm_power/vm_power.hpp"
 #include "watchdog/watchdog_model.hpp"
 
 #include <atomic>
@@ -43,7 +44,7 @@ void on_expiry(VmId vm) noexcept;
 // The arming still belongs to the running instance and its newest heartbeat.
 [[nodiscard]] auto armed_for_current_instance(VmId vm, std::uint64_t generation, std::uint64_t sequence) noexcept
     -> bool {
-  return watchdog::accepts_update(generation, vcpu::vm_generation(vm), sequence,
+  return watchdog::accepts_update(generation, vcpu::generation(vm), sequence,
                                   g_update_sequence[vm].load(std::memory_order_acquire),
                                   vcpu::power_state(boot_slot(vm)) == vcpu::PowerState::kOn);
 }
@@ -86,11 +87,11 @@ void apply_pending(VmId vm) noexcept {
     sync::Guard guard{g_pending_lock[vm]};
     kick          = !g_pending[vm].queued;
     g_pending[vm] = {.deadline   = deadline,
-                     .generation = vcpu::vm_generation(vm),
+                     .generation = vcpu::generation(vm),
                      .sequence   = sync::next_nonzero(g_update_sequence[vm]),
                      .queued     = true};
   }
-  if (kick && !smp::invoke_vm_owner(vm, &apply_pending)) {
+  if (kick && smp::run_on<&apply_pending>(vcpu::owner(boot_slot(vm)), vm) == smp::RunResult::kUnreachable) {
     sync::Guard guard{g_pending_lock[vm]};
     g_pending[vm].queued = false; // owner core offline: the next heartbeat tries again
     return false;
@@ -107,7 +108,7 @@ void on_expiry(VmId vm) noexcept {
     return;
   }
   console::line("[watchdog] VM ", console::Dec{vm.raw()}, " missed its heartbeat window — resetting\n");
-  if (smp::reset_vm(vm) == smp::LifecycleResult::kRefused) {
+  if (vm_power::reset(vm) == vm_power::LifecycleResult::kRefused) {
     // Transient: keep this arming and ask again shortly instead of leaving a hung VM unwatched.
     soft_timer::arm<&on_expiry>(g_heartbeat[vm], hyp_timer::deadline_after_ms(kResetRetryMs), vm);
     return;

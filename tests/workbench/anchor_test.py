@@ -12,12 +12,12 @@ from tests import REPO
 # (line, badge, severity, field subset) — verbatim firmware shapes.
 CLASSIFY_TABLE = (
     ("[smp] core 1 online", Badge.SMP, Severity.INFO, {"core": "1"}),
-    ("[smp] failed to return quiesce ACK", Badge.SMP, Severity.WARN, {}),
+    ("[vm_power] failed to return quiesce ACK", Badge.SMP, Severity.WARN, {}),
     ("[core_vcpu] guest fault in VM 1 vCPU 0", Badge.FAULT, Severity.WARN, {"vm": "1"}),
-    ("[smp] DMA fault in VM 2", Badge.FAULT, Severity.WARN, {"vm": "2"}),
-    ("[smp] VM 0 lifecycle refused: coordinator mailbox unavailable", Badge.SMP, Severity.WARN, {}),
-    ("[smp] VM 0 lifecycle refused: target core offline", Badge.SMP, Severity.WARN, {}),
-    ("[smp] VM 1 fault recovery refused — vCPU stays off", Badge.SMP, Severity.WARN, {}),
+    ("[vm_power] DMA fault in VM 2", Badge.FAULT, Severity.WARN, {"vm": "2"}),
+    ("[vm_power] VM 0 lifecycle refused: coordinator mailbox unavailable", Badge.SMP, Severity.WARN, {}),
+    ("[vm_power] VM 0 lifecycle refused: target core offline", Badge.SMP, Severity.WARN, {}),
+    ("[vm_power] VM 1 fault recovery refused — vCPU stays off", Badge.SMP, Severity.WARN, {}),
     ("[watchdog] VM 0 missed its heartbeat window", Badge.WDG, Severity.WARN, {"vm": "0"}),
     ("[mux] focus vm2", Badge.MUX, Severity.INFO, {"focus": "2"}),
     (
@@ -62,7 +62,7 @@ CLASSIFY_TABLE = (
     ),
     ("[boot] halt: EL2 stage-1 map build failed", Badge.BOOT, Severity.CRIT, {}),
     ("[core_vcpu] all VCPUs off — halting", Badge.SCHED, Severity.INFO, {}),
-    ("[core_vcpu] VM 1 restored", Badge.SCHED, Severity.INFO, {}),
+    ("[vm_power] VM 1 restored", Badge.SMP, Severity.INFO, {}),
     ("[psci] VM 1 CPU_ON pending", Badge.PSCI, Severity.INFO, {"vm": "1"}),
     ("[dma] EDU round-trip ok", Badge.DMA, Severity.INFO, {}),
     ("[dma] device configuration failed", Badge.DMA, Severity.WARN, {}),

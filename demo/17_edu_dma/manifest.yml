@@ -13,7 +13,7 @@ forbid:
   - "edu dma: round-trip failed"
   - "edu dma: unexpected boot generation"
   - "unclaimed physical IRQ"
-  - "\\[smp\\] DMA fault in VM 0 sid 16 generation 3"
+  - "\\[vm_power\\] DMA fault in VM 0 sid 16 generation 3"
   - "\\[dma\\] VM 0 resumed generation 4"
 
 guests:
@@ -41,7 +41,7 @@ steps:
     within_seconds: 5
   - pattern: "\\[smmu\\] VM 0 fault type=0x0*10 sid=16 iova=0x0*50100000"
     within_seconds: 5
-  - pattern: "\\[smp\\] DMA fault in VM 0 sid 16 generation 2"
+  - pattern: "\\[vm_power\\] DMA fault in VM 0 sid 16 generation 2"
     within_seconds: 5
   # The same fault off the ring. The generation is what makes it this
   # one: the isolation probe at boot faults the same stream, and without

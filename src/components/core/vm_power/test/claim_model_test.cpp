@@ -1,7 +1,7 @@
 // Host tests for the VM lifecycle claim word: who owns a VM's lifecycle, whether it ends as a stop, and
 // which epoch a late message must carry to still count.
 
-#include "smp/claim_model.hpp"
+#include "vm_power/claim_model.hpp"
 
 #include <cstdint>
 #include <gtest/gtest.h>

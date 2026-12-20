@@ -2,4 +2,4 @@
 # Arm/cancel run on the core of the VM's boot vCPU.
 nova_add_component(watchdog SOURCES src/watchdog.cpp
     PUBLIC_DEPS contracts trap_handler
-    DEPS core_vcpu smp soft_timer)
+    DEPS core_vcpu smp soft_timer vm_power)

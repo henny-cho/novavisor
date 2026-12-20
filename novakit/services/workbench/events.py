@@ -190,9 +190,9 @@ EVENTS: tuple[Event, ...] = (
     Event("gic.ack", "nova::core_gic::drain", "phys", ("intid",),
           "물리 IRQ를 EL2가 수신", code=_CODES["NOVA_TRACE_EV_GIC_ACK"],
           fields=("intid", "", ""), group="intid"),
-    Event("smp.cross", "nova::smp::invoke_vm_owner", "cross", ("vm", "owner"),
-          "다른 코어에 소유권 호출 전달", code=_CODES["NOVA_TRACE_EV_CROSS_CALL"],
-          fields=("vm", "owner", "")),
+    Event("smp.cross", "nova::smp::submit", "cross", ("owner",),
+          "다른 코어에 호출 전달", code=_CODES["NOVA_TRACE_EV_CROSS_CALL"],
+          fields=("from", "owner", "")),
     Event("ivc.doorbell", "nova::ivc_component::handle_hvc", "ivc", ("vm", "vintid"),
           "게스트가 IVC 초인종을 울림", code=_CODES["NOVA_TRACE_EV_IVC_DOORBELL"],
           fields=("vm", "vintid", "")),
@@ -250,7 +250,7 @@ EVENTS: tuple[Event, ...] = (
     # five things that begin one already have records (psci.call,
     # command, trap, smmu.fault, timer.late on a watchdog timer); this
     # is the end, one per lifecycle. No edge: a terminal lights no path.
-    Event("vm.lifecycle", "nova::smp::(anonymous)::record_lifecycle_end", "", ("vm", "outcome"),
+    Event("vm.lifecycle", "nova::vm_power::(anonymous)::record_lifecycle_end", "", ("vm", "outcome"),
           "VM 수명주기 종결", code=_CODES["NOVA_TRACE_EV_VM_LIFECYCLE"],
           fields=("vm", "since", "outcome|generation"), span="ts", group="vm",
           names={"outcome": "NOVA_TRACE_LC_"}),

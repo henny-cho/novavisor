@@ -203,7 +203,7 @@ class AgainstTheImageTest(unittest.TestCase):
         timers = shared_image.view().timers
         by_label = {label: address for address, label in timers.items()}
         for label in ("nova::vcpu::g_slice[0]", "nova::g_timer_set[0]", "nova::g_heartbeat[0]",
-                      "nova::smp::g_quiesce_timer[0]", "nova::command::g_tick"):
+                      "nova::vm_power::g_quiesce_timer[0]", "nova::command::g_tick"):
             with self.subTest(timer=label):
                 self.assertIn(label, by_label)
         self.assertEqual(by_label["nova::vcpu::g_slice[1]"] - by_label["nova::vcpu::g_slice[0]"], 64)

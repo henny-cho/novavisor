@@ -6,7 +6,7 @@
 #include "nova/abi/guest.hpp"
 #include "nova/abi/hvc_abi.h"
 #include "nova/arch/trap_context.hpp"
-#include "smp/smp.hpp"
+#include "vm_power/vm_power.hpp"
 
 #include <cstddef>
 #include <string_view>
@@ -43,7 +43,7 @@ void handle_putc(const HvcCall& call) noexcept {
 void handle_exit(const HvcCall& call) noexcept {
   console_mux::flush(call.self);
   console::line(NOVA_HVC_EXIT_LOG, console::Dec{call.ctx->x[1]}, "\n");
-  smp::stop_current(call.self);
+  vm_power::stop_current(call.self);
 }
 
 } // namespace

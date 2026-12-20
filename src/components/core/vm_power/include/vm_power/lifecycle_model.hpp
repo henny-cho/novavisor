@@ -1,9 +1,10 @@
 #pragma once
 
-// Pure quiesce tracking for one lifecycle, host-testable. QuiesceTracker holds memory restore until every
-// live vCPU has acknowledged and bounds recovery when an ACK is lost; which lifecycle an ACK belongs to is
-// the claim word's epoch (claim_model.hpp), checked before the tracker is asked.
+// Pure VM lifecycle policy, host-testable: the quiesce ACK tracker, the warm-restart budget and what the
+// coordinator does once a lifecycle may end. Which lifecycle an ACK belongs to is the claim word's epoch
+// (claim_model.hpp), checked before the tracker is asked.
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -67,5 +68,44 @@ private:
   std::uint32_t pending_mask_ = 0;
   std::uint8_t  retries_      = 0;
 };
+
+// Warm resets allowed between cold starts: a guest that cannot recover in a few attempts will not in fifty.
+inline constexpr std::uint8_t kMaxRestarts = 3;
+
+// One count per VM, so a crash loop spends only its own VM's restarts.
+template <std::size_t N>
+class RestartBudget {
+public:
+  [[nodiscard]] constexpr auto left(std::size_t index) const noexcept -> bool { return counts_[index] < kMaxRestarts; }
+
+  // Spend one restart; the coordinator restores only while one is left.
+  constexpr void spend(std::size_t index) noexcept {
+    if (left(index)) {
+      ++counts_[index];
+    }
+  }
+
+  constexpr void refill(std::size_t index) noexcept { counts_[index] = 0; } // cold start
+
+private:
+  std::array<std::uint8_t, N> counts_{};
+};
+
+// The device half of a lifecycle: drained (or no DMA), still draining, or a device that would not stop.
+enum class DmaGate : std::uint8_t { kNone, kPending, kFailed };
+
+enum class FinishAction : std::uint8_t { kWait, kStop, kRestore, kIsolate };
+
+// What the coordinator does with a VM once its lifecycle may end. The claim word supplies `stop`.
+[[nodiscard]] constexpr auto finish_action(bool all_acked, bool stop, DmaGate dma, bool budget_left) noexcept
+    -> FinishAction {
+  if (!all_acked || dma == DmaGate::kPending) {
+    return FinishAction::kWait;
+  }
+  if (dma == DmaGate::kFailed) {
+    return FinishAction::kIsolate; // memory a device may still reach is never restored
+  }
+  return stop || !budget_left ? FinishAction::kStop : FinishAction::kRestore;
+}
 
 } // namespace nova::lifecycle

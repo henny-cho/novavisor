@@ -88,7 +88,6 @@ void core_vcpu_component::telemetry(TelemetryCall* call) noexcept {
   call->declare(&vcpu::g_core, sizeof vcpu::g_core);
   call->declare(&vcpu::g_cntvoff, sizeof vcpu::g_cntvoff);
   call->declare(&vcpu::g_vm_generation, sizeof vcpu::g_vm_generation);
-  call->declare(&vcpu::g_budget, sizeof vcpu::g_budget);
   // What the machine was built to run, as it built it. The manifest
   // that asked for it is the other answer, and only this one is the
   // machine's.
@@ -114,8 +113,7 @@ DomainArray<VcpuSlot, soft_timer::Timer> g_cntv_wake;
 
 bool g_scheduler_started = false;
 
-std::atomic<std::size_t> g_alive{0};
-std::atomic<bool>        g_halt_announced{false};
+std::atomic<bool> g_halt_announced{false};
 
 // Every FP-trap write funnels through these so the per-core mirror
 // stays truthful. seed writes unconditionally (boot and idle entry —
@@ -228,8 +226,18 @@ void wait_at_el2() noexcept {
   g_switch.local() = sched::SwitchIntent::kNone;
 }
 
+// No vCPU is on or reserved machine-wide; the published states are the only liveness record.
+[[nodiscard]] auto all_off() noexcept -> bool {
+  for (std::size_t i = 0; const auto slot = VcpuSlot::from(i); ++i) {
+    if (published_power(*slot) != PowerState::kOff) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // Halting is irreversible, so it also takes nobody left who could start a vCPU: a subscriber that still can
-// (a host that has written a command) vetoes it.
+// (a host that has written a command, a VM lifecycle in flight) vetoes it.
 [[nodiscard]] auto halt_vetoed() noexcept -> bool {
   HaltCall call{};
   cib::service<HaltVetoService>(&call);
@@ -252,8 +260,7 @@ void schedule_out(TrapContext* frame) noexcept {
     }
 
     // The veto is asked before the exchange, which is a claim and not a question.
-    if (g_alive.load(std::memory_order_acquire) == 0 && g_lifecycle_transitions.load(std::memory_order_acquire) == 0 &&
-        !halt_vetoed() && !g_halt_announced.exchange(true)) {
+    if (all_off() && !halt_vetoed() && !g_halt_announced.exchange(true)) {
       console::line("[core_vcpu] all VCPUs off — halting\n");
       cib::service<HaltService>();
       halt();
@@ -471,7 +478,7 @@ void core_vcpu_component::handle_hvc(HvcCall* call) noexcept {
     vcpu::yield_current();
     return;
   default:
-    return; // not ours — VM_START lives in smp (affinity routing)
+    return; // not ours
   }
 }
 

@@ -28,6 +28,7 @@ set(NOVA_COMPONENTS
     dma_device
     dma_probe
     smp
+    vm_power
     vuart
     telemetry
     command

@@ -39,6 +39,7 @@
 #include "trace/trace.hpp"
 #include "trap_handler/trap_handler.hpp"
 #include "vgic/vgic.hpp"
+#include "vm_power/vm_power.hpp"
 #include "vuart/vuart.hpp"
 #include "watchdog/watchdog.hpp"
 
@@ -63,6 +64,8 @@ namespace nova {
 //     ahead of the banner.
 //   - smp after the rest: a secondary touches shared state the instant
 //     CPU_ON lands, so every other init must have completed.
+//   - vm_power autostart once every core is online: a VM may boot on
+//     any of them.
 //   - telemetry after everything it publishes: the first turn should
 //     read a machine that is built, not one still building.
 //   - command last of all: it publishes the page the host writes into,
@@ -75,8 +78,8 @@ struct boot_order_component {
       trace_component::INIT >> core_mmu_component::INIT >> core_gic_component::INIT >> smmu_component::INIT >>
       vgic_component::INIT >> core_timer_component::INIT >> soft_timer_component::INIT >> core_vcpu_component::INIT >>
       vuart_component::INIT >> dma_device_component::INIT >> dma_probe_component::INIT >>
-      boot_msg_component::PRINT_BOOT_MSG >> smp_component::INIT >> telemetry_component::INIT >>
-      command_component::INIT));
+      boot_msg_component::PRINT_BOOT_MSG >> smp_component::INIT >> vm_power_component::AUTOSTART >>
+      telemetry_component::INIT >> command_component::INIT));
 };
 
 struct nova_project {
@@ -88,7 +91,8 @@ struct nova_project {
 #endif
                       ivc_component, psci_component, watchdog_component, smmu_component, dma_device_component,
                       dma_probe_component, smp_component, vuart_component, core_vcpu_component, telemetry_component,
-                      command_component, contracts_component, console_mux_component, boot_order_component>;
+                      command_component, vm_power_component, contracts_component, console_mux_component,
+                      boot_order_component>;
 };
 
 // nova_top is the concrete cib::top instantiation for this target.

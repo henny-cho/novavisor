@@ -1,37 +1,31 @@
-// VM lifecycle: seeding a fresh context, cold start, warm reset and per-vCPU power transitions. Start
-// and reset split into prepare/publish so device isolation adopts the new generation while every vCPU
-// is off. Per-VM state keys on vm_of(slot) and belongs to the boot vCPU's affinity core.
+// vCPU power primitives: seeding a fresh context, reserving, starting, retiring, and the boot vCPU's reseed
+// and publication that vm_power brackets around its device steps. Per-VM state keys on vm_of(slot) and
+// belongs to the boot vCPU's affinity core.
 
 #include "console_mux/console_mux.hpp"
 #include "contracts/telemetry.hpp"
 #include "contracts/vcpu_reset.hpp"
 #include "contracts/vm_fault.hpp"
-#include "contracts/vm_reset.hpp"
-#include "core_mmu/core_mmu.hpp"
 #include "core_vcpu/core_vcpu.hpp"
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/panic.hpp"
 #include "hal/timer.hpp"
 #include "nova/abi/guest.hpp"
-#include "nova/fmt.hpp"
 #include "nova/sync.hpp"
 #include "soft_timer/soft_timer.hpp"
 #include "vcpu_internal.hpp"
 #include "vgic/vgic.hpp"
 
-#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <string_view>
 #include <utility>
 
 namespace nova::vcpu {
 
-std::size_t                          g_count = 0;
-lifecycle::RestartBudget<kMaxGuests> g_budget;
+std::size_t g_count = 0;
 
 DomainArray<VcpuSlot, std::atomic<PowerState>> g_published_state;
 
@@ -39,14 +33,13 @@ DomainArray<VmId, std::atomic<std::uint64_t>> g_cntvoff;
 
 DomainArray<VmId, std::atomic<std::uint64_t>> g_vm_generation;
 
-std::atomic<std::size_t> g_lifecycle_transitions{0};
-
 DomainArray<VcpuSlot, std::optional<cpu::CpuId>> g_core;
 
 namespace {
 
-void advance_vm_generation(VmId vm) noexcept {
-  (void)sync::next_nonzero(g_vm_generation[vm]); // the new generation is read back via vm_generation()
+// Every new boot instance takes the next nonzero token: VM 0's power-on, a reseed, a re-onlined vcpu 0.
+auto next_generation(VmId vm) noexcept -> std::uint64_t {
+  return sync::next_nonzero(g_vm_generation[vm]);
 }
 
 // Reset a vCPU to a fresh execution context at `entry`. GP registers
@@ -103,10 +96,8 @@ void seed_boot(VcpuSlot slot) noexcept {
   reseed_owner_state(slot);
 }
 
-// True while a vCPU of `vm` is on or has a start reserved. `except`
-// names a slot to ignore: a pending target must exclude itself when
-// validating that its VM is already alive (CPU_ON) or entirely retired
-// (cold VM_START).
+// True while a vCPU of `vm` is on or has a start reserved. `except` names a slot to ignore: a target
+// excludes itself when checking that its VM is already alive (CPU_ON) or that no sibling is (boot reseed).
 [[nodiscard]] auto vm_has_live(VmId vm, std::optional<VcpuSlot> except = std::nullopt) noexcept -> bool {
   for (std::size_t v = 0; const auto slot = vcpu_slot(vm, v); ++v) {
     if (slot != except && published_power(*slot) != PowerState::kOff) {
@@ -137,16 +128,8 @@ auto owner(VcpuSlot slot) noexcept -> cpu::CpuId {
   return *core;
 }
 
-auto vm_generation(VmId vm) noexcept -> std::uint64_t {
+auto generation(VmId vm) noexcept -> std::uint64_t {
   return g_vm_generation[vm].load(std::memory_order_acquire);
-}
-
-void begin_lifecycle_transition() noexcept {
-  g_lifecycle_transitions.fetch_add(1, std::memory_order_acq_rel);
-}
-
-void end_lifecycle_transition() noexcept {
-  g_lifecycle_transitions.fetch_sub(1, std::memory_order_acq_rel);
 }
 
 void init() noexcept {
@@ -169,101 +152,64 @@ void init() noexcept {
   const VmId     boot_vm = VmId::at<0>(); // entry [0] always exists and always boots
   const VcpuSlot boot    = boot_slot(boot_vm);
   g_vcpus[boot].state    = sched::State::kReady;
-  advance_vm_generation(boot_vm);
+  static_cast<void>(next_generation(boot_vm)); // read back through generation()
   publish_power(boot, PowerState::kOn);
   publish_cntvoff(boot_vm, hyp_timer::now());
-  g_alive.store(1, std::memory_order_relaxed); // the boot guest's vcpu 0
   g_slice_ticks.store(hyp_timer::ms_to_ticks(kSliceMs), std::memory_order_relaxed);
   console_mux::set_liveness_probe(&vcpu_on); // focus cycling skips off VMs
   seed_fp_trap(true);                        // no owner yet — first FP use claims the file
 }
 
-namespace {
-// Every per-VM device model drops the old instance; core_vcpu names none of them.
-void reset_vm_devices(VmId vm) noexcept {
-  VmResetCall call{.vm = vm};
-  cib::service<VmResetService>(&call);
-}
-} // namespace
-
 auto reserve_start(VcpuSlot slot) noexcept -> bool {
-  begin_lifecycle_transition();
   PowerState expected = PowerState::kOff;
-  if (g_published_state[slot].compare_exchange_strong(expected, PowerState::kOnPending, std::memory_order_acq_rel)) {
-    return true;
-  }
-  end_lifecycle_transition();
-  return false;
+  return g_published_state[slot].compare_exchange_strong(expected, PowerState::kOnPending, std::memory_order_acq_rel);
 }
 
 void cancel_start(VcpuSlot slot) noexcept {
   PowerState expected = PowerState::kOnPending;
-  if (g_published_state[slot].compare_exchange_strong(expected, PowerState::kOff, std::memory_order_acq_rel)) {
-    end_lifecycle_transition();
-  }
+  static_cast<void>(g_published_state[slot].compare_exchange_strong(expected, PowerState::kOff,
+                                                                    std::memory_order_acq_rel)); // already settled
 }
 
-auto prepare_start_vm(VmId vm) noexcept -> std::uint64_t {
+auto reseed_boot(VmId vm) noexcept -> std::uint64_t {
   const VcpuSlot slot = boot_slot(vm);
-  if (owner(slot) != cpu::id() || g_vcpus[slot].state != sched::State::kOff ||
-      published_power(slot) != PowerState::kOnPending || vm_has_live(vm, slot)) {
-    cancel_start(slot);
-    return 0; // foreign-affinity starts arrive through the smp cross-call
+  if (owner(slot) != cpu::id() || vm_has_live(vm, slot) ||
+      (g_vcpus[slot].state != sched::State::kOff && g_scheduler_started)) {
+    return 0;
   }
-  reset_vm_devices(vm);
   publish_cntvoff(vm, hyp_timer::now());
   seed_boot(slot);
-  g_budget.refill(vm.raw()); // cold start — fresh warm-reset budget
-  advance_vm_generation(vm);
-  return vm_generation(vm);
+  return next_generation(vm);
 }
 
-auto publish_start_vm(VmId vm, std::uint64_t generation) noexcept -> bool {
+auto publish_boot(VmId vm) noexcept -> bool {
   const VcpuSlot slot = boot_slot(vm);
-  if (generation == 0U || generation != vm_generation(vm) || owner(slot) != cpu::id() ||
-      g_vcpus[slot].state != sched::State::kOff || published_power(slot) != PowerState::kOnPending ||
-      vm_has_live(vm, slot)) {
-    cancel_start(slot);
+  if (owner(slot) != cpu::id() || g_vcpus[slot].state != sched::State::kOff || vm_has_live(vm, slot)) {
     return false;
   }
   g_vcpus[slot].state = sched::State::kReady;
   publish_power(slot, PowerState::kOn);
-  g_alive.fetch_add(1, std::memory_order_acq_rel);
-  end_lifecycle_transition();
-  reschedule_slice(); // the resident VCPU just gained a competitor
+  reschedule_slice(); // the resident vCPU just gained a competitor
   return true;
-}
-
-auto renew_preboot_generation(VmId vm) noexcept -> std::uint64_t {
-  const VcpuSlot slot = boot_slot(vm);
-  if (g_scheduler_started || owner(slot) != cpu::id() || g_vcpus[slot].state != sched::State::kReady ||
-      published_power(slot) != PowerState::kOn || vm_has_live(vm, slot)) {
-    return 0;
-  }
-
-  reset_vm_devices(vm);
-  publish_cntvoff(vm, hyp_timer::now());
-  seed_boot(slot);
-  advance_vm_generation(vm);
-  return vm_generation(vm);
 }
 
 auto start_vcpu(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) noexcept -> bool {
   if (owner(slot) != cpu::id() || g_vcpus[slot].state != sched::State::kOff ||
       published_power(slot) != PowerState::kOnPending || !vm_has_live(vm_of(slot), slot)) {
-    cancel_start(slot);
     return false; // the VM itself has retired — nothing to join
   }
   seed(slot, entry, /*sp=*/0, context_id);
   g_vcpus[slot].state = sched::State::kReady;
   if (vcpu_of(slot) == 0) {
-    advance_vm_generation(vm_of(slot));
+    static_cast<void>(next_generation(vm_of(slot))); // a re-onlined boot vCPU is a new instance
   }
   publish_power(slot, PowerState::kOn);
-  g_alive.fetch_add(1, std::memory_order_acq_rel);
-  end_lifecycle_transition();
   reschedule_slice();
   return true;
+}
+
+void begin_off(VcpuSlot self) noexcept {
+  publish_power(self, PowerState::kOffPending); // only this core writes a running vCPU's state
 }
 
 // Retire one vCPU (CPU_OFF, VM-wide stop fan-out) on its affinity core, which holds its timers.
@@ -275,13 +221,10 @@ void retire_vcpu(VcpuSlot slot) noexcept {
     cancel_start(slot); // quiesce also cancels an accepted CPU_ON not yet executed
     return;
   }
-  const bool was_current    = vgic::resident() == slot;
-  g_vcpus[slot].state       = sched::State::kOff;
-  const PowerState previous = g_published_state[slot].exchange(PowerState::kOff, std::memory_order_acq_rel);
+  const bool was_current = vgic::resident() == slot;
+  g_vcpus[slot].state    = sched::State::kOff;
+  publish_power(slot, PowerState::kOff);
   end_vcpu_life(slot);
-  if (previous == PowerState::kOn) {
-    g_alive.fetch_sub(1, std::memory_order_acq_rel);
-  }
   if (was_current) {
     vgic::unload(); // parks the interface: no maintenance IRQ can name the retired vCPU
     g_sched.local().since = hyp_timer::now_relaxed();
@@ -290,66 +233,16 @@ void retire_vcpu(VcpuSlot slot) noexcept {
   }
 }
 
-// The faulting vCPU retires first, so its instruction never resumes in any composition. The bracket keeps
-// an idle core from halting between this retire and the recovery a subscriber starts.
+// The recovery claims the VM while `self` still counts as on, so no idle core sees the VM all-off and
+// unclaimed in between; `self` then retires unless the recovery already did, and never resumes.
 void handle_guest_fault(VcpuSlot self) noexcept {
   console::line("[core_vcpu] guest fault in VM ", console::Dec{vm_of(self).raw()}, " vCPU ",
                 console::Dec{vcpu_of(self)}, "\n");
-  begin_lifecycle_transition();
-  retire_vcpu(self); // the trap exit switches away
   VmFaultCall fault{.vm = vm_of(self)};
   cib::service<VmFaultService>(&fault);
-  end_lifecycle_transition();
-}
-
-auto prepare_reset_quiesced_vm(VmId vm) noexcept -> std::uint64_t {
-  const VcpuSlot slot = boot_slot(vm);
-  if (owner(slot) != cpu::id() || vm_has_live(vm)) {
-    return 0; // restore is legal only on the boot owner after every ACK
+  if (vgic::resident() == self) {
+    retire_vcpu(self); // the trap exit switches away
   }
-
-  if (!g_budget.take(vm.raw())) {
-    console::line("[core_vcpu] VM ", console::Dec{vm.raw()}, " restart budget exhausted — stopping\n");
-    return 0;
-  }
-
-  const std::uint64_t restore_start = hyp_timer::now();
-  const auto          restored      = mmu::reload_guest_image(vm.raw());
-  // Elapsed ticks → ms. The boot contract gate refuses a zero timebase,
-  // so the divisor is non-zero here; guarding anyway keeps this reporting
-  // path from being the one place a future ungated caller divides by it.
-  const std::uint64_t hz         = hyp_timer::freq();
-  const std::uint64_t restore_ms = hz != 0 ? (hyp_timer::now() - restore_start) * 1000U / hz : 0;
-  fmt::DecBuf         vm_text{};
-  fmt::DecBuf         written_text{};
-  fmt::DecBuf         examined_text{};
-  fmt::DecBuf         elapsed_text{};
-  using namespace std::string_view_literals;
-  console::write_parts(std::array{"[core_vcpu] VM "sv, fmt::to_dec64(vm.raw(), vm_text), " restored "sv,
-                                  fmt::to_dec64(restored.written_bytes, written_text), "/"sv,
-                                  fmt::to_dec64(restored.examined_bytes, examined_text), " bytes in "sv,
-                                  fmt::to_dec64(restore_ms, elapsed_text), " ms\n"sv});
-  reset_vm_devices(vm);
-  publish_cntvoff(vm, hyp_timer::now());
-  seed_boot(slot);
-
-  advance_vm_generation(vm);
-  return vm_generation(vm);
-}
-
-auto publish_reset_vm(VmId vm, std::uint64_t generation) noexcept -> bool {
-  const VcpuSlot slot = boot_slot(vm);
-  if (generation == 0U || generation != vm_generation(vm) || owner(slot) != cpu::id() ||
-      g_vcpus[slot].state != sched::State::kOff || vm_has_live(vm)) {
-    return false;
-  }
-
-  g_vcpus[slot].state = sched::State::kReady;
-  publish_power(slot, PowerState::kOn);
-  g_alive.fetch_add(1, std::memory_order_acq_rel);
-  reschedule_slice();
-  console::line("[core_vcpu] VM ", console::Dec{vm.raw()}, " reset state ready\n");
-  return true;
 }
 
 } // namespace nova::vcpu

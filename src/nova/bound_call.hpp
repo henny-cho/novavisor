@@ -1,7 +1,7 @@
 #pragma once
 
-// A function plus its typed argument, stored inline: a soft timer hands back exactly what its owner armed
-// it with, so no callback re-parses a raw word.
+// A function plus its typed argument, stored inline: a soft timer or a cross-core call hands back exactly
+// what its sender bound, so no callback re-parses a raw word.
 
 #include <array>
 #include <bit>

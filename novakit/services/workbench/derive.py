@@ -220,7 +220,7 @@ def trap_syndrome(value: object, info: elfsym.TypeInfo) -> object:
 
 # The lifecycle claim word's fields, from the header whose pure transitions are the only writers.
 _CLAIM = abi.read_constexprs(
-    config.REPO / "src" / "components" / "core" / "smp" / "include" / "smp" / "claim_model.hpp",
+    config.REPO / "src" / "components" / "core" / "vm_power" / "include" / "vm_power" / "claim_model.hpp",
     wanted={"kPhaseShift", "kStopBit", "kEpochMask"},
 )
 

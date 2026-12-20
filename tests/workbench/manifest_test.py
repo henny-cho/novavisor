@@ -220,7 +220,7 @@ class ManifestResolutionTest(unittest.TestCase):
         published = resolved["sched.slots"]
         self.assertEqual(published.type.count, MAX_VCPUS)
         labels = dict(published.type.element.enumerators)
-        self.assertEqual(labels, {0: "kOff", 1: "kOnPending", 2: "kOn"})
+        self.assertEqual(labels, {0: "kOff", 1: "kOnPending", 2: "kOn", 3: "kOffPending"})
 
     def test_vgic_state_is_banked_the_way_the_manifest_reads_it(self):
         resolved = shared_image.view().resolved

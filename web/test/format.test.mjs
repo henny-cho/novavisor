@@ -99,7 +99,7 @@ const STOPS = [
   { code: 20, id: "vm.lifecycle" },
 ];
 const TAXONOMY = { esr_ec: { 22: "kHvcAa64" } };
-const TIMERS = { "0x1": "nova::smp::g_quiesce_timer[0]" };
+const TIMERS = { "0x1": "nova::vm_power::g_quiesce_timer[0]" };
 const SEALED = {
   phase: "run-sealed",
   run_id: 2,
@@ -179,9 +179,9 @@ describe("sealedFields", () => {
     assert.deepEqual(sealedFields(SEALED, STOPS, TAXONOMY, TIMERS), {
       트레이스: "완전",
       "trap HvcAa64": 314,
-      "timer.late nova::smp::g_quiesce_timer[0]": 2,
+      "timer.late nova::vm_power::g_quiesce_timer[0]": 2,
       "vm.lifecycle vm0": 1,
-      "timer.late nova::smp::g_quiesce_timer[0] p99.9": "1.0ms",
+      "timer.late nova::vm_power::g_quiesce_timer[0] p99.9": "1.0ms",
       "vm.lifecycle vm0 p99.9": "20.0ms",
     });
   });

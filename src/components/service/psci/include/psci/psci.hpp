@@ -7,7 +7,7 @@
 // Guests control their own power through the standard SMCCC range
 // (0x8400_xxxx) instead of NOVA-private HVCs: SYSTEM_OFF stops the
 // calling VM (every vCPU, affinity-routed), SYSTEM_RESET warm-reboots
-// it (pristine image reload, vcpu 0 reseed via smp::reset_vm). The
+// it (pristine image reload, vcpu 0 reseed via vm_power::reset). The
 // pure dispatch table lives in psci_model.hpp; this component binds
 // its actions to the scheduler.
 

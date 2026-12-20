@@ -63,9 +63,8 @@ extern std::size_t                 g_count; // vCPU slots; boot-immutable after 
 // a peer core reads it while arming its own quantum; relaxed on both
 // sides, since the only ordering that matters is that a core sees one
 // value or the other.
-extern std::atomic<std::uint64_t>           g_slice_ticks;
-extern PerCpu<CpuSched>                     g_sched;
-extern lifecycle::RestartBudget<kMaxGuests> g_budget; // per-VM — micro-reboot is a VM-level policy
+extern std::atomic<std::uint64_t> g_slice_ticks;
+extern PerCpu<CpuSched>           g_sched;
 
 static_assert(std::atomic<PowerState>::is_always_lock_free);
 
@@ -82,23 +81,12 @@ extern DomainArray<VcpuSlot, std::atomic<PowerState>> g_published_state;
 extern DomainArray<VmId, std::atomic<std::uint64_t>> g_cntvoff;
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 
-// Incremented whenever a VM's boot vCPU enters a new powered-on
-// instance. Cross-core watchdog requests use it as a stale-work token.
+// Each VM's boot-instance token (generation()), taken whenever its boot vCPU enters a new instance.
 extern DomainArray<VmId, std::atomic<std::uint64_t>> g_vm_generation;
 extern bool                                          g_scheduler_started;
 
-// vCPUs not yet retired, machine-wide — the only scheduler state
-// shared across cores. Each core idles on its own empty ready-set; the
-// halt line is printed exactly once, by whichever core retires the
-// last vCPU.
-extern std::atomic<std::size_t> g_alive;
-extern std::atomic<bool>        g_halt_announced;
-
-// A reset can temporarily retire every VCPU while cross-core ACKs are
-// still in flight; a remote start can also be accepted before g_alive
-// is incremented on its owner. Keep idle schedulers draining IRQs until
-// each transition publishes an on VCPU, rolls back, or gives up.
-extern std::atomic<std::size_t> g_lifecycle_transitions;
+// The halt line is printed exactly once, by whichever core first sees every vCPU off.
+extern std::atomic<bool> g_halt_announced;
 
 // Each configured slot's core, parsed once from guest_table() at init(); empty for a slot past its VM's
 // vCPU count, which is never seeded, started or picked and stays kOff for the machine's life.

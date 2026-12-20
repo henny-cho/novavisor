@@ -1,7 +1,6 @@
 // The cross-core mailbox and the remote half of the vIRQ reevaluate fan-out.
 
 #include "core_vcpu/core_vcpu.hpp"
-#include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/gic.hpp"
 #include "hal/trace.hpp"
@@ -13,7 +12,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 
 namespace nova::smp {
 
@@ -24,47 +22,35 @@ PerCpu<std::atomic<std::uint32_t>, CpuAccess::kShared> g_reevaluate;
 
 PerCpu<std::atomic<bool>, CpuAccess::kShared> g_online;
 
-auto enqueue(cpu::CpuId target, Request r) noexcept -> bool {
-  if (!g_online[target].load(std::memory_order_acquire)) {
-    return false;
-  }
-  Mailbox& box = g_mail[target];
-  {
-    sync::Guard guard{box.lock};
-    if (!box.req.push(r)) {
-      return false; // only a core that stopped draining exceeds the token bound
-    }
-  }
-  gic::send_sgi(target, kCrossCallSgi);
-  return true;
+auto online(cpu::CpuId core) noexcept -> bool {
+  return g_online[core].load(std::memory_order_acquire);
 }
 
-auto invoke_vm_owner(VmId vm, VmOwnerCall fn) noexcept -> bool {
-  if (fn == nullptr) {
-    return false;
+auto submit(cpu::CpuId core, const Request& request) noexcept -> RunResult {
+  if (!online(core)) {
+    return RunResult::kUnreachable;
   }
-  const cpu::CpuId owner = vcpu::owner(boot_slot(vm));
-  if (owner == cpu::id()) {
-    fn(vm); // no wire crossed; nothing to record
-    return true;
+  Mailbox& box = g_mail[core];
+  {
+    sync::Guard guard{box.lock};
+    if (!box.req.push(request)) {
+      return RunResult::kUnreachable; // only a core that stopped draining exceeds the token bound
+    }
   }
-  // Emitted only on the crossing branch: the edge this lights is drawn
-  // between two cores, and a same-core call is not evidence for it.
-  trace_emit(NOVA_TRACE_EV_CROSS_CALL, static_cast<std::uint32_t>(vm.raw()), owner.raw());
-  return enqueue(owner, {.op = Op::kVmOwnerCall, .slot = boot_slot(vm), .callback = fn});
+  // Only a crossing is recorded: the edge this lights is drawn between two cores.
+  trace_emit(NOVA_TRACE_EV_CROSS_CALL, static_cast<std::uint32_t>(cpu::id().raw()), core.raw());
+  gic::send_sgi(core, kCrossCallSgi);
+  return RunResult::kQueued;
 }
 
 } // namespace nova::smp
 
 namespace nova {
 
-// Which cores are up, what work is queued for them, and where each VM
-// is in a power transition.
+// Which cores are up and what work is queued for them.
 void smp_component::telemetry(TelemetryCall* call) noexcept {
   call->declare(&smp::g_online, sizeof smp::g_online);
   call->declare(&smp::g_mail, sizeof smp::g_mail);
-  call->declare(&smp::g_lifecycle, sizeof smp::g_lifecycle);
-  call->declare(&smp::g_claim, sizeof smp::g_claim);
 }
 
 void smp_component::handle_virq_reevaluate(VirqReevaluateCall* call) noexcept {
@@ -72,7 +58,7 @@ void smp_component::handle_virq_reevaluate(VirqReevaluateCall* call) noexcept {
     return;
   }
   const cpu::CpuId owner = vcpu::owner(call->slot);
-  if (owner == cpu::id() || !smp::g_online[owner].load(std::memory_order_acquire)) {
+  if (owner == cpu::id() || !smp::online(owner)) {
     return; // core_vcpu refills targets on this core; an offline owner refills at its first switch-in
   }
   if (smp::g_reevaluate[owner].fetch_or(std::uint32_t{1} << call->slot.raw(), std::memory_order_acq_rel) == 0U) {
@@ -101,40 +87,9 @@ void smp_component::handle_irq(IrqCall* call) noexcept {
     }
     box.req.clear();
   }
+  // A call that retires the resident only raises the switch intent; the IRQ exit commits it.
   for (const smp::Request& r : batch.span()) {
-    const VmId vm = vm_of(r.slot);
-    switch (r.op) {
-    case smp::Op::kStartVm:
-      if (smp::lifecycle_blocks_start(vm) || !smp::start_vm_local(vm)) {
-        vcpu::cancel_start(r.slot);
-      }
-      break;
-    case smp::Op::kCpuOn:
-      if (smp::lifecycle_blocks_start(vm) || !vcpu::start_vcpu(r.slot, r.a, r.b)) {
-        vcpu::cancel_start(r.slot);
-      }
-      break;
-    case smp::Op::kVmOwnerCall:
-      if (r.callback != nullptr) {
-        r.callback(vm);
-      }
-      break;
-    case smp::Op::kBeginLifecycle:
-      static_cast<void>(smp::begin_lifecycle_local(vm)); // a refused begin released its claim and said why
-      break;
-    case smp::Op::kQuiesceVcpu:
-      if (!smp::carries_epoch(vm, r.a)) {
-        break; // stale command from a settled or superseded lifecycle
-      }
-      vcpu::retire_vcpu(r.slot);
-      if (!smp::enqueue(vcpu::owner(boot_slot(vm)), {.op = smp::Op::kQuiesceAck, .slot = r.slot, .a = r.a})) {
-        console::write("[smp] failed to return quiesce ACK\n");
-      }
-      break;
-    case smp::Op::kQuiesceAck:
-      smp::acknowledge_quiesce(r.slot, r.a);
-      break;
-    }
+    r.call();
   }
 
   // Drain until stable: a writer racing exchange(0) either joins this

@@ -35,6 +35,7 @@
 #include "trace/trace.hpp"
 #include "trap_handler/trap_handler.hpp"
 #include "vgic/vgic.hpp"
+#include "vm_power/vm_power.hpp"
 #include "vuart/vuart.hpp"
 #include "watchdog/watchdog.hpp"
 
@@ -51,13 +52,15 @@ namespace nova {
 //   - boot_msg once the guest table is seeded.
 //   - smp before telemetry: a secondary touches shared state the
 //     instant CPU_ON lands, so every other init must have completed.
+//   - vm_power autostart once every core is online.
 //   - telemetry last: the first turn should read a machine that is
 //     built, not one still building.
 struct boot_order_component {
   constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(
       trace_component::INIT >> core_mmu_component::INIT >> core_gic_component::INIT >> vgic_component::INIT >>
       core_timer_component::INIT >> soft_timer_component::INIT >> core_vcpu_component::INIT >> vuart_component::INIT >>
-      boot_msg_component::PRINT_BOOT_MSG >> smp_component::INIT >> telemetry_component::INIT));
+      boot_msg_component::PRINT_BOOT_MSG >> smp_component::INIT >> vm_power_component::AUTOSTART >>
+      telemetry_component::INIT));
 };
 
 struct nova_project {
@@ -65,8 +68,8 @@ struct nova_project {
       cib::components<trace_component, core_mmu_component, core_gic_component, vgic_component, core_timer_component,
                       soft_timer_component, boot_msg_component, trap_handler_component, guest_console_component,
                       ivc_component, psci_component, watchdog_component, smp_component, vuart_component,
-                      core_vcpu_component, telemetry_component, contracts_component, console_mux_component,
-                      boot_order_component>;
+                      core_vcpu_component, vm_power_component, telemetry_component, contracts_component,
+                      console_mux_component, boot_order_component>;
 };
 
 using nova_top = cib::top<nova_project>;

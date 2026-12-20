@@ -6,8 +6,9 @@
 
 namespace nova {
 
-// Fired after the faulting vCPU retired. At most one subscriber recovers the VM (a warm reset); with none
-// the faulting vCPU stays off and the rest of the VM keeps running.
+// Fired while the faulting vCPU is still resident and on; core_vcpu retires it afterwards unless the recovery
+// already did. At most one subscriber recovers the VM (a warm reset); with none the faulting vCPU stays off
+// and the rest of the VM keeps running.
 struct VmFaultCall {
   VmId vm;
 };

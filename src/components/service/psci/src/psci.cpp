@@ -8,7 +8,7 @@
 #include "nova/arch/trap_context.hpp"
 #include "psci/psci_model.hpp"
 #include "psci/smccc_model.hpp"
-#include "smp/smp.hpp"
+#include "vm_power/vm_power.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -18,6 +18,23 @@ namespace {
 
 void log_power_event(VmId vm, const char* what) noexcept {
   console::line("[psci] VM ", console::Dec{vm.raw()}, what);
+}
+
+// CPU_ON's answer for each start outcome.
+[[nodiscard]] auto cpu_on_status(vm_power::StartResult result) noexcept -> std::int32_t {
+  switch (result) {
+  case vm_power::StartResult::kAccepted:
+    return PSCI_SUCCESS;
+  case vm_power::StartResult::kAlreadyOn:
+    return PSCI_ALREADY_ON;
+  case vm_power::StartResult::kOnPending:
+    return PSCI_ON_PENDING;
+  case vm_power::StartResult::kDenied:
+    return PSCI_DENIED;
+  case vm_power::StartResult::kFailed:
+    break;
+  }
+  return PSCI_INTERNAL_FAILURE;
 }
 
 // The sibling a PSCI target MPIDR names in the caller's VM; shared by CPU_ON and AFFINITY_INFO.
@@ -54,14 +71,14 @@ void psci_component::handle_hvc(HvcCall* call) noexcept {
   case psci::Action::kSystemOff:
     // Never returns: the caller retires first, and a reset already in flight concludes as a stop.
     log_power_event(vm, " system_off\n");
-    smp::stop_current(self);
+    vm_power::stop_current(self);
     return;
   case psci::Action::kSystemReset:
     // Accepted resets do not return: the live frame is replaced by the
     // fresh boot context, or the caller is retired. A request collision
     // can still report INTERNAL_FAILURE to the guest.
     log_power_event(vm, " system_reset\n");
-    if (smp::reset_vm(vm) != smp::LifecycleResult::kAccepted) {
+    if (vm_power::reset(vm) != vm_power::LifecycleResult::kAccepted) {
       call->ctx->x[0] = static_cast<std::uint64_t>(PSCI_INTERNAL_FAILURE);
     }
     return;
@@ -71,15 +88,15 @@ void psci_component::handle_hvc(HvcCall* call) noexcept {
     // observes the boot through its own synchronization, per SMP
     // firmware convention).
     const std::optional<VcpuSlot> target = sibling(vm, call->ctx->x[1]);
-    call->ctx->x[0] = static_cast<std::uint64_t>(target ? smp::cpu_on(*target, call->ctx->x[2], call->ctx->x[3])
-                                                        : PSCI_INVALID_PARAMETERS);
+    call->ctx->x[0]                      = static_cast<std::uint64_t>(
+        target ? cpu_on_status(vm_power::cpu_on(*target, call->ctx->x[2], call->ctx->x[3])) : PSCI_INVALID_PARAMETERS);
     return;
   }
   case psci::Action::kCpuOff:
     // Does not return to the caller — only this vCPU retires; its
     // siblings keep running. The last vCPU promotes this to VM stop so
     // assigned DMA cannot survive without an owner.
-    smp::cpu_off(self);
+    vm_power::cpu_off(self);
     return;
   case psci::Action::kCpuSuspend:
     // Standby is a trapped WFI by another name: the same wait, so the two cannot differ. x0 must read
@@ -100,6 +117,7 @@ void psci_component::handle_hvc(HvcCall* call) noexcept {
         call->ctx->x[0] = PSCI_AFFINITY_ON_PENDING;
         break;
       case vcpu::PowerState::kOn:
+      case vcpu::PowerState::kOffPending: // on until its retire
         call->ctx->x[0] = PSCI_AFFINITY_ON;
         break;
       }

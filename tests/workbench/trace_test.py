@@ -666,7 +666,7 @@ class DecodeTest(unittest.TestCase):
         "sched.switch": {"event": "sched.switch", "cpu": 3, "ts": 30064771328, "next": 258,
                          "prev": 30064771200, "ticks": 223},
         "gic.ack": {"event": "gic.ack", "cpu": 3, "ts": 30064771328, "intid": 258},
-        "smp.cross": {"event": "smp.cross", "cpu": 3, "ts": 30064771328, "vm": 258,
+        "smp.cross": {"event": "smp.cross", "cpu": 3, "ts": 30064771328, "from": 258,
                       "owner": 30064771105},
         "ivc.doorbell": {"event": "ivc.doorbell", "cpu": 3, "ts": 30064771328, "vm": 258,
                          "vintid": 30064771105},

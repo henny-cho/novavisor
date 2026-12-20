@@ -29,5 +29,6 @@ set(NOVA_COMPONENTS
     psci
     watchdog
     smp
+    vm_power
     vuart
 )

@@ -624,7 +624,7 @@ class DemoRunnerVerificationTest(ScenarioHarness):
             def expect(self, pattern, timeout):
                 del pattern, timeout
                 self.logfile_read.write(
-                    "[core_vcpu] VM 1 restored 4096/134217728 bytes in 17 ms\n"
+                    "[vm_power] VM 1 restored 4096/134217728 bytes in 17 ms\n"
                     + "discarded:"
                     + ("한" * (40 * 1024))
                     + "recent"

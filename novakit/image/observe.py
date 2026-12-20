@@ -66,11 +66,11 @@ OBSERVED: tuple[Want, ...] = (
     # whole array: the entries in use are told from the rest by a vmid,
     # which is reserved at zero.
     Want("vm.table", "nova::(anonymous)::g_table"),
-    Want("smp.lifecycle", "nova::smp::g_lifecycle"),
-    Want("smp.claim", "nova::smp::g_claim"),
+    Want("smp.lifecycle", "nova::vm_power::(anonymous)::g_lifecycle"),
+    Want("smp.claim", "nova::vm_power::(anonymous)::g_claim"),
     Want("smp.online", "nova::smp::g_online"),
     Want("smp.mail", "nova::smp::g_mail", ("req",)),
-    Want("smp.budget", "nova::vcpu::g_budget"),
+    Want("smp.budget", "nova::vm_power::(anonymous)::g_budget"),
     # The only route to injection state: the gdb stub carries no ICH_*.
     Want("vgic.lr", "nova::vgic::(anonymous)::g_cpu", ("lr", "lr_token")),
     Want("vgic.synced", "nova::vgic::(anonymous)::g_cpu", ("synced_at",)),

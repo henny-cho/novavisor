@@ -10,6 +10,7 @@
 #include "nova/abi/hvc_abi.h"
 #include "nova/arch/trap_context.hpp"
 #include "smmu/smmu.hpp"
+#include "vm_power/vm_power.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -111,7 +112,7 @@ void run() noexcept {
   const VmId vm                      = *owner;
   resources.owner_vm                 = vm;
   const GuestDescriptor& guest       = guest_table()[vm.raw()];
-  const std::uint64_t    generation  = vcpu::vm_generation(vm);
+  const std::uint64_t    generation  = vcpu::generation(vm);
   const std::uint64_t    source_ipa  = guest.entry_pc;
   const std::uint64_t    scratch_ipa = guest.dtb_ipa - kTransferBytes;
   if (guest.dtb_ipa < guest.ipa_base + kTransferBytes || !guest.contains(source_ipa, kTransferBytes) ||
@@ -161,7 +162,7 @@ void run() noexcept {
   }
   static_cast<void>(smmu::poll_events());
   console::write("[dma] EDU isolation probe passed\n");
-  const std::uint64_t recovered_generation = vcpu::renew_preboot_generation(vm);
+  const std::uint64_t recovered_generation = vm_power::renew_preboot(vm);
   if (recovered_generation == 0U || !dma_device::resume_vm(vm, recovered_generation)) {
     fail("guest activation", resources);
   }
@@ -193,7 +194,7 @@ void dma_probe_component::handle_hvc(HvcCall* call) noexcept {
   }
   call->handled   = true;
   const VmId vm   = vm_of(call->self);
-  const auto gen  = vcpu::vm_generation(vm);
+  const auto gen  = vcpu::generation(vm);
   call->ctx->x[0] = dma_probe::inject_runtime_fault(vm, gen) ? 0 : kSmcccNotSupported;
 }
 

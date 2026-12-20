@@ -12,7 +12,6 @@
 #include "hal/cpu.hpp"
 #include "hal/gic.hpp"
 #include "hal/timer.hpp"
-#include "nova/abi/guest.hpp"
 #include "nova/abi/psci.h"
 #include "nova/panic.hpp"
 #include "smp_internal.hpp"
@@ -59,16 +58,6 @@ void start_secondaries() noexcept {
     }
     if (!g_online[*core].load(std::memory_order_acquire)) {
       console::line("[smp] core ", console::Dec{i}, " did not come online\n");
-    }
-  }
-
-  // With every core online, bring up the VMs configured to boot on
-  // their own — unmodified guest OSes never issue HVC_VM_START for
-  // their neighbors. VM 0 already boots via the scheduler init;
-  // foreign-affinity VMs go through the regular cross-call path.
-  for (std::size_t i = 1; const auto vm = vm_id(i); ++i) {
-    if (guest_table()[i].auto_start && !start_vm(*vm)) {
-      console::line("[smp] VM ", console::Dec{i}, " autostart failed\n");
     }
   }
 }

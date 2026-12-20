@@ -110,6 +110,7 @@ TAG_BADGES: dict[str, Badge] = {
     "telemetry": Badge.BOOT,
     "trap_handler": Badge.TRAP,
     "vgic": Badge.VGIC,
+    "vm_power": Badge.SMP,
     "vuart": Badge.VUART,
     "watchdog": Badge.WDG,
 }
@@ -135,7 +136,7 @@ RULES: tuple[Rule, ...] = (
         severity=Severity.WARN,
     ),
     Rule(
-        "smp",
+        "vm_power",
         re.compile(r"^DMA fault in VM (?P<vm>\d+)"),
         badge=Badge.FAULT,
         severity=Severity.WARN,
