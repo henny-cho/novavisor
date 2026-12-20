@@ -26,14 +26,6 @@ from . import paths
 BOARD_DIR = config.REPO / "src" / "hal" / "board"
 DEFAULT_BOARD = "qemu_virt"
 
-# Guest-visible constants the board map states but read_layout does not
-# carry: the direct-assignment window.
-EXTRA_GUEST_DEFINES = ("NOVA_EDU_BAR0_IPA", "NOVA_EDU_BAR0_SIZE", "NOVA_EDU_SPI")
-EXTRA_BOARD_DEFINES = ("NOVA_BOARD_PRISTINE_SIZE",)
-# Present only where the board has the peripheral. A board without a
-# PCIe aperture draws one block fewer, which is the fact about it.
-OPTIONAL_BOARD_DEFINES = ("NOVA_BOARD_PCIE_ECAM_BASE",)
-
 # Region kinds. The UI styles and captions by these, so a new kind needs
 # a UI edit; a new *region* of a known kind does not.
 KIND_EL2 = "el2"
@@ -55,7 +47,7 @@ def board_layout_header(board: str = DEFAULT_BOARD) -> Path:
 
 
 def inventory_path(board: str = DEFAULT_BOARD) -> Path:
-    return BOARD_DIR / board / "device_inventory.yml"
+    return config.board_machine_dir(board) / "device_inventory.yml"
 
 
 def platform(board: str = DEFAULT_BOARD) -> dict[str, int]:
@@ -82,14 +74,6 @@ def platform(board: str = DEFAULT_BOARD) -> dict[str, int]:
         )
     except ValueError as error:
         sys.exit(f"nova workbench: {error}")
-
-
-def load_inventory(path: Path) -> dict:
-    try:
-        import yaml
-    except ImportError:  # pragma: no cover - pinned in requirements-cli.txt
-        sys.exit("nova workbench: missing PyYAML. Install python3-yaml or PyYAML.")
-    return yaml.safe_load(path.read_text()) or {}
 
 
 def _region(base: int, size: int, kind: str, name: str) -> dict:
@@ -205,16 +189,15 @@ def _blocks(values: dict, inventory: dict) -> list[dict]:
         "base": values["NOVA_BOARD_UART0_BASE"], "size": abi.PAGE_SIZE,
         "intid": values["NOVA_BOARD_UART0_INTID"], "owner": "el2",
     })
-    for device in inventory.get("devices", []) or []:
-        compatible = str(device.get("compatible", ""))
+    for device in inventory["devices"]:
         blocks.append({
-            "id": str(device["id"]),
-            "label": (compatible.split(",")[-1] or str(device["id"])).upper(),
+            "id": device["id"],
+            "label": (device["compatible"].split(",")[-1] or device["id"]).upper(),
             "layer": "dev",
-            "base": device["mmio"]["base"], "size": device["mmio"]["size"],
-            "intid": device["interrupt"]["intid"],
-            "streams": list(device.get("streams", [])),
-            "device_id": device.get("device_id"),
+            "base": device["mmio_base"], "size": device["mmio_size"],
+            "intid": device["physical_intid"],
+            "streams": list(device["streams"]),
+            "device_id": device["device_id"],
         })
     if "NOVA_BOARD_PCIE_ECAM_BASE" in values:
         blocks.append({
@@ -246,20 +229,15 @@ def board_map(
     where no image has been built yet: unknown, and said so, rather than
     a baseline core the run may not be using.
     """
+    # Every integer constant of both headers; a board without a PCIe aperture has no ECAM define and
+    # draws one block fewer, which is the fact about it.
     layout_header = board_layout_header(board)
     values = dict(dtb.read_layout(abi.GUEST_LAYOUT, layout_header))
     try:
-        values |= abi.read_defines(abi.GUEST_LAYOUT, list(EXTRA_GUEST_DEFINES))
-        values |= abi.read_defines(layout_header, list(EXTRA_BOARD_DEFINES))
         name = abi.read_string_define(layout_header, "NOVA_BOARD_NAME")
     except ValueError as error:
         sys.exit(f"nova workbench: {error}")
-    for define in OPTIONAL_BOARD_DEFINES:
-        try:
-            values[define] = abi.read_define(layout_header, define)
-        except ValueError:
-            pass  # the board simply does not have this peripheral
-    blocks = _blocks(values, load_inventory(inventory_path(board)))
+    blocks = _blocks(values, dtb.load_inventory(inventory_path(board), values))
     return {
         "name": name,
         "cpus": values["NOVA_BOARD_SMP_CPUS"],

@@ -2,8 +2,8 @@
 
 // QEMU educational PCI DMA device access.
 
-#include "board.hpp"
-#include "hal/board/active/board_layout.h" /* search path: active board's layout */
+#include "hal/board/active/board.hpp"
+#include "nova/abi/dma.hpp"
 #include "nova/abi/edu.h"
 #include "nova/abi/guest_layout.h"
 #include "nova/arch/pci/config_space.hpp"
@@ -13,7 +13,7 @@
 namespace nova::board::active::pci_edu {
 
 inline constexpr arch::pci::Bdf kBdf{.bus = 0, .device = 2, .function = 0};
-inline constexpr std::uint16_t  kDmaDeviceId = 0;
+inline constexpr std::uint16_t  kDmaDeviceId = NOVA_BOARD_EDU_DEVICE_ID;
 inline constexpr std::uint16_t  kStreamId    = arch::pci::requester_id(kBdf);
 inline constexpr std::uint32_t  kPciDeviceId = 0x11E8'1234;
 inline constexpr std::uint64_t  kBar0        = NOVA_BOARD_PCIE_MMIO_BASE;
@@ -24,6 +24,8 @@ inline constexpr std::uint64_t kBar0Size       = NOVA_EDU_BAR0_SIZE;
 inline constexpr std::uint32_t kPhysicalIntid  = NOVA_EDU_SPI;
 inline constexpr std::uint64_t kInternalBuffer = NOVA_EDU_INTERNAL_BUFFER;
 inline constexpr std::uint64_t kBufferSize     = NOVA_EDU_BUFFER_SIZE;
+// The EDU has no function reset, so it resets by draining (bus-master off, its transfer finished).
+inline constexpr dma::ResetCapability kResetCapability = dma::ResetCapability::kQuiesce;
 
 inline constexpr std::uint16_t kPciCommandMemory    = 1U << 1U;
 inline constexpr std::uint16_t kPciCommandBusMaster = 1U << 2U;

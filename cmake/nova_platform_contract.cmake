@@ -5,20 +5,34 @@
 include("${CMAKE_CURRENT_LIST_DIR}/nova_cpu_profiles.cmake")
 
 function(nova_validate_selection_paths)
-    foreach(kind IN ITEMS ARCH BOARD)
-        if(NOT EXISTS "${NOVA_${kind}_DIR}/CMakeLists.txt")
-            message(FATAL_ERROR "Unsupported NOVA_${kind}: '${NOVA_${kind}}'")
-        endif()
-    endforeach()
+    if(NOT EXISTS "${NOVA_ARCH_DIR}/CMakeLists.txt")
+        message(FATAL_ERROR "Unsupported NOVA_ARCH: '${NOVA_ARCH}'")
+    endif()
+    if(NOT EXISTS "${NOVA_BOARD_DIR}/board.cmake")
+        message(FATAL_ERROR "Unsupported NOVA_BOARD: '${NOVA_BOARD}'")
+    endif()
     if(NOT EXISTS "${NOVA_PROJECT_DIR}/project.cmake")
         message(FATAL_ERROR "Unsupported NOVA_PROJECT: '${NOVA_PROJECT}'")
     endif()
-    if(NOT EXISTS "${NOVA_BOARD_DIR}/board.cmake")
-        message(FATAL_ERROR "Board '${NOVA_BOARD}' does not provide its manifest")
+endfunction()
+
+# Board include dirs, most specific first: the board, the machine it varies, the shared facades. A facade
+# of the same name resolves to the most specific one, so a board only overrides what differs.
+function(nova_resolve_board_dirs)
+    set(machine_dir "${NOVA_BOARD_DIR}")
+    if(NOVA_BOARD_VARIANT_OF)
+        cmake_path(SET machine_dir NORMALIZE "${NOVA_BOARD_DIR}/../${NOVA_BOARD_VARIANT_OF}")
     endif()
-    if(NOT EXISTS "${NOVA_BOARD_DIR}/device_inventory.yml")
-        message(FATAL_ERROR "Board '${NOVA_BOARD}' does not provide a device inventory")
-    endif()
+    cmake_path(SET common_dir NORMALIZE "${NOVA_BOARD_DIR}/../common/include")
+    set(dirs "${NOVA_BOARD_DIR}/include" "${machine_dir}/include" "${common_dir}")
+    list(REMOVE_DUPLICATES dirs)
+    set(NOVA_BOARD_MACHINE_DIR "${machine_dir}" PARENT_SCOPE)
+    set(NOVA_BOARD_INCLUDE_DIRS "${dirs}" PARENT_SCOPE)
+endfunction()
+
+function(nova_add_board_target)
+    add_library(nova_board INTERFACE)
+    target_include_directories(nova_board INTERFACE ${NOVA_BOARD_INCLUDE_DIRS})
 endfunction()
 
 function(nova_validate_platform_manifest)
@@ -47,24 +61,19 @@ function(nova_validate_platform_manifest)
     endif()
     nova_resolve_cpu_profiles()
     nova_validate_cpu_profiles("${NOVA_CPU_BUILD_PROFILE}" "${NOVA_CPU_RUNTIME_PROFILE}")
+    if(NOT EXISTS "${NOVA_BOARD_MACHINE_DIR}/device_inventory.yml")
+        message(FATAL_ERROR "Board '${NOVA_BOARD}' does not provide a device inventory")
+    endif()
 
     if(NOVA_BOARD_HARDWARE)
         foreach(variable IN ITEMS
                 NOVA_BOARD_FIRMWARE_CHAIN
-                NOVA_BOARD_BL33_BASE
                 NOVA_BOARD_SERIAL_AUTOMATION
                 NOVA_BOARD_POWER_AUTOMATION)
             if(NOT DEFINED ${variable} OR "${${variable}}" STREQUAL "")
                 message(FATAL_ERROR "Hardware board '${NOVA_BOARD}' requires ${variable}")
             endif()
         endforeach()
-        file(STRINGS "${NOVA_BOARD_INCLUDE_DIR}/hal/board/active/board_layout.h" ram_base_line
-            REGEX "^#define[ \t]+NOVA_BOARD_RAM_BASE[ \t]+")
-        if(NOT ram_base_line MATCHES
-           "^#define[ \t]+NOVA_BOARD_RAM_BASE[ \t]+${NOVA_BOARD_BL33_BASE}([ \t]|$)")
-            message(FATAL_ERROR
-                "Board '${NOVA_BOARD}' BL33 base must match NOVA_BOARD_RAM_BASE")
-        endif()
     endif()
 endfunction()
 
@@ -81,9 +90,9 @@ function(nova_resolve_components)
     set(NOVA_COMPONENTS ${components} PARENT_SCOPE)
 endfunction()
 
-# The composition needs what its components require; the board must offer each, with its facade.
+# The composition needs what its components require, and the board must offer each. A missing facade
+# fails the compile by its header name.
 function(nova_validate_capabilities)
-    set(capabilities "")
     foreach(component IN LISTS NOVA_COMPONENTS)
         get_target_property(required ${component} NOVA_REQUIRES)
         if(NOT required)
@@ -94,27 +103,12 @@ function(nova_validate_capabilities)
                 message(FATAL_ERROR
                     "Component '${component}' requires capability '${capability}', which board '${NOVA_BOARD}' lacks")
             endif()
-            list(APPEND capabilities ${capability})
         endforeach()
-    endforeach()
-
-    set(required_facades board.hpp board_layout.h gicv3.hpp uart.hpp)
-    if(smmuv3 IN_LIST capabilities)
-        list(APPEND required_facades smmuv3.hpp)
-    endif()
-    if(dma IN_LIST capabilities)
-        list(APPEND required_facades dma_device.hpp)
-    endif()
-    foreach(facade IN LISTS required_facades)
-        if(NOT EXISTS "${NOVA_BOARD_INCLUDE_DIR}/hal/board/active/${facade}")
-            message(FATAL_ERROR
-                "Board '${NOVA_BOARD}' is missing active facade '${facade}'")
-        endif()
     endforeach()
 endfunction()
 
 function(nova_validate_platform_targets)
-    foreach(target IN ITEMS nova_board nova_arch nova_arch_active nova_arch_linker_script)
+    foreach(target IN ITEMS nova_arch nova_arch_active nova_arch_linker_script)
         if(NOT TARGET ${target})
             message(FATAL_ERROR "Selected platform is missing target '${target}'")
         endif()

@@ -43,9 +43,16 @@ class ProfileDataTest(unittest.TestCase):
             self.assertTrue(cpu_profiles.runtime_profile(name).qemu)
 
     def test_each_board_names_profiles_the_file_declares(self):
-        """A manifest pointing at a profile that is gone breaks configure."""
+        """A manifest pointing at a profile that is gone breaks configure.
+
+        A variant board includes the manifest of the machine it varies, so its declarations are that
+        manifest's as well.
+        """
         for manifest in sorted(REPO.glob("src/hal/board/*/board.cmake")):
             text = manifest.read_text()
+            machine = config.board_machine_dir(manifest.parent.name)
+            if machine != manifest.parent:
+                text += "\n" + (machine / "board.cmake").read_text()
             for kind, key in (("build", "BUILD"), ("runtime", "RUNTIME")):
                 declared = [
                     line.split('"')[1]

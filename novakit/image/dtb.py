@@ -26,6 +26,7 @@ import struct
 import subprocess  # noqa: TID251 — the build graph runs this as a program
 import sys
 import zlib
+from collections.abc import Mapping
 from pathlib import Path
 
 import yaml
@@ -68,6 +69,8 @@ def read_layout(path: Path, board_layout: Path) -> dict[str, int | str]:
             "NOVA_BOARD_SMMU_EVENT_INTID", "NOVA_BOARD_SMMU_CMD_INTID",
             "NOVA_BOARD_SMMU_ERROR_INTID",
         ])
+        # Every integer constant either header defines, for the YAML that names one instead of restating it.
+        values |= abi.read_define_family(path, "NOVA_") | abi.read_define_family(board_layout, "NOVA_BOARD_")
     except ValueError as error:
         sys.exit(f"nova dtb: {error}")
     return values
@@ -274,9 +277,12 @@ def config_error(path: Path, message: str) -> None:
     sys.exit(f"nova dtb: {path}: {message}")
 
 
-def integer(value: object, path: Path, field: str) -> int:
+def integer(value: object, path: Path, field: str, symbols: Mapping[str, int] | None = None) -> int:
+    """A literal, or the name of the header constant that defines it."""
+    if isinstance(value, str) and symbols is not None and value in symbols:
+        return symbols[value]
     if isinstance(value, bool) or not isinstance(value, int):
-        config_error(path, f"{field} must be an integer")
+        config_error(path, f"{field} must be an integer or a header constant name")
     return value
 
 
@@ -339,7 +345,7 @@ def load_inventory(path: Path, layout: dict[str, int]) -> dict:
             config_error(path, f"duplicate device id '{name}'")
         names.add(name)
 
-        device_id = integer(record.get("device_id"), path, f"{name}.device_id")
+        device_id = integer(record.get("device_id"), path, f"{name}.device_id", layout)
         if not 0 <= device_id < 0xFFFF or device_id in numeric_ids:
             config_error(path, f"{name}.device_id is invalid or duplicated")
         numeric_ids.add(device_id)
@@ -352,7 +358,7 @@ def load_inventory(path: Path, layout: dict[str, int]) -> dict:
             config_error(path, f"{name}.streams must contain at least one SID")
         parsed_streams = []
         for stream in device_streams:
-            sid = integer(stream, path, f"{name}.streams")
+            sid = integer(stream, path, f"{name}.streams", layout)
             if not 0 <= sid < (1 << sid_bits) or sid in streams:
                 config_error(path, f"{name} has an out-of-range or duplicate SID {sid}")
             streams.add(sid)
@@ -361,8 +367,8 @@ def load_inventory(path: Path, layout: dict[str, int]) -> dict:
         mmio = record.get("mmio")
         if not isinstance(mmio, dict):
             config_error(path, f"{name}.mmio must be a mapping")
-        mmio_base = integer(mmio.get("base"), path, f"{name}.mmio.base")
-        mmio_size = integer(mmio.get("size"), path, f"{name}.mmio.size")
+        mmio_base = integer(mmio.get("base"), path, f"{name}.mmio.base", layout)
+        mmio_size = integer(mmio.get("size"), path, f"{name}.mmio.size", layout)
         if not range_valid(mmio_base, mmio_size) or mmio_base % abi.PAGE_SIZE or mmio_size % abi.PAGE_SIZE:
             config_error(path, f"{name}.mmio must be a page-aligned non-empty range")
         for protected_name, base, size in protected:
@@ -375,7 +381,7 @@ def load_inventory(path: Path, layout: dict[str, int]) -> dict:
         irq = record.get("interrupt")
         if not isinstance(irq, dict):
             config_error(path, f"{name}.interrupt must be a mapping")
-        intid = integer(irq.get("intid"), path, f"{name}.interrupt.intid")
+        intid = integer(irq.get("intid"), path, f"{name}.interrupt.intid", layout)
         trigger = irq.get("trigger")
         if not abi.SPI_INTID_BASE <= intid < abi.SPECIAL_INTID_BASE or intid in interrupts:
             config_error(path, f"{name}.interrupt.intid is invalid or duplicated")
@@ -386,14 +392,11 @@ def load_inventory(path: Path, layout: dict[str, int]) -> dict:
         coherent = record.get("coherent", False)
         if not isinstance(coherent, bool):
             config_error(path, f"{name}.coherent must be boolean")
-        reset = record.get("reset")
-        if reset not in ("none", "quiesce", "function"):
-            config_error(path, f"{name}.reset must be none, quiesce, or function")
         parsed.append({
             "id": name, "device_id": device_id, "compatible": compatible,
             "streams": parsed_streams, "mmio_base": mmio_base,
             "mmio_size": mmio_size, "physical_intid": intid,
-            "trigger": trigger, "coherent": coherent, "reset": reset,
+            "trigger": trigger, "coherent": coherent,
         })
 
     return {"sid_bits": sid_bits, "devices": parsed,
@@ -519,8 +522,8 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
         owner = integer(assignment.get("owner"), path, f"{name}.owner")
         if not 0 <= owner < len(parsed):
             config_error(path, f"{name}.owner {owner} is outside the guest table")
-        guest_ipa = integer(assignment.get("guest_ipa"), path, f"{name}.guest_ipa")
-        virtual_intid = integer(assignment.get("virtual_intid"), path, f"{name}.virtual_intid")
+        guest_ipa = integer(assignment.get("guest_ipa"), path, f"{name}.guest_ipa", layout)
+        virtual_intid = integer(assignment.get("virtual_intid"), path, f"{name}.virtual_intid", layout)
         device = inventory["by_id"][name]
         if not range_valid(guest_ipa, device["mmio_size"]) or guest_ipa % abi.PAGE_SIZE:
             config_error(path, f"{name}.guest_ipa must be a page-aligned valid range")
@@ -718,13 +721,6 @@ def emit_device_policy(inventory: dict, assigned: list[dict], guests: list[dict]
             device["virtual_intid"], device["trigger"].capitalize()))
         for device in assigned
     ]
-    capabilities = [
-        ("nova::dma::DeviceCapability{.device_id = %d, "
-         ".reset = nova::dma::ResetCapability::k%s, .coherent = %s}"
-         % (device["device_id"], device["reset"].capitalize(),
-            str(device["coherent"]).lower()))
-        for device in inventory["devices"]
-    ]
     authority = [
         f"nova::GuestAuthority{{.manages = {_mask(guest['manages'])}, "
         f".ivc_peers = {_mask(guest['ivc_peers'])}}}"
@@ -746,7 +742,6 @@ def emit_device_policy(inventory: dict, assigned: list[dict], guests: list[dict]
     lines += emit_array("nova::dma::DeviceStream", "kDeviceStreams", streams)
     lines += emit_array("nova::dma::DeviceRegion", "kDeviceRegions", regions)
     lines += emit_array("nova::dma::DeviceInterrupt", "kDeviceInterrupts", interrupts)
-    lines += emit_array("nova::dma::DeviceCapability", "kDeviceCapabilities", capabilities)
     # One row per configured guest, in guest_table order; EL2 alone reads it, so no guest DTB carries it.
     lines += emit_array("nova::GuestAuthority", "kGuestAuthority", authority)
     lines += ["} // namespace nova::generated", ""]

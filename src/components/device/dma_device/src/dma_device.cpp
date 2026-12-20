@@ -1,7 +1,6 @@
 #include "dma_device/dma_device.hpp"
 
 #include "core_vcpu/core_vcpu.hpp"
-#include "dma_device/backend_model.hpp"
 #include "dma_device/lifecycle_model.hpp"
 #include "hal/console.hpp"
 #include "hal/dma_device.hpp"
@@ -43,78 +42,15 @@ bool                  g_registry_valid = false;
   return trigger == dma::InterruptTrigger::kLevel ? gic::SpiTrigger::kLevel : gic::SpiTrigger::kEdge;
 }
 
-[[nodiscard]] auto edu_drained() noexcept -> bool {
+// The board's one DMA device has stopped its transfer, with what it wrote visible.
+[[nodiscard]] auto drained() noexcept -> bool {
   device::acquire_memory();
   return !device::dma_running();
 }
 
-inline constexpr std::array<Backend, 1> kBackends{{
-    {
-        .device_id        = device::kDmaDeviceId,
-        .reset_capability = dma::ResetCapability::kQuiesce,
-        .present          = device::present,
-        .configure        = device::configure_bar,
-        .quiesce          = device::disable_bus_master,
-        .drained          = edu_drained,
-        .reset            = nullptr,
-        .resume           = device::enable_bus_master,
-        .start_dma        = device::start_dma,
-        .clear_interrupts = device::clear_interrupts,
-    },
-}};
-
-[[nodiscard]] constexpr auto backend_for(dma::DeviceId device_id) noexcept -> const Backend* {
-  return find_backend(kBackends, device_id);
-}
-
-[[nodiscard]] constexpr auto backend_known(dma::DeviceId device_id) noexcept -> bool {
-  return backend_for(device_id) != nullptr;
-}
-
-[[nodiscard]] auto backend_present(dma::DeviceId device_id) noexcept -> bool {
-  const Backend* backend = backend_for(device_id);
-  return backend != nullptr && backend->present();
-}
-
-[[nodiscard]] auto backend_configure(dma::DeviceId device_id) noexcept -> bool {
-  const Backend* backend = backend_for(device_id);
-  return backend != nullptr && backend->configure();
-}
-
-[[nodiscard]] auto backend_quiesce(dma::DeviceId device_id) noexcept -> bool {
-  const Backend* backend = backend_for(device_id);
-  return backend != nullptr && backend->quiesce();
-}
-
-[[nodiscard]] auto backend_drained(dma::DeviceId device_id) noexcept -> bool {
-  const Backend* backend = backend_for(device_id);
-  return backend != nullptr && backend->drained();
-}
-
-[[nodiscard]] auto backend_reset(dma::DeviceId device_id) noexcept -> bool {
-  const Backend* backend = backend_for(device_id);
-  if (backend == nullptr || backend->reset_capability == dma::ResetCapability::kNone) {
-    return false;
-  }
-  return backend->reset_capability == dma::ResetCapability::kQuiesce || (backend->reset != nullptr && backend->reset());
-}
-
-[[nodiscard]] auto backend_resume(dma::DeviceId device_id) noexcept -> bool {
-  const Backend* backend = backend_for(device_id);
-  return backend != nullptr && backend->resume();
-}
-
-[[nodiscard]] auto backend_start(dma::DeviceId device_id, std::uint64_t source, std::uint64_t destination,
-                                 std::uint64_t count, bool to_ram) noexcept -> bool {
-  const Backend* backend = backend_for(device_id);
-  return backend != nullptr && backend->start_dma(source, destination, count, to_ram);
-}
-
-void backend_clear_interrupts(dma::DeviceId device_id) noexcept {
-  if (const Backend* backend = backend_for(device_id); backend != nullptr) {
-    backend->clear_interrupts();
-  }
-}
+// The device states how it resets. Draining is the only reset this component performs, so a board whose
+// device needs another cannot carry it.
+static_assert(device::kResetCapability == dma::ResetCapability::kQuiesce, "the board's DMA device resets by draining");
 
 [[nodiscard]] auto interrupt_for_device(dma::DeviceId device_id) noexcept -> const dma::DeviceInterrupt* {
   for (const dma::DeviceInterrupt& interrupt : dma::device_interrupt_table()) {
@@ -143,7 +79,7 @@ void mask_interrupt(dma::DeviceId device_id) noexcept {
 void reset_interrupt(dma::DeviceId device_id) noexcept {
   if (const dma::DeviceInterrupt* interrupt = interrupt_for_device(device_id); interrupt != nullptr) {
     static_cast<void>(gic::mask_spi(interrupt->physical_intid));
-    backend_clear_interrupts(device_id);
+    device::clear_interrupts();
     static_cast<void>(gic::clear_pending_spi(interrupt->physical_intid));
   }
 }
@@ -232,7 +168,7 @@ void fail_vm(VmId vm, const char* reason) noexcept {
   }
   for (const dma::DeviceId device_id : scan.devices()) {
     reset_interrupt(device_id);
-    static_cast<void>(backend_quiesce(device_id));
+    static_cast<void>(device::disable_bus_master()); // best effort: the VM is isolated either way
   }
   static_cast<void>(smmu::quarantine_vm(vm));
   console::line("[dma] VM ", console::Dec{vm.raw()}, " isolated: ", reason, "\n");
@@ -248,16 +184,9 @@ void fail_vm(VmId vm, const char* reason) noexcept {
     return quiesce_result(scan.verdict);
   }
 
-  for (const dma::DeviceId device_id : scan.devices()) {
-    if (!backend_drained(device_id)) {
-      return QuiesceResult::kPending;
-    }
-  }
-  for (const dma::DeviceId device_id : scan.devices()) {
-    if (!backend_reset(device_id)) {
-      fail_vm(vm, "device reset");
-      return QuiesceResult::kFailed;
-    }
+  // The registry holds only the board's device, and draining resets it.
+  if (scan.count != 0 && !drained()) {
+    return QuiesceResult::kPending;
   }
 
   ScanOutcome detaching{};
@@ -295,14 +224,10 @@ void fail_vm(VmId vm, const char* reason) noexcept {
 // single-core, and prepare_interrupt programs the GIC — hardware MMIO
 // must not sit under the registry spinlock.
 [[nodiscard]] auto probe_device(dma::DeviceId device_id, VmId owner_vm) noexcept -> State {
-  if (!backend_present(device_id)) {
-    return backend_known(device_id) ? State::kUnavailable : State::kFailed;
+  if (!device::present()) {
+    return State::kUnavailable;
   }
-  if (backend_for(device_id)->reset_capability == dma::ResetCapability::kNone) {
-    console::write("[dma] device has no safe reset capability\n");
-    return State::kFailed;
-  }
-  if (!backend_configure(device_id)) {
+  if (!device::configure_bar()) {
     console::write("[dma] device configuration failed\n");
     return State::kFailed;
   }
@@ -314,17 +239,14 @@ void fail_vm(VmId vm, const char* reason) noexcept {
 }
 
 void init() noexcept {
-  const BackendPolicyCheck policy =
-      validate_backend_policy(dma::assignment_table(), dma::device_capability_table(), kBackends, kMaxDevices);
-  bool valid = policy.ok();
+  bool valid = false;
   {
     sync::Guard guard{g_lock}; // every registry mutation takes the lock, init included
-    valid            = valid && g_registry.load(dma::assignment_table(), vm_id);
+    valid            = g_registry.load(dma::assignment_table(), device::kDmaDeviceId, vm_id);
     g_registry_valid = valid;
   }
   if (!valid) {
-    console::write(policy.ok() ? "[dma] device registry configuration failed\n"
-                               : "[dma] backend policy configuration failed\n");
+    console::write("[dma] device registry configuration failed\n");
     return;
   }
 
@@ -374,7 +296,7 @@ auto begin_quiesce(VmId vm) noexcept -> QuiesceResult {
 
   for (const dma::DeviceId device_id : scan.devices()) {
     reset_interrupt(device_id);
-    if (!backend_quiesce(device_id)) {
+    if (!device::disable_bus_master()) {
       fail_vm(vm, "bus-master disable");
       return QuiesceResult::kFailed;
     }
@@ -406,14 +328,12 @@ auto poll_quiesce(VmId vm) noexcept -> QuiesceResult {
   if (scan.count == 0) {
     return QuiesceResult::kComplete;
   }
-  for (const dma::DeviceId device_id : scan.devices()) {
-    if (!backend_drained(device_id)) {
-      if (hyp_timer::now() < deadline) {
-        return QuiesceResult::kPending;
-      }
-      fail_vm(vm, "device drain timeout");
-      return QuiesceResult::kFailed;
+  if (!drained()) {
+    if (hyp_timer::now() < deadline) {
+      return QuiesceResult::kPending;
     }
+    fail_vm(vm, "device drain timeout");
+    return QuiesceResult::kFailed;
   }
   return complete_quiesce(vm);
 }
@@ -450,7 +370,7 @@ auto resume_vm(VmId vm, std::uint64_t generation) noexcept -> bool {
       fail_vm(vm, "interrupt prepare");
       return false;
     }
-    if (!backend_resume(device_id)) {
+    if (!device::enable_bus_master()) {
       fail_vm(vm, "bus-master enable");
       return false;
     }
@@ -492,7 +412,7 @@ auto start_dma(dma::DeviceId device_id, VmId vm, std::uint64_t generation, std::
   const Entry* entry = g_registry.find(device_id);
   const bool   ok = g_registry_valid && entry != nullptr && entry->owner_vm == vm && entry->state == State::kActive &&
                   generation != 0U && entry->generation == generation &&
-                  backend_start(device_id, source, destination, count, to_ram);
+                  device::start_dma(source, destination, count, to_ram);
   // A transaction leaving the device for the SMMU. The address is the
   // one the device is given, which is the IPA the SMMU translates.
   if (ok) {

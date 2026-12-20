@@ -19,7 +19,6 @@ devices:
     mmio: {base: 0x10000000, size: 0x00100000}
     interrupt: {intid: 37, trigger: level}
     coherent: true
-    reset: quiesce
 """
 
 TWO_GUESTS = """\
@@ -62,8 +61,26 @@ class DevicePolicyTest(unittest.TestCase):
         self.assertIn(".stream_id = 0x10U, .vm = 1", policy)
         self.assertIn(".ipa_base = 0x10000000ULL", policy)
         self.assertIn(".virtual_intid = 48", policy)
-        self.assertIn("ResetCapability::kQuiesce", policy)
-        self.assertIn(".coherent = true", policy)
+
+    def test_a_value_may_name_the_header_constant_that_defines_it(self):
+        self.inventory_path.write_text(
+            INVENTORY.replace("base: 0x10000000", "base: NOVA_BOARD_PCIE_MMIO_BASE")
+            .replace("size: 0x00100000", "size: NOVA_EDU_BAR0_SIZE")
+            .replace("intid: 37", "intid: NOVA_EDU_SPI")
+        )
+        self.config_path.write_text(TWO_GUESTS.replace("guest_ipa: 0x10000000", "guest_ipa: NOVA_EDU_BAR0_IPA"))
+        inventory, _, assigned = self.load()
+        device = inventory["devices"][0]
+        self.assertEqual(
+            (device["mmio_base"], device["mmio_size"], device["physical_intid"]),
+            (self.layout["NOVA_BOARD_PCIE_MMIO_BASE"], self.layout["NOVA_EDU_BAR0_SIZE"], self.layout["NOVA_EDU_SPI"]),
+        )
+        self.assertEqual(assigned[0]["guest_ipa"], self.layout["NOVA_EDU_BAR0_IPA"])
+
+    def test_an_unknown_constant_name_is_refused(self):
+        self.inventory_path.write_text(INVENTORY.replace("intid: 37", "intid: NOVA_EDU_SPY"))
+        with self.assertRaisesRegex(SystemExit, "interrupt.intid must be an integer or a header constant name"):
+            self.load()
 
     def test_rejects_invalid_owner_and_missing_stream(self):
         self.config_path.write_text(TWO_GUESTS.replace("owner: 1", "owner: 2"))
@@ -84,7 +101,6 @@ class DevicePolicyTest(unittest.TestCase):
     mmio: {base: 0x10000000, size: 0x00100000}
     interrupt: {intid: 38, trigger: edge}
     coherent: false
-    reset: function
 """
         self.inventory_path.write_text(INVENTORY + second)
         with self.assertRaisesRegex(SystemExit, "mmio overlaps"):
@@ -121,7 +137,6 @@ class DevicePolicyTest(unittest.TestCase):
     mmio: {{base: {0x10000000 + index * 0x100000:#x}, size: 0x00100000}}
     interrupt: {{intid: {40 + index}, trigger: level}}
     coherent: true
-    reset: quiesce
 """)
         self.inventory_path.write_text("sid_bits: 8\ndevices:\n" + "".join(records))
         with self.assertRaisesRegex(

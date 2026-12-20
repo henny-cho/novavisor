@@ -1,4 +1,3 @@
-#include "dma_device/backend_model.hpp"
 #include "dma_device/lifecycle_model.hpp"
 #include "nova/abi/guest.hpp"
 
@@ -22,58 +21,41 @@ constexpr auto two_vms(std::uint64_t raw) noexcept -> std::optional<VmId> {
   return raw < 2 ? VmId::from(raw) : std::nullopt;
 }
 
-bool ok() noexcept {
-  return true;
-}
-
-bool start(std::uint64_t, std::uint64_t, std::uint64_t, bool) noexcept {
-  return true;
-}
-
-void clear() noexcept {
-}
-
-constexpr auto backend(nova::dma::DeviceId device_id, nova::dma::ResetCapability reset) noexcept
-    -> nova::dma_device::Backend {
-  return {
-      .device_id        = device_id,
-      .reset_capability = reset,
-      .present          = ok,
-      .configure        = ok,
-      .quiesce          = ok,
-      .drained          = ok,
-      .reset            = reset == nova::dma::ResetCapability::kFunction ? ok : nullptr,
-      .resume           = ok,
-      .start_dma        = start,
-      .clear_interrupts = clear,
-  };
-}
+// The one device the board drives.
+constexpr nova::dma::DeviceId kBoardDevice = 1;
 
 TEST(DmaDeviceRegistry, GroupsMultipleStreamsByDevice) {
   constexpr std::array assignments{
-      nova::dma::Assignment{.device_id = 1, .stream_id = 0x10, .vm = 0},
-      nova::dma::Assignment{.device_id = 1, .stream_id = 0x11, .vm = 0},
+      nova::dma::Assignment{.device_id = kBoardDevice, .stream_id = 0x10, .vm = 1},
+      nova::dma::Assignment{.device_id = kBoardDevice, .stream_id = 0x11, .vm = 1},
+  };
+  Registry<4> registry;
+  EXPECT_TRUE(registry.load(assignments, kBoardDevice, two_vms));
+  ASSERT_EQ(registry.entries().size(), 1U);
+  EXPECT_EQ(registry.find(kBoardDevice)->owner_vm, kVm1);
+}
+
+TEST(DmaDeviceRegistry, LoadRejectsADeviceTheBoardDoesNotDrive) {
+  constexpr std::array assignments{
+      nova::dma::Assignment{.device_id = kBoardDevice, .stream_id = 0x10, .vm = 0},
       nova::dma::Assignment{.device_id = 2, .stream_id = 0x20, .vm = 1},
   };
   Registry<4> registry;
-  EXPECT_TRUE(registry.load(assignments, two_vms));
-  ASSERT_EQ(registry.entries().size(), 2U);
-  EXPECT_EQ(registry.find(1)->owner_vm, kVm0);
-  EXPECT_EQ(registry.find(2)->owner_vm, kVm1);
+  EXPECT_FALSE(registry.load(assignments, kBoardDevice, two_vms));
+  EXPECT_TRUE(registry.entries().empty());
 }
 
 TEST(DmaDeviceRegistry, LoadRejectsAnUnconfiguredOwnerWhole) {
   constexpr std::array unconfigured{
-      nova::dma::Assignment{.device_id = 1, .stream_id = 0x10, .vm = 0},
-      nova::dma::Assignment{.device_id = 2, .stream_id = 0x20, .vm = 2}, // in bound, not configured
+      nova::dma::Assignment{.device_id = kBoardDevice, .stream_id = 0x10, .vm = 2}, // in bound, not configured
   };
   constexpr std::array unowned{
-      nova::dma::Assignment{.device_id = 1, .stream_id = 0x10, .vm = nova::dma::kNoVm},
+      nova::dma::Assignment{.device_id = kBoardDevice, .stream_id = 0x10, .vm = nova::dma::kNoVm},
   };
   Registry<4> registry;
-  EXPECT_FALSE(registry.load(unconfigured, two_vms));
+  EXPECT_FALSE(registry.load(unconfigured, kBoardDevice, two_vms));
   EXPECT_TRUE(registry.entries().empty()); // reset, never half-loaded
-  EXPECT_FALSE(registry.load(unowned, two_vms));
+  EXPECT_FALSE(registry.load(unowned, kBoardDevice, two_vms));
   EXPECT_TRUE(registry.entries().empty());
 }
 
@@ -110,46 +92,6 @@ TEST(DmaDeviceRegistry, RequiresEveryOwnedDeviceAtTheCurrentGeneration) {
   EXPECT_FALSE(registry.owner_active(kVm0, 4));
   EXPECT_EQ(registry.find(1)->generation, 0U);
   EXPECT_EQ(registry.find(2)->state, State::kFailed);
-}
-
-TEST(DmaDeviceBackend, ValidatesAssignedCapabilitiesAndOperations) {
-  constexpr std::array assignments{
-      nova::dma::Assignment{.device_id = 1, .stream_id = 0x10, .vm = 0},
-      nova::dma::Assignment{.device_id = 1, .stream_id = 0x11, .vm = 0},
-      nova::dma::Assignment{.device_id = 2, .stream_id = 0x20, .vm = 1},
-  };
-  constexpr std::array capabilities{
-      nova::dma::DeviceCapability{.device_id = 1, .reset = nova::dma::ResetCapability::kQuiesce, .coherent = true},
-      nova::dma::DeviceCapability{.device_id = 2, .reset = nova::dma::ResetCapability::kFunction, .coherent = false},
-  };
-  constexpr std::array backends{
-      backend(1, nova::dma::ResetCapability::kQuiesce),
-      backend(2, nova::dma::ResetCapability::kFunction),
-  };
-  EXPECT_TRUE(nova::dma_device::validate_backend_policy(assignments, capabilities, backends, 8).ok());
-}
-
-TEST(DmaDeviceBackend, RejectsCapacityMissingBackendAndResetMismatch) {
-  constexpr std::array assignments{
-      nova::dma::Assignment{.device_id = 1, .stream_id = 0x10, .vm = 0},
-  };
-  constexpr std::array capabilities{
-      nova::dma::DeviceCapability{.device_id = 1, .reset = nova::dma::ResetCapability::kFunction, .coherent = true},
-  };
-  constexpr std::array no_backends{backend(2, nova::dma::ResetCapability::kQuiesce)};
-  EXPECT_EQ(nova::dma_device::validate_backend_policy(assignments, capabilities, no_backends, 8).error,
-            nova::dma_device::BackendPolicyError::kMissingBackend);
-
-  constexpr std::array mismatch{backend(1, nova::dma::ResetCapability::kQuiesce)};
-  EXPECT_EQ(nova::dma_device::validate_backend_policy(assignments, capabilities, mismatch, 8).error,
-            nova::dma_device::BackendPolicyError::kResetMismatch);
-  EXPECT_EQ(nova::dma_device::validate_backend_policy(assignments, capabilities, mismatch, 0).error,
-            nova::dma_device::BackendPolicyError::kCapacity);
-
-  auto incomplete  = backend(1, nova::dma::ResetCapability::kFunction);
-  incomplete.reset = nullptr;
-  EXPECT_EQ(nova::dma_device::validate_backend_policy(assignments, capabilities, std::span{&incomplete, 1}, 8).error,
-            nova::dma_device::BackendPolicyError::kInvalidBackend);
 }
 
 } // namespace

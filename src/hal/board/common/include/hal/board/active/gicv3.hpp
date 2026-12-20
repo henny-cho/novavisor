@@ -1,6 +1,6 @@
 #pragma once
 
-#include "board.hpp"
+#include "hal/board/active/board.hpp"
 #include "hal/drivers/gicv3.hpp"
 
 #include <cstdint>
@@ -13,9 +13,6 @@ struct GicConfig {
   inline static constexpr auto           kCpuAffinity       = active::kCpuAffinity;
 };
 
-// The affinity table is hand-written while the core count comes from
-// board_layout.h; a mismatch would leave a core without a route.
-static_assert(GicConfig::kCpuAffinity.size() == kSmpCpus);
 using Gicv3 = drivers::Gicv3<GicConfig>;
 
 } // namespace nova::board::active

@@ -92,6 +92,7 @@ if(CMAKE_CROSSCOMPILING)
     set(NOVA_BOARD_INCLUDE_DIR "${NOVA_BOARD_DIR}/include")
     nova_validate_selection_paths()
     include("${NOVA_BOARD_DIR}/board.cmake")
+    nova_resolve_board_dirs()
     include("${CMAKE_SOURCE_DIR}/src/projects/tiers.cmake")
     include("${NOVA_PROJECT_DIR}/project.cmake")
     nova_validate_platform_manifest()
@@ -134,7 +135,7 @@ if(CMAKE_CROSSCOMPILING)
     )
 
     # Only the selected architecture and board enter the build graph.
-    add_subdirectory("${NOVA_BOARD_DIR}" "${CMAKE_BINARY_DIR}/platform/board")
+    nova_add_board_target()
     add_subdirectory("${NOVA_ARCH_DIR}" "${CMAKE_BINARY_DIR}/platform/arch")
     nova_validate_platform_targets()
     # What hal and components share: nova/ and hal/ from the src root plus the selected board's and arch's

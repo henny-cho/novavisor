@@ -1,10 +1,10 @@
 #pragma once
 
-// C++ view of the N1SDP memory map. board_layout.h is the single source
-// (it must stay preprocessor-only for the linker script); this header
-// just gives its values typed names.
+// Typed view of the active board's board_layout.h, shared by every board. The layout stays
+// preprocessor-only for the linker script and is found through the search path, so each board's own
+// include dir supplies it.
 
-#include "board_layout.h"
+#include "hal/board/active/board_layout.h"
 
 #include <array>
 #include <cstddef>
@@ -20,14 +20,16 @@ inline constexpr std::string_view kName = NOVA_BOARD_NAME;
 inline constexpr std::uintptr_t kUart0Base = NOVA_BOARD_UART0_BASE;
 inline constexpr std::uint32_t  kUartIntid = NOVA_BOARD_UART0_INTID;
 
-inline constexpr std::uintptr_t kGicdBase = NOVA_BOARD_GICD_BASE;
-inline constexpr std::uintptr_t kGicrBase = NOVA_BOARD_GICR_BASE;
+inline constexpr std::uintptr_t kGicdBase = NOVA_BOARD_GICD_BASE; // distributor
+inline constexpr std::uintptr_t kGicrBase = NOVA_BOARD_GICR_BASE; // redistributor frame, CPU 0
+
 inline constexpr std::uintptr_t kSmmuBase = NOVA_BOARD_SMMU_BASE;
 
-// Physical MPIDR affinities, indexed by core (two dual-core clusters).
-// gicv3.hpp asserts the element count against NOVA_BOARD_SMP_CPUS.
+// Physical MPIDR affinities, indexed by core. The linker script sizes stacks by the count and boot.S
+// matches the boot core by MPIDR, so both must agree with the table.
 inline constexpr std::size_t kSmpCpus     = NOVA_BOARD_SMP_CPUS;
-inline constexpr std::array  kCpuAffinity = {0x00000000ULL, 0x00000100ULL, 0x00010000ULL, 0x00010100ULL};
+inline constexpr auto        kCpuAffinity = std::to_array<std::uint64_t>({NOVA_BOARD_CPU_AFFINITY});
+static_assert(kCpuAffinity.size() == kSmpCpus && kCpuAffinity[0] == NOVA_BOARD_BOOT_MPIDR);
 
 inline constexpr std::uint64_t kGuestPaBase      = NOVA_BOARD_GUEST_PA_BASE;
 inline constexpr std::uint64_t kGuestPaSize      = NOVA_BOARD_GUEST_PA_SIZE;

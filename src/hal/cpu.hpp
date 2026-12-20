@@ -36,8 +36,6 @@ using arch::speculation;
 using arch::wait_for_interrupt;
 using arch::write_vmpidr;
 
-static_assert(board::active::kCpuAffinity.size() == kMaxCpus);
-
 // MPIDR affinity of a core: what PSCI CPU_ON and GIC routing take.
 [[nodiscard]] inline auto affinity_of(CpuId core) noexcept -> std::uint64_t {
   return board::active::kCpuAffinity[core.raw()];

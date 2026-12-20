@@ -12,11 +12,11 @@ from __future__ import annotations
 import json
 import unittest
 
-from novakit.image import abi
+from novakit.image import abi, dtb
 from novakit.services.workbench import hardware
 from tests import REPO
 
-BOARDS = sorted(path.name for path in hardware.BOARD_DIR.iterdir() if path.is_dir())
+BOARDS = sorted(path.name for path in hardware.BOARD_DIR.iterdir() if (path / "board.cmake").is_file())
 
 
 class BoardMapTest(unittest.TestCase):
@@ -53,8 +53,7 @@ class BoardMapTest(unittest.TestCase):
         """The compatible became the label; carried on past that it was a
         second copy nobody read. The streams stay: they are what ties a
         device to a row of the SMMU stream table."""
-        inventory = hardware.load_inventory(hardware.inventory_path(self.board))
-        devices = {str(entry["id"]): entry for entry in inventory["devices"]}
+        devices = {entry["id"]: entry for entry in self.inventory()["devices"]}
         blocks = [block for block in self.map["blocks"] if block["id"] in devices]
         self.assertTrue(blocks)
         for block in blocks:
@@ -63,6 +62,10 @@ class BoardMapTest(unittest.TestCase):
                 self.assertNotIn("compatible", block)
                 self.assertEqual(block["label"], device["compatible"].split(",")[-1].upper())
                 self.assertEqual(block["streams"], device["streams"])
+
+    def inventory(self) -> dict:
+        values = dtb.read_layout(abi.GUEST_LAYOUT, self.header)
+        return dtb.load_inventory(hardware.inventory_path(self.board), values)
 
     def test_one_redistributor_frame_per_pe(self):
         # The UI places GICR·n under pCPUn by index alone; a frame count
@@ -103,20 +106,16 @@ class BoardMapTest(unittest.TestCase):
                 self.assertGreater(region["size"], 0)
                 cursor = region["base"] + region["size"]
 
-    def test_the_device_inventory_agrees_with_the_guest_abi(self):
-        # device_inventory.yml restates the guest-visible EDU window
-        # because it is plain generator input and cannot include the
-        # header. Until now that agreement was asserted only by a comment.
-        inventory = hardware.load_inventory(hardware.inventory_path(self.board))
-        edu = next(
-            device for device in inventory["devices"] if device["compatible"] == "qemu,edu"
-        )
-        values = abi.read_defines(
-            abi.GUEST_LAYOUT, ["NOVA_EDU_BAR0_IPA", "NOVA_EDU_BAR0_SIZE", "NOVA_EDU_SPI"]
-        )
-        self.assertEqual(edu["mmio"]["base"], values["NOVA_EDU_BAR0_IPA"])
-        self.assertEqual(edu["mmio"]["size"], values["NOVA_EDU_BAR0_SIZE"])
-        self.assertEqual(edu["interrupt"]["intid"], values["NOVA_EDU_SPI"])
+    def test_the_device_inventory_resolves_to_the_headers(self):
+        # device_inventory.yml names the constants instead of restating them; the parse is what the
+        # generator and this map both read.
+        edu = next(device for device in self.inventory()["devices"] if device["compatible"] == "qemu,edu")
+        values = abi.read_defines(abi.GUEST_LAYOUT, ["NOVA_EDU_BAR0_SIZE", "NOVA_EDU_SPI"])
+        values |= abi.read_defines(self.header, ["NOVA_BOARD_PCIE_MMIO_BASE", "NOVA_BOARD_EDU_DEVICE_ID"])
+        self.assertEqual(edu["mmio_base"], values["NOVA_BOARD_PCIE_MMIO_BASE"])
+        self.assertEqual(edu["mmio_size"], values["NOVA_EDU_BAR0_SIZE"])
+        self.assertEqual(edu["physical_intid"], values["NOVA_EDU_SPI"])
+        self.assertEqual(edu["device_id"], values["NOVA_BOARD_EDU_DEVICE_ID"])
 
     def test_the_map_survives_the_wire(self):
         # It travels inside the topo snapshot; a value JSON cannot carry

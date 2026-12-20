@@ -38,6 +38,13 @@ GRANULE = REPO / "src" / "nova" / "arch" / "granule.hpp"
 GIC_SPI = REPO / "src" / "nova" / "arch" / "gicv3" / "spi.hpp"
 
 
+SRC = REPO / "src"
+_INCLUDE = re.compile(r'^#include\s+"([^"]+)"[^\n]*$', re.MULTILINE)
+# An integer #define value: one literal, its C suffix, and nothing after it but a comment. A list such as
+# a CPU affinity table is not one integer, so both readers refuse it alike.
+_DEFINE_VALUE = r"(0[xX][0-9a-fA-F]+|\d+)[uUlL]*\s*(?:/[*/].*)?$"
+
+
 def _text(path: Path) -> str:
     """Read a header, and remember that it was read.
 
@@ -48,16 +55,28 @@ def _text(path: Path) -> str:
     return path.read_text()
 
 
+def _macro_text(path: Path, seen: frozenset[Path] = frozenset()) -> str:
+    """A header with each project header it includes expanded in place.
+
+    Macro readers follow project includes the way the preprocessor does,
+    so a board_layout.h over its machine.h reads whole.
+    """
+
+    def expand(match: re.Match[str]) -> str:
+        included = SRC / match.group(1)
+        if not included.is_file() or included in seen or included == path:
+            return match.group(0)
+        return _macro_text(included, seen | {path})
+
+    return _INCLUDE.sub(expand, _text(path))
+
+
 def read_defines(path: Path, wanted: list[str]) -> dict[str, int]:
     """Pull integer #define constants from a platform header."""
-    text = _text(path)
+    text = _macro_text(path)
     values: dict[str, int] = {}
     for name in wanted:
-        match = re.search(
-            rf"^#define\s+{re.escape(name)}\s+(0[xX][0-9a-fA-F]+|\d+)",
-            text,
-            re.MULTILINE,
-        )
+        match = re.search(rf"^#define\s+{re.escape(name)}\s+{_DEFINE_VALUE}", text, re.MULTILINE)
         if match is None:
             raise ValueError(f"{name} not found in {path}")
         values[name] = int(match.group(1), 0)
@@ -80,9 +99,7 @@ def read_define_family(path: Path, prefix: str) -> dict[str, int]:
     return {
         match.group(1): int(match.group(2), 0)
         for match in re.finditer(
-            rf"^#define\s+({re.escape(prefix)}\w+)\s+(0[xX][0-9a-fA-F]+|\d+)",
-            _text(path),
-            re.MULTILINE,
+            rf"^#define\s+({re.escape(prefix)}\w+)\s+{_DEFINE_VALUE}", _macro_text(path), re.MULTILINE
         )
     }
 

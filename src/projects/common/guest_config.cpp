@@ -150,10 +150,6 @@ auto dma::device_interrupt_table() noexcept -> std::span<const dma::DeviceInterr
   return generated::kDeviceInterrupts;
 }
 
-auto dma::device_capability_table() noexcept -> std::span<const dma::DeviceCapability> {
-  return generated::kDeviceCapabilities;
-}
-
 auto dma::protected_pa_table() noexcept -> std::span<const dma::PhysicalRange> {
   return {g_protected_pa.data(), g_protected_pa_count};
 }

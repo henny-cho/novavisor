@@ -6,4 +6,4 @@ guests:
   - { name: zephyr, memory_size: 0x00800000, vcpus: 1, uart: vuart }
 
 devices:
-  - { id: edu0, owner: 0, guest_ipa: 0x10000000, virtual_intid: 37 }
+  - { id: edu0, owner: 0, guest_ipa: NOVA_EDU_BAR0_IPA, virtual_intid: NOVA_EDU_SPI }

@@ -27,6 +27,17 @@ def component_dir(name: str) -> Path:
     return matches[0].parent
 
 
+_VARIANT_OF = re.compile(r'^set\(NOVA_BOARD_VARIANT_OF\s+"?(\w+)"?\)', re.MULTILINE)
+
+
+def board_machine_dir(board: str) -> Path:
+    """The board whose machine this one runs, the way the build resolves it: board.cmake's
+    NOVA_BOARD_VARIANT_OF, else the board itself."""
+    boards = REPO / "src" / "hal" / "board"
+    variant = _VARIANT_OF.search((boards / board / "board.cmake").read_text())
+    return boards / (variant.group(1) if variant else board)
+
+
 # A version, a digest, a tag, a commit. Deliberately narrower than what
 # bash would accept: `$(…)`, backticks and `${…}` are all ordinary
 # characters to this file's own grammar but commands to the shell that

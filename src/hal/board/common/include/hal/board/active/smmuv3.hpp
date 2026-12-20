@@ -1,6 +1,6 @@
 #pragma once
 
-#include "board.hpp"
+#include "hal/board/active/board.hpp"
 #include "hal/drivers/smmuv3.hpp"
 
 namespace nova::board::active {

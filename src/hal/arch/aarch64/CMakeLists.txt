@@ -25,10 +25,11 @@ set_source_files_properties(lib/string.cpp PROPERTIES COMPILE_OPTIONS "-fno-buil
 # The linker script is preprocessed from a template so the RAM window comes from the board's
 # board_layout.h. -P strips linemarkers, -x c preprocesses it as C; the depfile lists every header read.
 set(NOVA_LINKER_SCRIPT "${CMAKE_CURRENT_BINARY_DIR}/linker.ld")
+list(TRANSFORM NOVA_BOARD_INCLUDE_DIRS PREPEND "-I" OUTPUT_VARIABLE board_include_flags)
 add_custom_command(
     OUTPUT ${NOVA_LINKER_SCRIPT}
     COMMAND ${CMAKE_C_COMPILER} -E -P -x c
-            -I${NOVA_BOARD_INCLUDE_DIR}
+            ${board_include_flags}
             -I${CMAKE_SOURCE_DIR}/src
             -MD -MF ${NOVA_LINKER_SCRIPT}.d -MT ${NOVA_LINKER_SCRIPT}
             ${CMAKE_CURRENT_SOURCE_DIR}/boot/linker.ld.S -o ${NOVA_LINKER_SCRIPT}

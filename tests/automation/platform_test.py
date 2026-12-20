@@ -224,9 +224,6 @@ class PlatformContractTests(unittest.TestCase):
             "add_library(nova_arch_active INTERFACE)\n"
             "add_custom_target(nova_arch_linker_script)\n"
         )
-        (self.board / "CMakeLists.txt").write_text(
-            "add_library(nova_board INTERFACE)\n"
-        )
         (self.board / "board.cmake").write_text(
             'set(NOVA_BOARD_ARCH "test_arch")\n'
             'set(NOVA_BOARD_BUILD_CPU_PROFILE "a57-baseline")\n'
@@ -234,17 +231,6 @@ class PlatformContractTests(unittest.TestCase):
             "set(NOVA_BOARD_CAPABILITIES gicv3 smmuv3 dma)\n"
         )
         (self.board / "device_inventory.yml").write_text("devices: []\n")
-        facade = self.board / "include" / "hal" / "board" / "active"
-        facade.mkdir(parents=True)
-        for name in (
-            "board.hpp",
-            "board_layout.h",
-            "gicv3.hpp",
-            "uart.hpp",
-            "smmuv3.hpp",
-            "dma_device.hpp",
-        ):
-            (facade / name).write_text("#pragma once\n")
         # The fixture's tiers and what each component requires, declared through the build's own
         # nova_add_component the way the component CMakeLists do.
         (self.source / "tiers.cmake").write_text(
@@ -292,6 +278,8 @@ class PlatformContractTests(unittest.TestCase):
                 set(NOVA_BOARD_INCLUDE_DIR "${{NOVA_BOARD_DIR}}/include")
                 nova_validate_selection_paths()
                 include("${{NOVA_BOARD_DIR}}/board.cmake")
+                nova_resolve_board_dirs()
+                message(STATUS "machine=${{NOVA_BOARD_MACHINE_DIR}}")
                 include("${{CMAKE_SOURCE_DIR}}/tiers.cmake")
                 include("${{NOVA_PROJECT_DIR}}/project.cmake")
                 nova_validate_platform_manifest()
@@ -303,7 +291,7 @@ class PlatformContractTests(unittest.TestCase):
                     nova_add_component(${{component}} REQUIRES ${{requires_${{component}}}})
                 endforeach()
                 nova_validate_capabilities()
-                add_subdirectory("${{NOVA_BOARD_DIR}}" board-build)
+                nova_add_board_target()
                 add_subdirectory("${{NOVA_ARCH_DIR}}" arch-build)
                 set(NOVA_LINKER_SCRIPT "${{CMAKE_BINARY_DIR}}/linker.ld")
                 nova_validate_platform_targets()
@@ -330,11 +318,8 @@ class PlatformContractTests(unittest.TestCase):
         self.assertIn("components=core_gic;vgic;smmu;dma_device\n", self.configure())
 
     def test_project_without_smmu_or_dma_is_valid(self):
-        # The board's own smmuv3 and dma facades are then not required either.
         self.write_project_manifest("gic")
         self.write_board_capabilities("gicv3")
-        for name in ("smmuv3.hpp", "dma_device.hpp"):
-            (self.board / "include" / "hal" / "board" / "active" / name).unlink()
         self.configure()
 
     def test_invalid_arch_board_and_project_are_rejected(self):
@@ -366,13 +351,29 @@ class PlatformContractTests(unittest.TestCase):
                 self.assertIn(f"components={expected}\n", self.configure(None, "-DNOVA_DIAG=ON"))
                 subprocess.run(["cmake", "-E", "remove_directory", str(self.build)])
 
-    def test_missing_active_facade_is_rejected(self):
-        (self.board / "include" / "hal" / "board" / "active" / "gicv3.hpp").unlink()
-        self.configure("missing active facade 'gicv3.hpp'")
-
     def test_missing_platform_target_is_rejected(self):
-        (self.board / "CMakeLists.txt").write_text("")
-        self.configure("missing target 'nova_board'")
+        (self.arch / "CMakeLists.txt").write_text("add_library(nova_arch INTERFACE)\n")
+        self.configure("missing target 'nova_arch_active'")
+
+    def test_board_without_inventory_is_rejected(self):
+        (self.board / "device_inventory.yml").unlink()
+        self.configure("does not provide a device inventory")
+
+    def test_variant_board_reads_machine_inventory(self):
+        # A variant keeps only its memory map and manifest; the machine it varies supplies the rest.
+        variant = self.source / "board" / "test_variant"
+        variant.mkdir()
+        (variant / "board.cmake").write_text(
+            'include("${CMAKE_CURRENT_LIST_DIR}/../test_board/board.cmake")\n'
+            'set(NOVA_BOARD_VARIANT_OF "test_board")\n'
+        )
+        (self.project / "project.cmake").write_text(
+            'set(NOVA_PROJECT_ARCH "test_arch")\n'
+            'set(NOVA_PROJECT_BOARD "test_variant")\n'
+            'set(NOVA_PROJECT_TIER "full")\n'
+        )
+        self.write_root(board="test_variant")
+        self.assertRegex(self.configure(), r"machine=\S*/board/test_board\n")
 
 class SeamBoundaryTests(unittest.TestCase):
     """The scenario state machine is handed its non-console steps as

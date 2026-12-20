@@ -1,15 +1,11 @@
-# Generator input for novakit.image.dtb: plain data, so the guest-visible
-# EDU values are restated here rather than included. They must match
-# NOVA_EDU_BAR0_IPA / NOVA_EDU_BAR0_SIZE / NOVA_EDU_SPI in
-# nova/abi/guest_layout.h, which the C++ device backend derives from.
+# Generator input for novakit.image.dtb. Values name the header constants that define them.
 sid_bits: 8
 
 devices:
   - id: edu0
-    device_id: 0
+    device_id: NOVA_BOARD_EDU_DEVICE_ID
     compatible: "qemu,edu"
     streams: [0x10]
-    mmio: { base: 0x10000000, size: 0x00100000 } # NOVA_EDU_BAR0_IPA / _SIZE
-    interrupt: { intid: 37, trigger: level }     # NOVA_EDU_SPI
+    mmio: { base: NOVA_BOARD_PCIE_MMIO_BASE, size: NOVA_EDU_BAR0_SIZE }
+    interrupt: { intid: NOVA_EDU_SPI, trigger: level }
     coherent: true
-    reset: quiesce

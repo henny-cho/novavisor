@@ -51,7 +51,7 @@ function(nova_add_guest_project)
                 -o ${guest_dtb_dir}
                 --board-layout ${NOVA_BOARD_INCLUDE_DIR}/hal/board/active/board_layout.h
                 --cpu-compatible ${nova_cpu_presented_identity}
-                --inventory ${NOVA_BOARD_DIR}/device_inventory.yml
+                --inventory ${NOVA_BOARD_MACHINE_DIR}/device_inventory.yml
                 --payloads ${guest_payload_file}
                 --depfile ${guest_dtb_dir}/guest_dtbs.S.d
                 ${nova_dtb_psci_flag}

@@ -11,7 +11,15 @@ import shutil
 from collections.abc import Sequence
 from pathlib import Path
 
+from ..image import abi
+from . import config
+
 QEMU = os.environ.get("NOVA_QEMU", "qemu-system-aarch64")
+# The machine every run boots, read from its header: the image was built for these cores and this RAM.
+_MACHINE = abi.read_defines(
+    config.REPO / "src" / "hal" / "board" / "qemu_virt" / "machine.h",
+    ["NOVA_BOARD_SMP_CPUS", "NOVA_BOARD_PHYS_RAM_SIZE"],
+)
 # The CPU is not here: which core a run presents belongs to the image
 # that will run on it, and a default would be the one thing able to
 # disagree with what the compiler emitted.
@@ -19,12 +27,12 @@ MACHINE_ARGS = (
     "-machine",
     "virt,virtualization=on,gic-version=3,iommu=smmuv3,highmem-ecam=off",
     "-smp",
-    "2",
+    str(_MACHINE["NOVA_BOARD_SMP_CPUS"]),
     "-nographic",
     "-nic",
     "none",
     "-m",
-    "1024",
+    str(_MACHINE["NOVA_BOARD_PHYS_RAM_SIZE"] >> 20),
 )
 
 
