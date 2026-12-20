@@ -44,11 +44,20 @@ const SCHED = {
   src: "S",
   data: {
     values: [
-      { current: 3, fp: true, fp_trap: false, idling: false },
-      { current: 7, fp: false, fp_trap: false, idling: true },
+      { fp: 3, fp_trap: false, idling: false },
+      { fp: null, fp_trap: false, idling: true },
     ],
-    changed: { 1: { current: true } },
+    changed: { 1: { idling: true } },
   },
+};
+
+/* Which vCPU each of those cores holds: the vGIC's record, read beside the scheduler's. */
+const RESIDENT = {
+  kind: "snapshot",
+  topic: "vgic.resident",
+  ts: 1e9,
+  src: "S",
+  data: { values: [3, 7], changed: {} },
 };
 
 const chipNamed = (tabs, title) =>
@@ -99,16 +108,17 @@ describe("panel drawer", () => {
   it("lights the cells the mask named and no others", () => {
     const { panels, host } = harness();
     panels.apply(SCHED);
+    panels.apply(RESIDENT);
     panels.settle();
 
     const cores = findAll(host, "ptable")[0];
     assert.deepEqual(rowsOf(cores), [
-      ["0", "3", "—", "●", "·", "·"],
-      ["1", "7", "—", "·", "·", "●"],
+      ["0", "3", "—", "3", "·", "·"],
+      ["1", "7", "—", "—", "·", "●"],
     ]);
     /* The row number is computed here, so it never lights however much
        the reading beside it moved. */
-    assert.deepEqual(movedIn(cores), ["7"]);
+    assert.deepEqual(movedIn(cores), ["●"]);
   });
 
   it("counts the moved leaves on the tab, so a shut drawer says to open", () => {
@@ -474,7 +484,7 @@ describe("readings on the machine's clock", () => {
     topic,
     ts: 1e9,
     src: "S",
-    data: { values: [{ current: 1, fp: false, fp_trap: false, idling: false }], ts: at },
+    data: { values: [{ since: 1, fp: null, fp_trap: false, idling: false }], ts: at },
   });
 
   const header = (host) => find(host, "pfresh").textContent;

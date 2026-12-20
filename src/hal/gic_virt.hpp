@@ -27,11 +27,6 @@ inline constexpr std::uint64_t kIchHcrEn   = arch::gicv3::kIchHcrEn;
 inline constexpr std::uint64_t kIchHcrUie  = arch::gicv3::kIchHcrUie;
 inline constexpr std::uint64_t kIchHcrBase = arch::gicv3::kIchHcrEn | arch::gicv3::kIchHcrTc;
 
-// One-time bring-up of the virtual CPU interface (VMCR reset + HCR.En).
-inline void init() noexcept {
-  arch::gicv3::virtual_interface_init();
-}
-
 // Raw ICH_VTR_EL2 — vgic caches it and derives the emulated ICC_CTLR
 // view and the banked VMCR reset value (nova/arch/gicv3/vtr.hpp).
 inline auto vtr() noexcept -> std::uint64_t {

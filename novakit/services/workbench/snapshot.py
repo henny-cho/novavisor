@@ -289,13 +289,13 @@ def changed_mask(before, after):
     work this removes.
 
     Leaves, not containers: "the scheduler changed" is true of almost
-    every stop and says nothing, where the one cell holding `current` is
+    every stop and says nothing, where the one cell holding `idling` is
     the answer. A key present on one side only is a change too — a
     reading that grew or lost a field is exactly the kind of thing worth
     being told about — and so is one whose shape changed, which lands on
     the scalar comparison and comes back true.
 
-    A mask rather than a list of paths like `sched.cpu[1].current`,
+    A mask rather than a list of paths like `sched.cpu[1].idling`,
     because a renderer walking the value would then have to build that
     string to look itself up, and building it means implementing this
     function's grammar a second time in another language. Shaped the

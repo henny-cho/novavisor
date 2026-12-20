@@ -777,11 +777,9 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
       right.append(core, detail);
       const flow = el("span", "route-flow");
       flow.setAttribute("aria-hidden", "true");
-      const disagree = el("span", "disagree");
-      disagree.hidden = true;
-      route.append(left, flow, right, disagree);
+      route.append(left, flow, right);
       band.append(route);
-      live.routes.push({ route, who, state, detail, disagree });
+      live.routes.push({ route, who, state, detail });
     }
   }
 
@@ -1086,11 +1084,11 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
      whether the wires need touching at all, so twenty identical
      scheduler samples a second redraw nothing. */
   function residency() {
-    const cpus = value("sched.cpu") || [];
+    const resident = value("vgic.resident") || [];
     const next = new Map(); // vcpu slot -> cpu index
     const parts = [];
-    cpus.forEach((cpu, index) => {
-      const current = present(cpu?.current) ? Number(cpu.current) : null;
+    resident.forEach((slot, index) => {
+      const current = present(slot) ? Number(slot) : null;
       if (current !== null) next.set(current, index);
       parts.push(current === null ? "-" : current);
     });
@@ -1108,15 +1106,16 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
       link.title =
         cpu === undefined
           ? ""
-          : `s${link.slot} 거주 @ pCPU${cpu} — sched.cpu[${cpu}].current (S ${observationOf("sched.cpu")?.rate}Hz)`;
+          : `s${link.slot} 거주 @ pCPU${cpu} — vgic.resident[${cpu}] (S ${observationOf("vgic.resident")?.rate}Hz)`;
     }
   }
 
   function renderRoutes() {
     const cpus = value("sched.cpu") || [];
+    const resident = value("vgic.resident") || [];
     (live.routes || []).forEach((entry, index) => {
       const cpu = cpus[index];
-      const current = cpu && present(cpu.current) ? Number(cpu.current) : null;
+      const current = present(resident[index]) ? Number(resident[index]) : null;
       const online = (value("smp.online") || [])[index];
       entry.route.classList.toggle("idle", current === null);
       put(entry.who, current === null ? "—" : `vm${vmOfSlot(current)}.s${current}`);
@@ -1132,18 +1131,6 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
       );
       const fp = cpu && present(cpu.fp) ? `FP s${cpu.fp}` : "FP —";
       put(entry.detail, `${fp}${cpu?.fp_trap ? " · trap" : ""}`);
-      /* Two independent views of one fact: the scheduler's current
-         slot and the one the vGIC switched its state to. They cannot
-         legitimately differ, so a difference is the finding. */
-      const claimed = (value("vgic.resident") || [])[index];
-      const agree = (claimed ?? null) === current;
-      entry.disagree.hidden = agree;
-      if (!agree) {
-        const tip = `스케줄러 ${current === null ? "없음" : `s${current}`}` +
-          ` / vGIC ${claimed == null ? "없음" : `s${claimed}`}`;
-        put(entry.disagree, "불일치");
-        if (entry.disagree.title !== tip) entry.disagree.title = tip;
-      }
     });
   }
 
@@ -1394,13 +1381,13 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
   const painters = {
     routes: { render: renderRoutes, topics: ["sched.cpu", "vgic.resident", "smp.online"] },
     guests: { render: renderGuestMeta, topics: ["vm.generation"] },
-    vcpus: { render: renderVcpus, topics: ["sched.cpu", "sched.run", "sched.affinity"] },
+    vcpus: { render: renderVcpus, topics: ["vgic.resident", "sched.run", "sched.affinity"] },
     trap: { render: renderTrap, topics: ["ctx.syndrome"] },
     sched: { render: renderSched, topics: ["sched.slice"] },
     timer: { render: renderTimer, topics: ["timer.queue"] },
     vuart: { render: renderVuart, topics: ["dev.uart"] },
     ivc: { render: renderIvc, topics: ["ivc.page"] },
-    cores: { render: renderCores, topics: ["sched.cpu", "timer.programmed", "smp.online"] },
+    cores: { render: renderCores, topics: ["sched.cpu", "vgic.resident", "timer.programmed", "smp.online"] },
     lrs: { render: renderLrs, topics: ["vgic.lr", "vgic.capacity", "vgic.resident"] },
     vgic: { render: renderVgic, topics: ["vgic.token", "vgic.capacity", "vgic.dist"] },
     devices: { render: renderDevices, topics: ["dev.dma"] },

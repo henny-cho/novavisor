@@ -461,10 +461,6 @@ b{font-weight:700}
    hardware is read back on the next entry, not now. */
 .lrs.stale .ll{color:var(--warn)}
 .lrs.stale .ll::after{content:"~"}
-.disagree{
-  margin-left:6px;flex:none;border:1px solid var(--crit);border-radius:5px;padding:0 5px;
-  color:var(--crit);font-size:var(--fs-label)
-}
 
 .chip{
   min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--sunken);

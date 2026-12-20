@@ -6,6 +6,7 @@
 #include "hal/console.hpp"
 #include "hal/gic.hpp"
 #include "hal/gic_virt.hpp"
+#include "hal/panic.hpp"
 #include "hal/per_cpu.hpp"
 #include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
@@ -43,7 +44,8 @@ inline constexpr std::uint64_t kGicrIpaBase = NOVA_GICR_IPA_BASE;
 // banked per PE.
 DomainArray<VcpuSlot, CpuState> g_cpu;
 DomainArray<VcpuSlot, HwBank>   g_hw;
-PerCpu<std::optional<VcpuSlot>> g_resident; // empty until the core's first switch-in
+// Written only by load()/unload() on the owning core: the record cannot disagree with the hardware.
+PerCpu<std::optional<VcpuSlot>> g_resident;
 std::size_t                     g_lr_count   = 0;
 std::uint64_t                   g_vtr        = 0; // cached ICH_VTR_EL2 (boot-immutable)
 std::uint64_t                   g_vmcr_reset = 0; // vmcr_reset(g_vtr)
@@ -125,10 +127,8 @@ void flush(VcpuSlot index) noexcept {
   }
 }
 
+// Only the resident's EOIs are in the hardware, so only the resident is passed here.
 void drain_eois(VcpuSlot index) noexcept {
-  if (g_resident.local() != index) {
-    return;
-  }
   const std::uint64_t eisr = gic_virt::read_eisr();
   if (eisr == 0U) {
     return;
@@ -171,16 +171,16 @@ void log_raz_wi(const char* frame, std::uint64_t off) noexcept {
   console::write("\n");
 }
 
-void dist_mmio(MmioCall* call, std::uint64_t off) noexcept {
-  const std::optional<VcpuSlot> slot = g_resident.local();
-  if (!slot) { // unreachable: a guest cannot trap before its first switch-in
-    if (!call->write) {
-      call->value = 0;
-    }
-    log_raz_wi("GICD", off);
-    return;
+// A parked interface holds no guest state and signals nothing (ICH_HCR_EL2.En = 0).
+void park() noexcept {
+  gic_virt::write_hcr(0);
+  for (std::size_t i = 0; i < g_lr_count; ++i) {
+    gic_virt::write_lr(i, 0);
   }
-  const VmId  vm   = vm_of(*slot);
+}
+
+void dist_mmio(MmioCall* call, std::uint64_t off) noexcept {
+  const VmId  vm   = vm_of(trapping());
   DistState&  dist = g_dist[vm];
   WriteResult write{};
   bool        known = false;
@@ -220,15 +220,7 @@ void dist_mmio(MmioCall* call, std::uint64_t off) noexcept {
 // unmapped frames complete RAZ/WI (the guest's TYPER walk stops at Last
 // and never reaches them).
 void redist_mmio(MmioCall* call, std::uint64_t off) noexcept {
-  const std::optional<VcpuSlot> resident = g_resident.local();
-  if (!resident) { // unreachable: a guest cannot trap before its first switch-in
-    if (!call->write) {
-      call->value = 0;
-    }
-    log_raz_wi("GICR", off);
-    return;
-  }
-  const VmId                    vm    = vm_of(*resident);
+  const VmId                    vm    = vm_of(trapping());
   const RedistFrameRef          frame = decode_redist_frame(off, guest_table()[vm.raw()].vcpus);
   const std::optional<VcpuSlot> slot  = frame.valid ? vcpu_slot(vm, frame.vcpu) : std::nullopt;
   if (!slot) {
@@ -270,15 +262,11 @@ void redist_mmio(MmioCall* call, std::uint64_t off) noexcept {
 } // namespace
 
 void init_cpu() noexcept {
-  gic_virt::init(); // VMCR reset + HCR.En — ICH_* is banked per core
-  for (std::size_t i = 0; i < gic_virt::lr_count(); ++i) {
-    gic_virt::write_lr(i, 0); // reset state is UNKNOWN
-  }
+  park(); // ICH_* is banked per core and its LR reset state is UNKNOWN; load() brings VMCR and HCR
   gic::enable_ppi(gic_virt::kMaintenanceIntid);
 }
 
 void init() noexcept {
-  init_cpu();
   g_vtr        = gic_virt::vtr(); // boot-immutable (homogeneous cores)
   g_vmcr_reset = arch::gicv3::vmcr_reset(g_vtr);
   // The LR count is a hardware-derived array index: clamp it to the
@@ -287,6 +275,7 @@ void init() noexcept {
   for (std::size_t i = 0; const auto slot = VcpuSlot::from(i); ++i) {
     g_hw[*slot].vmcr = g_vmcr_reset;
   }
+  init_cpu();
   console::line("vGIC: ", console::Dec{g_lr_count}, " list registers, GICD/GICR emulation active\n");
 }
 
@@ -299,30 +288,45 @@ void cpu_reset(VcpuSlot index) noexcept {
   g_hw[index] = HwBank{.vmcr = g_vmcr_reset, .hcr = gic_virt::kIchHcrBase};
 }
 
-void cpu_save(VcpuSlot index) noexcept {
-  drain_eois(index);
-  CpuState& cpu = g_cpu[index];
-  for (std::size_t i = 0; i < g_lr_count; ++i) {
-    cpu.lr[i] = gic_virt::read_lr(i);
-  }
-  cpu.synced_at    = telemetry::last_turn();
-  g_hw[index].vmcr = gic_virt::read_vmcr();
-  g_hw[index].hcr  = gic_virt::read_hcr();
+auto resident() noexcept -> std::optional<VcpuSlot> {
+  return g_resident.local();
 }
 
-void cpu_restore(VcpuSlot index) noexcept {
-  flush(index); // self-heal a notification that raced an off/on transition
-  const CpuState& cpu = g_cpu[index];
+auto trapping() noexcept -> VcpuSlot {
+  const std::optional<VcpuSlot> slot = g_resident.local();
+  if (!slot) {
+    panic::fail("[vgic] guest trap on a core with no vCPU loaded");
+  }
+  return *slot;
+}
+
+void load(VcpuSlot slot) noexcept {
+  flush(slot); // self-heal a notification that raced an off/on transition
+  const CpuState& cpu = g_cpu[slot];
   for (std::size_t i = 0; i < g_lr_count; ++i) {
     gic_virt::write_lr(i, cpu.lr[i]);
   }
-  gic_virt::write_vmcr(g_hw[index].vmcr);
-  gic_virt::write_hcr(g_hw[index].hcr);
-  g_resident.local() = index;
+  gic_virt::write_vmcr(g_hw[slot].vmcr);
+  gic_virt::write_hcr(g_hw[slot].hcr);
+  g_resident.local() = slot;
 }
 
-void vacate() noexcept {
-  g_resident.local().reset();
+void unload() noexcept {
+  std::optional<VcpuSlot>& resident = g_resident.local();
+  if (!resident) {
+    return;
+  }
+  const VcpuSlot slot = *resident;
+  drain_eois(slot);
+  CpuState& cpu = g_cpu[slot];
+  for (std::size_t i = 0; i < g_lr_count; ++i) {
+    cpu.lr[i] = gic_virt::read_lr(i);
+  }
+  cpu.synced_at   = telemetry::last_turn();
+  g_hw[slot].vmcr = gic_virt::read_vmcr();
+  g_hw[slot].hcr  = gic_virt::read_hcr();
+  park();
+  resident.reset();
 }
 
 auto post_private(VcpuSlot index, std::uint32_t vintid) noexcept -> bool {
@@ -508,11 +512,10 @@ void vgic_component::handle_irq(IrqCall* call) noexcept {
     return;
   }
   call->handled = true;
-  // Underflow: the resident guest drained its LRs while software pending remained; top them up.
-  // flush() drops UIE once the queue is empty, deasserting this (level) interrupt.
-  if (const std::optional<VcpuSlot> resident = vgic::g_resident.local()) {
+  // unload() parks the interface, so an idle core sees at most one interrupt latched before the park.
+  if (const std::optional<VcpuSlot> resident = vgic::resident()) {
     vgic::drain_eois(*resident);
-    vgic::flush(*resident);
+    vgic::flush(*resident); // underflow: top the LRs up; flush drops UIE once the queue is empty
   }
 }
 

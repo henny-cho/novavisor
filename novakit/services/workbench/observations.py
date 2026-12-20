@@ -120,7 +120,7 @@ POLICY: dict[str, Policy] = {
     "vgic.synced": Policy(rate_hz=10),
     "vgic.token": Policy(rate_hz=5, shape=derive.vgic_posted),
     "vgic.dist": Policy(rate_hz=5, shape=derive.vgic_dist),
-    "vgic.resident": Policy(rate_hz=5),
+    "vgic.resident": Policy(rate_hz=20),
     # Settled in EL2 init, after topo is published — hence polled, and
     # constant thereafter, so the change gate emits it once.
     "vgic.capacity": Policy(rate_hz=2),

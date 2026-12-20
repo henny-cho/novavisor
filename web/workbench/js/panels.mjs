@@ -130,18 +130,20 @@ export function createPanels({ tabs, host }) {
       id: "sched",
       title: "Scheduler",
       draws: ["sched.cpu", "sched.slots", "sched.run", "sched.affinity", "sched.slice"],
+      reads: ["vgic.resident"],
       render(body) {
         body.append(section("pCPU"));
+        const resident = at("vgic.resident");
         body.append(
           table(
-            /* `since` is when `current` became resident, so the pair
+            /* `since` is when the vGIC's resident arrived, so the pair
                reads as which vCPU is on this core and for how long. */
-            ["cpu", "current", "since", "fp", "fp_trap", "idling"],
+            ["cpu", "resident", "since", "fp", "fp_trap", "idling"],
             at("sched.cpu")
               .rows()
               .map((cpu, index) => [
                 plain(index),
-                cpu.get("current"),
+                resident.get(index),
                 cpu.get("since"),
                 cpu.get("fp"),
                 cpu.get("fp_trap"),

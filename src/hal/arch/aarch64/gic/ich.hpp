@@ -25,14 +25,6 @@ inline auto read_vtr() noexcept -> std::uint64_t {
   return v;
 }
 
-inline void virtual_interface_init() noexcept {
-  std::uint64_t v = vmcr_reset(read_vtr());            // binary points at the implemented minimum
-  __asm__ volatile("msr S3_4_C12_C11_7, %0" ::"r"(v)); // ICH_VMCR_EL2
-  v = kIchHcrEn | kIchHcrTc;
-  __asm__ volatile("msr S3_4_C12_C11_0, %0" ::"r"(v)); // ICH_HCR_EL2
-  __asm__ volatile("isb");
-}
-
 // Number of implemented list registers (ICH_VTR_EL2.ListRegs + 1).
 inline auto list_register_count() noexcept -> std::size_t {
   return vtr_list_regs(read_vtr());

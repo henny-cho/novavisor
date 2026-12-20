@@ -20,6 +20,7 @@
 #include "trap_handler/hvc.hpp"
 #include "trap_handler/sync_trap.hpp"
 #include "trap_handler/wfx.hpp"
+#include "vgic/vgic.hpp"
 
 #include <cib/top.hpp>
 #include <cstdint>
@@ -58,10 +59,13 @@ namespace nova::vcpu {
 // visible, so concurrent callers cannot both report success.
 enum class PowerState : std::uint8_t { kOff, kOnPending, kOn };
 
-// The vCPU resident on this core; empty while the core idles.
-[[nodiscard]] auto resident() noexcept -> std::optional<VcpuSlot>;
-// resident() inside a guest trap, which only a loaded vCPU can raise; panics on an idle core.
-[[nodiscard]] auto current_slot() noexcept -> VcpuSlot;
+// Residency is the vGIC's record of what this core's interface holds.
+[[nodiscard]] inline auto resident() noexcept -> std::optional<VcpuSlot> {
+  return vgic::resident();
+}
+[[nodiscard]] inline auto current_slot() noexcept -> VcpuSlot {
+  return vgic::trapping();
+}
 
 // The core a configured vCPU slot runs on, its static affinity: parsed from the guest table once at
 // boot, where a vCPU pinned to a core the board lacks stops the machine.

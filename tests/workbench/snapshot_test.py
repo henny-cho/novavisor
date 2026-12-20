@@ -33,9 +33,9 @@ _PLACE = abi.read_defines(
 )
 
 
-def _cpu_sched(current: int | None, since: int = 0, fp_trap: bool = True) -> bytes:
-    """One CpuSched as the firmware lays it out; an optional is its value, then its engaged flag."""
-    return struct.pack("<Q?7xQQ?7x??6x", current or 0, current is not None, since, 0, False, fp_trap, False)
+def _cpu_sched(since: int, fp_trap: bool = True) -> bytes:
+    """One CpuSched as the firmware lays it out; the optional FP owner is its value, then its engaged flag."""
+    return struct.pack("<QQ?7x??6x", since, 0, False, fp_trap, False)
 
 
 def _observed_top() -> int:
@@ -249,7 +249,7 @@ class ElfRamProviderTest(unittest.TestCase):
                 # the manifest, so neither is a number typed in here.
                 ram.truncate(_observed_top() - RAM_BASE)
                 ram.seek(sched.address - RAM_BASE)
-                ram.write(_cpu_sched(1, since=0x2000))
+                ram.write(_cpu_sched(0x2000))
 
             # The one place the provider is left to resolve the image
             # itself, which is what `view=None` means. Everything else
@@ -265,11 +265,11 @@ class ElfRamProviderTest(unittest.TestCase):
         # JSON reader would have to recognise.
         self.assertEqual(
             cpus[0],
-            {"current": 1, "since": 0x2000, "fp": None, "fp_trap": True, "idling": False},
+            {"since": 0x2000, "fp": None, "fp_trap": True, "idling": False},
         )
         self.assertEqual(
             cpus[1],
-            {"current": None, "since": 0, "fp": None, "fp_trap": False, "idling": False},
+            {"since": 0, "fp": None, "fp_trap": False, "idling": False},
         )
 
     def test_a_short_backend_is_rejected(self):
@@ -459,7 +459,7 @@ class TelemetryProviderTest(unittest.TestCase):
 
         self.publisher.turn("sched.cpu", _cpu_sched(1), stamp=2000)
         moved = self.provider.read(self.obs, since=taken.seq)
-        self.assertEqual(moved.value[0]["current"], 1)
+        self.assertEqual(moved.value[0]["since"], 1)
 
     def test_one_reader_cannot_move_another_reader_s_clock(self):
         """The stamp is what the shadow age and the timeline placement
@@ -481,7 +481,7 @@ class TelemetryProviderTest(unittest.TestCase):
         self.publisher.turn("sched.cpu", _cpu_sched(1), stamp=2000)
         now[0] += 1.0
         changed = poller.tick()
-        self.assertEqual([value[0]["current"] for _obs, value in changed], [1])
+        self.assertEqual([value[0]["since"] for _obs, value in changed], [1])
         self.assertEqual(poller.stamp("sched.cpu"), 2000)
 
     def test_a_read_inside_the_publisher_s_window_is_torn(self):

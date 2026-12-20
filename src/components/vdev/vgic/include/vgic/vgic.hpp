@@ -15,12 +15,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <flow/flow.hpp>
+#include <optional>
 
 namespace nova::vgic {
 
-// Cold boot (primary): per-core bring-up plus the shared LR count and
-// residency table. Discovers the implemented LR count and clears the
-// list registers (their reset state is UNKNOWN).
+// Cold boot (primary): discovers the implemented LR count, seeds every bank, then brings up this core.
 void init() noexcept;
 
 // Per-core half only — ICH_* and the maintenance PPI are banked per
@@ -30,14 +29,15 @@ void init_cpu() noexcept;
 // Reset one VCPU's virtual interrupt state to boot values (seed time).
 void cpu_reset(VcpuSlot index) noexcept;
 
-// Move the virtual CPU interface between hardware and the shadow bank
-// around a VCPU switch. cpu_restore marks `index` resident.
-void cpu_save(VcpuSlot index) noexcept;
-void cpu_restore(VcpuSlot index) noexcept;
-
-// Clear this core's residency shadow — cpu_restore's counterpart,
-// called when a retiring vCPU was the one it had marked resident here.
-void vacate() noexcept;
+// The vCPU whose state this core's virtual CPU interface holds; empty while the core idles.
+[[nodiscard]] auto resident() noexcept -> std::optional<VcpuSlot>;
+// resident() inside a guest trap, which only a loaded vCPU can raise; panics on an idle core.
+[[nodiscard]] auto trapping() noexcept -> VcpuSlot;
+// Load `slot`'s banked state into this core's parked interface and make it resident.
+void load(VcpuSlot slot) noexcept;
+// Bank the resident's state and park the interface (ICH_HCR_EL2 = 0, LRs zeroed): an idle core
+// raises no maintenance interrupt. No-op when nothing is loaded.
+void unload() noexcept;
 
 // Mark a private INTID (SGI/PPI) pending in `index`'s redistributor
 // and deliver what fits into its list registers. Runs on the owning
