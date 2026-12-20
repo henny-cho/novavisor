@@ -79,9 +79,11 @@ int main(void) {
       __asm__ volatile("wfi");
     }
     seen = g_tick;
-    hvc_puts_lit("native tick ");
-    hvc_putc((char)('0' + seen));
-    hvc_putc('\n');
+    // One PUTS per line: unserved (minimal), each call is a rate-limited EL2 report, and the whole
+    // run must stay within one window's budget for the EXIT report to show.
+    char line[]            = "native tick 0\n";
+    line[sizeof(line) - 3] = (char)('0' + seen);
+    hvc_puts(line, sizeof(line) - 1);
   }
   // The timer stopped itself on the last tick; close the gate too.
   gicr_disable(VTIMER_INTID);

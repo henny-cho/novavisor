@@ -140,11 +140,11 @@ RULES: tuple[Rule, ...] = (
         badge=Badge.FAULT,
         severity=Severity.WARN,
     ),
-    Rule("trap_handler", re.compile(r"^unknown HVC func_id=0x(?P<func_id>[0-9a-f]+)")),
     # Guest-caused lines carry their VM (console_mux::guest_diag), like dma, psci and watchdog do.
     Rule("vgic", re.compile(r"^VM (?P<vm>\d+)")),
     Rule("vuart", re.compile(r"^VM (?P<vm>\d+)")),
     Rule("guest_console", re.compile(r"^VM (?P<vm>\d+)")),
+    Rule("trap_handler", re.compile(r"^VM (?P<vm>\d+) unknown HVC func_id=0x(?P<func_id>[0-9a-f]+)")),
     Rule("mux", re.compile(r"^VM (?P<vm>\d+) \d+ guest diagnostics suppressed")),
     Rule("trap_handler", re.compile(r"^unclaimed MMIO access at IPA=0x(?P<ipa>[0-9a-f]+)")),
     Rule("watchdog", re.compile(r"^VM (?P<vm>\d+)")),

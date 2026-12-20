@@ -5,12 +5,12 @@
 // run in that core's IRQ drain; vIRQ posts are vGIC state and only their wake crosses here. Bring-up
 // runs last in RuntimeStart, after all shared state is ready.
 
+#include "contracts/command.hpp"
+#include "contracts/dma_fault.hpp"
+#include "contracts/telemetry.hpp"
+#include "contracts/vm_fault.hpp"
 #include "core_gic/core_gic.hpp"
-#include "core_vcpu/core_vcpu.hpp"
-#include "smp/dma_quiesce.hpp"
-#include "telemetry/telemetry.hpp"
-#include "trap_handler/command.hpp"
-#include "trap_handler/dma_fault.hpp"
+#include "nova/abi/guest.hpp"
 #include "trap_handler/hvc.hpp"
 #include "vgic/vgic.hpp"
 
@@ -50,7 +50,7 @@ enum class LifecycleResult : std::uint8_t {
 
 // VM-wide power operations route through the boot owner and share one quiesce protocol: DMA is drained
 // and detached before a reset restores memory, and the new generation is attached before vcpu 0 becomes
-// runnable (DmaQuiesceService, exported here, subscribed by a device stack if one is composed). Host
+// runnable (DmaQuiesceService, subscribed by a device stack if one is composed). Host
 // commands, watchdog, DMA fault, SYSTEM_RESET: a caller resident in `vm` retires and its trap exit switches.
 [[nodiscard]] auto reset_vm(VmId vm) noexcept -> LifecycleResult;
 [[nodiscard]] auto stop_vm(VmId vm) noexcept -> LifecycleResult;
@@ -96,8 +96,8 @@ struct smp_component {
   static void commands(CommandCall* call) noexcept;
 
   constexpr static auto config = cib::config(
-      cib::exports<DmaQuiesceService>, cib::extend<cib::RuntimeStart>(*INIT),
-      cib::extend<HvcService>(&smp_component::handle_hvc), cib::extend<VmFaultService>(&smp_component::handle_vm_fault),
+      cib::extend<cib::RuntimeStart>(*INIT), cib::extend<HvcService>(&smp_component::handle_hvc),
+      cib::extend<VmFaultService>(&smp_component::handle_vm_fault),
       cib::extend<DmaFaultService>(&smp_component::handle_dma_fault),
       cib::extend<IrqService>(&smp_component::handle_irq),
       cib::extend<VirqReevaluateService>(&smp_component::handle_virq_reevaluate),

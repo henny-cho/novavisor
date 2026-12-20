@@ -2,6 +2,8 @@
 // vCPU's owner core and are serialized by that VM's claim word. Reset and stop share one quiesce protocol:
 // every live vCPU is retired and DMA is drained and detached before memory is restored.
 
+#include "contracts/dma_quiesce.hpp"
+#include "core_vcpu/core_vcpu.hpp"
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/timer.hpp"
@@ -11,7 +13,6 @@
 #include "nova/abi/psci.h"
 #include "nova/arch/trap_context.hpp"
 #include "smp/claim_model.hpp"
-#include "smp/dma_quiesce.hpp"
 #include "smp/quiesce_model.hpp"
 #include "smp/smp.hpp"
 #include "smp_internal.hpp"
@@ -58,6 +59,29 @@ void record_lifecycle_end(VmId vm, LifecycleOutcome outcome) noexcept {
 
 void on_lifecycle_timeout(VmId vm) noexcept;
 void on_dma_drain(VmId vm) noexcept;
+
+// The DMA half of VM power, published to whichever device stack subscribes; unclaimed means no DMA.
+[[nodiscard]] auto dma_quiesce(DmaQuiesceOp op, VmId vm, std::uint64_t generation = 0) noexcept -> DmaQuiesceResult {
+  DmaQuiesceCall call{.op = op, .vm = vm, .generation = generation};
+  cib::service<DmaQuiesceService>(&call);
+  return dma_quiesce_outcome(call.handled, call.result);
+}
+
+[[nodiscard]] auto dma_begin_quiesce(VmId vm) noexcept -> DmaQuiesceResult {
+  return dma_quiesce(DmaQuiesceOp::kBegin, vm);
+}
+
+[[nodiscard]] auto dma_poll_quiesce(VmId vm) noexcept -> DmaQuiesceResult {
+  return dma_quiesce(DmaQuiesceOp::kPoll, vm);
+}
+
+[[nodiscard]] auto dma_resume_vm(VmId vm, std::uint64_t generation) noexcept -> bool {
+  return dma_quiesce(DmaQuiesceOp::kResume, vm, generation) == DmaQuiesceResult::kComplete;
+}
+
+[[nodiscard]] auto dma_can_start(VmId vm) noexcept -> bool {
+  return dma_quiesce(DmaQuiesceOp::kCanStart, vm) == DmaQuiesceResult::kComplete;
+}
 
 [[nodiscard]] auto claim_word(VmId vm) noexcept -> std::uint64_t {
   return g_claim[vm].load(std::memory_order_acquire);

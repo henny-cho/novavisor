@@ -413,15 +413,15 @@ auto reevaluate(VcpuSlot index) noexcept -> bool {
   return has_deliverable(index);
 }
 
-void vm_reset(VmId vm) noexcept {
-  sync::Guard guard{g_vm_lock[vm]};
-  g_dist[vm]       = DistState{};
-  g_spi_tokens[vm] = {};
-}
-
 } // namespace nova::vgic
 
 namespace nova {
+
+void vgic_component::on_vm_reset(VmResetCall* call) noexcept {
+  sync::Guard guard{vgic::g_vm_lock[call->vm]};
+  vgic::g_dist[call->vm]       = vgic::DistState{};
+  vgic::g_spi_tokens[call->vm] = {};
+}
 
 // Injection state is the only route to it: the gdb stub's register set
 // carries no ICH_*, so the EL2 shadow is all there is.

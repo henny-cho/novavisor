@@ -5,6 +5,8 @@
 // runs on its affinity core (smp routes foreign requests) except post_virq; other cores see only the
 // atomic power-state and counter-offset snapshots.
 
+#include "contracts/command.hpp"
+#include "contracts/telemetry.hpp"
 #include "core_vcpu/fp_model.hpp"
 #include "core_vcpu/lifecycle_model.hpp"
 #include "core_vcpu/sched_model.hpp"
@@ -13,8 +15,6 @@
 #include "hal/vcpu_context.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/arch/trap_context.hpp"
-#include "telemetry/telemetry.hpp"
-#include "trap_handler/command.hpp"
 #include "trap_handler/hvc.hpp"
 #include "trap_handler/sysreg.hpp"
 #include "vgic/vgic.hpp"
@@ -178,32 +178,6 @@ void init() noexcept;
 
 namespace nova {
 
-// Fired on every VM cold-start seed and warm reset, after the guest is
-// fully quiesced. Emulated per-VM devices subscribe to drop the previous
-// instance's state (RX FIFOs, interrupt masks) so a rebooted guest never
-// inherits it — and adding a device never requires editing core_vcpu.
-struct VmResetCall {
-  VmId vm;
-};
-
-struct VmResetService : public callback::service<VmResetCall*> {};
-
-// Fired after core_vcpu retired a faulting vCPU. At most one subscriber recovers the VM (smp: warm reset);
-// with none the faulting vCPU stays off and the rest of the VM keeps running.
-struct VmFaultCall {
-  VmId vm;
-};
-
-struct VmFaultService : public callback::service<VmFaultCall*> {};
-
-// Fired on a vCPU's affinity core when its life ends (retire) or restarts (reseed): owners of per-vCPU state
-// above core_vcpu drop what belonged to the previous life.
-struct VcpuResetCall {
-  VcpuSlot slot;
-};
-
-struct VcpuResetService : public callback::service<VcpuResetCall*> {};
-
 // Owns both lower-EL guest entries: each syncs the resident's shadow, routes, then
 // commits the switch the handlers asked for.
 struct core_vcpu_component {
@@ -228,13 +202,12 @@ struct core_vcpu_component {
   // vGIC cannot ask for it without depending back on us.
   static void commands(CommandCall* call) noexcept;
 
-  constexpr static auto config =
-      cib::config(cib::exports<VmResetService, VcpuResetService, VmFaultService>, cib::extend<cib::RuntimeStart>(*INIT),
-                  cib::extend<cib::MainLoop>(*ENTER), cib::extend<HvcService>(&core_vcpu_component::handle_hvc),
-                  cib::extend<SysregService>(&core_vcpu_component::handle_sysreg),
-                  cib::extend<VirqReevaluateService>(&core_vcpu_component::reevaluate_local),
-                  cib::extend<CommandService>(&core_vcpu_component::commands),
-                  cib::extend<TelemetryService>(&core_vcpu_component::telemetry));
+  constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<cib::MainLoop>(*ENTER),
+                                             cib::extend<HvcService>(&core_vcpu_component::handle_hvc),
+                                             cib::extend<SysregService>(&core_vcpu_component::handle_sysreg),
+                                             cib::extend<VirqReevaluateService>(&core_vcpu_component::reevaluate_local),
+                                             cib::extend<CommandService>(&core_vcpu_component::commands),
+                                             cib::extend<TelemetryService>(&core_vcpu_component::telemetry));
 };
 
 } // namespace nova

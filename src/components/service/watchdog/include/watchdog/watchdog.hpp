@@ -4,8 +4,8 @@
 // its boot vCPU's core, where a burst from any sibling coalesces to its newest request. A missed window
 // warm-resets the VM; the rebooted guest re-opts in, and boot generations reject old-instance updates.
 
-#include "core_vcpu/core_vcpu.hpp"
-#include "telemetry/telemetry.hpp"
+#include "contracts/telemetry.hpp"
+#include "contracts/vcpu_reset.hpp"
 #include "trap_handler/hvc.hpp"
 
 #include <cib/top.hpp>

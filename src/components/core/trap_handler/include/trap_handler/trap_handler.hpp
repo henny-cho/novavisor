@@ -1,13 +1,10 @@
 #pragma once
 
 // Routes every synchronous exception from a lower EL by ESR_EL2.EC: HVC, sysreg and MMIO go to their
-// services; WFx, FP/SIMD and guest faults return to the guest entry; inconsistent classes halt. Also
-// exports DmaFaultService and CommandService.
-// Every service has its own header so a subscriber compiles without its publisher.
+// services; WFx, FP/SIMD, unclaimed HVCs and guest faults return to the guest entry; inconsistent classes
+// halt. Every service has its own header so a subscriber compiles without the router.
 
 #include "nova/arch/trap_context.hpp"
-#include "trap_handler/command.hpp"
-#include "trap_handler/dma_fault.hpp"
 #include "trap_handler/hvc.hpp"
 #include "trap_handler/mmio.hpp"
 #include "trap_handler/sysreg.hpp"
@@ -24,8 +21,7 @@ void dump_trap_context(const TrapContext* ctx) noexcept;
 
 struct trap_handler_component {
   // Exports the trap services; components (guest_console, vgic, smp, ...) subscribe to them.
-  constexpr static auto config =
-      cib::config(cib::exports<HvcService, SysregService, MmioService, DmaFaultService, CommandService>);
+  constexpr static auto config = cib::config(cib::exports<HvcService, SysregService, MmioService>);
 };
 
 } // namespace nova

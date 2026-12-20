@@ -4,9 +4,10 @@
 // interrupt state, and multiplexes pending vIRQs onto the list registers (overflow arms the
 // underflow maintenance IRQ). core_vcpu drives residency and funnels its posts here.
 
+#include "contracts/telemetry.hpp"
+#include "contracts/vm_reset.hpp"
 #include "core_gic/core_gic.hpp"
 #include "nova/abi/guest.hpp"
-#include "telemetry/telemetry.hpp"
 #include "trap_handler/mmio.hpp"
 #include "trap_handler/sysreg.hpp"
 #include "vgic/vgic_delivery.hpp"
@@ -70,10 +71,6 @@ struct SpiBand {
 // hardware would signal: the wfi wake predicate, so a pending but disabled INTID keeps it asleep.
 [[nodiscard]] auto reevaluate(VcpuSlot index) noexcept -> bool;
 
-// Reset a VM's distributor bank (SPI state) to boot values — the VM
-// warm-reset path pairs this with per-vCPU cpu_reset.
-void vm_reset(VmId vm) noexcept;
-
 } // namespace nova::vgic
 
 namespace nova {
@@ -108,6 +105,9 @@ struct vgic_component {
   // ICC_SGI1R write pends the SGI on each sibling it names.
   static void handle_sysreg(SysregCall* call) noexcept;
 
+  // SPI state is VM-global, so per-vCPU cpu_reset cannot drop it: a new instance starts from boot values.
+  static void on_vm_reset(VmResetCall* call) noexcept;
+
   // What this component offers the S layer.
   static void telemetry(TelemetryCall* call) noexcept;
 
@@ -117,6 +117,7 @@ struct vgic_component {
       cib::exports<VirtualEoiService, VirqReevaluateService>, cib::extend<cib::RuntimeStart>(*INIT),
       cib::extend<MmioService>(&vgic_component::handle_mmio), cib::extend<IrqService>(&vgic_component::handle_irq),
       cib::extend<SysregService>(&vgic_component::handle_sysreg),
+      cib::extend<VmResetService>(&vgic_component::on_vm_reset),
       cib::extend<TelemetryService>(&vgic_component::telemetry));
 };
 

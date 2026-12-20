@@ -22,8 +22,9 @@
 // entry point is one place that records, and it keeps the page the only
 // way in.
 
+#include "contracts/command.hpp"
+#include "contracts/halt.hpp"
 #include "nova/command.hpp"
-#include "trap_handler/command.hpp"
 
 #include <cib/top.hpp>
 #include <cstdint>
@@ -58,8 +59,12 @@ struct command_component {
   // declaring what it carries out the way everyone else does.
   static void commands(CommandCall* call) noexcept;
 
+  // A host that has written a command may still start a VM; halting would take the drain down with the last guest.
+  static void veto_halt(HaltCall* call) noexcept;
+
   constexpr static auto config =
-      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<CommandService>(&command_component::commands));
+      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<CommandService>(&command_component::commands),
+                  cib::extend<HaltVetoService>(&command_component::veto_halt));
 };
 
 } // namespace nova

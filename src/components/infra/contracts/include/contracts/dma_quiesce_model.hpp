@@ -1,11 +1,6 @@
 #pragma once
 
-// components/smp/include/smp/dma_quiesce_model.hpp
-//
-// Pure vocabulary and outcome rule for the DMA half of VM power,
-// host-testable. The dispatch that carries it lives in
-// smp/dma_quiesce.hpp, which needs cib; this header must not, so the
-// rule can be tested on the host.
+// Pure vocabulary and outcome rule for the DMA half of VM power, carried by DmaQuiesceService.
 
 #include <cstdint>
 

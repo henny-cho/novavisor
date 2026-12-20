@@ -73,19 +73,6 @@ static_assert(NOVA_TLM_HEADER_SIZE + (NOVA_TLM_MAX_SLOTS * NOVA_TLM_DESC_SIZE) <
 static_assert(NOVA_TLM_PAYLOAD_OFF % NOVA_TLM_ALIGN == 0);
 static_assert(NOVA_TLM_REGION_SIZE == NOVA_TLM_PAYLOAD_OFF + NOVA_TLM_PAYLOAD_BYTES);
 
-// One publishable span: where a component's global is, and how much of
-// it travels.
-//
-// Components hand these over rather than the publisher reaching in.
-// Most of what is worth publishing is TU-private
-// (nova::vgic::(anonymous)::g_cpu), so the owning translation unit is
-// the only place its address can be taken — which is also the only
-// place that knows the span is still the right one.
-struct Span {
-  const void* at    = nullptr;
-  std::size_t bytes = 0;
-};
-
 // Copy `bytes` from `source` over `destination`, reporting whether any
 // byte differed.
 //
@@ -320,18 +307,10 @@ struct Reading {
   return reading;
 }
 
-// The region and the publisher EL2 uses. Storage lives beside the model,
-// like the trace rings and the command page, so the symbol a bridge
-// resolves is a property of this layout rather than of whichever
-// component places it.
-//
 // Aligned to the payload boundary so the whole region is a whole number
 // of pages: a host maps exactly this much read-only and nothing else.
 struct alignas(NOVA_TLM_PAYLOAD_OFF) Region {
   std::array<unsigned char, NOVA_TLM_REGION_SIZE> byte{};
 };
-
-inline Region    g_region{};
-inline Publisher g_publisher{};
 
 } // namespace nova::telemetry

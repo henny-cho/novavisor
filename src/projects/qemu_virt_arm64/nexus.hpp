@@ -21,6 +21,8 @@
 
 #include "boot_msg/boot_msg.hpp"
 #include "command/command.hpp"
+#include "console_mux/console_mux.hpp"
+#include "contracts/contracts.hpp"
 #include "core_gic/core_gic.hpp"
 #include "core_mmu/core_mmu.hpp"
 #include "core_timer/core_timer.hpp"
@@ -86,7 +88,7 @@ struct nova_project {
 #endif
                       ivc_component, psci_component, watchdog_component, smmu_component, dma_device_component,
                       dma_probe_component, smp_component, vuart_component, core_vcpu_component, telemetry_component,
-                      command_component, boot_order_component>;
+                      command_component, contracts_component, console_mux_component, boot_order_component>;
 };
 
 // nova_top is the concrete cib::top instantiation for this target.

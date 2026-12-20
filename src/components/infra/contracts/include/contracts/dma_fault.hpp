@@ -1,7 +1,6 @@
 #pragma once
 
-// Isolated DMA fault notification: the SMMU quarantines the stream and publishes, VM lifecycle
-// recovers. Declared here so a profile with VM power but no device stack still has an exporter.
+// Isolated DMA fault notification: the SMMU quarantines the stream and publishes, VM lifecycle recovers.
 
 #include "nova/abi/dma.hpp"
 

@@ -1,10 +1,10 @@
-// components/telemetry/src/telemetry.cpp
-
 #include "telemetry/telemetry.hpp"
 
+#include "contracts/telemetry.hpp"
 #include "hal/console.hpp"
 #include "hal/timer.hpp"
 #include "nova/arch/timebase.hpp"
+#include "nova/telemetry.hpp"
 #include "soft_timer/soft_timer.hpp"
 
 #include <atomic>
@@ -12,6 +12,9 @@
 
 namespace nova::telemetry {
 namespace {
+
+Region    g_region{}; // the host maps this object read-only; the bridge resolves it by symbol
+Publisher g_publisher{};
 
 // The period in counter ticks, converted once at init: CNTFRQ is fixed
 // for the machine's life and this slot re-arms fifty times a second.
@@ -62,11 +65,6 @@ void start() noexcept {
   g_publisher.bind(g_region.byte.data(), kPeriodUs, kBudgetBytes, static_cast<std::uint32_t>(hyp_timer::freq()));
 
   TelemetryCall call{.publisher = &g_publisher};
-  // soft_timer first and by hand — see the header for why it cannot
-  // subscribe. Everything else offers itself.
-  for (const auto& span : soft_timer::telemetry_spans()) {
-    call.declare(span.at, span.bytes);
-  }
   cib::service<TelemetryService>(&call);
   g_publisher.open();
 
@@ -84,3 +82,11 @@ void start() noexcept {
 }
 
 } // namespace nova::telemetry
+
+namespace nova {
+
+void telemetry_component::on_halt() noexcept {
+  static_cast<void>(telemetry::g_publisher.publish_all(hyp_timer::now())); // nobody is left to retry a refused slot
+}
+
+} // namespace nova

@@ -1,6 +1,7 @@
 #include "smmu/smmu.hpp"
 
 #include "console_mux/console_mux.hpp"
+#include "contracts/dma_fault.hpp"
 #include "core_mmu/stage2_builder.hpp"
 #include "hal/console.hpp"
 #include "hal/gic.hpp"

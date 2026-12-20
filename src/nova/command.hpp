@@ -127,7 +127,7 @@ struct Op {
   Handler       run = nullptr;
 };
 
-// The ops one build carries out. Dispatch walks it and place() projects
+// The ops one build carries out. Dispatch walks it and format() projects
 // it into the page, so what is advertised and what is accepted are one
 // table asked two ways.
 class OpTable {
@@ -309,22 +309,6 @@ inline void format(void* base, std::uint32_t period_us, const OpTable& ops) noex
 inline void publish(void* base) noexcept {
   auto* header = reinterpret_cast<Header*>(base);
   std::atomic_ref{header->magic}.store(NOVA_CMD_MAGIC, std::memory_order_release);
-}
-
-// The page and the ring EL2 uses. Storage lives beside the model, like
-// the trace rings, so the symbol a bridge resolves is a property of
-// this layout rather than of whichever component places it.
-inline Page g_page{};
-inline Ring g_ring{};
-
-// Bind the ring to the page and open it to the host. Runs once from the
-// component's init, after the ops are collected and before the slot
-// that drains them is armed; `period_us` is that slot's period, which
-// is the wait being promised.
-inline void place(std::uint32_t period_us, const OpTable& ops) noexcept {
-  format(g_page.byte.data(), period_us, ops);
-  g_ring = Ring{g_page.byte.data()};
-  publish(g_page.byte.data());
 }
 
 } // namespace nova::command

@@ -27,10 +27,10 @@ CLASSIFY_TABLE = (
         {"intid": "54"},
     ),
     (
-        "[trap_handler] unknown HVC func_id=0x1500 — SMCCC NOT_SUPPORTED",
+        "[trap_handler] VM 1 unknown HVC func_id=0x1500 — SMCCC NOT_SUPPORTED",
         Badge.TRAP,
         Severity.WARN,
-        {"func_id": "1500"},
+        {"vm": "1", "func_id": "1500"},
     ),
     ("[trap_handler] unhandled guest synchronous exception", Badge.TRAP, Severity.WARN, {}),
     ("[trap_handler] unclaimed MMIO access at IPA=0x9010000", Badge.TRAP, Severity.WARN, {"ipa": "9010000"}),

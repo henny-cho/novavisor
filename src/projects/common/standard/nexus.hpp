@@ -13,13 +13,15 @@
 // demonstrate warm reset until its SMMU was up, mixing porting failures
 // with device failures.
 //
-// What makes the split possible is DmaQuiesceService (smp/dma_quiesce.hpp):
+// What makes the split possible is DmaQuiesceService (contracts/dma_quiesce.hpp):
 // VM power publishes its drain/attach steps and the device stack
 // subscribes, so an unsubscribed composition simply has no DMA to
 // isolate. The generated guest DT follows the component list, so a guest
 // here is promised psci and gets it.
 
 #include "boot_msg/boot_msg.hpp"
+#include "console_mux/console_mux.hpp"
+#include "contracts/contracts.hpp"
 #include "core_gic/core_gic.hpp"
 #include "core_mmu/core_mmu.hpp"
 #include "core_timer/core_timer.hpp"
@@ -63,7 +65,8 @@ struct nova_project {
       cib::components<trace_component, core_mmu_component, core_gic_component, vgic_component, core_timer_component,
                       soft_timer_component, boot_msg_component, trap_handler_component, guest_console_component,
                       ivc_component, psci_component, watchdog_component, smp_component, vuart_component,
-                      core_vcpu_component, telemetry_component, boot_order_component>;
+                      core_vcpu_component, telemetry_component, contracts_component, console_mux_component,
+                      boot_order_component>;
 };
 
 using nova_top = cib::top<nova_project>;

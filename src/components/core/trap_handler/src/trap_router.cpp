@@ -22,34 +22,9 @@ namespace nova {
 
 namespace {
 
-// A guest can call any function ID as fast as it likes, so an
-// unconditional log line per call lets one VM flood the shared console
-// (Linux probes some IDs on every context switch). Report each ID once.
-std::array<std::uint32_t, 8> g_unknown_reported{};
-
-void report_unknown_hvc(std::uint32_t func_id) noexcept {
-  for (const std::uint32_t seen : g_unknown_reported) {
-    if (seen == func_id) {
-      return;
-    }
-  }
-  for (std::uint32_t& slot : g_unknown_reported) {
-    if (slot == 0U) {
-      slot = func_id;
-      break;
-    }
-  }
-  console::line("[trap_handler] unknown HVC func_id=0x", console::Hex{func_id}, " — SMCCC NOT_SUPPORTED\n");
-}
-
-void dispatch_hvc(TrapContext* ctx, VcpuSlot self) noexcept {
-  // SMCCC: the function ID lives in x0 (bits 31:0); the `hvc #imm16`
-  // instruction's own immediate (ESR_EL2.ISS) is conventionally 0 and
-  // is NOT the function selector.
-  //
-  // Shared with the SMC conduit, which the router has already stepped
-  // over; an HVC needs no advance at all. Handlers that halt (HVC_EXIT)
-  // never return through this path anyway.
+auto dispatch_hvc(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome {
+  // SMCCC: the function ID is x0[31:0], not the instruction's immediate. Shared with the SMC conduit, which
+  // the router has already stepped over; an HVC needs no advance at all.
   static_assert(trap::elr_policy(esr::ExceptionClass::kHvcAa64) == trap::ElrAdvance::kNone &&
                 trap::elr_policy(esr::ExceptionClass::kSmcAa64) == trap::ElrAdvance::kBeforeDispatch);
   HvcCall call{.ctx = ctx, .func_id = static_cast<std::uint32_t>(ctx->x[0]), .self = self, .handled = false};
@@ -62,8 +37,9 @@ void dispatch_hvc(TrapContext* ctx, VcpuSlot self) noexcept {
     ctx->x[1] = 0;
     ctx->x[2] = 0;
     ctx->x[3] = 0;
-    report_unknown_hvc(call.func_id);
+    return {.kind = TrapOutcome::Kind::kUnclaimedHvc, .func_id = call.func_id};
   }
+  return {};
 }
 
 auto dispatch_sysreg(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome {
@@ -85,8 +61,8 @@ auto dispatch_sysreg(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome {
 
 } // namespace
 
-// Each supported class forwards to its dispatch; WFx, FP/SIMD and unhandled guest exceptions go back to
-// the guest entry.
+// Each supported class forwards to its dispatch; WFx, FP/SIMD, unclaimed HVCs and unhandled guest exceptions
+// go back to the guest entry.
 auto trap::route_lower_sync(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome {
   const auto ec = esr::get_ec(ctx->esr);
   // Before the ELR policy moves anything: the syndrome and fault address
@@ -113,8 +89,7 @@ auto trap::route_lower_sync(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOut
   case esr::ExceptionClass::kSmcAa64:
     // Both SMCCC conduits fan out to the same subscribers — HCR_EL2.TSC
     // traps the guest's SMC so it never reaches firmware at EL3.
-    dispatch_hvc(ctx, self);
-    return {};
+    return dispatch_hvc(ctx, self);
 
   case esr::ExceptionClass::kWfx:
     return {.kind = (ctx->esr & esr::kWfxTiWfe) != 0 ? TrapOutcome::Kind::kWfe : TrapOutcome::Kind::kWfi};

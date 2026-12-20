@@ -1,16 +1,14 @@
 #pragma once
 
+#include "contracts/telemetry.hpp"
 #include "core_gic/core_gic.hpp"
 #include "nova/abi/guest.hpp"
 #include "smmu/domain_model.hpp"
-#include "telemetry/telemetry.hpp"
-#include "trap_handler/dma_fault.hpp"
 
 #include <cib/top.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <flow/flow.hpp>
-#include <nexus/callback.hpp>
 
 namespace nova::smmu {
 
@@ -34,10 +32,8 @@ struct smmu_component {
   // What this component offers the S layer.
   static void telemetry(TelemetryCall* call) noexcept { smmu::telemetry(call); }
 
-  // init() routes the SMMU event SPIs, so the physical GIC bring-up
-  // must have run first — the project nexus orders it. DmaFaultService
-  // is published here but exported by trap_handler, so a profile can
-  // subscribe to fault recovery without composing this component.
+  // init() routes the SMMU event SPIs, so the physical GIC bring-up must have run first — the project nexus
+  // orders it. A fault is published as DmaFaultService, which contracts exports.
   constexpr static auto config =
       cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<IrqService>(&smmu_component::handle_irq),
                   cib::extend<TelemetryService>(&smmu_component::telemetry));

@@ -24,7 +24,7 @@ guests:
 # console as an unclaimed call — including the workaround IDs, whose
 # answers are this part's business and not a constant to pin.
 forbid:
-  - "\\[trap_handler\\] unknown HVC func_id=0x0*8[04]0"
+  - "\\[trap_handler\\] VM \\d+ unknown HVC func_id=0x0*8[04]0"
 
 variants:
   - name: "small"

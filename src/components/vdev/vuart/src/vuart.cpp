@@ -64,11 +64,6 @@ void init() noexcept {
   console::write("vuart: PL011 emulation active, host RX -> focus VM\n");
 }
 
-void vm_reset(VmId vm) noexcept {
-  sync::Guard guard{g_lock[vm]};
-  g_uart[vm] = UartState{};
-}
-
 } // namespace nova::vuart
 
 namespace nova {
@@ -120,8 +115,9 @@ void vuart_component::handle_mmio(MmioCall* call) noexcept {
   }
 }
 
-void vuart_component::handle_vm_reset(VmResetCall* call) noexcept {
-  vuart::vm_reset(call->vm);
+void vuart_component::on_vm_reset(VmResetCall* call) noexcept {
+  sync::Guard guard{vuart::g_lock[call->vm]};
+  vuart::g_uart[call->vm] = vuart::UartState{};
 }
 
 void vuart_component::handle_irq(IrqCall* call) noexcept {

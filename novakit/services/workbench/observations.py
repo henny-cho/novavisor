@@ -224,10 +224,10 @@ GUEST_TABLE = "vm.table"
 # from — the same bank the Context panel draws.
 EL1_BANKS = "ctx.el1"
 
-# The page the host writes commands into. Named here rather than beside
-# the writer, so a rename fails the manifest check instead of a control
-# that quietly stops working. Its extent comes from the symbol table.
-COMMAND_PAGE = "nova::command::g_page"
+# The page the host writes commands into, present only where the command
+# component is composed. Its extent comes from the symbol table, so a
+# rename fails every demo step that issues a command.
+COMMAND_PAGE = "nova::command::(anonymous)::g_page"
 
 
 def asserted_names() -> set[str]:

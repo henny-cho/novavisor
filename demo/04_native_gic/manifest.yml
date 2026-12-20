@@ -26,9 +26,10 @@ variants:
       - pattern: "demo_exit code=0"
         within_seconds: 10
 
-  # The same guest where no demo hypercall is served: every PUTS, PUTC and
-  # EXIT comes back NOT_SUPPORTED with x1..x3 zeroed, so a stub that keeps
-  # a live value there spins instead of finishing. Reaching EXIT is the proof.
+  # The same guest where no demo hypercall is served: every PUTS and EXIT
+  # comes back NOT_SUPPORTED with x1..x3 zeroed, so a stub that keeps a
+  # live value there spins instead of finishing. Reaching EXIT is the proof:
+  # six unserved calls, within the VM's per-window diagnostic budget.
   - name: "minimal"
     preset: "aarch64-minimal-release"
     steps:

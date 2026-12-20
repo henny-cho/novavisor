@@ -1,9 +1,9 @@
 #pragma once
 
+#include "contracts/dma_quiesce.hpp"
+#include "contracts/telemetry.hpp"
 #include "nova/abi/dma.hpp"
 #include "nova/abi/guest.hpp"
-#include "smp/dma_quiesce.hpp"
-#include "telemetry/telemetry.hpp"
 #include "vgic/vgic.hpp"
 
 #include <cib/top.hpp>
@@ -12,8 +12,8 @@
 
 namespace nova::dma_device {
 
-// The protocol's own result type (smp/dma_quiesce.hpp) — this side
-// fills it in, VM power reads it, and there is one definition.
+// The protocol's own result type: this side fills it in, VM power reads
+// it, and there is one definition.
 using QuiesceResult = DmaQuiesceResult;
 
 void init() noexcept;
@@ -38,6 +38,7 @@ struct dma_device_component {
   static void handle_irq(IrqCall* call) noexcept;
   static void handle_virtual_eoi(VirtualEoiCall* call) noexcept;
 
+  // Registers vIRQ backends, so it needs vgic and core_vcpu up first — an ordering the project nexus declares.
   constexpr static auto INIT = flow::action<"dma_device_init">([]() noexcept { dma_device::init(); });
 
   // Serves the DMA half of VM power. Subscribing rather than being
@@ -45,8 +46,6 @@ struct dma_device_component {
   // DMA to drain, instead of no VM power at all.
   static void handle_quiesce(DmaQuiesceCall* call) noexcept;
 
-  // Registers vIRQ backends, so it needs vgic and core_vcpu up first —
-  // an ordering the project nexus declares.
   // What this component offers the S layer.
   static void telemetry(TelemetryCall* call) noexcept;
 

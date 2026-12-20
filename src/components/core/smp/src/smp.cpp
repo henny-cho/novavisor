@@ -6,6 +6,7 @@
 
 #include "core_mmu/core_mmu.hpp"
 #include "core_timer/core_timer.hpp"
+#include "core_vcpu/core_vcpu.hpp"
 #include "hal/cache.hpp"
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"

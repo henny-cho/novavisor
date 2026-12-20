@@ -74,9 +74,9 @@ _TLM = abi.read_defines(
     ],
 )
 # The publisher's own storage, named here with the observed globals: a
-# rename should fail the manifest check, not quietly leave the S layer
-# without a region to read.
-TELEMETRY_REGION = "nova::telemetry::g_region"
+# rename fails the snapshot tests, which resolve it in the built image,
+# instead of quietly leaving the S layer without a region to read.
+TELEMETRY_REGION = "nova::telemetry::(anonymous)::g_region"
 
 PAGE_LAYOUTS: dict[str, elfsym.TypeInfo] = {
     "ivc_ring_page": elfsym.TypeInfo(

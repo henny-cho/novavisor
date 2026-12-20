@@ -3,6 +3,10 @@
 // is off. Per-VM state keys on vm_of(slot) and belongs to the boot vCPU's affinity core.
 
 #include "console_mux/console_mux.hpp"
+#include "contracts/telemetry.hpp"
+#include "contracts/vcpu_reset.hpp"
+#include "contracts/vm_fault.hpp"
+#include "contracts/vm_reset.hpp"
 #include "core_mmu/core_mmu.hpp"
 #include "core_vcpu/core_vcpu.hpp"
 #include "hal/console.hpp"
@@ -65,8 +69,8 @@ void seed_context(VcpuSlot slot, std::uint64_t entry, std::uint64_t sp, std::uin
   v.synced_at = telemetry::last_turn();
 }
 
-// A vCPU life ends or restarts here, on its affinity core: its parked-CNTV mirror, then every owner of
-// per-vCPU state above core_vcpu (their timers live in this core's queue).
+// A vCPU life ends or restarts here, on its affinity core: its parked-CNTV mirror, then every other owner
+// of per-vCPU state (their timers live in this core's queue).
 void end_vcpu_life(VcpuSlot slot) noexcept {
   soft_timer::cancel(g_cntv_wake[slot]);
   VcpuResetCall call{.slot = slot};
@@ -174,14 +178,9 @@ void init() noexcept {
   seed_fp_trap(true);                        // no owner yet — first FP use claims the file
 }
 
-// Drop every per-VM device model before a (re)boot: the vGIC SPI bank
-// directly (a declared dependency of this component), the VM's console
-// line buffers, and — through VmResetService — any emulated device
-// (vuart RX FIFO/masks) without this file naming it.
 namespace {
+// Every per-VM device model drops the old instance; core_vcpu names none of them.
 void reset_vm_devices(VmId vm) noexcept {
-  vgic::vm_reset(vm); // SPI banks are VM-global — per-vCPU cpu_reset misses them
-  console_mux::vm_reset(vm);
   VmResetCall call{.vm = vm};
   cib::service<VmResetService>(&call);
 }

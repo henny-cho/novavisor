@@ -5,8 +5,8 @@
 // vCPU, the only one whose CNTV is live; HVC_TIMER_SET arms the calling vCPU's own one-shot, delivered
 // as the same vINTID.
 
+#include "contracts/vcpu_reset.hpp"
 #include "core_gic/core_gic.hpp"
-#include "core_vcpu/core_vcpu.hpp"
 #include "hal/gic.hpp"
 #include "hal/timer.hpp"
 #include "nova/abi/hvc_abi.h"

@@ -9,7 +9,6 @@
 #include "hal/timer.hpp"
 #include "hal/trace.hpp"
 
-#include <array>
 #include <cstdint>
 
 namespace nova::soft_timer {
@@ -71,18 +70,15 @@ void cancel(Timer& timer) noexcept {
   reprogram();
 }
 
-auto telemetry_spans() noexcept -> std::span<const telemetry::Span> {
-  // Sized from the objects themselves, so a board that gains a core travels whole without this changing.
-  static const std::array<telemetry::Span, 2> kSpans{{
-      {.at = &g_queue, .bytes = sizeof g_queue},
-      {.at = &g_programmed, .bytes = sizeof g_programmed},
-  }};
-  return kSpans;
-}
-
 } // namespace nova::soft_timer
 
 namespace nova {
+
+// Sized from the objects themselves, so a board that gains a core travels whole.
+void soft_timer_component::telemetry(TelemetryCall* call) noexcept {
+  call->declare(&soft_timer::g_queue, sizeof soft_timer::g_queue);
+  call->declare(&soft_timer::g_programmed, sizeof soft_timer::g_programmed);
+}
 
 void soft_timer_component::handle_irq(IrqCall* call) noexcept {
   if (call->handled) {

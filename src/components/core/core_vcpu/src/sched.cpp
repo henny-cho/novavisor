@@ -3,6 +3,9 @@
 // affinity core; other cores observe the atomic published snapshots.
 
 #include "console_mux/console_mux.hpp"
+#include "contracts/command.hpp"
+#include "contracts/halt.hpp"
+#include "contracts/telemetry.hpp"
 #include "core_gic/core_gic.hpp"
 #include "core_mmu/core_mmu.hpp"
 #include "core_vcpu/core_vcpu.hpp"
@@ -15,9 +18,7 @@
 #include "nova/abi/hvc_abi.h"
 #include "nova/arch/esr.hpp"
 #include "nova/arch/sysreg_trap.hpp"
-#include "nova/command.hpp"
 #include "nova/panic.hpp"
-#include "nova/telemetry.hpp"
 #include "soft_timer/soft_timer.hpp"
 #include "vcpu_internal.hpp"
 #include "vgic/vgic.hpp"
@@ -227,6 +228,14 @@ void wait_at_el2() noexcept {
   g_switch.local() = sched::SwitchIntent::kNone;
 }
 
+// Halting is irreversible, so it also takes nobody left who could start a vCPU: a subscriber that still can
+// (a host that has written a command) vetoes it.
+[[nodiscard]] auto halt_vetoed() noexcept -> bool {
+  HaltCall call{};
+  cib::service<HaltVetoService>(&call);
+  return call.vetoed;
+}
+
 // Run the next runnable vCPU, or wait at EL2 until one appears; halts once every VM machine-wide has
 // retired, while a core whose own set is merely empty keeps waiting for a cross-call.
 void schedule_out(TrapContext* frame) noexcept {
@@ -242,26 +251,11 @@ void schedule_out(TrapContext* frame) noexcept {
       return;
     }
 
-    // Halting is irreversible, so it takes more than "no guest is
-    // running": it also takes nobody left who could start one. Only the
-    // guests can, until a host writes a command — then stopping the
-    // last VM would take the drain down with it and the machine could
-    // never be raised again. Asked of the ring's own index through the
-    // foundation storage, like the publish below: a profile without the
-    // ring leaves it unplaced and this reads false, so a run nothing
-    // ever drove halts exactly as it did before.
-    //
-    // Ordered before the exchange, which is a claim and not a question.
+    // The veto is asked before the exchange, which is a claim and not a question.
     if (g_alive.load(std::memory_order_acquire) == 0 && g_lifecycle_transitions.load(std::memory_order_acquire) == 0 &&
-        !command::g_ring.spoken_to() && !g_halt_announced.exchange(true)) {
-      console::write("[core_vcpu] all VCPUs off — halting\n");
-      // Leave the last reading behind. A published value is only as
-      // fresh as the next turn, and there is no next turn past here —
-      // so the state a reader most wants would otherwise be the one
-      // state never published. Through the foundation storage rather
-      // than the component, like a trace emit: a profile built without
-      // the publisher leaves it unplaced and this does nothing.
-      static_cast<void>(telemetry::g_publisher.publish_all(hyp_timer::now()));
+        !halt_vetoed() && !g_halt_announced.exchange(true)) {
+      console::line("[core_vcpu] all VCPUs off — halting\n");
+      cib::service<HaltService>();
       halt();
     }
 

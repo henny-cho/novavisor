@@ -68,12 +68,6 @@ void flush(VcpuSlot slot) noexcept {
   }
 }
 
-void vm_reset(VmId vm) noexcept {
-  for (std::size_t v = 0; const auto slot = vcpu_slot(vm, v); ++v) {
-    g_line[*slot].len = 0;
-  }
-}
-
 void set_liveness_probe(LivenessProbe probe) noexcept {
   g_live = probe;
 }
@@ -99,3 +93,13 @@ auto input_route(char c) noexcept -> std::optional<VmId> {
 }
 
 } // namespace nova::console_mux
+
+namespace nova {
+
+void console_mux_component::on_vm_reset(VmResetCall* call) noexcept {
+  for (std::size_t v = 0; const auto slot = vcpu_slot(call->vm, v); ++v) {
+    console_mux::g_line[*slot].len = 0;
+  }
+}
+
+} // namespace nova

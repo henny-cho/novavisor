@@ -4,14 +4,13 @@
 // earliest armed deadline after every mutation. Callbacks run inside IRQ dispatch: they may request a
 // vCPU switch, which waits for the guest exit, but never perform one.
 
+#include "contracts/telemetry.hpp"
 #include "core_gic/core_gic.hpp"
-#include "nova/telemetry.hpp"
 #include "soft_timer/timer_queue.hpp"
 
 #include <cib/top.hpp>
 #include <cstdint>
 #include <flow/flow.hpp>
-#include <span>
 
 namespace nova::soft_timer {
 
@@ -33,11 +32,6 @@ void arm(Timer& timer, std::uint64_t deadline) noexcept {
   arm(timer, deadline, Call::make<Fn>());
 }
 
-// What this component offers the S layer: the per-core queues and the deadline each core's hardware
-// timer is programmed to. A plain function rather than a TelemetryService subscription: the publisher
-// runs on a timer of this queue, so it already sits above this component.
-[[nodiscard]] auto telemetry_spans() noexcept -> std::span<const telemetry::Span>;
-
 } // namespace nova::soft_timer
 
 namespace nova {
@@ -46,12 +40,16 @@ struct soft_timer_component {
   // Claims CNTHP expiry (PPI 26): drains due timers, then re-arms to the earliest remaining deadline.
   static void handle_irq(IrqCall* call) noexcept;
 
+  // What this component offers the S layer: the per-core queues and the deadline each core's CNTHP holds.
+  static void telemetry(TelemetryCall* call) noexcept;
+
   // Touches the redistributor core_gic_component::INIT wakes, and expects CNTHP disarmed by
   // core_timer_component::INIT: the project nexus orders it after both.
   constexpr static auto INIT = flow::action<"soft_timer_init">([]() noexcept { soft_timer::init(); });
 
   constexpr static auto config =
-      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<IrqService>(&soft_timer_component::handle_irq));
+      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<IrqService>(&soft_timer_component::handle_irq),
+                  cib::extend<TelemetryService>(&soft_timer_component::telemetry));
 };
 
 } // namespace nova

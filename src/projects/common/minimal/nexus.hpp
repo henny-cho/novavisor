@@ -14,6 +14,8 @@
 // guest never probes an interface nobody serves.
 
 #include "boot_msg/boot_msg.hpp"
+#include "console_mux/console_mux.hpp"
+#include "contracts/contracts.hpp"
 #include "core_gic/core_gic.hpp"
 #include "core_mmu/core_mmu.hpp"
 #include "core_timer/core_timer.hpp"
@@ -44,7 +46,7 @@ struct nova_project {
   constexpr static auto config =
       cib::components<trace_component, core_mmu_component, core_gic_component, vgic_component, core_timer_component,
                       soft_timer_component, boot_msg_component, trap_handler_component, core_vcpu_component,
-                      telemetry_component, boot_order_component>;
+                      telemetry_component, contracts_component, console_mux_component, boot_order_component>;
 };
 
 using nova_top = cib::top<nova_project>;

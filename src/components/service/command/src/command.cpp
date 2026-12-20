@@ -1,5 +1,3 @@
-// components/command/src/command.cpp
-
 #include "command/command.hpp"
 
 #include "hal/console.hpp"
@@ -15,13 +13,14 @@
 namespace nova::command {
 namespace {
 
+Page g_page{}; // the host maps exactly this object read-write; the bridge resolves it by symbol
+Ring g_ring{};
+
 // The period in counter ticks, converted once at init: CNTFRQ is fixed
 // for the machine's life and this slot re-arms a hundred times a second.
 std::uint64_t g_period_ticks = 0;
 
-// What this build carries out, collected once at init. Storage lives
-// here rather than beside the ring, so a profile composing no command
-// component holds no table.
+// What this build carries out, collected once at init.
 OpTable g_ops{};
 
 // The ring's own opcode: no effect by design. The record is the whole
@@ -86,7 +85,9 @@ void start() noexcept {
   if (call.refused != 0) {
     console::line("[command] ", console::Dec{call.refused}, " ops did not fit and are not offered\n");
   }
-  place(kPeriodUs, g_ops);
+  format(g_page.byte.data(), kPeriodUs, g_ops);
+  g_ring = Ring{g_page.byte.data()};
+  publish(g_page.byte.data());
   arm();
 }
 
@@ -96,6 +97,10 @@ namespace nova {
 
 void command_component::commands(CommandCall* call) noexcept {
   call->declare({.op = NOVA_CMD_OP_MARK, .words = 1, .run = &command::mark});
+}
+
+void command_component::veto_halt(HaltCall* call) noexcept {
+  call->vetoed = call->vetoed || command::g_ring.spoken_to();
 }
 
 } // namespace nova

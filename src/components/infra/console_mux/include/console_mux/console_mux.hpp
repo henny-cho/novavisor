@@ -6,9 +6,11 @@
 // the per-VM budget of EL2 lines a guest can cause (guest_diag).
 
 #include "console_mux/diag_model.hpp"
+#include "contracts/vm_reset.hpp"
 #include "hal/console.hpp"
 #include "nova/abi/guest.hpp"
 
+#include <cib/top.hpp>
 #include <optional>
 #include <string_view>
 
@@ -24,13 +26,8 @@ void guest_putc(VcpuSlot slot, char c) noexcept;
 // otherwise be lost when the vCPU retires).
 void flush(VcpuSlot slot) noexcept;
 
-// Drop the VM's buffered partial lines on warm reset — the caller
-// guarantees the VM is quiesced, so no slot writer is live.
-void vm_reset(VmId vm) noexcept;
-
-// Focus cycling skips VMs whose boot vCPU is off; the scheduler owns
-// that state, so it injects the predicate here (keeps this component
-// passive with no scheduler dependency). Unset means "all live".
+// Focus cycling skips VMs whose boot vCPU is off. The scheduler owns that state and writes into this
+// component, so it injects the predicate rather than being depended on. Unset means "all live".
 using LivenessProbe = bool (*)(VcpuSlot slot);
 void set_liveness_probe(LivenessProbe probe) noexcept;
 
@@ -57,3 +54,14 @@ void guest_diag(VmId vm, std::string_view source, Parts... parts) noexcept {
 }
 
 } // namespace nova::console_mux
+
+namespace nova {
+
+struct console_mux_component {
+  // Drops the VM's partial lines; the VM is quiesced, so no slot writer is live.
+  static void on_vm_reset(VmResetCall* call) noexcept;
+
+  constexpr static auto config = cib::config(cib::extend<VmResetService>(&console_mux_component::on_vm_reset));
+};
+
+} // namespace nova

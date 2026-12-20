@@ -1,5 +1,6 @@
 // The cross-core mailbox and the remote half of the vIRQ reevaluate fan-out.
 
+#include "core_vcpu/core_vcpu.hpp"
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/gic.hpp"
