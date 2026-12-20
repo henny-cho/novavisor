@@ -1,12 +1,11 @@
-// HVC_TIMER_SET arms a soft-timer slot whose expiry becomes the arming guest's virtual timer
-// interrupt (vINTID 27); the legacy slot is single, so it has one owner at a time.
+// HVC_TIMER_SET arms the calling vCPU's own soft-timer one-shot; its expiry becomes that vCPU's virtual
+// timer interrupt (vINTID 27). No vCPU can hold another's timer.
 
 #include "core_timer/core_timer.hpp"
 
-#include "core_timer/legacy_slot_model.hpp"
 #include "core_vcpu/core_vcpu.hpp"
-#include "hal/per_cpu.hpp"
 #include "hal/timer.hpp"
+#include "nova/abi/guest.hpp"
 #include "nova/abi/hvc_abi.h"
 #include "nova/arch/esr.hpp"
 #include "nova/arch/trap_context.hpp"
@@ -18,14 +17,12 @@
 namespace nova {
 namespace {
 
-PerCpu<core_timer::LegacySlot> g_legacy;
+// One TIMER_SET one-shot per vCPU, armed and cancelled on that vCPU's affinity core.
+DomainArray<VcpuSlot, soft_timer::Timer> g_timer_set;
 
-// Legacy-slot expiry (runs in soft_timer's IRQ drain).
-void on_timer_set_expiry(std::uint64_t owner) noexcept {
-  core_timer::release(g_legacy.local());
-  if (const std::optional<VcpuSlot> slot = VcpuSlot::from(owner)) { // armed with a slot's own raw()
-    static_cast<void>(vcpu::post_virq(*slot, kGuestTimerVintid));   // a timer PPI re-asserts on the next re-arm
-  }
+// Retire and reseed cancel this timer, so the slot still names the life that armed it.
+void on_timer_set(VcpuSlot slot) noexcept {
+  static_cast<void>(vcpu::post_virq(slot, kGuestTimerVintid)); // a timer PPI re-asserts on the next re-arm
 }
 
 } // namespace
@@ -37,17 +34,14 @@ void core_timer_component::handle_hvc(HvcCall* call) noexcept {
   if (call->func_id != NOVA_HVC_FN_TIMER_SET) {
     return; // not ours — leave unclaimed for other subscribers
   }
-  call->handled = true;
+  call->handled       = true;
+  const VcpuSlot self = call->self;
+  soft_timer::arm<&on_timer_set>(g_timer_set[self], hyp_timer::deadline_after(call->ctx->x[1]), self);
+  call->ctx->x[0] = 0; // SMCCC success: no other vCPU can hold this timer
+}
 
-  core_timer::LegacySlot& slot = g_legacy.local();
-  if (!core_timer::try_claim(slot, call->self.raw())) {
-    call->ctx->x[0] = kSmcccNotSupported; // one-shot busy on behalf of another VCPU
-    return;
-  }
-
-  soft_timer::arm(soft_timer::kSlotLegacyTimer, hyp_timer::deadline_after(call->ctx->x[1]), &on_timer_set_expiry,
-                  static_cast<std::uint64_t>(slot.owner));
-  call->ctx->x[0] = 0; // SMCCC success
+void core_timer_component::on_vcpu_reset(VcpuResetCall* call) noexcept {
+  soft_timer::cancel(g_timer_set[call->slot]);
 }
 
 void core_timer_component::handle_sysreg(SysregCall* call) noexcept {

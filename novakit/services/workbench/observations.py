@@ -18,19 +18,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ...core import config
 from ...image import abi, observe
 from .. import expect, manifest
 from . import derive, hardware
 
-# Board facts the labels below derive from, read from the headers that
-# define them; the manifest check then asserts the derived extents
-# against the DWARF, so a rebuilt firmware cannot drift from either.
+# Board facts the page observations are placed by, read from the header that defines them.
 _BOARD = hardware.platform()
-MAX_CPUS = _BOARD["NOVA_BOARD_SMP_CPUS"]
-MAX_GUESTS = abi.MAX_GUESTS
-# vCPU slots are flat: every guest owns a fixed stride of them.
-MAX_VCPUS = abi.MAX_GUESTS * abi.MAX_VCPUS_PER_VM
 
 
 @dataclass(frozen=True)
@@ -94,7 +87,7 @@ POLICY: dict[str, Policy] = {
     "sched.affinity": Policy(rate_hz=2),
     "sched.slice": Policy(rate_hz=10, durations=("",)),
     # Timer panel
-    "timer.queue": Policy(shape=derive.timer_armed, stamps=("deadline",)),
+    "timer.queue": Policy(shape=derive.timer_heads),
     "timer.programmed": Policy(shape=derive.none_if_unset, stamps=("",)),
     "timer.cntvoff": Policy(rate_hz=2, durations=("",)),
     "vm.generation": Policy(rate_hz=2),
@@ -297,72 +290,3 @@ def observation_rates(view: observe.View | None = None) -> dict[str, dict]:
             info["durations"] = list(obs.durations)
         out[obs.topic] = info
     return out
-
-
-
-SLOT_HEADER = (
-    config.REPO
-    / "src"
-    / "components"
-    / "service"
-    / "soft_timer"
-    / "include"
-    / "soft_timer"
-    / "soft_timer.hpp"
-)
-# What each group's entries are called. Only the words are here: where a
-# group starts and how wide it is both come from the header.
-SLOT_NAMES = {
-    "kSlotSlice": "slice",
-    "kSlotLegacyTimer": "legacy",
-    "kSlotCntvWake": "cntv_wake v{}",
-    "kSlotWatchdog": "watchdog vm{}",
-    "kSlotLifecycle": "lifecycle vm{}",
-    "kSlotDmaDrain": "dma_drain vm{}",
-    "kSlotCommand": "command",
-    "kSlotTelemetry": "telemetry",
-    "kSlotCount": "",  # the end marker, not a group
-}
-
-
-def _slot_bases() -> dict[str, int]:
-    """Where each soft_timer slot group starts, read from the header.
-
-    The bases are sums over the ABI's own extents
-    (`kSlotWatchdog = kSlotCntvWake + kMaxVcpus`), whose terms the header
-    gets from elsewhere and this supplies. Evaluating them reads the one
-    definition; restating them would let a group inserted between two
-    others shift every label after it by a slot.
-
-    Both directions are checked. A name here with no base is an obvious
-    failure, but a base with no name is the quiet one: a group added to
-    the header and not named would be absorbed into the width of the one
-    before it, and every slot of the new group would go out labelled as
-    its predecessor.
-    """
-    known = abi.read_constexprs(SLOT_HEADER, {"kMaxVcpus": MAX_VCPUS, "kMaxGuests": MAX_GUESTS})
-    groups = {name for name in known if name.startswith("kSlot")}
-    if groups != set(SLOT_NAMES):
-        raise SystemExit(
-            f"nova workbench: soft_timer slot groups and their names disagree: "
-            f"{sorted(groups ^ set(SLOT_NAMES))}"
-        )
-    return {name: known[name] for name in SLOT_NAMES}
-
-
-def timer_slot_labels() -> list[str]:
-    """Owner of each soft_timer slot.
-
-    A group is as wide as the gap to the next one, so nothing here
-    repeats the firmware's arithmetic — reorder the groups and the
-    labels follow.
-    """
-    ordered = sorted(_slot_bases().items(), key=lambda entry: entry[1])
-    labels: list[str] = []
-    for (name, base), (_, end) in zip(ordered, ordered[1:], strict=False):
-        if base != len(labels):
-            raise SystemExit(f"nova workbench: soft_timer slot groups overlap at {name}")
-        template = SLOT_NAMES[name]
-        width = end - base
-        labels += [template.format(index) for index in range(width)] if width > 1 else [template]
-    return labels

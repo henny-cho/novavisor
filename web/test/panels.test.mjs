@@ -164,7 +164,7 @@ describe("panel drawer", () => {
    must not lose is a drawer's own drawing and the frames it reads from
    elsewhere — a hand-written table had stranded nine topics. */
 describe("drawers from the manifest", () => {
-  const TOPO = (observations) => ({ observations, timer_slots: [] });
+  const TOPO = (observations) => ({ observations, timers: {} });
 
   it("names a drawer after every prefix the manifest publishes", () => {
     const { panels, tabs } = harness();
@@ -242,7 +242,7 @@ describe("drawers from the manifest", () => {
     const { panels, host } = harness(["timer"]);
     panels.setTopology({
       observations: { "timer.cntvoff": { rate: 10 }, "vm.generation": { rate: 10 } },
-      timer_slots: [],
+      timers: {},
     });
     panels.apply(snapshot("timer.cntvoff", ["0x0", "0x100"]));
     panels.apply(snapshot("vm.generation", [7, 9]));
@@ -331,12 +331,12 @@ describe("drawers from the manifest", () => {
    tick count with no clock behind it stays ticks. */
 describe("a counter value as the time it names", () => {
   const WORDS = {
-    "timer.queue": { rate: 10, stamps: ["deadline"] },
+    "timer.queue": { rate: 10 },
     "timer.programmed": { rate: 10, stamps: [""] },
     "sched.slice": { rate: 10, durations: [""] },
     "novel.dma": { rate: 5, stamps: ["deadline"] },
   };
-  const TIMER = { observations: WORDS, timer_slots: ["slice"] };
+  const TIMER = { observations: WORDS, timers: { "0x40080000": "nova::vcpu::g_slice[0]" } };
 
   /* A stamped reading, so the drawer has an instant to place the
      others against — the same reference its header uses. */
@@ -352,10 +352,10 @@ describe("a counter value as the time it names", () => {
     const { panels, host } = harness(["timer"]);
     panels.setTopology(TIMER);
     panels.setClock(1e6); // a microsecond a tick, so the arithmetic is readable
-    panels.apply(stamped("timer.queue", [[{ slot: 0, deadline: 5_014_200 }]], 5_000_000));
+    panels.apply(stamped("timer.programmed", [5_014_200], 5_000_000));
     panels.settle();
 
-    const cell = findAll(host, "ptable")[0].children[1].children[2];
+    const cell = findAll(host, "ptable")[0].children[1].children[1];
     assert.equal(cell.textContent, "+14.2ms");
     assert.equal(cell.title, "5014200틱");
   });
@@ -363,26 +363,38 @@ describe("a counter value as the time it names", () => {
   it("keeps a tick count as itself until the clock's rate arrives", () => {
     const { panels, host } = harness(["timer"]);
     panels.setTopology(TIMER);
-    panels.apply(stamped("timer.queue", [[{ slot: 0, deadline: 5_014_200 }]], 5_000_000));
+    panels.apply(stamped("timer.programmed", [5_014_200], 5_000_000));
     panels.settle();
 
     // A difference between two counter values is not a duration yet.
-    assert.equal(findAll(host, "ptable")[0].children[1].children[2].textContent, "5014200");
+    assert.equal(findAll(host, "ptable")[0].children[1].children[1].textContent, "5014200");
+  });
+
+  it("names the timer each core fires next as the image does", () => {
+    const { panels, host } = harness(["timer"]);
+    panels.setTopology(TIMER);
+    panels.apply(stamped("timer.queue", ["0x40080000", null], 5_000_000));
+    panels.apply(stamped("timer.programmed", [5_014_200, null], 5_000_000));
+    panels.settle();
+
+    const rows = findAll(host, "ptable")[0].children;
+    assert.equal(rows[1].children[2].textContent, "nova::vcpu::g_slice[0]");
+    assert.equal(rows[2].children[2].textContent, "—"); // nothing armed on that core
   });
 
   it("reads the whole reading where the manifest names no field", () => {
     const { panels, host } = harness(["timer", "sched"]);
     panels.setTopology(TIMER);
     panels.setClock(1e6);
-    panels.apply(stamped("timer.queue", [[]], 5_000_000));
+    panels.apply(stamped("timer.queue", [null], 5_000_000));
     panels.apply(stamped("timer.programmed", [4_998_000], 5_000_000));
     panels.apply(stamped("sched.slice", 10_000, 5_000_000));
     panels.settle();
 
     /* "" is the value itself: one core's programmed deadline is a
        stamp, and the slice is the length it lasts. */
-    const head = findAll(host, "psec-h").find((line) => line.textContent.includes("programmed"));
-    assert.equal(head.textContent, "cpu0 — programmed -2.0ms");
+    const timers = findAll(host, "ptable").find((table) => table.children[0].textContent.includes("programmed"));
+    assert.equal(timers.children[1].children[1].textContent, "-2.0ms");
     const slice = findAll(host, "pnote").find((line) => line.textContent.startsWith("slice"));
     assert.equal(slice.textContent, "slice: 10.0ms");
     assert.equal(slice.title, "10000틱");

@@ -14,7 +14,7 @@ import importlib.util
 import unittest
 from unittest import mock
 
-from novakit.image import observe
+from novakit.image import abi, observe
 from novakit.services.workbench import (
     checks,
     events,
@@ -25,6 +25,11 @@ from novakit.services.workbench import (
     trace,
 )
 from tests.support import image as shared_image
+
+# The extents the firmware's tables must have, from the headers that define them.
+MAX_CPUS = hardware.platform()["NOVA_BOARD_SMP_CPUS"]
+MAX_GUESTS = abi.MAX_GUESTS
+MAX_VCPUS = abi.MAX_GUESTS * abi.MAX_VCPUS_PER_VM  # vCPU slots are flat: a fixed stride per guest
 
 ELF = shared_image.ELF
 
@@ -57,7 +62,6 @@ class ObservationWireTest(unittest.TestCase):
     a run is held to it, what dates a hardware shadow, which are counters."""
 
     WORDS = {
-        "timer.queue": {"stamps": ["deadline"]},
         "timer.programmed": {"stamps": [""]},
         "dev.dma": {"stamps": ["deadline"]},
         "sched.cpu": {"stamps": ["since"]},
@@ -84,7 +88,7 @@ class ObservationWireTest(unittest.TestCase):
         for topic, words in self.WORDS.items():
             with self.subTest(topic=topic):
                 self.assertEqual({key: wire[topic][key] for key in words}, words)
-        for topic in ("sched.run", "vgic.lr", "ctx.syndrome"):
+        for topic in ("sched.run", "vgic.lr", "ctx.syndrome", "timer.queue"):
             self.assertNotIn("stamps", wire[topic])
             self.assertNotIn("durations", wire[topic])
 
@@ -161,48 +165,6 @@ class ShadowAgeTest(unittest.TestCase):
                     observations._check_as_of()
 
 
-class TimerSlotTest(unittest.TestCase):
-    """Slot labels follow the header that allocates the slots."""
-
-    def test_each_group_starts_where_the_header_says(self):
-        # The existing extent check only compares totals, so a group
-        # inserted or reordered leaves the count right and every label
-        # after it wrong by a slot. Nothing else would notice.
-        bases = observations._slot_bases()
-        labels = observations.timer_slot_labels()
-        self.assertEqual(len(labels), bases["kSlotCount"])
-        for name, base in bases.items():
-            if name == "kSlotCount":
-                continue
-            with self.subTest(group=name):
-                word = observations.SLOT_NAMES[name].split(" ")[0]
-                self.assertTrue(labels[base].startswith(word), f"{labels[base]} at {base}")
-
-    def test_a_group_the_table_does_not_name_is_refused(self):
-        # The quiet direction. A missing base fails loudly on the next
-        # lookup; a base with no name is absorbed into the width of the
-        # group before it, and every slot of the new group goes out
-        # carrying its predecessor's label.
-        named = [name for name in observations.SLOT_NAMES if name != "kSlotCount"]
-        with mock.patch.object(observations, "SLOT_HEADER") as header:
-            header.read_text.return_value = "\n".join(
-                f"inline constexpr std::size_t {name} = {index};"
-                for index, name in enumerate([*named, "kSlotNewcomer", "kSlotCount"])
-            )
-            with self.assertRaises(SystemExit):
-                observations._slot_bases()
-
-    def test_a_base_the_reader_cannot_evaluate_is_refused(self):
-        # Silence here would mean labels quietly shifted, so an
-        # expression outside the plain-sum form has to stop the bridge.
-        with mock.patch.object(observations, "SLOT_HEADER") as header:
-            header.read_text.return_value = (
-                "inline constexpr std::size_t kSlotSlice = kUnknownThing * 2;\n"
-            )
-            with self.assertRaises(SystemExit):
-                observations._slot_bases()
-
-
 class PageLayoutTest(unittest.TestCase):
     """Guest memory carries no DWARF, so the one layout the decoder is
     told rather than shown has to be held to the board map instead."""
@@ -251,12 +213,12 @@ class ManifestResolutionTest(unittest.TestCase):
         resolved = shared_image.view().resolved
 
         sched = resolved["sched.cpu"]
-        self.assertEqual(sched.type.count, observations.MAX_CPUS)
+        self.assertEqual(sched.type.count, MAX_CPUS)
         names = [member.name for member in sched.type.element.fields]
         self.assertEqual(names, ["since", "fp", "fp_trap"])
 
         published = resolved["sched.slots"]
-        self.assertEqual(published.type.count, observations.MAX_VCPUS)
+        self.assertEqual(published.type.count, MAX_VCPUS)
         labels = dict(published.type.element.enumerators)
         self.assertEqual(labels, {0: "kOff", 1: "kOnPending", 2: "kOn"})
 
@@ -264,9 +226,9 @@ class ManifestResolutionTest(unittest.TestCase):
         resolved = shared_image.view().resolved
 
         extents = {
-            "vgic.lr": observations.MAX_VCPUS,
-            "vgic.dist": observations.MAX_GUESTS,
-            "vgic.resident": observations.MAX_CPUS,
+            "vgic.lr": MAX_VCPUS,
+            "vgic.dist": MAX_GUESTS,
+            "vgic.resident": MAX_CPUS,
         }
         for topic, count in extents.items():
             with self.subTest(topic=topic):

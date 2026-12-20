@@ -65,19 +65,19 @@ void seed_context(VcpuSlot slot, std::uint64_t entry, std::uint64_t sp, std::uin
   v.synced_at = telemetry::last_turn();
 }
 
-// Owner-local half of a reseed: FP ownership, the vGIC bank, and this
-// core's parked-CNTV mirror. Every caller runs on the slot's affinity
-// core (the lifecycle entry points guard it) — the timer slot lives in
-// the calling core's queue, so running this elsewhere would cancel the
-// wrong queue's entry.
+// A vCPU life ends or restarts here, on its affinity core: its parked-CNTV mirror, then every owner of
+// per-vCPU state above core_vcpu (their timers live in this core's queue).
+void end_vcpu_life(VcpuSlot slot) noexcept {
+  soft_timer::cancel(g_cntv_wake[slot]);
+  VcpuResetCall call{.slot = slot};
+  cib::service<VcpuResetService>(&call);
+}
+
+// Owner-local half of a reseed: FP ownership, the vGIC bank and the previous life's timers.
 void reseed_owner_state(VcpuSlot slot) noexcept {
-  // Whatever this vCPU owned in the hardware FP file is garbage now —
-  // drop ownership so no one ever saves it over a fresh bank.
-  g_sched.local().fp.invalidate(slot);
+  g_sched.local().fp.invalidate(slot); // what it owned in the FP file is garbage now
   vgic::cpu_reset(slot);
-  // A reseeded vCPU owes nothing to its past life: drop the parked-CNTV
-  // wake-up mirror (a fresh bank has CNTV disabled).
-  soft_timer::cancel(soft_timer::kSlotCntvWake + slot.raw());
+  end_vcpu_life(slot);
 }
 
 void seed(VcpuSlot slot, std::uint64_t entry, std::uint64_t sp, std::uint64_t arg) noexcept {
@@ -212,7 +212,6 @@ auto prepare_start_vm(VmId vm) noexcept -> std::uint64_t {
     return 0; // foreign-affinity starts arrive through the smp cross-call
   }
   reset_vm_devices(vm);
-  soft_timer::cancel(soft_timer::kSlotWatchdog + vm.raw());
   publish_cntvoff(vm, hyp_timer::now());
   seed_boot(slot);
   g_budget.refill(vm.raw()); // cold start — fresh warm-reset budget
@@ -259,7 +258,6 @@ auto start_vcpu(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) no
   seed(slot, entry, /*sp=*/0, context_id);
   g_vcpus[slot].state = sched::State::kReady;
   if (vcpu_of(slot) == 0) {
-    soft_timer::cancel(soft_timer::kSlotWatchdog + vm_of(slot).raw());
     advance_vm_generation(vm_of(slot));
   }
   publish_power(slot, PowerState::kOn);
@@ -269,8 +267,7 @@ auto start_vcpu(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) no
   return true;
 }
 
-// Retire one vCPU (CPU_OFF, VM-wide stop fan-out). The watchdog belongs
-// to the boot vCPU's core, so retiring vCPU 0 always disarms it there.
+// Retire one vCPU (CPU_OFF, VM-wide stop fan-out) on its affinity core, which holds its timers.
 void retire_vcpu(VcpuSlot slot) noexcept {
   if (owner(slot) != cpu::id()) {
     return;
@@ -282,10 +279,7 @@ void retire_vcpu(VcpuSlot slot) noexcept {
   const bool was_current    = vgic::resident() == slot;
   g_vcpus[slot].state       = sched::State::kOff;
   const PowerState previous = g_published_state[slot].exchange(PowerState::kOff, std::memory_order_acq_rel);
-  soft_timer::cancel(soft_timer::kSlotCntvWake + slot.raw());
-  if (vcpu_of(slot) == 0) {
-    soft_timer::cancel(soft_timer::kSlotWatchdog + vm_of(slot).raw());
-  }
+  end_vcpu_life(slot);
   if (previous == PowerState::kOn) {
     g_alive.fetch_sub(1, std::memory_order_acq_rel);
   }
@@ -305,7 +299,6 @@ auto prepare_reset_quiesced_vm(VmId vm) noexcept -> std::uint64_t {
 
   if (!g_budget.take(vm.raw())) {
     console::line("[core_vcpu] VM ", console::Dec{vm.raw()}, " restart budget exhausted — stopping\n");
-    soft_timer::cancel(soft_timer::kSlotWatchdog + vm.raw()); // no reset from beyond the grave
     return 0;
   }
 
@@ -328,7 +321,6 @@ auto prepare_reset_quiesced_vm(VmId vm) noexcept -> std::uint64_t {
   reset_vm_devices(vm);
   publish_cntvoff(vm, hyp_timer::now());
   seed_boot(slot);
-  soft_timer::cancel(soft_timer::kSlotWatchdog + vm.raw()); // the reboot re-opts in with its next heartbeat
 
   advance_vm_generation(vm);
   return vm_generation(vm);

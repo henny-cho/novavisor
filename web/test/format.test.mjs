@@ -90,7 +90,7 @@ describe("ecName", () => {
 });
 
 /* One sealed run, as the bridge states it: a trap row broken down by its
-   EC, a late timer row broken down by its slot, and a lifecycle span
+   EC, a late timer row broken down by the timer, and a lifecycle span
    whose quantile is the only thing on screen that says how long a reset
    took. The catalogue and both vocabularies are the topology's. */
 const STOPS = [
@@ -99,7 +99,7 @@ const STOPS = [
   { code: 20, id: "vm.lifecycle" },
 ];
 const TAXONOMY = { esr_ec: { 22: "kHvcAa64" } };
-const SLOTS = ["watchdog vm0", "lifecycle vm0"];
+const TIMERS = { "0x1": "nova::smp::g_quiesce_timer[0]" };
 const SEALED = {
   phase: "run-sealed",
   run_id: 2,
@@ -176,12 +176,12 @@ describe("budgetWords", () => {
 
 describe("sealedFields", () => {
   it("names each counted key by the catalogue and its own vocabulary", () => {
-    assert.deepEqual(sealedFields(SEALED, STOPS, TAXONOMY, SLOTS), {
+    assert.deepEqual(sealedFields(SEALED, STOPS, TAXONOMY, TIMERS), {
       트레이스: "완전",
       "trap HvcAa64": 314,
-      "timer.late lifecycle vm0": 2,
+      "timer.late nova::smp::g_quiesce_timer[0]": 2,
       "vm.lifecycle vm0": 1,
-      "timer.late lifecycle vm0 p99.9": "1.0ms",
+      "timer.late nova::smp::g_quiesce_timer[0] p99.9": "1.0ms",
       "vm.lifecycle vm0 p99.9": "20.0ms",
     });
   });
@@ -191,13 +191,13 @@ describe("sealedFields", () => {
       { ...SEALED, complete: false, lost: 7, tail_drained: false, events: {}, latency: {} },
       STOPS,
       TAXONOMY,
-      SLOTS,
+      TIMERS,
     );
     assert.deepEqual(fields, { 트레이스: "불완전", 유실: "7건", 꼬리: "미회수" });
   });
 
   it("keeps a quantile in ticks until the clock is known", () => {
-    const fields = sealedFields({ ...SEALED, freq_hz: 0, events: {} }, STOPS, TAXONOMY, SLOTS);
+    const fields = sealedFields({ ...SEALED, freq_hz: 0, events: {} }, STOPS, TAXONOMY, TIMERS);
     assert.equal(fields["vm.lifecycle vm0 p99.9"], "1250000틱");
   });
 
@@ -206,7 +206,7 @@ describe("sealedFields", () => {
       { ...SEALED, events: { "9:27": 4, "99:0": 1 }, latency: {} },
       STOPS,
       TAXONOMY,
-      SLOTS,
+      TIMERS,
     );
     assert.deepEqual(fields, { 트레이스: "완전", "code 9 27": 4, "code 99": 1 });
   });

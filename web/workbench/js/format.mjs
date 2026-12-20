@@ -64,6 +64,12 @@ export function ecName(taxonomy, ec) {
   return String(taxonomy?.esr_ec?.[ec] || "").replace(/^k/, "");
 }
 
+/* A soft timer's address as the image names its holder; one it does not name stays an address. */
+export function timerName(timers, address) {
+  const key = `0x${Number(address).toString(16)}`;
+  return timers?.[key] || key;
+}
+
 /* The raw facts of a seal, chipped only when they are not what a whole
    run shows: a chip for the normal value would ride every run. */
 const RAW_CHIP = {
@@ -77,7 +83,7 @@ const RAW_CHIP = {
    in the topology gets it and every other number reads as itself. */
 const GROUP_WORD = {
   trap: (arg, { taxonomy }) => ecName(taxonomy, arg) || `EC ${arg}`,
-  "timer.late": (arg, { slots }) => slots[arg] || `slot ${arg}`,
+  "timer.late": (arg, { timers }) => timerName(timers, arg),
   "vm.lifecycle": (arg) => `vm${arg}`,
 };
 
@@ -94,8 +100,8 @@ function keyLabel(key, byCode, world) {
 /* A sealed run as event-log chips: whether its trace is whole, what it
    counted, and the quantile its span samples support. Pure, so the row
    is pinned by a test rather than by opening a browser after a run. */
-export function sealedFields(data = {}, stops = [], taxonomy = {}, timerSlots = []) {
-  const world = { taxonomy, slots: Array.isArray(timerSlots) ? timerSlots : [] };
+export function sealedFields(data = {}, stops = [], taxonomy = {}, timers = {}) {
+  const world = { taxonomy, timers: timers && typeof timers === "object" ? timers : {} };
   const byCode = new Map(
     (Array.isArray(stops) ? stops : []).map((entry) => [entry.code, entry]),
   );

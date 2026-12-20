@@ -33,8 +33,8 @@ steps:
     within_seconds: 25
   # Print order is what makes the two lines above evidence for
   # preemption. These two are the mechanism, in the order the ring holds
-  # them: the scheduler's own slot came due, and a switch followed. The
-  # busy guest never yields and never waits, so nothing but that slot can
+  # them: the scheduler's own slice timer came due, and a switch followed. The
+  # busy guest never yields and never waits, so nothing but that timer can
   # take the core from it — but a step finds the first match after the
   # last, so this is a sequence and not an adjacency.
   #
@@ -43,7 +43,7 @@ steps:
   # is not — that is how long busy held the core, which is however long
   # the sleeper's wfi lasted.
   - event: "timer.late"
-    where: { slot: 0 }
+    where: { timer: "nova::vcpu::g_slice[0]" }
     within_seconds: 5
   - event: "sched.switch"
     where: { next: 2, prev: 0 }

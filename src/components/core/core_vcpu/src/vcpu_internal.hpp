@@ -6,6 +6,7 @@
 #include "hal/cpu.hpp"
 #include "hal/per_cpu.hpp"
 #include "nova/abi/guest.hpp"
+#include "soft_timer/soft_timer.hpp"
 
 #include <atomic>
 #include <cstddef>
@@ -118,6 +119,9 @@ inline void publish_power(VcpuSlot slot, PowerState state) noexcept {
 inline void publish_cntvoff(VmId vm, std::uint64_t value) noexcept {
   g_cntvoff[vm].store(value, std::memory_order_release);
 }
+
+// Each vCPU's parked-CNTV wake-up, armed and cancelled on its affinity core.
+extern DomainArray<VcpuSlot, soft_timer::Timer> g_cntv_wake;
 
 // Scheduler services the lifecycle transitions reach (sched.cpp).
 void reschedule_slice() noexcept;

@@ -60,6 +60,7 @@ def _view() -> observe.View:
         {"nova::(anonymous)::g_vttbr": elfsym.ResolvedSymbol("g_vttbr", 0x4008_2000, 8, _U64)},
         {"nova::vcpu::g_sched": 0x4008_1000},
         {observe.EC_ENUM: {0x16: "kHvcAa64", 0x24: "kDataAbortLower"}},
+        timers={0x4008_4000: "nova::vcpu::g_slice[0]", 0x4008_4040: "nova::vcpu::g_slice[1]"},
     )
 
 
@@ -69,6 +70,7 @@ def _same(case: unittest.TestCase, left: observe.View, right: observe.View) -> N
     case.assertEqual(left.addresses, right.addresses)
     case.assertEqual(left.enums, right.enums)
     case.assertEqual(left.symbols.entries, right.symbols.entries)
+    case.assertEqual(left.timers, right.timers)
 
 
 class RoundTripTest(unittest.TestCase):
@@ -193,6 +195,19 @@ class AgainstTheImageTest(unittest.TestCase):
             with mock.patch.object(observe, "OBSERVED", asked):
                 self.assertEqual(observe.main(["--elf", str(ELF), "--out", str(out), *CPU_PAIR]), 1)
             self.assertFalse(out.exists(), "a refused resolve left a view behind")
+
+    def test_every_soft_timer_is_named_by_the_variable_that_holds_it(self):
+        """The image is the table of owners: a per-core timer is labelled
+        per core at its padded stride, a per-vCPU one per slot, and a lone
+        one by its name, anonymous namespaces dropped."""
+        timers = shared_image.view().timers
+        by_label = {label: address for address, label in timers.items()}
+        for label in ("nova::vcpu::g_slice[0]", "nova::g_timer_set[0]", "nova::g_heartbeat[0]",
+                      "nova::smp::g_quiesce_timer[0]", "nova::command::g_tick"):
+            with self.subTest(timer=label):
+                self.assertIn(label, by_label)
+        self.assertEqual(by_label["nova::vcpu::g_slice[1]"] - by_label["nova::vcpu::g_slice[0]"], 64)
+        self.assertEqual(len(set(timers)), len(timers))
 
     def test_every_enum_the_ui_speaks_is_in_the_view(self):
         view = shared_image.view()

@@ -684,7 +684,7 @@ class DecodeTest(unittest.TestCase):
                        "vmid": 30064771105},
         "command": {"event": "command", "cpu": 3, "ts": 30064771328, "op": "mark",
                     "result": "state", "a": 30064771105, "b": 30064771200},
-        "timer.late": {"event": "timer.late", "cpu": 3, "ts": 30064771328, "slot": 258,
+        "timer.late": {"event": "timer.late", "cpu": 3, "ts": 30064771328, "timer": "0x700000080",
                        "ticks": 223},
         "irq.latency": {"event": "irq.latency", "cpu": 3, "ts": 30064771328, "vintid": 258,
                         "ticks": 95},
@@ -725,6 +725,15 @@ class DecodeTest(unittest.TestCase):
                          {"event": "vm.lifecycle", "cpu": 0, "ts": self.TS,
                           "ticks": self.TS - self.B, "vm": 1, "outcome": "isolated",
                           "generation": 3})
+
+    def test_a_timer_is_named_by_the_image_that_holds_it(self):
+        """The record carries the timer's address; the image's own table
+        says whose it is, and an address it does not name stays one."""
+        record = trace.Record(ts=self.TS, code=events.BY_ID["timer.late"].code, cpu=0,
+                              a=0, b=self.B, c=0x4008_0040)
+        self.assertEqual(trace.decode(record, {0x4008_0040: "nova::vcpu::g_slice[1]"})["timer"],
+                         "nova::vcpu::g_slice[1]")
+        self.assertEqual(trace.decode(record, {0x1: "other"})["timer"], "0x40080040")
 
     def test_a_code_the_vocabulary_does_not_name_stays_a_number(self):
         """A reader older than the firmware it is reading is not an

@@ -1,86 +1,109 @@
 #pragma once
 
-// Fixed-slot deadline queue, the pure core of soft_timer: each client owns a compile-time slot, arming
-// an armed slot overwrites it, and the driver drains pop_expired() after programming next_deadline().
+// Intrusive deadline queue, the pure core of soft_timer. Owners keep their Timer storage; a queue links only
+// armed timers, earliest first, so it names none of its clients.
 
 #include "nova/arch/timebase.hpp"
+#include "nova/bound_call.hpp"
 
-#include <array>
-#include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace nova::soft_timer {
 
-// Expiry callback with the client's arm-time value. It runs in IRQ context: it may request a vCPU switch
-// but never performs one.
-using Callback = void (*)(std::uint64_t arg) noexcept;
+// A callback with its typed arm-time argument. It runs in IRQ context: it may request a vCPU switch but
+// never performs one.
+using Call = BoundCall<8>;
 
-template <std::size_t N>
+class TimerQueue;
+
+// One owner-held one-shot, linked into at most one queue while armed. Never copied: a queue points at it.
+class Timer {
+public:
+  constexpr Timer() noexcept             = default;
+  Timer(const Timer&)                    = delete;
+  auto operator=(const Timer&) -> Timer& = delete;
+  Timer(Timer&&)                         = delete;
+  auto operator=(Timer&&) -> Timer&      = delete;
+  ~Timer()                               = default;
+
+private:
+  friend class TimerQueue;
+  TimerQueue*   queue_    = nullptr; // the queue holding this timer; null while idle
+  Timer*        next_     = nullptr;
+  std::uint64_t deadline_ = arch::kNoDeadline;
+  Call          call_{};
+};
+
 class TimerQueue {
 public:
   struct Expired {
-    Callback      fn       = nullptr;
-    std::uint64_t arg      = 0;
-    std::size_t   slot     = 0;
+    Call          call{};
     std::uint64_t deadline = 0;
+    const Timer*  timer    = nullptr; // identity for the late-expiry trace record
   };
 
-  // Out-of-range slots are ignored: callers compute base + offset
-  // indices, and Release builds carry no libstdc++ bounds assertions —
-  // an off-by-one must not corrupt adjacent state silently.
-  void arm(std::size_t slot, std::uint64_t deadline, Callback fn, std::uint64_t arg) noexcept {
-    if (slot >= N) {
-      return;
-    }
-    slots_[slot] = Slot{.deadline = deadline, .fn = fn, .arg = arg, .armed = true};
-  }
+  constexpr TimerQueue() noexcept                  = default;
+  TimerQueue(const TimerQueue&)                    = delete;
+  auto operator=(const TimerQueue&) -> TimerQueue& = delete;
+  TimerQueue(TimerQueue&&)                         = delete;
+  auto operator=(TimerQueue&&) -> TimerQueue&      = delete;
+  ~TimerQueue()                                    = default;
 
-  void cancel(std::size_t slot) noexcept {
-    if (slot < N) {
-      slots_[slot].armed = false;
-    }
-  }
-
-  // Earliest armed deadline; arch::kNoDeadline when nothing is armed.
-  [[nodiscard]] auto next_deadline() const noexcept -> std::uint64_t {
-    std::uint64_t next = arch::kNoDeadline;
-    for (const Slot& s : slots_) {
-      if (s.armed && s.deadline < next) {
-        next = s.deadline;
-      }
-    }
-    return next;
-  }
-
-  // Disarm and return the earliest slot due at `now` (deadline order
-  // keeps multi-expiry runs deterministic); false when none is due.
-  // Callers loop — a callback may re-arm slots mid-drain.
-  [[nodiscard]] auto pop_expired(std::uint64_t now, Expired& out) noexcept -> bool {
-    std::size_t   due_idx      = N;
-    std::uint64_t due_deadline = arch::kNoDeadline;
-    for (std::size_t i = 0; i < N; ++i) {
-      if (slots_[i].armed && slots_[i].deadline <= now && slots_[i].deadline < due_deadline) {
-        due_idx      = i;
-        due_deadline = slots_[i].deadline;
-      }
-    }
-    if (due_idx == N) {
+  // (Re)arm `timer` at `deadline`; equal deadlines fire in arm order. False when another queue holds it.
+  [[nodiscard]] auto arm(Timer& timer, std::uint64_t deadline, const Call& call) noexcept -> bool {
+    if (!cancel(timer)) {
       return false;
     }
-    slots_[due_idx].armed = false;
-    out = Expired{.fn = slots_[due_idx].fn, .arg = slots_[due_idx].arg, .slot = due_idx, .deadline = due_deadline};
+    Timer** link = &head_;
+    while (*link != nullptr && (*link)->deadline_ <= deadline) {
+      link = &(*link)->next_;
+    }
+    timer.queue_    = this;
+    timer.next_     = *link;
+    timer.deadline_ = deadline;
+    timer.call_     = call;
+    *link           = &timer;
     return true;
   }
 
-private:
-  struct Slot {
-    std::uint64_t deadline = 0;
-    Callback      fn       = nullptr;
-    std::uint64_t arg      = 0;
-    bool          armed    = false;
-  };
+  // Unlink `timer` if this queue holds it; an idle timer is already cancelled. False when another queue holds it.
+  [[nodiscard]] auto cancel(Timer& timer) noexcept -> bool {
+    if (timer.queue_ == nullptr) {
+      return true;
+    }
+    if (timer.queue_ != this) {
+      return false;
+    }
+    Timer** link = &head_;
+    while (*link != &timer) {
+      link = &(*link)->next_;
+    }
+    *link        = timer.next_;
+    timer.next_  = nullptr;
+    timer.queue_ = nullptr;
+    return true;
+  }
 
-  std::array<Slot, N> slots_{};
+  // Earliest armed deadline; kNoDeadline when nothing (or only a never-deadline) is armed.
+  [[nodiscard]] auto next_deadline() const noexcept -> std::uint64_t {
+    return head_ != nullptr ? head_->deadline_ : arch::kNoDeadline;
+  }
+
+  // Unlink and return the earliest timer due at `now`. Callers loop: a callback may arm or cancel mid-drain.
+  [[nodiscard]] auto pop_expired(std::uint64_t now) noexcept -> std::optional<Expired> {
+    Timer* due = head_;
+    if (due == nullptr || due->deadline_ > now) {
+      return std::nullopt;
+    }
+    head_       = due->next_;
+    due->next_  = nullptr;
+    due->queue_ = nullptr;
+    return Expired{.call = due->call_, .deadline = due->deadline_, .timer = due};
+  }
+
+private:
+  Timer* head_ = nullptr;
 };
 
 } // namespace nova::soft_timer

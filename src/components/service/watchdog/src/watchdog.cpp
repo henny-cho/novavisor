@@ -13,7 +13,6 @@
 
 #include <atomic>
 #include <cstdint>
-#include <optional>
 
 namespace nova {
 namespace {
@@ -23,6 +22,8 @@ namespace {
 DomainArray<VmId, std::uint64_t>              g_armed_generation;
 DomainArray<VmId, std::uint64_t>              g_armed_sequence;
 DomainArray<VmId, std::atomic<std::uint64_t>> g_update_sequence;
+// Each VM's heartbeat deadline, on its boot vCPU's affinity core.
+DomainArray<VmId, soft_timer::Timer> g_heartbeat;
 
 // The newest heartbeat per VM. A burst keeps one owner call queued; the owner applies whatever is newest.
 struct Pending {
@@ -34,7 +35,7 @@ struct Pending {
 DomainArray<VmId, Pending>        g_pending;
 DomainArray<VmId, sync::SpinLock> g_pending_lock; // the VM's vCPUs post from their own cores
 
-void on_expiry(std::uint64_t arg) noexcept;
+void on_expiry(VmId vm) noexcept;
 
 void apply_local(VmId vm, std::uint64_t deadline, std::uint64_t generation, std::uint64_t sequence) noexcept {
   if (!watchdog::accepts_update(generation, vcpu::vm_generation(vm), sequence,
@@ -46,9 +47,9 @@ void apply_local(VmId vm, std::uint64_t deadline, std::uint64_t generation, std:
   g_armed_generation[vm] = generation;
   g_armed_sequence[vm]   = sequence;
   if (deadline == 0) {
-    soft_timer::cancel(soft_timer::kSlotWatchdog + vm.raw());
+    soft_timer::cancel(g_heartbeat[vm]);
   } else {
-    soft_timer::arm(soft_timer::kSlotWatchdog + vm.raw(), deadline, &on_expiry, vm.raw());
+    soft_timer::arm<&on_expiry>(g_heartbeat[vm], deadline, vm);
   }
 }
 
@@ -87,20 +88,26 @@ void apply_pending(VmId vm) noexcept {
 // busy loop is interruptible there (CNTHP is a physical IRQ, HCR.IMO
 // routes it to EL2). The reset is VM-wide and affinity-routed: the
 // hung VM's vcpu 0 may live on another core.
-void on_expiry(std::uint64_t arg) noexcept {
-  const std::optional<VmId> vm = vm_id(arg); // our own timer argument, still parsed before it names a VM
-  if (!vm || !watchdog::accepts_update(g_armed_generation[*vm], vcpu::vm_generation(*vm), g_armed_sequence[*vm],
-                                       g_update_sequence[*vm].load(std::memory_order_acquire),
-                                       vcpu::power_state(boot_slot(*vm)) == vcpu::PowerState::kOn)) {
+void on_expiry(VmId vm) noexcept {
+  if (!watchdog::accepts_update(g_armed_generation[vm], vcpu::vm_generation(vm), g_armed_sequence[vm],
+                                g_update_sequence[vm].load(std::memory_order_acquire),
+                                vcpu::power_state(boot_slot(vm)) == vcpu::PowerState::kOn)) {
     return;
   }
-  g_armed_generation[*vm] = 0;
-  g_armed_sequence[*vm]   = 0;
-  console::line("[watchdog] VM ", console::Dec{vm->raw()}, " missed its heartbeat window — resetting\n");
-  static_cast<void>(smp::reset_vm(*vm)); // refused only when a lifecycle already owns the VM
+  g_armed_generation[vm] = 0;
+  g_armed_sequence[vm]   = 0;
+  console::line("[watchdog] VM ", console::Dec{vm.raw()}, " missed its heartbeat window — resetting\n");
+  static_cast<void>(smp::reset_vm(vm)); // refused only when a lifecycle already owns the VM
 }
 
 } // namespace
+
+// The boot vCPU's life is the VM instance a heartbeat guards; the deadline ends with it.
+void watchdog_component::on_vcpu_reset(VcpuResetCall* call) noexcept {
+  if (vcpu_of(call->slot) == 0) {
+    soft_timer::cancel(g_heartbeat[vm_of(call->slot)]);
+  }
+}
 
 // The heartbeat each guest is judged against.
 void watchdog_component::telemetry(TelemetryCall* call) noexcept {

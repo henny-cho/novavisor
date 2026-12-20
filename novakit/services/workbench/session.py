@@ -20,7 +20,7 @@ from ...image import observe
 from .. import artifacts, cmake, expect, manifest, spawn, verify
 from ..surfaces import Surfaces
 from . import anchors, derive, events, hardware, paths, steps
-from .observations import observation_rates, timer_slot_labels
+from .observations import observation_rates
 from .protocol import MAX_BUCKETS, MAX_STEPS, Kind, Src, Topic
 from .store import StateStore
 from .taxonomy import vocabulary
@@ -134,7 +134,9 @@ def world(view: observe.View | None, elf: Path | None) -> dict:
         "catalog": _catalog(),
         "stops": events.catalogue(),
         "taxonomy": vocabulary() | derive.syndrome_vocabulary(view),
-        "timer_slots": timer_slot_labels(),
+        # Every soft timer by address, as the image names it: a trace record and a queue head carry only
+        # the address.
+        "timers": {} if view is None else {f"{address:#x}": label for address, label in view.timers.items()},
         "observations": observation_rates(view),
         "limits": {"buckets": MAX_BUCKETS, "steps": MAX_STEPS},
         # Which build this is, by content. A report joining a run's

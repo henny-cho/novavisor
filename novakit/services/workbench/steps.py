@@ -137,8 +137,9 @@ class Machine:
         process by different routes, so only records can be placed
         against records.
         """
+        timers = self.view().timers
         for index in range(self._anchor, len(self.records())):
-            yield index, trace.decode(self._records[index])
+            yield index, trace.decode(self._records[index], timers)
 
     def anchor_at(self, index: int) -> None:
         """Move the line between what is past and what this run is still

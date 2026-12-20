@@ -2,7 +2,7 @@
    the two pieces of UI state the wire does not carry — the theme and how
    much of the stream was lost. */
 
-import { budgetWords, clockLabel, describeStep, sealedFields } from "./format.mjs";
+import { budgetWords, clockLabel, describeStep, sealedFields, timerName } from "./format.mjs";
 import { setGuestSlots, setObservations } from "./world.mjs";
 import { connect } from "./net.mjs";
 import { createBoard } from "./board.mjs";
@@ -259,7 +259,11 @@ function startTour(edge) {
 function traceFields(record) {
   const values = [record.a, record.b, record.c];
   return (record.fields || [])
-    .map((name, index) => (name ? `${name}=${values[index] ?? 0}` : ""))
+    .map((name, index) => {
+      if (!name) return "";
+      const value = name === record.timer ? timerName(world.timers, values[index] ?? 0) : values[index] ?? 0;
+      return `${name}=${value}`;
+    })
     .filter(Boolean)
     .join(" ");
 }
@@ -408,7 +412,7 @@ function noteSealed(ts, sealed) {
   sealedRuns.add(run);
   events.addNotice(ts, `런 ${run} 봉인`, {
     severity: sealed.complete ? "INFO" : "WARN",
-    fields: sealedFields(sealed, stopsOf(), world.taxonomy, world.timer_slots),
+    fields: sealedFields(sealed, stopsOf(), world.taxonomy, world.timers),
   });
 }
 

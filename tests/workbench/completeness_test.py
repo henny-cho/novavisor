@@ -109,8 +109,8 @@ class SpanSampleTest(unittest.TestCase):
     Kept by the ledger rather than re-walked per question: a second walk
     is a second chance to disagree about which records were in it."""
 
-    def late(self, ts: int, due: int, slot: int = 1) -> trace.Record:
-        return trace.Record(ts=ts, code=LATE, cpu=0, a=slot, b=due, c=0)
+    def late(self, ts: int, due: int, timer: int = 1) -> trace.Record:
+        return trace.Record(ts=ts, code=LATE, cpu=0, a=0, b=due, c=timer)
 
     def ledger(self, *records: trace.Record) -> trace.RunLedger:
         book = trace.RunLedger()
@@ -154,7 +154,7 @@ class SpanSampleTest(unittest.TestCase):
 
     def test_each_breakdown_is_its_own_pool(self):
         """A late slice and a late watchdog are not one distribution."""
-        book = self.ledger(self.late(110, 100, slot=1), self.late(500, 100, slot=2))
+        book = self.ledger(self.late(110, 100, timer=1), self.late(500, 100, timer=2))
         totals = book.seal(producer_dead=True, tail_drained=True)
         self.assertEqual(totals.latency, {(LATE, 1): 10, (LATE, 2): 400})
 
@@ -175,7 +175,7 @@ class SealedWireTest(unittest.TestCase):
     def totals(self) -> trace.RunTotals:
         book = trace.RunLedger()
         book.consume(
-            [trace.Record(ts=ts, code=LATE, cpu=0, a=1, b=ts - 20, c=0) for ts in (100, 200)]
+            [trace.Record(ts=ts, code=LATE, cpu=0, a=0, b=ts - 20, c=1) for ts in (100, 200)]
         )
         return book.seal(producer_dead=True, tail_drained=True)
 

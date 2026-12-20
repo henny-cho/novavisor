@@ -265,28 +265,14 @@ def guest_table(value: object, info: elfsym.TypeInfo) -> object:
     ]
 
 
-def timer_armed(value: object, info: elfsym.TypeInfo) -> object:
-    """The soft-timer queue as the deadlines it is actually holding.
+def timer_heads(value: object, info: elfsym.TypeInfo) -> object:
+    """Each core's queue as the timer it will fire next, by address, or None when nothing is armed.
 
-    Twenty-two slots per core travelled to report the two that were
-    armed — the rest are a kNoDeadline and a false, and every reader
-    dropped them on arrival. Only the armed ones travel now, each
-    carrying the slot it sits in so its owner label still resolves: the
-    slot table is published once in the topology, not per snapshot.
-
-    A deadline is passed through as it stands. An armed slot holding
-    kNoDeadline would be a firmware fault, and hiding it would be the
-    wrong favour.
+    The address is what the topology's `timers` table names, so the
+    owner travels once rather than with every snapshot.
     """
     del info
-    return [
-        [
-            {"slot": index, "deadline": slot.get("deadline")}
-            for index, slot in enumerate(cpu)
-            if slot.get("armed")
-        ]
-        for cpu in value
-    ]
+    return [f"{head:#x}" if head else None for head in value]
 
 
 def smmu_streams(value: object, info: elfsym.TypeInfo) -> object:

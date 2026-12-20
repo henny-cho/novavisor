@@ -31,17 +31,20 @@ auto mark(const Record& /*command*/) noexcept -> std::uint64_t {
   return NOVA_CMD_RESULT_OK;
 }
 
-void on_tick(std::uint64_t arg) noexcept;
+// The primary's period tick.
+soft_timer::Timer g_tick;
+
+void on_tick() noexcept;
 
 void arm() noexcept {
-  soft_timer::arm(soft_timer::kSlotCommand, hyp_timer::deadline_after(g_period_ticks), &on_tick, 0);
+  soft_timer::arm<&on_tick>(g_tick, hyp_timer::deadline_after(g_period_ticks));
 }
 
 // Runs in the soft_timer IRQ drain on the primary — the single consumer
 // this ring's protocol assumes. Re-arms unconditionally: an empty ring
 // is the ordinary case, and a slot that stopped on finding nothing
 // would make the declared wait true only once commands were arriving.
-void on_tick(std::uint64_t /*arg*/) noexcept {
+void on_tick() noexcept {
   // execute is reached through its address: taking it keeps the stop-point symbol from being inlined
   // away and collected with --gc-sections. The tally is dropped: execute() traces every command.
   static void (*const kExecute)(const Record&) noexcept = &execute;

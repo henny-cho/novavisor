@@ -27,8 +27,8 @@
 #define NOVA_HVC_FN_IVC_DOORBELL 0x1100 /* ivc */
 #define NOVA_IVC_DOORBELL_VINTID 0
 
-/* TIMER_SET: x1 = delay in counter ticks; one-shot, injects NOVA_TIMER_VINTID on expiry.
- * Returns 0. */
+/* TIMER_SET: x1 = delay in counter ticks; the calling vCPU's own one-shot (re-arming moves it), injects
+ * NOVA_TIMER_VINTID on expiry. Returns 0. */
 #define NOVA_HVC_FN_TIMER_SET 0x1200 /* core_timer */
 
 /* DMA_FAULT_INJECT: the EL2-owned test device DMAs just past the caller's window; owner VM only.

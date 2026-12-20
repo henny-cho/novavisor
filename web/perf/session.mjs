@@ -112,7 +112,7 @@ export function readings() {
                   { ctlr: "0x0", group1: [32, 33], enabled: [], pending: [] }],
     "vgic.token": [[{ pintid: 48 }], []],
     "vgic.synced": Array.from({ length: slots }, () => ({ synced_at: 4000 })),
-    "timer.queue": [[{ slot: 1, deadline: 4_010_000 }], [{ slot: 0, deadline: 4_002_000 }]],
+    "timer.queue": ["0x40080000", "0x40080040"],
     "timer.programmed": [4_002_000, 4_010_000],
     "timer.cntvoff": [625_000, 0],
     "dev.uart": [{ count: 3, head: 1, imsc: "0x10" }, { count: 0, head: 0, imsc: "0x0" }],

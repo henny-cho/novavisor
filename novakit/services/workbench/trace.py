@@ -1039,7 +1039,7 @@ def window(
     return count, hist, cols
 
 
-def decode(record: Record) -> dict:
+def decode(record: Record, timers: dict[int, str] | None = None) -> dict:
     """A record as the event it is, with its arguments named.
 
     The catalogue's field spellings are the decode: a plain name takes
@@ -1047,6 +1047,7 @@ def decode(record: Record) -> dict:
     its width instead of its endpoints, and a field the catalogue points
     at a name family reports the member rather than the code. Only
     mmio's flag word and command's paired vocabularies are left over.
+    A timer's address is named from `timers`, the image's own table.
     """
     entry = events.BY_CODE.get(record.code)
     out: dict = {"event": entry.id if entry else str(record.code), "cpu": record.cpu, "ts": record.ts}
@@ -1083,6 +1084,9 @@ def decode(record: Record) -> dict:
             out[low], out[high] = word & _PAIR_MASK, word >> _PAIR_SHIFT
         else:
             out[name] = f"{word:#x}" if name in entry.hex else word
+    if entry.timer and timers:
+        address = (record.a, record.b, record.c)[entry.fields.index(entry.timer)]
+        out[entry.timer] = timers.get(address, out[entry.timer])
     for name, prefix in entry.names.items():
         # A code becomes the name its family gives it, and an unnamed
         # one stays the number: a build the reader does not know a

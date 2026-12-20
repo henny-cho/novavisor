@@ -111,6 +111,8 @@ PerCpu<CpuSched>            g_sched;
 // The switch this core owes its frame at the next guest exit (commit_switch).
 PerCpu<sched::SwitchIntent> g_switch;
 
+DomainArray<VcpuSlot, soft_timer::Timer> g_cntv_wake;
+
 bool g_scheduler_started = false;
 
 std::atomic<std::size_t> g_alive{0};
@@ -197,14 +199,15 @@ void switch_to(TrapContext* frame, VcpuSlot next_slot) noexcept {
 // passed — make it runnable. Injection happens naturally once it is
 // resident again: the restored CNTV meets its condition and fires the
 // physical PPI (single delivery path, no duplication).
-void on_cntv_wake(std::uint64_t index) noexcept {
-  if (const std::optional<VcpuSlot> slot = VcpuSlot::from(index)) { // armed by block_current with a slot's raw()
-    wake(*slot);
-  }
+void on_cntv_wake(VcpuSlot slot) noexcept {
+  wake(slot);
 }
 
+// This core's preemption quantum.
+PerCpu<soft_timer::Timer> g_slice;
+
 // Slice expiry (soft_timer's IRQ drain): round-robin away from the resident at the IRQ exit.
-void on_slice(std::uint64_t /*arg*/) noexcept {
+void on_slice() noexcept {
   request_switch(sched::SwitchIntent::kYield);
 }
 
@@ -313,9 +316,9 @@ void reschedule_slice() noexcept {
   const auto s = states();
   if (vgic::resident() && sched::slice_needed(std::span{s.data(), g_count})) {
     const std::uint64_t ticks = g_slice_ticks.load(std::memory_order_relaxed);
-    soft_timer::arm(soft_timer::kSlotSlice, hyp_timer::deadline_after(ticks), &on_slice, 0);
+    soft_timer::arm<&on_slice>(g_slice.local(), hyp_timer::deadline_after(ticks));
   } else {
-    soft_timer::cancel(soft_timer::kSlotSlice);
+    soft_timer::cancel(g_slice.local());
   }
 }
 
@@ -387,9 +390,8 @@ void block_current(VcpuSlot self) noexcept {
   // through the VM's CNTVOFF.
   const std::uint64_t ctl = hyp_timer::guest_cntv_ctl();
   if ((ctl & hyp_timer::kCntCtlEnable) != 0 && (ctl & hyp_timer::kCntCtlImask) == 0) {
-    soft_timer::arm(soft_timer::kSlotCntvWake + self.raw(),
-                    arch::deadline_after(cntvoff(vm_of(self)), hyp_timer::guest_cntv_cval()), &on_cntv_wake,
-                    self.raw());
+    soft_timer::arm<&on_cntv_wake>(g_cntv_wake[self],
+                                   arch::deadline_after(cntvoff(vm_of(self)), hyp_timer::guest_cntv_cval()), self);
   }
   request_switch(sched::SwitchIntent::kScheduleOut);
 }
@@ -411,7 +413,7 @@ void wake(VcpuSlot index) noexcept {
     return;
   }
   g_vcpus[index].state = sched::State::kReady;
-  soft_timer::cancel(soft_timer::kSlotCntvWake + index.raw());
+  soft_timer::cancel(g_cntv_wake[index]);
   reschedule_slice(); // the resident VCPU just gained a competitor
 }
 

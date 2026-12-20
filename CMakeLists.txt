@@ -187,6 +187,7 @@ else()
     nova_add_test(spin_lock_test)       # nova/sync.hpp mutual exclusion
     nova_add_test(index_test)           # bounded index domains + guest-table parsers
     nova_add_test(bounded_vec_test)     # fixed-capacity storage whose count is the only record
+    nova_add_test(bound_call_test)      # a function and its typed argument, stored inline
     nova_add_test(dma_policy_test)      # Stream ID ownership and DMA windows
     nova_add_test(gic_spi_test)         # arbitrary physical SPI banks
     nova_add_test(payload_test)         # embedded image metadata and checksum
@@ -200,7 +201,7 @@ else()
     nova_add_test(vgic_model_test)      # GICD/GICR register model
     nova_add_test(vgic_delivery_test)   # pending → LR multiplexing
     nova_add_test(line_model_test)      # line assembly + focus cycling
-    nova_add_test(timer_queue_test)     # deadline-slot queue
+    nova_add_test(timer_queue_test)     # intrusive deadline queue: order, ownership, re-entrancy
     nova_add_test(sched_model_test)     # scheduler pick/predicates
     nova_add_test(smccc_model_test)     # SMCCC arch service + FEATURES gate
     nova_add_test(device_lifecycle_model_test) # per-device lifecycle registry

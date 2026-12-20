@@ -23,17 +23,20 @@ std::uint64_t g_period_ticks = 0;
 // later rather than wrongly.
 std::atomic<std::uint64_t> g_last_turn{0};
 
-void on_tick(std::uint64_t arg) noexcept;
+// The primary's period tick.
+soft_timer::Timer g_tick;
+
+void on_tick() noexcept;
 
 void arm() noexcept {
-  soft_timer::arm(soft_timer::kSlotTelemetry, hyp_timer::deadline_after(g_period_ticks), &on_tick, 0);
+  soft_timer::arm<&on_tick>(g_tick, hyp_timer::deadline_after(g_period_ticks));
 }
 
 // Runs in the soft_timer IRQ drain on the primary. The stamp is read
 // once and given to every slot this turn touches, so the whole turn
 // names one instant rather than a spread of them — the spread is
 // between turns, which is what the period already declares.
-void on_tick(std::uint64_t /*arg*/) noexcept {
+void on_tick() noexcept {
   const std::uint64_t stamp = hyp_timer::now_relaxed();
   static_cast<void>(g_publisher.publish(stamp));
   g_last_turn.store(stamp, std::memory_order_relaxed);

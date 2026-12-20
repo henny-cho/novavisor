@@ -745,6 +745,7 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
       edge: entry.edge,
       stop: entry.stop,
       fields: entry.fields || [],
+      timer: entry.timer || "",
       ...record,
     };
   }

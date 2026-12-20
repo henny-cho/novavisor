@@ -129,7 +129,7 @@ class ReadingASetTest(Recorded):
         self.assertEqual(len(recording.load_all(self.root / "run-1")), 1)
 
     def test_the_spread_is_over_every_run_and_the_median_is_the_middle(self):
-        summary = firmperf._dynamic(self.runs(1, 5, 3))
+        summary = firmperf._dynamic(self.runs(1, 5, 3), {})
         row = summary["events"]["vgic.bind"]
         self.assertEqual((row["min"], row["median"], row["max"]), (1, 3, 5))
         self.assertEqual(summary["runs"], 3)
@@ -137,16 +137,16 @@ class ReadingASetTest(Recorded):
 
     def test_an_even_number_of_runs_reports_a_count_one_of_them_saw(self):
         """Never the average of two: no run produced that number."""
-        self.assertEqual(firmperf._dynamic(self.runs(2, 5))["events"]["vgic.bind"]["median"], 2)
+        self.assertEqual(firmperf._dynamic(self.runs(2, 5), {})["events"]["vgic.bind"]["median"], 2)
 
     def test_a_run_that_never_fired_an_event_contributes_a_zero(self):
         """Or the spread would describe a different set of runs per row."""
-        row = firmperf._dynamic(self.runs(0, 1))["events"]["vgic.bind"]
+        row = firmperf._dynamic(self.runs(0, 1), {})["events"]["vgic.bind"]
         self.assertEqual((row["min"], row["max"]), (0, 1))
 
     def test_a_broken_down_event_is_named_by_the_value_it_counted(self):
         record(self.root, [(WHOLE, [trace.Record(ts=1, code=TRAP, cpu=0, a=0x16, b=0, c=0)])])
-        self.assertIn("trap=0x16", firmperf._dynamic(recording.load_all(self.root))["events"])
+        self.assertIn("trap=0x16", firmperf._dynamic(recording.load_all(self.root), {})["events"])
 
 
 class JoinTest(Recorded):
@@ -208,7 +208,7 @@ class LatencyTest(Recorded):
     """A latency quantile is claimed only from a whole run of span records."""
 
     def late(self, ts: int, due: int) -> trace.Record:
-        return trace.Record(ts=ts, code=LATE, cpu=0, a=1, b=due, c=0)
+        return trace.Record(ts=ts, code=LATE, cpu=0, a=0, b=due, c=1)
 
     def one(self, sealed: dict, records: list[trace.Record]) -> recording.Recording:
         record(self.root, [(sealed, records)])
@@ -239,29 +239,32 @@ class WorstAcrossRunsTest(Recorded):
 
     def test_the_worst_complete_run_is_reported_and_incomplete_ones_are_counted_out(self):
         record(self.root, [
-            (WHOLE, [trace.Record(ts=105, code=LATE, cpu=0, a=1, b=100, c=0)]),   # p99.9 = 5
-            (WHOLE, [trace.Record(ts=190, code=LATE, cpu=0, a=1, b=100, c=0)]),   # p99.9 = 90
+            (WHOLE, [trace.Record(ts=105, code=LATE, cpu=0, a=0, b=100, c=1)]),   # p99.9 = 5
+            (WHOLE, [trace.Record(ts=190, code=LATE, cpu=0, a=0, b=100, c=1)]),   # p99.9 = 90
             ({"producer_dead": True, "tail_drained": False, "absent": False},     # cannot claim
-             [trace.Record(ts=1000, code=LATE, cpu=0, a=1, b=100, c=0)]),
+             [trace.Record(ts=1000, code=LATE, cpu=0, a=0, b=100, c=1)]),
         ])
-        row = firmperf._dynamic(recording.load_all(self.root))["events"]["timer.late=0x1"]
+        row = firmperf._dynamic(recording.load_all(self.root), {})["events"]["timer.late=0x1"]
         self.assertEqual(row["p99_9_ticks"], 90)
         self.assertEqual(row["p99_9_runs"], 2)
 
-    def test_two_slots_in_one_run_are_two_samples_not_a_pool(self):
+    def test_two_timers_in_one_run_are_two_samples_not_a_pool(self):
         """The breakdown is the point: a late watchdog must not lend its
-        tail to the slice's row. Slot 1 is late by 5, slot 22 by 900."""
+        tail to the slice's row. Timer 1 is late by 5, timer 22 by 900;
+        a row is keyed by what the image calls the timer, which outlives
+        a rebuild that moves it."""
         record(self.root, [(WHOLE, [
-            trace.Record(ts=105, code=LATE, cpu=0, a=1, b=100, c=0),
-            trace.Record(ts=1000, code=LATE, cpu=0, a=22, b=100, c=0),
+            trace.Record(ts=105, code=LATE, cpu=0, a=0, b=100, c=1),
+            trace.Record(ts=1000, code=LATE, cpu=0, a=0, b=100, c=22),
         ])])
-        rows = firmperf._dynamic(recording.load_all(self.root))["events"]
-        self.assertEqual(rows["timer.late=0x1"]["p99_9_ticks"], 5)
-        self.assertEqual(rows["timer.late=0x16"]["p99_9_ticks"], 900)
+        names = {1: "nova::vcpu::g_slice[0]", 22: "nova::g_heartbeat[0]"}
+        rows = firmperf._dynamic(recording.load_all(self.root), names)["events"]
+        self.assertEqual(rows["timer.late=nova::vcpu::g_slice[0]"]["p99_9_ticks"], 5)
+        self.assertEqual(rows["timer.late=nova::g_heartbeat[0]"]["p99_9_ticks"], 900)
 
     def test_a_point_event_row_carries_no_latency_keys(self):
         record(self.root, [(WHOLE, [trace.Record(ts=1, code=BIND, cpu=0, a=0, b=0, c=0)])])
-        row = firmperf._dynamic(recording.load_all(self.root))["events"]["vgic.bind"]
+        row = firmperf._dynamic(recording.load_all(self.root), {})["events"]["vgic.bind"]
         self.assertNotIn("p99_9_ticks", row)
 
 

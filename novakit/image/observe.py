@@ -48,7 +48,8 @@ OBSERVED: tuple[Want, ...] = (
     # Each slot's core, empty for a slot its VM does not configure.
     Want("sched.affinity", "nova::vcpu::g_core"),
     Want("sched.slice", "nova::vcpu::g_slice_ticks"),
-    Want("timer.queue", "nova::soft_timer::(anonymous)::g_queue", ("deadline", "armed")),
+    # Each core's earliest armed timer; the timers themselves are named below.
+    Want("timer.queue", "nova::soft_timer::(anonymous)::g_queue"),
     Want("timer.programmed", "nova::soft_timer::(anonymous)::g_programmed"),
     Want("timer.cntvoff", "nova::vcpu::g_cntvoff"),
     Want("vm.generation", "nova::vcpu::g_vm_generation"),
@@ -111,6 +112,10 @@ ROOTS = (VTTBR, DMA_CONTEXTS, DMA_CONTEXT_COUNT)
 
 WALK = TABLES + ROOTS
 
+# The struct whose every instance the view names by address: owners hold their soft timers, so the
+# image is the one table of who has which.
+TIMER = "nova::soft_timer::Timer"
+
 # Enums whose member names the UI speaks. A table of the same names
 # kept elsewhere drifts the first time a class is added.
 EC_ENUM = "nova::esr::ExceptionClass"
@@ -143,6 +148,8 @@ class View:
     # of its own could end up describing a different build.
     build_cpu: str = ""
     runtime_cpu: str = ""
+    # Every soft timer in the image, by address, as the variable that holds it.
+    timers: dict[int, str] = field(default_factory=dict)
 
     @property
     def absent(self) -> tuple[str, ...]:
@@ -214,6 +221,7 @@ def resolve(elf: Path) -> View:
         _carried(WALK, index.resolve),
         {want.symbol: entry.address for want, entry in answered.items()},
         _carried(ENUMS, index.enum_labels),
+        timers=index.instances(TIMER),
     )
 
 
@@ -240,7 +248,7 @@ def _prove(want: Want, entry: elfsym.ResolvedSymbol) -> None:
 
 # What the reader below speaks. Bumped when the document's shape changes;
 # an older reader refuses rather than interpreting a shape it predates.
-FORMAT = 3
+FORMAT = 4
 
 
 class Stale(Exception):
@@ -264,6 +272,7 @@ def request_id() -> str:
             "observed": [[want.topic, want.symbol, list(want.fields)] for want in OBSERVED],
             "walk": list(WALK),
             "enums": list(ENUMS),
+            "instances": TIMER,
         }
     )
 
@@ -293,6 +302,7 @@ def dumps(view: View, elf: Path) -> str:
             "symbols": {name: list(extent) for name, extent in view.symbols.entries.items()},
             "build_cpu": view.build_cpu,
             "runtime_cpu": view.runtime_cpu,
+            "timers": {str(address): label for address, label in view.timers.items()},
         },
         separators=(",", ":"),
     )
@@ -352,6 +362,7 @@ def _view_of(document: dict) -> View:
         },
         document["build_cpu"],
         document["runtime_cpu"],
+        {int(address): label for address, label in document["timers"].items()},
     )
 
 
@@ -463,7 +474,7 @@ def main(argv: list[str] | None = None) -> int:
     absent = f", {len(view.absent)} absent" if view.absent else ""
     print(
         f"[observe] {len(view.resolved)} topics, {len(view.walk)} tables, "
-        f"{len(view.enums)} vocabularies, {len(view.symbols.entries)} symbols{absent}"
+        f"{len(view.enums)} vocabularies, {len(view.timers)} timers, {len(view.symbols.entries)} symbols{absent}"
     )
     return 0
 

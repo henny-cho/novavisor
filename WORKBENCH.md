@@ -146,7 +146,7 @@ all and **Devices** without the DMA registry.
 | Drawer | What it shows |
 |---|---|
 | **Scheduler** | per-pCPU resident vCPU (the vGIC's record) and how long it has been resident, FP ownership/trap; per-slot power (`kOff/kOnPending/kOn`), run state, affinity (empty for an unconfigured slot); slice ticks |
-| **Timer** | per-CPU programmed deadline and the armed soft-timer slots under it with owner labels (slice, cntv_wake, watchdog, …); per-VM CNTVOFF |
+| **Timer** | per-CPU programmed deadline and the soft timer it fires next, named as the image names its holder (`nova::vcpu::g_slice[0]`, `nova::g_heartbeat[1]`, …); per-VM CNTVOFF |
 | **Context** | one vCPU slot at a time (picker `s0…s7`): the trap frame `x0–x30, sp, elr, spsr, esr, far` from the last EL2 entry, why it was taken as one line (`EC` and its name, `IL`, `ISS`, `FAR`, `ELR`), and the saved EL1 register bank |
 | **IVC** | both shared-memory rings at PA `0x6000_0000`: write/read indices and a 16-cell occupancy strip |
 | **PSCI·SMP** | per-VM lifecycle (mode, epoch, pending core mask, retries, active, restart budget) and per-core online/mailbox state |
@@ -319,7 +319,7 @@ shows a single instant rather than a sequence.
 **What the ring records.** The catalogue is one list with two uses: 23
 record kinds, 21 of which are also places the machine can be stopped.
 Five cover a stretch rather than an instant — `sched.switch` is the
-outgoing vCPU's residency, `timer.late` how late a slot was serviced,
+outgoing vCPU's residency, `timer.late` how late a timer was serviced,
 `irq.latency` a guest's IRQ entry delay, `vm.lifecycle` how long a VM was
 out, and `trace.gap` the part of the axis nothing was watching. The strip
 draws those as bands, one sub-lane per core, so stretches that overlap in
@@ -339,7 +339,7 @@ being shut into a blocking STE by a fault or a detach.
 closing, a target replaced, the machine exiting on its own — the run's
 records are added up and published as one event-log row (`런 N 봉인`):
 how many of each kind, broken down where the kind alone is too coarse to
-act on (traps by EC, `timer.late` by slot, `vm.lifecycle` by VM), whether
+act on (traps by EC, `timer.late` by timer, `vm.lifecycle` by VM), whether
 the trace is whole, and for each counted span row the p99.9 its own
 samples support. A quantile is claimed only for a complete run, because
 a lost record is a lost sample. The same summary also rides the connect
@@ -378,7 +378,7 @@ bridge or a browser:
 $ ./nova inspect symbols
 topic                address    size    hz  shape
 sched.cpu         0x4007c480     128    20  CpuSched{since,fp,fp_trap}[2]
-timer.queue       0x4006aa90    1408    10  Slot{deadline,fn,arg,armed}[22][2] -> deadline,armed
+timer.queue       0x4007bb40     128    10  pointer64[2]
 ivc.page          0x60000000    4096    10  ivc_page{ring0,ring1}
 ...
 ```

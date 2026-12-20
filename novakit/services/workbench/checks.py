@@ -17,11 +17,9 @@ from ...image import elfsym, observe
 from . import commands, snapshot
 from .events import EVENTS, STOPS
 from .observations import (
-    MAX_CPUS,
     OBSERVATIONS,
     asserted_names,
     issued_ops,
-    timer_slot_labels,
 )
 from .paths import EDGES
 
@@ -109,16 +107,6 @@ def verify_manifest(elf: Path | None = None) -> int:
         if obs.pa is not None and obs.layout not in snapshot.PAGE_LAYOUTS:
             failures += 1
             print(f"[workbench] {obs.topic}: unknown page layout {obs.layout!r}", file=sys.stderr)
-
-    # The timer labels are derived from board constants; hold them to
-    # the image so a resized queue cannot drift past the UI.
-    queue = view.resolved["timer.queue"].type
-    if queue.count != MAX_CPUS or queue.element.count != len(timer_slot_labels()):
-        failures += 1
-        print(
-            "[workbench] timer queue extents diverge from the manifest constants",
-            file=sys.stderr,
-        )
 
     # Every stop point must still be a function in this image, and no
     # two of them the same one. An inlined or renamed stop leaves the

@@ -1290,17 +1290,13 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
   }
 
   function renderTimer() {
-    const queues = value("timer.queue") || [];
-    /* Only armed slots travel, so the size of the table they sit in
-       comes from the slot list the topology already publishes. */
-    const total = (topology?.timer_slots || []).length;
-    /* Per core, named: joined by a slash the two counts read as one
-       fraction of the slot table, which is not what they are. */
-    const armed = queues.map((slots, cpu) => `cpu${cpu} ${(slots || []).length}`);
-    put(
-      live.chips.timer,
-      armed.length ? `${armed.join(" · ")} / ${total} armed` : "타이머 관측 없음",
+    const heads = value("timer.queue") || [];
+    const timers = topology?.timers || {};
+    /* Per core, the timer it fires next as the image names it, without the namespaces a chip has no room for. */
+    const next = heads.map(
+      (head, cpu) => `cpu${cpu} ${head ? `next ${String(timers[head] ?? head).split("::").pop()}` : "idle"}`,
     );
+    put(live.chips.timer, next.length ? next.join(" · ") : "타이머 관측 없음");
   }
 
   function renderVuart() {

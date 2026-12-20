@@ -1,24 +1,12 @@
 #pragma once
 
-// components/core_timer/include/core_timer/core_timer.hpp
-//
-// Guest timer service.
-//
-// RuntimeStart: programs CNTVOFF_EL2 = 0 (guests see the physical
-// counter through CNTV), disarms the EL2 physical timer, and enables
-// the CNTV PPI at the GIC (the CNTHP PPI belongs to soft_timer).
-//
-// Native path: guests program CNTV_CTL/CVAL directly (never trapped at
-// EL1). The physical CNTV PPI lands in EL2, which masks the
-// level-triggered timer and posts vINTID 27 to the resident VCPU — the
-// only one whose CNTV registers are live. The guest unmasks by
-// re-arming.
-//
-// Legacy path (Phase 6 demos): HVC_TIMER_SET (0x1200, x1 = ticks)
-// arms a soft_timer slot; its expiry is also delivered as vINTID 27,
-// to the arming VCPU.
+// Guest timers. RuntimeStart programs CNTVOFF_EL2 = 0, disarms the EL2 physical timer and enables the CNTV
+// PPI. A guest's own CNTV fires a physical PPI that EL2 masks and reflects as vINTID 27 to the resident
+// vCPU, the only one whose CNTV is live; HVC_TIMER_SET arms the calling vCPU's own one-shot, delivered
+// as the same vINTID.
 
 #include "core_gic/core_gic.hpp"
+#include "core_vcpu/core_vcpu.hpp"
 #include "hal/gic.hpp"
 #include "hal/timer.hpp"
 #include "nova/abi/hvc_abi.h"
@@ -33,13 +21,15 @@ namespace nova {
 
 // The guest's virtual-timer INTID. Fixed by the ABI contract: the
 // physical CNTV PPI and the injected vINTID coincide, so the native
-// and legacy (soft_timer) paths deliver the same interrupt.
+// and TIMER_SET paths deliver the same interrupt.
 inline constexpr std::uint32_t kGuestTimerVintid = NOVA_TIMER_VINTID;
 
 struct core_timer_component {
   static void handle_hvc(HvcCall* call) noexcept;
   static void handle_irq(IrqCall* call) noexcept;
   static void handle_sysreg(SysregCall* call) noexcept;
+  // A vCPU's life ended: its TIMER_SET one-shot goes with it.
+  static void on_vcpu_reset(VcpuResetCall* call) noexcept;
 
   constexpr static auto INIT = flow::action<"core_timer_init">([]() noexcept {
     hyp_timer::init();
@@ -51,7 +41,8 @@ struct core_timer_component {
   constexpr static auto config =
       cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<HvcService>(&core_timer_component::handle_hvc),
                   cib::extend<IrqService>(&core_timer_component::handle_irq),
-                  cib::extend<SysregService>(&core_timer_component::handle_sysreg));
+                  cib::extend<SysregService>(&core_timer_component::handle_sysreg),
+                  cib::extend<VcpuResetService>(&core_timer_component::on_vcpu_reset));
 };
 
 } // namespace nova

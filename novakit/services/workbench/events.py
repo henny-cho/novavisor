@@ -83,6 +83,9 @@ class Event:
     # For a field that holds a code, the ABI define prefix whose family
     # names it: decode() reports the member's name, not the number.
     names: dict[str, str] = field(default_factory=dict)
+    # The field holding a soft timer's address, which decode() names from
+    # the image's timer table: the image says who owns which timer.
+    timer: str = ""
 
     def __post_init__(self) -> None:
         if self.span and self.span != "ts" and self.span not in self.fields:
@@ -90,6 +93,8 @@ class Event:
                 f"{self.id}: a span ending at {self.span!r} names neither the stamp "
                 f"('ts') nor one of its fields {self.fields}"
             )
+        if self.timer and self.timer not in self.fields:
+            raise ValueError(f"{self.id}: timer names {self.timer!r}, not one of its fields {self.fields}")
         for name in self.hex:
             if name not in self.fields:
                 raise ValueError(
@@ -229,11 +234,11 @@ EVENTS: tuple[Event, ...] = (
           "호스트 명령을 EL2가 실행", code=_CODES["NOVA_TRACE_EV_COMMAND"],
           fields=("op|result", "a", "b"), reply=True),
     # A latency sample. The band the UI draws from `b` to `ts` is how late
-    # the slot was serviced, and the totals break it down per slot so a
+    # the timer was serviced, and the totals break it down per timer so a
     # late slice is told apart from a late watchdog.
     Event("timer.late", "nova::soft_timer::(anonymous)::drain_expired", "", (),
-          "소프트 타이머 슬롯 지연 처리", code=_CODES["NOVA_TRACE_EV_TIMER_LATE"],
-          fields=("slot", "deadline", ""), span="ts", group="slot"),
+          "소프트 타이머 지연 처리", code=_CODES["NOVA_TRACE_EV_TIMER_LATE"],
+          fields=("", "deadline", "timer"), hex=("timer",), span="ts", group="timer", timer="timer"),
     # The one span the firmware does not write at the end of: both ends
     # are the guest's own counter reads, and the stamp is the hypercall
     # that carried them out. Grouped by vINTID, because two timers on one
@@ -243,7 +248,7 @@ EVENTS: tuple[Event, ...] = (
           fields=("vintid", "deadline", "entry"), span="entry", group="vintid"),
     # How a VM lifecycle ended, its width the time the VM was out. The
     # five things that begin one already have records (psci.call,
-    # command, trap, smmu.fault, timer.late on the watchdog slot); this
+    # command, trap, smmu.fault, timer.late on a watchdog timer); this
     # is the end, one per lifecycle. No edge: a terminal lights no path.
     Event("vm.lifecycle", "nova::smp::(anonymous)::record_lifecycle_end", "", ("vm", "outcome"),
           "VM 수명주기 종결", code=_CODES["NOVA_TRACE_EV_VM_LIFECYCLE"],
@@ -323,6 +328,8 @@ def catalogue() -> list[dict]:
             # both without a copy of the catalogue's exceptions.
             "stop": event.stop,
             "span": event.span,
+            # The word that holds a soft timer's address, named from the topology's `timers`.
+            "timer": event.timer,
         }
         for event in EVENTS
     ]

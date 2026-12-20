@@ -214,6 +214,7 @@ class ElfIndex:
         self._symbols = self.symbols.entries
         self._variable_dies: dict[int, object] | None = None
         self._enum_dies: dict[str, tuple[tuple[int, str], ...]] | None = None
+        self._struct_dies: dict[str, list[object]] | None = None
         self._types: dict[int, TypeInfo] = {}
 
     def close(self) -> None:
@@ -243,6 +244,29 @@ class ElfIndex:
             raise KeyError(f"enumeration not in DWARF: {qualified}")
         return dict(labels)
 
+    def instances(self, qualified: str) -> dict[int, str]:
+        """Every namespace-level object of one struct type, by address, as `variable[index]`.
+
+        A label is the name of the variable holding the object, so a
+        table of owners is not restated anywhere: an object that moves
+        to another owner is renamed by the move. Anonymous namespaces
+        drop out of the name, as they do from a reader's.
+        """
+        wanted = {self._resolve_type(die) for die in self._structs().get(qualified, ())}
+        found: dict[int, str] = {}
+        for address, die in self._variables().items():
+            try:
+                info = self._type_of(die)
+            except ValueError:
+                continue  # a shape this reader does not decode holds none of these
+            name = _qualified_name(die)
+            if info in wanted:
+                found[address] = name
+            elif info.kind == "array" and replace(info.element, stride=0) in wanted:
+                step = info.element.stride or info.element.size
+                found |= {address + index * step: f"{name}[{index}]" for index in range(info.count)}
+        return found
+
     # ---------------- DWARF walking ----------------
 
     def _enums(self) -> dict[str, tuple[tuple[int, str], ...]]:
@@ -256,8 +280,14 @@ class ElfIndex:
             self._walk()
         return self._variable_dies
 
+    def _structs(self) -> dict[str, list[object]]:
+        """Qualified name -> every defining DIE of that class (one per unit that uses it)."""
+        if self._struct_dies is None:
+            self._walk()
+        return self._struct_dies
+
     def _walk(self) -> None:
-        """One pass over the tree for both tables it holds.
+        """One pass over the tree for every table it holds.
 
         Both questions descend namespaces and class scopes and take what
         is at each level, and the descent is nearly all of the cost.
@@ -267,6 +297,7 @@ class ElfIndex:
         """
         variables: dict[int, object] = {}
         enums: dict[str, tuple[tuple[int, str], ...]] = {}
+        structs: dict[str, list[object]] = {}
 
         def walk(die, scope: str) -> None:
             for child in die.iter_children():
@@ -293,12 +324,15 @@ class ElfIndex:
                     )
                 elif tag in ("DW_TAG_namespace", "DW_TAG_structure_type", "DW_TAG_class_type"):
                     name = _name_of(child)
+                    if name and tag != "DW_TAG_namespace" and "DW_AT_declaration" not in child.attributes:
+                        structs.setdefault(f"{scope}{name}", []).append(child)
                     walk(child, f"{scope}{name}::" if name else scope)
 
         for cu in self._elf.get_dwarf_info().iter_CUs():
             walk(cu.get_top_DIE(), "")
         self._variable_dies = variables
         self._enum_dies = enums
+        self._struct_dies = structs
 
     def _type_of(self, die) -> TypeInfo:
         # The two-DIE pattern: the defining DIE holds the location, the
@@ -437,6 +471,19 @@ def _optional(members: list[Field], size: int) -> TypeInfo:
             Field("engaged", engaged.offset, engaged.type),
         ),
     )
+
+
+def _qualified_name(die) -> str:
+    """A variable's scoped name: the declaring DIE's name under every named namespace and class above it."""
+    while "DW_AT_name" not in die.attributes and "DW_AT_specification" in die.attributes:
+        die = die.get_DIE_from_attribute("DW_AT_specification")
+    parts = [_name_of(die)]
+    parent = die.get_parent()
+    while parent is not None and parent.tag in ("DW_TAG_namespace", "DW_TAG_structure_type", "DW_TAG_class_type"):
+        if name := _name_of(parent):
+            parts.append(name)
+        parent = parent.get_parent()
+    return "::".join(reversed(parts))
 
 
 def _name_of(die) -> str:

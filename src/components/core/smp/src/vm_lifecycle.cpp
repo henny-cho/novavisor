@@ -34,6 +34,10 @@ DomainArray<VmId, bool>          g_dma_failed;
 
 namespace {
 
+// Each VM's quiesce timeout and DMA drain poll, on its boot vCPU's affinity core.
+DomainArray<VmId, soft_timer::Timer> g_quiesce_timer;
+DomainArray<VmId, soft_timer::Timer> g_dma_poll_timer;
+
 // When each VM's current lifecycle began, read from the clock the ring
 // stamps with so the terminal record below is a span the host can read.
 DomainArray<VmId, std::uint64_t> g_lifecycle_since;
@@ -55,8 +59,8 @@ void record_lifecycle_end(VmId vm, LifecycleOutcome outcome) noexcept {
              static_cast<std::uint64_t>(outcome) | (vcpu::vm_generation(vm) << NOVA_TRACE_PAIR_SHIFT));
 }
 
-void on_lifecycle_timeout(std::uint64_t arg) noexcept;
-void on_dma_drain(std::uint64_t arg) noexcept;
+void on_lifecycle_timeout(VmId vm) noexcept;
+void on_dma_drain(VmId vm) noexcept;
 
 void release_lifecycle(VmId vm) noexcept {
   g_lifecycle_token[vm].store(kLifecycleInactive, std::memory_order_release);
@@ -69,8 +73,8 @@ void finish_lifecycle(VmId vm) noexcept {
     return;
   }
 
-  soft_timer::cancel(soft_timer::kSlotLifecycle + vm.raw());
-  soft_timer::cancel(soft_timer::kSlotDmaDrain + vm.raw());
+  soft_timer::cancel(g_quiesce_timer[vm]);
+  soft_timer::cancel(g_dma_poll_timer[vm]);
 
   if (g_dma_failed[vm]) {
     (void)tracker.finish();
@@ -109,21 +113,17 @@ void finish_lifecycle(VmId vm) noexcept {
 }
 
 void arm_lifecycle_timeout(VmId vm) noexcept {
-  soft_timer::arm(soft_timer::kSlotLifecycle + vm.raw(), hyp_timer::deadline_after_ms(kQuiesceTimeoutMs),
-                  &on_lifecycle_timeout, vm.raw());
+  soft_timer::arm<&on_lifecycle_timeout>(g_quiesce_timer[vm], hyp_timer::deadline_after_ms(kQuiesceTimeoutMs), vm);
 }
 
 void arm_dma_poll(VmId vm) noexcept {
-  soft_timer::arm(soft_timer::kSlotDmaDrain + vm.raw(), hyp_timer::deadline_after_ms(kDmaPollMs), &on_dma_drain,
-                  vm.raw());
+  soft_timer::arm<&on_dma_drain>(g_dma_poll_timer[vm], hyp_timer::deadline_after_ms(kDmaPollMs), vm);
 }
 
-void on_dma_drain(std::uint64_t arg) noexcept {
-  const std::optional<VmId> parsed = vm_id(arg); // our own timer argument, still parsed before it names a VM
-  if (!parsed || !g_dma_pending[*parsed] || lifecycle_token(*parsed) == kLifecycleInactive) {
+void on_dma_drain(VmId vm) noexcept {
+  if (!g_dma_pending[vm] || lifecycle_token(vm) == kLifecycleInactive) {
     return;
   }
-  const VmId vm = *parsed;
 
   switch (smp::dma_poll_quiesce(vm)) {
   case DmaQuiesceResult::kPending:
@@ -140,13 +140,7 @@ void on_dma_drain(std::uint64_t arg) noexcept {
   finish_lifecycle(vm);
 }
 
-void on_lifecycle_timeout(std::uint64_t arg) noexcept {
-  const std::optional<VmId> parsed = vm_id(arg); // our own timer argument, still parsed before it names a VM
-  if (!parsed) {
-    return;
-  }
-  const VmId vm = *parsed;
-
+void on_lifecycle_timeout(VmId vm) noexcept {
   const std::uint64_t epoch   = lifecycle_token(vm);
   auto&               tracker = g_lifecycle[vm];
   switch (tracker.on_timeout(epoch)) {

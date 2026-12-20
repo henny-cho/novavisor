@@ -72,32 +72,16 @@ class NoneIfUnsetTest(unittest.TestCase):
             self.assertNotIn(topic, wearing)
 
 
-class TimerArmedTest(unittest.TestCase):
-    """The queue as the deadlines it holds, not as its whole table."""
+class TimerHeadsTest(unittest.TestCase):
+    """Each core's queue as the timer it fires next."""
 
-    QUEUE = elfsym.TypeInfo("array", 0, element=U64, count=22)
+    QUEUE = elfsym.TypeInfo("array", 0, element=elfsym.TypeInfo("pointer", 8, stride=64), count=2)
 
-    def test_only_armed_slots_travel_and_keep_their_index(self):
-        # The owner label is looked up by slot, so dropping the unarmed
-        # ones must not renumber the rest.
-        queue = [{"deadline": None, "armed": False}] * 22
-        queue[0] = {"deadline": 0x1A2B, "armed": True}
-        queue[14] = {"deadline": 0x3C4D, "armed": True}
-        (cpu,) = derive.timer_armed([queue], self.QUEUE)
-        self.assertEqual(cpu, [{"slot": 0, "deadline": 0x1A2B}, {"slot": 14, "deadline": 0x3C4D}])
+    def test_a_head_travels_as_the_address_the_topology_names(self):
+        self.assertEqual(derive.timer_heads([0x4008_0040, 0], self.QUEUE), ["0x40080040", None])
 
-    def test_an_idle_core_sends_an_empty_list(self):
-        self.assertEqual(
-            derive.timer_armed([[{"deadline": None, "armed": False}] * 22], self.QUEUE), [[]]
-        )
-
-    def test_an_armed_slot_keeps_whatever_deadline_it_holds(self):
-        # An armed slot holding kNoDeadline is a firmware fault, and
-        # hiding it would be the wrong favour.
-        (cpu,) = derive.timer_armed(
-            [[{"deadline": (1 << 64) - 1, "armed": True}]], self.QUEUE
-        )
-        self.assertEqual(cpu, [{"slot": 0, "deadline": (1 << 64) - 1}])
+    def test_an_idle_machine_reads_as_nothing_armed(self):
+        self.assertEqual(derive.timer_heads([0, 0], self.QUEUE), [None, None])
 
 
 class VgicInflightTest(unittest.TestCase):

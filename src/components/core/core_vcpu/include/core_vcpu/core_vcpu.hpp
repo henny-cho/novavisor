@@ -188,6 +188,14 @@ struct VmResetCall {
 
 struct VmResetService : public callback::service<VmResetCall*> {};
 
+// Fired on a vCPU's affinity core when its life ends (retire) or restarts (reseed): owners of per-vCPU state
+// above core_vcpu drop what belonged to the previous life.
+struct VcpuResetCall {
+  VcpuSlot slot;
+};
+
+struct VcpuResetService : public callback::service<VcpuResetCall*> {};
+
 // Owns both lower-EL guest entries: each syncs the resident's shadow, routes, then
 // commits the switch the handlers asked for.
 struct core_vcpu_component {
@@ -213,7 +221,7 @@ struct core_vcpu_component {
   static void commands(CommandCall* call) noexcept;
 
   constexpr static auto config =
-      cib::config(cib::exports<VmResetService>, cib::extend<cib::RuntimeStart>(*INIT),
+      cib::config(cib::exports<VmResetService, VcpuResetService>, cib::extend<cib::RuntimeStart>(*INIT),
                   cib::extend<cib::MainLoop>(*ENTER), cib::extend<HvcService>(&core_vcpu_component::handle_hvc),
                   cib::extend<SysregService>(&core_vcpu_component::handle_sysreg),
                   cib::extend<VirqReevaluateService>(&core_vcpu_component::reevaluate_local),

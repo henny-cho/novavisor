@@ -60,7 +60,7 @@ export function createPanels({ tabs, host }) {
   let unread = new Set();
   const visible = new Set(); // drawers switched on; screen order is drawer order
   const dirty = new Set(); // drawers whose topics changed since the last settle
-  let timerSlots = [];
+  let timers = {};
   let observations = {};
   /* The firmware's own vocabulary, for naming a code the bridge decoded
      out of a register rather than decoding one here. */
@@ -174,27 +174,20 @@ export function createPanels({ tabs, host }) {
       title: "Timer",
       draws: ["timer.queue", "timer.programmed", "timer.cntvoff"],
       render(body) {
-        const programmed = at("timer.programmed");
-        at("timer.queue")
-          .rows()
-          .forEach((slots, cpu) => {
-            const armed = programmed.get(cpu);
-            body.append(
-              section(`cpu${cpu} — programmed ${read(armed)}`, armed.moved, armed.title),
-            );
-            body.append(
-              table(
-                ["slot", "owner", "deadline"],
-                slots.rows().map((slot) => [
-                  slot.get("slot"),
-                  /* The manifest's label for that slot, not a reading. */
-                  plain(timerSlots[slot.get("slot").shown] ?? "?"),
-                  slot.get("deadline"),
-                ]),
-              ),
-            );
-            if (!slots.rows().length) body.append(el("div", "pnote", "armed 슬롯 없음"));
-          });
+        const heads = at("timer.queue");
+        body.append(
+          table(
+            ["cpu", "programmed", "next"],
+            at("timer.programmed")
+              .rows()
+              .map((deadline, cpu) => {
+                const head = heads.get(cpu);
+                /* The image's name for the timer this core fires next, published once in the topology. */
+                const name = head.shown ? (timers[head.shown] ?? head.shown) : "—";
+                return [plain(cpu), deadline, new Cell(name, head.moved)];
+              }),
+          ),
+        );
         body.append(section("per-VM"));
         body.append(
           table(
@@ -730,7 +723,7 @@ export function createPanels({ tabs, host }) {
       markMoved();
     },
     setTopology(topo) {
-      timerSlots = Array.isArray(topo.timer_slots) ? topo.timer_slots : [];
+      timers = topo.timers && typeof topo.timers === "object" ? topo.timers : {};
       observations = topo.observations || {};
       taxonomy = topo.taxonomy && typeof topo.taxonomy === "object" ? topo.taxonomy : {};
       /* The manifest states what is published, and its topic names say

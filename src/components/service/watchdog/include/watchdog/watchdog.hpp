@@ -4,6 +4,7 @@
 // its boot vCPU's core, where a burst from any sibling coalesces to its newest request. A missed window
 // warm-resets the VM; the rebooted guest re-opts in, and boot generations reject old-instance updates.
 
+#include "core_vcpu/core_vcpu.hpp"
 #include "telemetry/telemetry.hpp"
 #include "trap_handler/hvc.hpp"
 
@@ -15,10 +16,14 @@ struct watchdog_component {
   // Claims HVC_HEARTBEAT.
   static void handle_hvc(HvcCall* call) noexcept;
 
+  // Fired on the boot vCPU's core when its life ends: the heartbeat deadline goes with it.
+  static void on_vcpu_reset(VcpuResetCall* call) noexcept;
+
   // What this component offers the S layer.
   static void telemetry(TelemetryCall* call) noexcept;
 
   constexpr static auto config = cib::config(cib::extend<HvcService>(&watchdog_component::handle_hvc),
+                                             cib::extend<VcpuResetService>(&watchdog_component::on_vcpu_reset),
                                              cib::extend<TelemetryService>(&watchdog_component::telemetry));
 };
 

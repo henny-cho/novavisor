@@ -58,7 +58,7 @@
 
 /* 'NVTRACE\0' little-endian, and the version of everything below it. */
 #define NOVA_TRACE_MAGIC   0x004543415254564E
-#define NOVA_TRACE_VERSION 2
+#define NOVA_TRACE_VERSION 3
 
 /* Region header (64 B, one cache line). */
 #define NOVA_TRACE_MAGIC_OFF   0x00
@@ -167,9 +167,9 @@
  * a command and the effects it caused on one axis in one clock. */
 #define NOVA_TRACE_EV_COMMAND 17
 
-/* A soft-timer slot serviced late. `a` names the slot, `b` is the deadline
- * it was armed for, and `ts` is when the drain reached it — so the record
- * is a span from due to done, and its width is the latency sample. */
+/* A soft timer serviced late. `b` is the deadline it was armed for, `c` the
+ * Timer's address (the host names it from the image), and `ts` is when the
+ * drain reached it — a span from due to done whose width is the latency sample. */
 #define NOVA_TRACE_EV_TIMER_LATE 18
 
 /* How long a guest took to reach its interrupt handler. Both endpoints
