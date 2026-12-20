@@ -5,16 +5,15 @@ set(NOVA_PROJECT_CAPABILITIES
 )
 
 set(NOVA_COMPONENTS
-    trace
+    console_mux
     contracts
-    trap_handler
     boot_msg
+    trap_handler
     core_mmu
     core_gic
     vgic
     soft_timer
-    telemetry
     core_timer
-    console_mux
     core_vcpu
+    telemetry
 )

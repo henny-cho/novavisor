@@ -142,14 +142,14 @@ class ChainPatternTest(unittest.TestCase):
     """
 
     CALLBACK = (
-        "void callback::builder<stdx::v1::tuple<void (*)(nova::MmioCall*) noexcept, "
-        "void (*)(nova::MmioCall*) noexcept>, nova::MmioCall*>::run<cib::nexus<"
-        "cib::top<nova::nova_project>::component> >(nova::MmioCall*)"
+        "void callback::builder<stdx::v1::tuple<void (*)(nova::VmFaultCall*) noexcept>, "
+        "nova::VmFaultCall*>::run<cib::initialized<nova::nova_project, nova::VmFaultService>, "
+        "cib::nexus<nova::nova_project> >(nova::VmFaultCall*)"
     )
     FLOW = (
         "flow::graph_builder<stdx::v1::ct_string<1ul>{}, flow::log_policies::none, "
-        "flow::func_list>::built_flow<cib::initialized<cib::top<nova::nova_project>"
-        "::component, cib::RuntimeStart>, cib::nexus<...> >::run()"
+        "flow::func_list>::built_flow<cib::initialized<nova::nova_project, "
+        "cib::RuntimeStart>, cib::nexus<nova::nova_project> >::run()"
     )
 
     def matched(self, name: str) -> bool:

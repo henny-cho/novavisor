@@ -7,29 +7,28 @@ set(NOVA_PROJECT_CAPABILITIES
 )
 
 set(NOVA_COMPONENTS
-    trace
+    console_mux
     contracts
-    trap_handler
     boot_msg
+    trap_handler
     core_mmu
     core_gic
     vgic
     soft_timer
     core_timer
     core_vcpu
-    console_mux
-    guest_console
-    ivc
-    psci
-    watchdog
-    smmu
-    dma_device
-    dma_probe
+    telemetry
     smp
     vm_power
+    psci
+    ivc
+    watchdog
     vuart
-    telemetry
+    guest_console
+    smmu
+    dma_device
     command
+    dma_probe
 )
 if(NOVA_DIAG)
     list(APPEND NOVA_COMPONENTS diag_hvc)

@@ -34,8 +34,8 @@ CheckOptions:
     value:           '0'
   # --- naming: types ---
   # The cib composition layer is exempt: `<name>_component` registration
-  # structs, the `nova_project` component list and its `nova_top` alias
-  # mirror the framework's own spelling, so they stay lower_case.
+  # structs and the `nova_project` component list mirror the framework's
+  # own spelling, so they stay lower_case.
   - key:             readability-identifier-naming.ClassCase
     value:           CamelCase
   - key:             readability-identifier-naming.StructCase
@@ -48,8 +48,6 @@ CheckOptions:
     value:           CamelCase
   - key:             readability-identifier-naming.TypeAliasCase
     value:           CamelCase
-  - key:             readability-identifier-naming.TypeAliasIgnoredRegexp
-    value:           '^nova_top$'
   - key:             readability-identifier-naming.TypedefCase
     value:           CamelCase
   - key:             readability-identifier-naming.TemplateParameterCase

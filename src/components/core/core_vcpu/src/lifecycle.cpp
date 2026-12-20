@@ -134,7 +134,7 @@ auto generation(VmId vm) noexcept -> std::uint64_t {
 
 void init() noexcept {
   const auto        guests = guest_table();
-  const std::size_t vms    = guests.size() <= kMaxGuests ? guests.size() : kMaxGuests; // core_mmu panicked if over
+  const std::size_t vms    = guests.size() <= kMaxGuests ? guests.size() : kMaxGuests; // init_guest_table refused more
   g_count                  = vms * kMaxVcpusPerVm;
   // Context-only: the boot core must not touch other cores' FP
   // ownership or timer queues, and every bank is already in its

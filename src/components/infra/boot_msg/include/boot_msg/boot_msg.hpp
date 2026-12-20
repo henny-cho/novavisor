@@ -1,21 +1,10 @@
 #pragma once
 
-// Boot Message Component
-//
-// Extends cib::RuntimeStart — runs once after all initialization is
-// complete, and emits the boot identity block: what this image is, what
-// hardware it adopted, and what it loaded. A hardware runner cannot
-// collect provenance that never reaches the console, and a first failure
-// on real serial is only attributable against the state the image
-// started in — so the same registers the fatal dump prints are reported
-// here too (hal/diag.hpp, no separate reads).
-//
-// Every line leaves the UART under one lock (console::line), so a
-// secondary's output cannot splice into the middle of one.
-//
-// The trailing banner string is an anchor the demo manifests match on;
-// keep it last and keep it byte-identical.
+// The boot identity block, the first event of going live: what this image is, what hardware it adopted
+// and what it loaded, read from the same registers the fatal dump prints, so a first failure on real
+// serial is attributable. The trailing banner is an anchor demo manifests match: keep it last and exact.
 
+#include "contracts/phase.hpp"
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/diag.hpp"
@@ -78,7 +67,7 @@ inline void print_identity() noexcept {
 struct boot_msg_component {
   constexpr static auto PRINT_BOOT_MSG = flow::action<"boot_msg">([]() noexcept { boot_msg_detail::print_identity(); });
 
-  constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(*PRINT_BOOT_MSG));
+  constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(*PRINT_BOOT_MSG >> boot::kAnnounced));
 };
 
 } // namespace nova

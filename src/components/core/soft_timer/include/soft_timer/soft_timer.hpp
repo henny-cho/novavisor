@@ -4,6 +4,7 @@
 // earliest armed deadline after every mutation. Callbacks run inside IRQ dispatch: they may request a
 // vCPU switch, which waits for the guest exit, but never perform one.
 
+#include "contracts/phase.hpp"
 #include "contracts/telemetry.hpp"
 #include "core_gic/core_gic.hpp"
 #include "soft_timer/timer_queue.hpp"
@@ -14,8 +15,8 @@
 
 namespace nova::soft_timer {
 
-// Enable the CNTHP PPI at the GIC (RuntimeStart).
-void init() noexcept;
+// Every core on itself: sync CNTHP to this core's queue, disarming whatever firmware left, then let its PPI in.
+void init_cpu() noexcept;
 
 // Arm (or move) `timer` on this core to run its call once the counter reaches `deadline`: a past deadline
 // fires at the next drain, kNoDeadline never. A timer is armed and cancelled only on the core that armed it.
@@ -44,13 +45,11 @@ struct soft_timer_component {
   // What this component offers the S layer: the per-core queues and the deadline each core's CNTHP holds.
   static void telemetry(TelemetryCall* call) noexcept;
 
-  // Touches the redistributor core_gic_component::INIT wakes, and expects CNTHP disarmed by
-  // core_timer_component::INIT: the project nexus orders it after both.
-  constexpr static auto INIT = flow::action<"soft_timer_init">([]() noexcept { soft_timer::init(); });
+  constexpr static auto PER_CPU = flow::action<"soft_timer_per_cpu">([]() noexcept { soft_timer::init_cpu(); });
 
-  constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(*INIT),
-                                             cib::extend<IrqRouteService>(&soft_timer_component::irq_routes),
-                                             cib::extend<TelemetryService>(&soft_timer_component::telemetry));
+  constexpr static auto config =
+      cib::config(cib::extend<PerCpuInit>(*PER_CPU), cib::extend<IrqRouteService>(&soft_timer_component::irq_routes),
+                  cib::extend<TelemetryService>(&soft_timer_component::telemetry));
 };
 
 } // namespace nova

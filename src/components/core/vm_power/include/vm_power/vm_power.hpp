@@ -7,6 +7,7 @@
 #include "contracts/command.hpp"
 #include "contracts/dma_fault.hpp"
 #include "contracts/halt.hpp"
+#include "contracts/phase.hpp"
 #include "contracts/telemetry.hpp"
 #include "contracts/vm_fault.hpp"
 #include "nova/abi/guest.hpp"
@@ -61,13 +62,15 @@ struct vm_power_component {
 
   constexpr static auto AUTOSTART = flow::action<"vm_power_autostart">([]() noexcept { vm_power::autostart(); });
 
-  constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(*AUTOSTART),
-                                             cib::extend<HvcRouteService>(&vm_power_component::hvc_routes),
-                                             cib::extend<VmFaultService>(&vm_power_component::handle_vm_fault),
-                                             cib::extend<DmaFaultService>(&vm_power_component::handle_dma_fault),
-                                             cib::extend<CommandService>(&vm_power_component::commands),
-                                             cib::extend<TelemetryService>(&vm_power_component::telemetry),
-                                             cib::extend<HaltVetoService>(&vm_power_component::veto_halt));
+  // A VM may boot on any core, so autostart waits for all of them.
+  constexpr static auto config =
+      cib::config(cib::extend<cib::RuntimeStart>(boot::kCoresOnline >> *AUTOSTART >> boot::kObservable),
+                  cib::extend<HvcRouteService>(&vm_power_component::hvc_routes),
+                  cib::extend<VmFaultService>(&vm_power_component::handle_vm_fault),
+                  cib::extend<DmaFaultService>(&vm_power_component::handle_dma_fault),
+                  cib::extend<CommandService>(&vm_power_component::commands),
+                  cib::extend<TelemetryService>(&vm_power_component::telemetry),
+                  cib::extend<HaltVetoService>(&vm_power_component::veto_halt));
 };
 
 } // namespace nova

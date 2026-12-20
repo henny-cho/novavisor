@@ -10,23 +10,22 @@ set(NOVA_PROJECT_CAPABILITIES
 # deliberately absent: VM power reaches it through DmaQuiesceService, so
 # its absence means "no DMA to isolate", not "no VM power".
 set(NOVA_COMPONENTS
-    trace
+    console_mux
     contracts
-    trap_handler
     boot_msg
+    trap_handler
     core_mmu
     core_gic
     vgic
     soft_timer
-    telemetry
     core_timer
     core_vcpu
-    console_mux
-    guest_console
-    ivc
-    psci
-    watchdog
+    telemetry
     smp
     vm_power
+    psci
+    ivc
+    watchdog
     vuart
+    guest_console
 )

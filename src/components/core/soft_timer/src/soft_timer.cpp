@@ -52,8 +52,9 @@ void drain_expired() noexcept {
 
 } // namespace
 
-void init() noexcept {
-  gic::enable_ppi(hyp_timer::kHypTimerIntid); // per-core: this core's redistributor
+void init_cpu() noexcept {
+  reprogram();
+  gic::enable_ppi(hyp_timer::kHypTimerIntid);
 }
 
 void arm(Timer& timer, std::uint64_t deadline, const Call& call) noexcept {

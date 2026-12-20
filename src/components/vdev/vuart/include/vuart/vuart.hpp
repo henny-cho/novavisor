@@ -34,15 +34,13 @@ struct vuart_component {
   // Drops the VM's UART model (RX FIFO, IMSC) so a new instance never inherits its bytes or masks.
   static void on_vm_reset(VmResetCall* call) noexcept;
 
-  // enable_spi programs the distributor, so the physical GIC bring-up must have run first — the project
-  // nexus orders it.
   constexpr static auto INIT = flow::action<"vuart_init">([]() noexcept { vuart::init(); });
 
   // What this component offers the S layer.
   static void telemetry(TelemetryCall* call) noexcept;
 
   constexpr static auto config =
-      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<MmioRouteService>(&vuart_component::mmio_routes),
+      cib::config(cib::extend<cib::RuntimeInit>(*INIT), cib::extend<MmioRouteService>(&vuart_component::mmio_routes),
                   cib::extend<IrqRouteService>(&vuart_component::irq_routes),
                   cib::extend<VmResetService>(&vuart_component::on_vm_reset),
                   cib::extend<TelemetryService>(&vuart_component::telemetry));

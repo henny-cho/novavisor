@@ -33,10 +33,10 @@ inline constexpr std::uint64_t kCnthpEnable = 1ULL << 0;
 inline constexpr std::uint64_t kCntCtlEnable = 1ULL << 0;
 inline constexpr std::uint64_t kCntCtlImask  = 1ULL << 1;
 
+// This core's guest-timer regime. CNTHP is left to its one programmer, the soft timer.
 inline void init() noexcept {
   __asm__ volatile("msr cntvoff_el2, xzr"); // reset default — switch-in installs the VM's offset
   __asm__ volatile("msr cnthctl_el2, %0" ::"r"(kCnthctlEl1PhysCounterRead));
-  __asm__ volatile("msr cnthp_ctl_el2, xzr"); // EL2 timer disarmed until first use
   __asm__ volatile("isb");
 }
 
@@ -68,12 +68,8 @@ inline void write_cntvoff(std::uint64_t offset) noexcept {
 }
 
 namespace detail {
-// The adopted counter frequency. Written once by the boot contract gate
-// before any RuntimeStart action runs, so every later reader sees a
-// value that was judged usable. A secondary reads it after PSCI hands
-// the core over, which orders the primary's write ahead of the
-// secondary's first instruction — the same premise the boot CTR_EL0
-// snapshot relies on.
+// The adopted counter frequency, written once by the boot contract gate ahead of every other boot action.
+// A secondary reads it after PSCI hands the core over, which orders the boot core's write first.
 inline std::uint64_t g_freq_hz = 0;
 } // namespace detail
 

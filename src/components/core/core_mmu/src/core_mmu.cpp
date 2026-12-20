@@ -1,9 +1,5 @@
-// the core_mmu component
-//
-// Stage 2 MMU initialization and activation. Builds one table set per
-// guest_table() entry (nova/abi/guest.hpp) during RuntimeStart, activates
-// the boot guest's set, and provides the VTTBR switch used by the VCPU
-// scheduler.
+// Stage 2: one table set per guest_table() entry built once, the guest regime each core activates, and the
+// VTTBR switch the scheduler uses.
 //
 // References: ARM ARM DDI0487 §D13.2.138 (VTCR_EL2), §D13.2.137 (VTTBR_EL2),
 // §D13.2.48 (HCR_EL2), MDCR_EL2.
@@ -249,7 +245,7 @@ extern "C" void nova_stage2_switch(std::uint64_t vttbr) noexcept;
 
 namespace mmu {
 
-void init_and_activate() noexcept {
+void build() noexcept {
   enforce_cpu_contract();
   const auto guests = guest_table();
   if (guests.empty() || guests.size() > kMaxGuests) {
@@ -260,8 +256,6 @@ void init_and_activate() noexcept {
   for (std::size_t i = 0; i < guests.size(); ++i) {
     build_guest_tables(i, guests[i]);
   }
-
-  nova_stage2_activate(g_vttbr[0], kVtcrEl2, kHcrEl2, kMdcrEl2);
 
   // Copy embedded binaries before the DTB and pristine snapshot.
   for (std::size_t i = 0; i < guests.size(); ++i) {
@@ -311,9 +305,7 @@ void init_and_activate() noexcept {
 }
 
 void activate_cpu() noexcept {
-  // VTCR/VTTBR/HCR/MDCR are banked per PE — a secondary programs its own
-  // from the tables the primary built (immutable since). The initial
-  // VTTBR is a placeholder; the first switch_vm retargets it.
+  // The initial VTTBR is a placeholder; the first switch_vm retargets it.
   nova_stage2_activate(g_vttbr[0], kVtcrEl2, kHcrEl2, kMdcrEl2);
 }
 

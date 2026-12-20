@@ -4,6 +4,7 @@
 // interrupt state, and multiplexes pending vIRQs onto the list registers (overflow arms the
 // underflow maintenance IRQ). core_vcpu drives residency and funnels its posts here.
 
+#include "contracts/phase.hpp"
 #include "contracts/telemetry.hpp"
 #include "contracts/vm_reset.hpp"
 #include "core_gic/core_gic.hpp"
@@ -20,11 +21,10 @@
 
 namespace nova::vgic {
 
-// Cold boot (primary): discovers the implemented LR count, seeds every bank, then brings up this core.
+// Boot core, once: discovers the implemented LR count and seeds every vCPU's bank.
 void init() noexcept;
 
-// Per-core half only — ICH_* and the maintenance PPI are banked per
-// PE. Secondaries run this on themselves (smp bring-up).
+// Every core on itself, after init(): parks its banked ICH_* interface and enables the maintenance PPI.
 void init_cpu() noexcept;
 
 // Reset one VCPU's virtual interrupt state to boot values (seed time).
@@ -112,11 +112,12 @@ struct vgic_component {
   // What this component offers the S layer.
   static void telemetry(TelemetryCall* call) noexcept;
 
-  constexpr static auto INIT = flow::action<"vgic_init">([]() noexcept { vgic::init(); });
+  constexpr static auto INIT    = flow::action<"vgic_init">([]() noexcept { vgic::init(); });
+  constexpr static auto PER_CPU = flow::action<"vgic_per_cpu">([]() noexcept { vgic::init_cpu(); });
 
   constexpr static auto config =
-      cib::config(cib::exports<VirtualEoiService, VirqReevaluateService>, cib::extend<cib::RuntimeStart>(*INIT),
-                  cib::extend<MmioRouteService>(&vgic_component::mmio_routes),
+      cib::config(cib::exports<VirtualEoiService, VirqReevaluateService>, cib::extend<cib::RuntimeInit>(*INIT),
+                  cib::extend<PerCpuInit>(*PER_CPU), cib::extend<MmioRouteService>(&vgic_component::mmio_routes),
                   cib::extend<SysregRouteService>(&vgic_component::sysreg_routes),
                   cib::extend<IrqRouteService>(&vgic_component::irq_routes),
                   cib::extend<VmResetService>(&vgic_component::on_vm_reset),

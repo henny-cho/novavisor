@@ -33,10 +33,9 @@ struct smmu_component {
   // What this component offers the S layer.
   static void telemetry(TelemetryCall* call) noexcept { smmu::telemetry(call); }
 
-  // init() routes the SMMU event SPIs, so the physical GIC bring-up must have run first — the project nexus
-  // orders it. A fault is published as DmaFaultService, which contracts exports.
+  // A fault is published as DmaFaultService, which contracts exports.
   constexpr static auto config =
-      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<IrqRouteService>(&smmu_component::irq_routes),
+      cib::config(cib::extend<cib::RuntimeInit>(*INIT), cib::extend<IrqRouteService>(&smmu_component::irq_routes),
                   cib::extend<TelemetryService>(&smmu_component::telemetry));
 };
 

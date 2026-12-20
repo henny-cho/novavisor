@@ -19,12 +19,8 @@ using SpiTrigger = arch::gicv3::SpiTrigger;
 // never dispatch or EOI them.
 inline constexpr std::uint32_t kSpecialIntidBase = arch::gicv3::kSpecialIntidBase;
 
-// Per-core bring-up: this core's redistributor + physical CPU
-// interface. Every core runs it for itself (secondaries via
-// smp::secondary_main). The virtual CPU interface is brought up by
-// the vgic component through hal/gic_virt.hpp.
-// Returns false when this PE's redistributor is missing or does not
-// wake — the caller reports it; interrupts cannot work on this core.
+// This core's redistributor and physical CPU interface, run by every core on itself before its banked init.
+// False when the redistributor is missing or does not wake: interrupts cannot work on this core.
 inline auto init_cpu() noexcept -> bool {
   const bool ok = board::active::Gicv3::redistributor_init();
   arch::gicv3::cpu_interface_init();
@@ -34,12 +30,9 @@ inline auto init_cpu() noexcept -> bool {
   return ok;
 }
 
-// Cold-boot bring-up on the primary: the system-wide distributor
-// (inherited state scrubbed before Group 1 is enabled), then this
-// core's share.
-inline auto init() noexcept -> bool {
+// The system-wide distributor, once on the boot core: inherited state is scrubbed before Group 1 is enabled.
+inline void init_distributor() noexcept {
   board::active::Gicv3::distributor_init();
-  return init_cpu();
 }
 
 // True when the distributor runs in a single security state. With two

@@ -356,7 +356,6 @@ void init() noexcept {
   for (std::size_t i = 0; const auto slot = VcpuSlot::from(i); ++i) {
     g_hw[*slot].vmcr = g_vmcr_reset;
   }
-  init_cpu();
   console::line("vGIC: ", console::Dec{g_lr_count}, " list registers, GICD/GICR emulation active\n");
 }
 

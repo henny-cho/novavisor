@@ -21,9 +21,8 @@
 
 namespace nova::arch::cache {
 
-// Raw CTR_EL0 — line geometry and maintenance shortcuts of this PE.
-// Also consumed by the SMP bring-up to enforce the homogeneous-cluster
-// premise (every CMO loop uses the executing PE's line size).
+// Raw CTR_EL0 — line geometry and maintenance shortcuts of this PE. The boot contract holds every PE to the
+// boot PE's value, since every CMO loop uses the executing PE's line size.
 [[nodiscard]] inline auto ctr() noexcept -> std::uint64_t {
   std::uint64_t v = 0;
   __asm__ volatile("mrs %0, ctr_el0" : "=r"(v));

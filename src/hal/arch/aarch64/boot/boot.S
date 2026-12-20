@@ -176,7 +176,6 @@ nova_secondary_entry:
     mul x2, x2, x9
     sub x1, x1, x2
     mov sp, x1
-    mov x0, x9
 
     ldr x1, =_vector_table
     msr vbar_el2, x1

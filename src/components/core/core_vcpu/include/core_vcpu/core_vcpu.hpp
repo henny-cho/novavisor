@@ -153,7 +153,7 @@ struct SliceBand {
 
 [[nodiscard]] auto slice_band() noexcept -> SliceBand;
 
-// Seed all VCPUs from guest_table() (RuntimeStart).
+// Seed all VCPUs from guest_table() (boot core, once).
 void init() noexcept;
 
 // Enter this core's scheduler: run the first local kReady VCPU (ERET
@@ -192,12 +192,15 @@ struct core_vcpu_component {
   // vGIC cannot ask for it without depending back on us.
   static void commands(CommandCall* call) noexcept;
 
-  constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<cib::MainLoop>(*ENTER),
-                                             cib::extend<HvcRouteService>(&core_vcpu_component::hvc_routes),
-                                             cib::extend<SysregRouteService>(&core_vcpu_component::sysreg_routes),
-                                             cib::extend<VirqReevaluateService>(&core_vcpu_component::reevaluate_local),
-                                             cib::extend<CommandService>(&core_vcpu_component::commands),
-                                             cib::extend<TelemetryService>(&core_vcpu_component::telemetry));
+  // A reseed resets the vCPU's vGIC bank to the boot values vgic INIT derives, so once INIT ran a vCPU is
+  // reseedable (vm_power renews a preboot instance within RuntimeInit).
+  constexpr static auto config =
+      cib::config(cib::extend<cib::RuntimeInit>(vgic_component::INIT >> *INIT), cib::extend<cib::MainLoop>(*ENTER),
+                  cib::extend<HvcRouteService>(&core_vcpu_component::hvc_routes),
+                  cib::extend<SysregRouteService>(&core_vcpu_component::sysreg_routes),
+                  cib::extend<VirqReevaluateService>(&core_vcpu_component::reevaluate_local),
+                  cib::extend<CommandService>(&core_vcpu_component::commands),
+                  cib::extend<TelemetryService>(&core_vcpu_component::telemetry));
 };
 
 } // namespace nova

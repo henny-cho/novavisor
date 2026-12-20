@@ -1,10 +1,10 @@
 #pragma once
 
-// Secondary-core bring-up over the firmware PSCI SMC conduit, and the cross-core transport: a typed call
+// Secondary-core power-on over the firmware PSCI SMC conduit, and the cross-core transport: a typed call
 // for another core is queued into its mailbox, announced with a physical SGI and run in that core's IRQ
-// drain; vIRQ posts are vGIC state and only their wake crosses here. Bring-up runs in RuntimeStart once
-// all shared state is ready.
+// drain; vIRQ posts are vGIC state and only their wake crosses here.
 
+#include "contracts/phase.hpp"
 #include "contracts/telemetry.hpp"
 #include "core_gic/core_gic.hpp"
 #include "hal/cpu.hpp"
@@ -17,9 +17,15 @@
 
 namespace nova::smp {
 
-// Power on every secondary core and wait (bounded) for each to report online. A core that fails to start
-// is logged and skipped; the system continues on the cores it has.
+// Power on every secondary core and wait (bounded) for each to come online, reporting what it saw. A core
+// that fails to start is skipped; the system continues on the cores it has.
 void start_secondaries() noexcept;
+
+// This core takes cross-calls: their SGI is enabled on it.
+void init_cpu() noexcept;
+
+// Every core, once all of its banked state exists: cross-calls may reach it from now on.
+void announce_online() noexcept;
 
 // The core finished its bring-up and drains its mailbox.
 [[nodiscard]] auto online(cpu::CpuId core) noexcept -> bool;
@@ -61,15 +67,18 @@ struct smp_component {
   // per batch (core_vcpu refills targets on this core).
   static void handle_virq_reevaluate(VirqReevaluateCall* call) noexcept;
 
-  // A secondary touches shared state (GIC frames, VM table, timer queues) the moment CPU_ON lands, so the
-  // project nexus runs this once every such state is built.
-  constexpr static auto INIT = flow::action<"smp_start_secondaries">([]() noexcept { smp::start_secondaries(); });
+  constexpr static auto PER_CPU = flow::action<"smp_per_cpu">([]() noexcept { smp::init_cpu(); });
+  constexpr static auto ONLINE  = flow::action<"smp_online">([]() noexcept { smp::announce_online(); });
+  constexpr static auto START   = flow::action<"smp_start_secondaries">([]() noexcept { smp::start_secondaries(); });
 
   // What this component offers the S layer.
   static void telemetry(TelemetryCall* call) noexcept;
 
+  // A secondary touches shared state the moment CPU_ON lands, and RuntimeStart follows all of it.
   constexpr static auto config =
-      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<IrqRouteService>(&smp_component::irq_routes),
+      cib::config(cib::extend<PerCpuInit>(*PER_CPU), cib::extend<PerCpuOnline>(*ONLINE),
+                  cib::extend<cib::RuntimeStart>(boot::kAnnounced >> *START >> boot::kCoresOnline),
+                  cib::extend<IrqRouteService>(&smp_component::irq_routes),
                   cib::extend<VirqReevaluateService>(&smp_component::handle_virq_reevaluate),
                   cib::extend<TelemetryService>(&smp_component::telemetry));
 };

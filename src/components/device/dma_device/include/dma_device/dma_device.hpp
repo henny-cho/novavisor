@@ -3,8 +3,10 @@
 #include "contracts/dma_quiesce.hpp"
 #include "contracts/telemetry.hpp"
 #include "core_gic/core_gic.hpp"
+#include "core_vcpu/core_vcpu.hpp"
 #include "nova/abi/dma.hpp"
 #include "nova/abi/guest.hpp"
+#include "smmu/smmu.hpp"
 #include "vgic/vgic.hpp"
 
 #include <cib/top.hpp>
@@ -40,7 +42,6 @@ struct dma_device_component {
   static void irq_routes(RouteCall<IrqRoutes>* call) noexcept;
   static void handle_virtual_eoi(VirtualEoiCall* call) noexcept;
 
-  // Registers vIRQ backends, so it needs vgic and core_vcpu up first — an ordering the project nexus declares.
   constexpr static auto INIT = flow::action<"dma_device_init">([]() noexcept { dma_device::init(); });
 
   // Serves the DMA half of VM power. Subscribing rather than being
@@ -51,11 +52,13 @@ struct dma_device_component {
   // What this component offers the S layer.
   static void telemetry(TelemetryCall* call) noexcept;
 
-  constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(*INIT),
-                                             cib::extend<IrqRouteService>(&dma_device_component::irq_routes),
-                                             cib::extend<VirtualEoiService>(&dma_device_component::handle_virtual_eoi),
-                                             cib::extend<DmaQuiesceService>(&dma_device_component::handle_quiesce),
-                                             cib::extend<TelemetryService>(&dma_device_component::telemetry));
+  // A device is configured only behind live SMMU isolation, and routes its SPI to the owner's boot core.
+  constexpr static auto config =
+      cib::config(cib::extend<cib::RuntimeInit>((smmu_component::INIT && core_vcpu_component::INIT) >> *INIT),
+                  cib::extend<IrqRouteService>(&dma_device_component::irq_routes),
+                  cib::extend<VirtualEoiService>(&dma_device_component::handle_virtual_eoi),
+                  cib::extend<DmaQuiesceService>(&dma_device_component::handle_quiesce),
+                  cib::extend<TelemetryService>(&dma_device_component::telemetry));
 };
 
 } // namespace nova

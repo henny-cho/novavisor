@@ -61,4 +61,16 @@ template <typename... Parts>
   halt();
 }
 
+// A core that cannot join the machine. The boot core has no machine without it and stops the boot; a
+// secondary parks alone, and the boot core's online wait reports it missing.
+template <typename... Parts>
+[[noreturn]] inline void refuse_core(Parts... parts) noexcept {
+  const cpu::CpuId me = cpu::id();
+  if (me == cpu::kBootCpu) {
+    fail(parts...);
+  }
+  console::line("[boot] core ", console::Dec{me.raw()}, " ", parts..., " — parking\n");
+  halt();
+}
+
 } // namespace nova::panic

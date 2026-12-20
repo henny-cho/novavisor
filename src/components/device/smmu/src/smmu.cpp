@@ -145,9 +145,8 @@ CommandRing<HalHw> g_commands{
     return false;
   }
 
-  // The project owns which physical ranges are off-limits to DMA; it
-  // builds them from the same board reservations and snapshot packing
-  // rule core_mmu bounds-checks (RuntimeStart runs core_mmu first).
+  // The project owns which physical ranges are off-limits to DMA; it builds them with the guest table, from
+  // the same board reservations and snapshot packing rule core_mmu bounds-checks.
   const auto protected_pa = dma::protected_pa_table();
   if (!dma::validate_policy(assignments, devices, guests, {.sid_bits = kSidBits, .protected_pa = protected_pa}).ok()) {
     return false;

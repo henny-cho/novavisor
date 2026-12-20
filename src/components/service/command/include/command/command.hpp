@@ -1,29 +1,13 @@
 #pragma once
 
-// Command Component
-//
-// The host's one way into a running machine: places the command ring's
-// page and drains it on a period of its own.
-//
-// Why a period of its own. The scheduler's slice is cancelled whenever
-// nothing competes for a core, so a single-guest machine and an idle
-// core have no slice tick at all and a command riding it would wait for
-// something unrelated, or forever. A dedicated slot is always armed,
-// which makes the wait a number this component declares and publishes
-// in the page rather than a property of how busy the machine is.
-//
-// What the opcodes mean is not this component's business. Whoever
-// implements one declares it through CommandService, and this drains,
-// looks it up, and records the verdict — so the ring is a transport and
-// its dependencies are the timer it runs on and the timeline it answers
-// through, not the list of things a host can ask for.
-//
-// Everything the host can ask for still runs through execute(): one
-// entry point is one place that records, and it keeps the page the only
-// way in.
+// The host's one way into a running machine: places the command ring's page and drains it on a period of
+// its own, because the scheduler slice is cancelled whenever nothing competes for a core. Opcodes arrive
+// through CommandService from whoever implements them, and every one runs through execute(), the one
+// entry point that records.
 
 #include "contracts/command.hpp"
 #include "contracts/halt.hpp"
+#include "contracts/phase.hpp"
 #include "nova/command.hpp"
 
 #include <cib/top.hpp>
@@ -38,8 +22,8 @@ namespace nova::command {
 // a reader notices and far above anything the machine does.
 inline constexpr std::uint32_t kPeriodUs = 10'000;
 
-// Collect the ops, place the page, arm the drain. Primary core,
-// RuntimeStart, after soft_timer has claimed its PPI.
+// Collect the ops, place the page, arm the drain. Boot core, once the machine is observable: everything a
+// command can reach exists, and a host can read what a command did.
 void start() noexcept;
 
 // Carry out one command and record what became of it. External so the
@@ -62,9 +46,9 @@ struct command_component {
   // A host that has written a command may still start a VM; halting would take the drain down with the last guest.
   static void veto_halt(HaltCall* call) noexcept;
 
-  constexpr static auto config =
-      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<CommandService>(&command_component::commands),
-                  cib::extend<HaltVetoService>(&command_component::veto_halt));
+  constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(boot::kObservable >> *INIT),
+                                             cib::extend<CommandService>(&command_component::commands),
+                                             cib::extend<HaltVetoService>(&command_component::veto_halt));
 };
 
 } // namespace nova

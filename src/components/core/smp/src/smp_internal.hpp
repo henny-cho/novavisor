@@ -32,8 +32,8 @@ extern PerCpu<Mailbox, CpuAccess::kShared> g_mail; // remote writers hold box.lo
 
 extern PerCpu<std::atomic<std::uint32_t>, CpuAccess::kShared> g_reevaluate; // remote fetch_or, owner exchange
 
-// Set by each secondary as its last bring-up step; the primary's bounded wait reads it. acquire/release
-// pairs the secondary's init writes with the primary's continuation.
+// Set by each core once its banked init is done; the boot core's bounded wait reads it. acquire/release
+// pairs the core's init writes with the reader's continuation.
 extern PerCpu<std::atomic<bool>, CpuAccess::kShared> g_online;
 
 // Bounded wait for one core to report online.

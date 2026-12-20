@@ -5,6 +5,7 @@
 // rather than a reading smeared across a host's access. Components offer spans through TelemetryService.
 
 #include "contracts/halt.hpp"
+#include "contracts/phase.hpp"
 #include "nova/abi/telemetry.h"
 
 #include <cib/top.hpp>
@@ -24,9 +25,8 @@ inline constexpr std::uint32_t kPeriodUs = 20'000;
 // slot lengthens the sweep instead of lengthening an interrupt.
 inline constexpr std::uint32_t kBudgetBytes = NOVA_TLM_PAYLOAD_BYTES;
 
-// Bind the region, collect what every component offers, open it, and
-// arm the turn. Primary core, RuntimeStart, after soft_timer has
-// claimed its PPI.
+// Bind the region, collect what every component offers, open it, and arm the turn. Boot core, once every
+// core is online, so the first turn reads a machine that is built.
 void start() noexcept;
 
 } // namespace nova::telemetry
@@ -40,7 +40,8 @@ struct telemetry_component {
   static void on_halt() noexcept;
 
   constexpr static auto config =
-      cib::config(cib::extend<cib::RuntimeStart>(*INIT), cib::extend<HaltService>(&telemetry_component::on_halt));
+      cib::config(cib::extend<cib::RuntimeStart>(boot::kCoresOnline >> *INIT >> boot::kObservable),
+                  cib::extend<HaltService>(&telemetry_component::on_halt));
 };
 
 } // namespace nova

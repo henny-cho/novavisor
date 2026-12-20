@@ -22,7 +22,7 @@ void dump_trap_context(const TrapContext* ctx) noexcept;
 namespace trap {
 
 // Fill the HVC, sysreg and MMIO route tables from every owner's declaration; any refused claim stops the
-// boot. RuntimeStart on the boot core, before any guest runs; the tables are read-only afterwards.
+// boot. RuntimeInit on the boot core, before any guest runs; the tables are read-only afterwards.
 void collect_routes() noexcept;
 
 } // namespace trap
@@ -31,7 +31,7 @@ struct trap_handler_component {
   constexpr static auto INIT = flow::action<"trap_handler_init">([]() noexcept { trap::collect_routes(); });
 
   constexpr static auto config = cib::config(cib::exports<HvcRouteService, SysregRouteService, MmioRouteService>,
-                                             cib::extend<cib::RuntimeStart>(*INIT));
+                                             cib::extend<cib::RuntimeInit>(*INIT));
 };
 
 } // namespace nova

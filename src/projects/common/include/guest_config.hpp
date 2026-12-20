@@ -27,7 +27,7 @@ inline constexpr std::uint64_t kGuestEntry = kGuestIpaBase;
   return kGuestIpaBase + mem_size - NOVA_GUEST_DTB_SIZE;
 }
 
-// Builds the runtime table once on the boot core before RuntimeStart.
+// Builds the runtime table once on the boot core, in EarlyRuntimeInit before any component init.
 void init_guest_table() noexcept;
 
 } // namespace nova::project
