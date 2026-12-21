@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace nova::smp {
 
@@ -71,21 +72,19 @@ void smp_component::irq_routes(RouteCall<IrqRoutes>* call) noexcept {
 }
 
 void smp_component::handle_irq(const IrqCall& /*call*/) noexcept {
-  // Copy the batch out first — executing under the lock would deadlock
-  // against a sender targeting this core from another IRQ path. Only
-  // the occupied entries move (typically one), not the whole box.
-  smp::Mailbox&                                   box = smp::g_mail.local();
-  BoundedVec<smp::Request, smp::kMailboxCapacity> batch;
-  {
-    sync::Guard guard{box.lock};
-    for (const smp::Request& r : box.req.span()) {
-      static_cast<void>(batch.push(r)); // same capacity as the box
+  // One request at a time, run outside the lock: under it, a sender targeting this core from another IRQ
+  // path would deadlock. A call that retires the resident only raises the switch intent.
+  smp::Mailbox& box = smp::g_mail.local();
+  for (;;) {
+    std::optional<smp::Request> request;
+    {
+      sync::Guard guard{box.lock};
+      request = box.req.take_front();
     }
-    box.req.clear();
-  }
-  // A call that retires the resident only raises the switch intent; the IRQ exit commits it.
-  for (const smp::Request& r : batch.span()) {
-    r.call();
+    if (!request) {
+      break;
+    }
+    request->call();
   }
 
   // Drain until stable: a writer racing exchange(0) either joins this

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstring>
 #include <new>
+#include <optional>
 #include <span>
 #include <type_traits>
 
@@ -31,6 +32,17 @@ public:
   [[nodiscard]] auto span() const noexcept -> std::span<const T> { return {items(), count_}; }
   [[nodiscard]] auto size() const noexcept -> std::size_t { return count_; }
   void               clear() noexcept { count_ = 0; }
+
+  // Remove and return the oldest value, nullopt when empty; the rest move down, so it costs the values left.
+  [[nodiscard]] auto take_front() noexcept -> std::optional<T> {
+    if (count_ == 0) {
+      return std::nullopt;
+    }
+    std::optional<T> front{span().front()};
+    --count_;
+    std::memmove(bytes_.data(), bytes_.data() + sizeof(T), count_ * sizeof(T));
+    return front;
+  }
 
 private:
   [[nodiscard]] auto items() noexcept -> T* { return std::launder(reinterpret_cast<T*>(bytes_.data())); }

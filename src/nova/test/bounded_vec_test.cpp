@@ -50,4 +50,28 @@ TEST(BoundedVec, CopiesTheFilledEntries) {
   EXPECT_EQ(copy.span()[0].slot, Small::at<4>());
 }
 
+TEST(BoundedVec, TakeFrontReturnsValuesInArrivalOrder) {
+  BoundedVec<Entry, 3> items;
+  ASSERT_TRUE(items.push({.slot = Small::at<1>(), .word = 1}));
+  ASSERT_TRUE(items.push({.slot = Small::at<2>(), .word = 2}));
+  ASSERT_TRUE(items.push({.slot = Small::at<3>(), .word = 3}));
+  for (std::uint64_t word = 1; word <= 3; ++word) {
+    const auto front = items.take_front();
+    ASSERT_TRUE(front.has_value());
+    EXPECT_EQ(front->word, word);
+  }
+  EXPECT_FALSE(items.take_front().has_value());
+}
+
+TEST(BoundedVec, TakeFrontMakesRoomForANewValue) {
+  BoundedVec<Entry, 2> items;
+  ASSERT_TRUE(items.push({.slot = Small::at<1>(), .word = 1}));
+  ASSERT_TRUE(items.push({.slot = Small::at<2>(), .word = 2}));
+  ASSERT_TRUE(items.take_front().has_value());
+  EXPECT_TRUE(items.push({.slot = Small::at<3>(), .word = 3}));
+  ASSERT_EQ(items.size(), 2U);
+  EXPECT_EQ(items.span()[0].word, 2U);
+  EXPECT_EQ(items.span()[1].word, 3U);
+}
+
 } // namespace
