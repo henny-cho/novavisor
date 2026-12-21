@@ -24,6 +24,10 @@ inline constexpr DeviceId    kNoDevice = std::numeric_limits<DeviceId>::max();
 // has room to track.
 inline constexpr std::size_t kMaxDevices = 8;
 
+// StreamIDs the SMMU stream table covers, as 2^kStreamIdBits linear entries. The image generator refuses an
+// inventory stream outside it, so a board cannot assign one EL2 has no entry for.
+inline constexpr std::uint8_t kStreamIdBits = 5;
+
 struct Assignment {
   DeviceId      device_id = kNoDevice;
   std::uint32_t stream_id = 0;

@@ -1,5 +1,4 @@
 # Generator input for novakit.image.dtb. Values name the header constants that define them.
-sid_bits: 8
 
 devices:
   - id: edu0

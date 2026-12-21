@@ -34,10 +34,9 @@ namespace {
 
 using namespace std::literals;
 
-inline constexpr std::uint8_t  kSidBits          = 5;
 inline constexpr std::uint8_t  kCommandQueueLog2 = 4;
 inline constexpr std::uint8_t  kEventQueueLog2   = 4;
-inline constexpr std::size_t   kStreamCount      = std::size_t{1} << kSidBits;
+inline constexpr std::size_t   kStreamCount      = std::size_t{1} << dma::kStreamIdBits;
 inline constexpr std::size_t   kCommandCount     = std::size_t{1} << kCommandQueueLog2;
 inline constexpr std::size_t   kEventCount       = std::size_t{1} << kEventQueueLog2;
 inline constexpr std::size_t   kDmaL3PoolSize    = 2;
@@ -148,7 +147,9 @@ CommandRing<HalHw> g_commands{
   // The project owns which physical ranges are off-limits to DMA; it builds them with the guest table, from
   // the same board reservations and snapshot packing rule core_mmu bounds-checks.
   const auto protected_pa = dma::protected_pa_table();
-  if (!dma::validate_policy(assignments, devices, guests, {.sid_bits = kSidBits, .protected_pa = protected_pa}).ok()) {
+  if (!dma::validate_policy(assignments, devices, guests,
+                            {.sid_bits = dma::kStreamIdBits, .protected_pa = protected_pa})
+           .ok()) {
     return false;
   }
 
@@ -357,7 +358,7 @@ void init() noexcept {
       .stream_table_pa  = reinterpret_cast<std::uint64_t>(g_stream_table.data()),
       .command_queue_pa = reinterpret_cast<std::uint64_t>(g_command_queue.data()),
       .event_queue_pa   = reinterpret_cast<std::uint64_t>(g_event_queue.data()),
-      .sid_bits         = kSidBits,
+      .sid_bits         = dma::kStreamIdBits,
       .command_log2     = kCommandQueueLog2,
       .event_log2       = kEventQueueLog2,
   };

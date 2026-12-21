@@ -172,7 +172,7 @@ def _blocks(values: dict, inventory: dict) -> list[dict]:
             values["NOVA_BOARD_SMMU_CMD_INTID"],
             values["NOVA_BOARD_SMMU_ERROR_INTID"],
         ],
-        "sid_bits": inventory.get("sid_bits"),
+        "sid_bits": dtb.STREAM_ID_BITS,
     })
     blocks.append({
         "id": "uart0", "label": "PL011 UART0", "layer": "dev",

@@ -10,7 +10,6 @@ from tests import REPO
 BOARD_LAYOUT = REPO / "src/hal/board/qemu_virt/include/hal/board/active/board_layout.h"
 
 INVENTORY = """\
-sid_bits: 8
 devices:
   - id: edu0
     device_id: 0
@@ -103,6 +102,11 @@ class DevicePolicyTest(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, message):
                     self.load()
 
+    def test_a_stream_beyond_the_stream_table_is_refused(self):
+        self.inventory_path.write_text(INVENTORY.replace("streams: [0x10]", f"streams: [{1 << dtb.STREAM_ID_BITS}]"))
+        with self.assertRaisesRegex(SystemExit, "stream table"):
+            self.load()
+
     def test_an_unknown_constant_name_is_refused(self):
         self.inventory_path.write_text(INVENTORY.replace("intid: 37", "intid: NOVA_EDU_SPY"))
         with self.assertRaisesRegex(SystemExit, "interrupt.intid must be an integer or a header constant name"):
@@ -164,7 +168,7 @@ class DevicePolicyTest(unittest.TestCase):
     interrupt: {{intid: {40 + index}, trigger: level}}
     coherent: true
 """)
-        self.inventory_path.write_text("sid_bits: 8\ndevices:\n" + "".join(records))
+        self.inventory_path.write_text("devices:\n" + "".join(records))
         with self.assertRaisesRegex(
             SystemExit, f"exceeds registry capacity {dtb.MAX_DEVICES}"
         ):

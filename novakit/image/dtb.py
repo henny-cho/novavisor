@@ -38,9 +38,11 @@ DEFAULT_LAYOUT = abi.GUEST_LAYOUT
 GIC_REGS = REPO / "src" / "nova" / "arch" / "gicv3" / "regs.h"
 
 MIB = 0x10_0000
-# The registry capacity is the runtime's, not this generator's: an
-# inventory it accepts must be one EL2 can hold.
-MAX_DEVICES = abi.read_constexprs(abi.DMA, wanted={"kMaxDevices"})["kMaxDevices"]
+# The registry capacity and stream-table width are the runtime's, not this generator's: an inventory it
+# accepts must be one EL2 can hold.
+_DMA_LIMITS = abi.read_constexprs(abi.DMA, wanted={"kMaxDevices", "kStreamIdBits"})
+MAX_DEVICES = _DMA_LIMITS["kMaxDevices"]
+STREAM_ID_BITS = _DMA_LIMITS["kStreamIdBits"]
 # How many slots and functions a requester ID's fields hold, from the header EL2 builds the same IDs from.
 _RID = abi.read_defines(abi.PCI_REGS, ["NOVA_PCI_RID_BUS_SHIFT", "NOVA_PCI_RID_DEVICE_SHIFT"])
 _PCI_FIELDS = {
@@ -314,9 +316,6 @@ def load_inventory(path: Path, layout: dict[str, int]) -> dict:
     doc = _yaml(path)
     if not isinstance(doc, dict):
         config_error(path, "inventory must be a mapping")
-    sid_bits = integer(doc.get("sid_bits"), path, "sid_bits")
-    if not 1 <= sid_bits <= 32:
-        config_error(path, "sid_bits must be in [1, 32]")
     records = doc.get("devices")
     if not isinstance(records, list):
         config_error(path, "'devices' must be a list")
@@ -365,8 +364,10 @@ def load_inventory(path: Path, layout: dict[str, int]) -> dict:
         parsed_streams = []
         for stream in device_streams:
             sid = integer(stream, path, f"{name}.streams", layout)
-            if not 0 <= sid < (1 << sid_bits) or sid in streams:
-                config_error(path, f"{name} has an out-of-range or duplicate SID {sid}")
+            if not 0 <= sid < (1 << STREAM_ID_BITS) or sid in streams:
+                config_error(
+                    path, f"{name} has a SID {sid} outside the {STREAM_ID_BITS}-bit stream table or a duplicate"
+                )
             streams.add(sid)
             parsed_streams.append(sid)
 
@@ -417,7 +418,7 @@ def load_inventory(path: Path, layout: dict[str, int]) -> dict:
                 entry["pci"][field] = value
         parsed.append(entry)
 
-    return {"sid_bits": sid_bits, "devices": parsed,
+    return {"devices": parsed,
             "by_id": {device["id"]: device for device in parsed}}
 
 
