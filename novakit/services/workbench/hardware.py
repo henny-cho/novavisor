@@ -17,14 +17,12 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Iterable
-from pathlib import Path
 
-from ...core import config
+from ...core.board import BOARD, inventory_path, layout_header
 from ...image import abi, dtb
 from . import paths
 
-BOARD_DIR = config.REPO / "src" / "hal" / "board"
-DEFAULT_BOARD = "qemu_virt"
+DEFAULT_BOARD = BOARD  # the board a run boots is the one drawn first
 
 # Region kinds. The UI styles and captions by these, so a new kind needs
 # a UI edit; a new *region* of a known kind does not.
@@ -42,14 +40,6 @@ KIND_TRAP = "trap"
 KIND_ASSIGNED = "assigned"
 
 
-def board_layout_header(board: str = DEFAULT_BOARD) -> Path:
-    return BOARD_DIR / board / "include" / "hal" / "board" / "active" / "board_layout.h"
-
-
-def inventory_path(board: str = DEFAULT_BOARD) -> Path:
-    return config.board_machine_dir(board) / "device_inventory.yml"
-
-
 def platform(board: str = DEFAULT_BOARD) -> dict[str, int]:
     """The board numbers the observation layer needs before there is any
     picture to draw: where the machine's RAM aperture starts (QEMU backs
@@ -62,7 +52,7 @@ def platform(board: str = DEFAULT_BOARD) -> dict[str, int]:
     """
     try:
         return abi.read_defines(
-            board_layout_header(board),
+            layout_header(board),
             [
                 "NOVA_BOARD_PHYS_RAM_BASE",
                 "NOVA_BOARD_PHYS_RAM_SIZE",
@@ -231,10 +221,10 @@ def board_map(
     """
     # Every integer constant of both headers; a board without a PCIe aperture has no ECAM define and
     # draws one block fewer, which is the fact about it.
-    layout_header = board_layout_header(board)
-    values = dict(dtb.read_layout(abi.GUEST_LAYOUT, layout_header))
+    header = layout_header(board)
+    values = dict(dtb.read_layout(abi.GUEST_LAYOUT, header))
     try:
-        name = abi.read_string_define(layout_header, "NOVA_BOARD_NAME")
+        name = abi.read_string_define(header, "NOVA_BOARD_NAME")
     except ValueError as error:
         sys.exit(f"nova workbench: {error}")
     blocks = _blocks(values, dtb.load_inventory(inventory_path(board), values))

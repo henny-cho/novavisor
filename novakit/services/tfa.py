@@ -27,6 +27,7 @@ FIP_FLASH_OFFSET = 256 * 1024
 # EL1 and exits. Named once — the payload builder loads its binary and
 # the chain scenario waits for what its own manifest waits for.
 SMOKE_DEMO = "01_hello"
+SMOKE_CONFIG = config.REPO / "configs" / "platform-smoke.yml"
 
 
 @dataclass(frozen=True)
@@ -161,7 +162,7 @@ def build_profile(name: str) -> Path:
     artifacts.write_payload_manifest(payload_manifest, [record])
     elf = cmake.build(cmake.BuildSpec.of(
         preset=profile.preset,
-        config_path=config.REPO / "configs" / "platform-smoke.yml",
+        config_path=SMOKE_CONFIG,
         payloads_path=payload_manifest,
     ))
     binary = elf.with_suffix(".bin")
@@ -254,7 +255,7 @@ def _chain_scenario(flash: Path, cpu_model: str) -> expect.Scenario:
     return expect.Scenario(
         label="qemu-tfa chain handoff",
         phase="firmware",
-        command=tuple(board.command(bios=flash, secure=True, cpu_model=cpu_model)),
+        command=tuple(board.command(bios=flash, secure=True, cpu_model=cpu_model, guest_config=SMOKE_CONFIG)),
         timeout_seconds=CHAIN_TIMEOUT,
         steps=tuple(
             [{"pattern": marker, "within_seconds": CHAIN_TIMEOUT} for marker in CHAIN_MARKERS]

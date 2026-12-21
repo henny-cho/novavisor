@@ -17,14 +17,13 @@ def _launch(name: str) -> tuple[Path, dict, list[str]]:
     demo_build = artifacts.build_demos()
     payloads = artifacts.prepare_payload_manifest(name, demo_build, demo_manifest)
     guest_config = manifest.manifest_config(demo_manifest)
-    elf = cmake.build(
-        cmake.BuildSpec.of(
-            preset=manifest.manifest_preset(demo_manifest),
-            config_path=None if guest_config is None else config.REPO / guest_config,
-            payloads_path=payloads,
-        )
+    spec = cmake.BuildSpec.of(
+        preset=manifest.manifest_preset(demo_manifest),
+        config_path=None if guest_config is None else config.REPO / guest_config,
+        payloads_path=payloads,
     )
-    command = artifacts.build_qemu_cmd(elf, name, demo_build, demo_manifest)
+    elf = cmake.build(spec)
+    command = artifacts.build_qemu_cmd(elf, name, demo_build, demo_manifest, spec.config_path)
     return demo_build, demo_manifest, command
 
 

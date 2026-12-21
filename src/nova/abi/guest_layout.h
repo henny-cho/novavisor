@@ -42,8 +42,8 @@
 #define NOVA_VUART_SPI      33
 
 /* Direct-assignment contract for the educational PCI device. The BAR
- * is mapped only into its owner VM; its level SPI is delivered through
- * the virtual GIC and rearmed after the guest's EOI. */
+ * is mapped only into its owner VM; its level interrupt reaches the owner
+ * as NOVA_EDU_SPI through the virtual GIC and is rearmed after its EOI. */
 #define NOVA_EDU_BAR0_IPA  0x10000000
 #define NOVA_EDU_BAR0_SIZE 0x00100000
 #define NOVA_EDU_SPI       37

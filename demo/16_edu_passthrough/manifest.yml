@@ -4,9 +4,6 @@ phase: 20
 enabled: true
 timeout_seconds: 20
 
-qemu_devices:
-  - "edu,bus=pcie.0,addr=2.0,dma_mask=0xffffffffff"
-
 forbid:
   - "edu passthrough: identity mismatch"
   - "edu passthrough: interrupt mismatch"

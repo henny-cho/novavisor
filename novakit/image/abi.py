@@ -36,6 +36,7 @@ DMA = REPO / "src" / "nova" / "abi" / "dma.hpp"
 GRANULE_H = REPO / "src" / "nova" / "arch" / "granule.h"
 GRANULE = REPO / "src" / "nova" / "arch" / "granule.hpp"
 GIC_SPI = REPO / "src" / "nova" / "arch" / "gicv3" / "spi.hpp"
+PCI_REGS = REPO / "src" / "nova" / "arch" / "pci" / "regs.h"
 
 
 SRC = REPO / "src"

@@ -33,7 +33,7 @@ def clean() -> int:
 
 def run(spec: cmake.BuildSpec, *, debug: bool = False) -> int:
     elf = cmake.resolve_elf(spec, rebuild=True)
-    command = board.command(kernel=elf, cpu_model=artifacts.runtime_cpu(elf))
+    command = board.command(kernel=elf, cpu_model=artifacts.runtime_cpu(elf), guest_config=spec.config_path)
     if debug:
         command += ["-s", "-S"]
         print("==> Launching QEMU with GDB stub on :1234 (CPU halted).")

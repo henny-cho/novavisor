@@ -38,8 +38,6 @@ variants:
 
   - name: "dma"
     config: "configs/zephyr-dma.yml"
-    qemu_devices:
-      - "edu,bus=pcie.0,addr=2.0,dma_mask=0xffffffffff"
     steps:
       - pattern: "NOVA ZEPHYR HEARTBEAT 1"
         within_seconds: 40

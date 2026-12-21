@@ -27,14 +27,17 @@
 #define NOVA_BOARD_SMMU_CMD_INTID   108
 #define NOVA_BOARD_SMMU_ERROR_INTID 109
 
-/* Low PCIe windows (requires -machine virt,highmem-ecam=off). */
-#define NOVA_BOARD_PCIE_MMIO_BASE 0x10000000
-#define NOVA_BOARD_PCIE_ECAM_BASE 0x3F000000
+/* Low PCIe windows (requires -machine virt,highmem-ecam=off). INTA..INTD are four consecutive level SPIs, and a
+ * slot's INTA is the line its slot number selects modulo four. */
+#define NOVA_BOARD_PCIE_MMIO_BASE  0x10000000
+#define NOVA_BOARD_PCIE_ECAM_BASE  0x3F000000
+#define NOVA_BOARD_PCIE_INTX_INTID 35
 
-/* The EDU on pcie.0 (bus 0). virt's iommu-map is the identity, so its StreamID is its requester ID. */
+/* The EDU on pcie.0 (bus 0), raising INTA. virt's iommu-map is the identity, so its StreamID is its requester ID. */
 #define NOVA_BOARD_EDU_SLOT      2
 #define NOVA_BOARD_EDU_FUNCTION  0
 #define NOVA_BOARD_EDU_STREAM_ID ((NOVA_BOARD_EDU_SLOT << NOVA_PCI_RID_DEVICE_SHIFT) | NOVA_BOARD_EDU_FUNCTION)
+#define NOVA_BOARD_EDU_INTID     (NOVA_BOARD_PCIE_INTX_INTID + (NOVA_BOARD_EDU_SLOT & 3))
 #define NOVA_BOARD_EDU_DEVICE_ID 0 /* DMA registry index of the EDU device */
 
 // NOLINTEND(cppcoreguidelines-macro-usage, cppcoreguidelines-macro-to-enum, modernize-macro-to-enum)

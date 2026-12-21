@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import NamedTuple
 from unittest import mock
 
-from novakit.core import config
+from novakit.core import board, config
+from novakit.image import abi
 from novakit.services import (
     artifacts,
     expect,
@@ -165,62 +166,32 @@ class DemoRunnerVerificationTest(ScenarioHarness):
             eof_error=FakeEof,
         )
 
-    def test_qemu_command_uses_stable_low_ecam_and_manifest_devices(self):
+    def test_the_run_attaches_what_its_config_assigns_where_the_header_puts_it(self):
         command = artifacts.build_qemu_cmd(
-            Path("/tmp/novavisor.elf"),
-            "15_dma_isolation",
-            Path("/tmp/demo"),
-            {
-                "qemu_devices": [
-                    "edu,bus=pcie.0,addr=2.0,dma_mask=0xffffffffff",
-                ],
-                "guests": [],
-            },
+            Path("/tmp/novavisor.elf"), "15_dma_isolation", Path("/tmp/demo"), {"guests": []}, config.REPO / "configs" / "dma.yml"
+        )
+        machine = abi.read_defines(
+            config.BOARD_DIR / "qemu_virt" / "machine.h", ["NOVA_BOARD_EDU_SLOT", "NOVA_BOARD_EDU_FUNCTION"]
         )
 
         self.assertIn("virt,virtualization=on,gic-version=3,iommu=smmuv3,highmem-ecam=off", command)
         self.assertIn("none", command)
-        self.assertIn("edu,bus=pcie.0,addr=2.0,dma_mask=0xffffffffff", command)
-
-    def test_a_variant_may_run_the_same_guest_on_different_hardware(self):
-        manifest_with_variants = {
-            "qemu_devices": ["edu,bus=pcie.0,addr=2.0"],
-            "variants": [
-                {"name": "plain", "qemu_devices": []},
-                {"name": "dma"},
-            ],
-            "guests": [],
-        }
-
-        plain = artifacts.build_qemu_cmd(
-            Path("/tmp/novavisor.elf"), "demo", Path("/tmp/demo"),
-            manifest_with_variants, {"name": "plain", "qemu_devices": []},
-        )
-        inherited = artifacts.build_qemu_cmd(
-            Path("/tmp/novavisor.elf"), "demo", Path("/tmp/demo"),
-            manifest_with_variants, {"name": "dma"},
+        attached = [argument for argument in command if argument.startswith("edu,")]
+        self.assertEqual(len(attached), 1)
+        self.assertTrue(
+            attached[0].endswith(f"addr={machine['NOVA_BOARD_EDU_SLOT']}.{machine['NOVA_BOARD_EDU_FUNCTION']}")
         )
 
-        self.assertNotIn("edu,bus=pcie.0,addr=2.0", plain)
-        self.assertIn("edu,bus=pcie.0,addr=2.0", inherited)
+    def test_a_config_without_devices_attaches_none(self):
+        command = artifacts.build_qemu_cmd(
+            Path("/tmp/novavisor.elf"), "demo", Path("/tmp/demo"), {"guests": []}, config.DEFAULT_CONFIG
+        )
 
-    def test_a_variant_device_list_is_checked_like_any_other(self):
-        with self.assertRaisesRegex(SystemExit, "qemu_devices"):
-            artifacts.build_qemu_cmd(
-                Path("/tmp/novavisor.elf"),
-                "invalid",
-                Path("/tmp/demo"),
-                {"variants": [{"name": "bad", "qemu_devices": "edu"}], "guests": []},
-            )
+        self.assertFalse(any(argument.startswith("edu,") for argument in command))
 
-    def test_qemu_command_rejects_invalid_device_list(self):
-        with self.assertRaisesRegex(SystemExit, "qemu_devices"):
-            artifacts.build_qemu_cmd(
-                Path("/tmp/novavisor.elf"),
-                "invalid",
-                Path("/tmp/demo"),
-                {"qemu_devices": "edu", "guests": []},
-            )
+    def test_a_device_without_a_qemu_model_is_refused(self):
+        with mock.patch.dict(board._QEMU_MODELS, clear=True), self.assertRaises(SystemExit):  # noqa: SLF001
+            board.devices(config.REPO / "configs" / "dma.yml")
 
     def test_embedded_qemu_command_omits_external_loader(self):
         command = artifacts.build_qemu_cmd(
@@ -237,6 +208,7 @@ class DemoRunnerVerificationTest(ScenarioHarness):
                     "memory_size": 0x100000,
                 }],
             },
+            config.DEFAULT_CONFIG,
         )
 
         self.assertFalse(any("loader,file=" in argument for argument in command))

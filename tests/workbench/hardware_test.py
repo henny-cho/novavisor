@@ -12,18 +12,20 @@ from __future__ import annotations
 import json
 import unittest
 
+from novakit.core import board as machine
+from novakit.core import config
 from novakit.image import abi, dtb
 from novakit.services.workbench import hardware
 from tests import REPO
 
-BOARDS = sorted(path.name for path in hardware.BOARD_DIR.iterdir() if (path / "board.cmake").is_file())
+BOARDS = sorted(path.name for path in config.BOARD_DIR.iterdir() if (path / "board.cmake").is_file())
 
 
 class BoardMapTest(unittest.TestCase):
     def setUp(self):
         self.board = hardware.DEFAULT_BOARD
         self.map = hardware.board_map(self.board)
-        self.header = hardware.board_layout_header(self.board)
+        self.header = machine.layout_header(self.board)
 
     def test_every_board_has_the_headers_the_map_reads(self):
         # A board that ships without them is not drawable, and the bridge
@@ -31,8 +33,8 @@ class BoardMapTest(unittest.TestCase):
         self.assertIn(hardware.DEFAULT_BOARD, BOARDS)
         for board in BOARDS:
             with self.subTest(board=board):
-                self.assertTrue(hardware.board_layout_header(board).is_file())
-                self.assertTrue(hardware.inventory_path(board).is_file())
+                self.assertTrue(machine.layout_header(board).is_file())
+                self.assertTrue(machine.inventory_path(board).is_file())
                 hardware.board_map(board)  # raises if a define is missing
 
     def test_block_addresses_come_from_the_header(self):
@@ -65,7 +67,7 @@ class BoardMapTest(unittest.TestCase):
 
     def inventory(self) -> dict:
         values = dtb.read_layout(abi.GUEST_LAYOUT, self.header)
-        return dtb.load_inventory(hardware.inventory_path(self.board), values)
+        return dtb.load_inventory(machine.inventory_path(self.board), values)
 
     def test_one_redistributor_frame_per_pe(self):
         # The UI places GICR·n under pCPUn by index alone; a frame count
@@ -110,13 +112,14 @@ class BoardMapTest(unittest.TestCase):
         # device_inventory.yml names the constants instead of restating them; the parse is what the
         # generator and this map both read.
         edu = next(device for device in self.inventory()["devices"] if device["compatible"] == "qemu,edu")
-        values = abi.read_defines(abi.GUEST_LAYOUT, ["NOVA_EDU_BAR0_SIZE", "NOVA_EDU_SPI"])
+        values = abi.read_defines(abi.GUEST_LAYOUT, ["NOVA_EDU_BAR0_SIZE"])
         values |= abi.read_defines(
-            self.header, ["NOVA_BOARD_PCIE_MMIO_BASE", "NOVA_BOARD_EDU_DEVICE_ID", "NOVA_BOARD_EDU_STREAM_ID"]
+            self.header,
+            ["NOVA_BOARD_PCIE_MMIO_BASE", "NOVA_BOARD_EDU_DEVICE_ID", "NOVA_BOARD_EDU_STREAM_ID", "NOVA_BOARD_EDU_INTID"],
         )
         self.assertEqual(edu["mmio_base"], values["NOVA_BOARD_PCIE_MMIO_BASE"])
         self.assertEqual(edu["mmio_size"], values["NOVA_EDU_BAR0_SIZE"])
-        self.assertEqual(edu["physical_intid"], values["NOVA_EDU_SPI"])
+        self.assertEqual(edu["physical_intid"], values["NOVA_BOARD_EDU_INTID"])
         self.assertEqual(edu["device_id"], values["NOVA_BOARD_EDU_DEVICE_ID"])
         self.assertEqual(edu["streams"], [values["NOVA_BOARD_EDU_STREAM_ID"]])
 

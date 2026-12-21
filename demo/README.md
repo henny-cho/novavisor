@@ -35,15 +35,14 @@ Optional keys:
 
 | Key | Means |
 | --- | --- |
-| `config:` | the guest config YAML the hypervisor is built with (`configs/*.yml`). Omitted = `configs/default.yml` |
+| `config:` | the guest config YAML the hypervisor is built with (`configs/*.yml`); the run attaches the board's device for each one its `devices:` assigns. Omitted = `configs/default.yml` |
 | `preset:` | the CMake preset — which components are underneath. Omitted = the development profile. Per variant |
-| `qemu_devices:` | extra `-device` arguments. Per variant |
 | `payload_mode:` | `loader` (default) or `embedded`, where the guests travel inside the ELF |
 | `forbid:` | patterns that invalidate the run if they ever appear |
 | `expects_panic:` | this demo's subject *is* the firmware's failure report, so that one global guard stands down. Per variant |
 | `variants:` | run the demo once per entry, each a full build + QEMU + verify, sharing `guests` |
 
-A variant is `{name, config, preset, qemu_devices, expects_panic, steps}` — anything a
+A variant is `{name, config, preset, expects_panic, steps}` — anything a
 whole run can differ in. Two demos use it to run the same guest under
 two configurations; four use it to run the same steps on two
 compositions. A YAML anchor keeps one copy of the steps:
@@ -286,7 +285,7 @@ rather than an artifact of `-O2` vectorization.
 2. Build every in-tree guest.
 3. Compose the QEMU command: the hypervisor ELF as `-kernel`, each guest
    as its own `-device loader` (skipped under `payload_mode: embedded`,
-   where they travel inside the ELF), plus the variant's `qemu_devices`.
+   where they travel inside the ELF), plus a `-device` for each board device the config assigns.
 4. When any step needs more than the console, attach the observation
    surfaces — guest RAM as a file the reader maps, a QMP socket, a GDB
    socket — and open the machine behind them.

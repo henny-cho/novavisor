@@ -41,6 +41,12 @@ MIB = 0x10_0000
 # The registry capacity is the runtime's, not this generator's: an
 # inventory it accepts must be one EL2 can hold.
 MAX_DEVICES = abi.read_constexprs(abi.DMA, wanted={"kMaxDevices"})["kMaxDevices"]
+# How many slots and functions a requester ID's fields hold, from the header EL2 builds the same IDs from.
+_RID = abi.read_defines(abi.PCI_REGS, ["NOVA_PCI_RID_BUS_SHIFT", "NOVA_PCI_RID_DEVICE_SHIFT"])
+_PCI_FIELDS = {
+    "slot": 1 << (_RID["NOVA_PCI_RID_BUS_SHIFT"] - _RID["NOVA_PCI_RID_DEVICE_SHIFT"]),
+    "function": 1 << _RID["NOVA_PCI_RID_DEVICE_SHIFT"],
+}
 
 # ---------------------------------------------------------------------------
 # Layout header
@@ -392,12 +398,24 @@ def load_inventory(path: Path, layout: dict[str, int]) -> dict:
         coherent = record.get("coherent", False)
         if not isinstance(coherent, bool):
             config_error(path, f"{name}.coherent must be boolean")
-        parsed.append({
+        entry = {
             "id": name, "device_id": device_id, "compatible": compatible,
             "streams": parsed_streams, "mmio_base": mmio_base,
             "mmio_size": mmio_size, "physical_intid": intid,
             "trigger": trigger, "coherent": coherent,
-        })
+        }
+        # Where a PCI device sits, for the run that attaches it; the image takes only its streams.
+        pci = record.get("pci")
+        if pci is not None:
+            if not isinstance(pci, dict):
+                config_error(path, f"{name}.pci must be a mapping")
+            entry["pci"] = {}
+            for field, count in _PCI_FIELDS.items():
+                value = integer(pci.get(field), path, f"{name}.pci.{field}", layout)
+                if not 0 <= value < count:
+                    config_error(path, f"{name}.pci.{field} {value} is outside its {count} requester-ID values")
+                entry["pci"][field] = value
+        parsed.append(entry)
 
     return {"sid_bits": sid_bits, "devices": parsed,
             "by_id": {device["id"]: device for device in parsed}}

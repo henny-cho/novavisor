@@ -66,7 +66,7 @@ class DevicePolicyTest(unittest.TestCase):
         self.inventory_path.write_text(
             INVENTORY.replace("base: 0x10000000", "base: NOVA_BOARD_PCIE_MMIO_BASE")
             .replace("size: 0x00100000", "size: NOVA_EDU_BAR0_SIZE")
-            .replace("intid: 37", "intid: NOVA_EDU_SPI")
+            .replace("intid: 37", "intid: NOVA_BOARD_EDU_INTID")
             .replace("streams: [0x10]", "streams: [NOVA_BOARD_EDU_STREAM_ID]")
         )
         self.config_path.write_text(TWO_GUESTS.replace("guest_ipa: 0x10000000", "guest_ipa: NOVA_EDU_BAR0_IPA"))
@@ -74,10 +74,34 @@ class DevicePolicyTest(unittest.TestCase):
         device = inventory["devices"][0]
         self.assertEqual(
             (device["mmio_base"], device["mmio_size"], device["physical_intid"]),
-            (self.layout["NOVA_BOARD_PCIE_MMIO_BASE"], self.layout["NOVA_EDU_BAR0_SIZE"], self.layout["NOVA_EDU_SPI"]),
+            (self.layout["NOVA_BOARD_PCIE_MMIO_BASE"], self.layout["NOVA_EDU_BAR0_SIZE"], self.layout["NOVA_BOARD_EDU_INTID"]),
         )
         self.assertEqual(assigned[0]["guest_ipa"], self.layout["NOVA_EDU_BAR0_IPA"])
         self.assertEqual(device["streams"], [self.layout["NOVA_BOARD_EDU_STREAM_ID"]])
+
+    def test_a_pci_location_names_the_header_slot_and_function(self):
+        self.inventory_path.write_text(
+            INVENTORY.replace(
+                "streams: [0x10]",
+                "streams: [0x10]\n    pci: { slot: NOVA_BOARD_EDU_SLOT, function: NOVA_BOARD_EDU_FUNCTION }",
+            )
+        )
+        inventory, _, _ = self.load()
+        self.assertEqual(
+            inventory["devices"][0]["pci"],
+            {"slot": self.layout["NOVA_BOARD_EDU_SLOT"], "function": self.layout["NOVA_BOARD_EDU_FUNCTION"]},
+        )
+
+    def test_a_pci_location_outside_the_requester_id_fields_is_refused(self):
+        for pci, message in (
+            ("pci: 2", "pci must be a mapping"),
+            ("pci: { slot: 32, function: 0 }", "pci.slot 32"),
+            ("pci: { slot: 2, function: 8 }", "pci.function 8"),
+        ):
+            with self.subTest(pci=pci):
+                self.inventory_path.write_text(INVENTORY.replace("streams: [0x10]", f"streams: [0x10]\n    {pci}"))
+                with self.assertRaisesRegex(SystemExit, message):
+                    self.load()
 
     def test_an_unknown_constant_name_is_refused(self):
         self.inventory_path.write_text(INVENTORY.replace("intid: 37", "intid: NOVA_EDU_SPY"))

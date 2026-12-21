@@ -105,12 +105,10 @@ def build_qemu_cmd(
     demo_name: str,
     demo_build: Path,
     manifest: dict,
-    variant: dict | None = None,
+    guest_config: Path,
 ) -> list[str]:
     manifests.validate(demo_name, manifest)
-    cmd = board.command(kernel=elf, cpu_model=runtime_cpu(elf))
-    for device in manifests.manifest_devices(manifest, variant or {}):
-        cmd += ["-device", device]
+    cmd = board.command(kernel=elf, cpu_model=runtime_cpu(elf), guest_config=guest_config)
     if manifests.payload_mode(manifest) == "embedded":
         # The payloads travel inside the ELF; QEMU loads nothing extra.
         return cmd
@@ -171,11 +169,12 @@ def scenario_for(
         demo_build = build_demos()
     payloads = prepare_payload_manifest(name, demo_build, demo_manifest)
     guest_config = variant.get("config")
-    elf = cmake.build(cmake.BuildSpec.of(
+    spec = cmake.BuildSpec.of(
         preset=manifests.variant_preset(variant),
         config_path=None if guest_config is None else config.REPO / guest_config,
         payloads_path=payloads,
-    ))
+    )
+    elf = cmake.build(spec)
     if elf_snapshot is not None:
         # A soak rebuilds between attempts; the snapshot keeps the exact
         # image an attempt ran so the evidence matches the failure.
@@ -185,7 +184,7 @@ def scenario_for(
     return expect.Scenario(
         label=name if "name" not in variant else f"{name}[{variant['name']}]",
         phase=demo_manifest.get("phase"),
-        command=tuple(build_qemu_cmd(elf, name, demo_build, demo_manifest, variant)),
+        command=tuple(build_qemu_cmd(elf, name, demo_build, demo_manifest, spec.config_path)),
         timeout_seconds=int(demo_manifest.get("timeout_seconds", 30)),
         steps=steps,
         forbidden_patterns=forbidden,
