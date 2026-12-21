@@ -195,11 +195,8 @@ class WriterTest(unittest.TestCase):
             self.assertTrue(mark["args"][0]["free"])
 
     def test_every_row_the_machine_publishes_names_itself(self):
-        # A three-way join: the header spells the opcode, this side holds
-        # the prose, and the page decides which rows exist. An op added
-        # to the header without prose reaches a panel as `spi`-style
-        # shorthand, and a control labelled with an opcode is one the
-        # reader has to already know to use.
+        # Header opcode, this side's prose and the page's rows must join: an op
+        # without prose would reach a panel as bare opcode shorthand.
         with tempfile.TemporaryDirectory() as directory:
             writer = Machine(directory, ops=ALL_OPS).writer()
             self.addCleanup(writer.close)

@@ -91,11 +91,8 @@ def _dynamic(runs: list[recording.Recording], timers: dict[int, str]) -> dict:
         "lost": sum(one.lost for one in totals),
         "events": {
             _label(*key, timers): {
-                # median_low, not median: with an even number of runs the
-                # midpoint is an average of two counts and no run ever saw
-                # it. The same reason the isolation SLO forbids
-                # interpolating a quantile — a reported number should be
-                # one the machine actually produced.
+                # median_low: an even count's median averages two runs into a value
+                # no run saw. Like the SLO quantile, it reports a produced number.
                 "median": statistics.median_low(samples),
                 "min": min(samples),
                 "max": max(samples),

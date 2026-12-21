@@ -398,11 +398,8 @@ class TelemetryProvider:
         if not self.budget:
             raise ValueError("telemetry budget is zero; the publisher would never advance")
         self.bytes_published = _u32(header, _TLM["NOVA_TLM_BYTES_OFF"])
-        # How old a published value can be. A turn copies until the
-        # budget is spent, so a round takes as many turns as the payload
-        # divides into it, and past one round every slot has been
-        # revisited. Derived rather than written down: both terms move
-        # with the firmware, and a bound stated in prose would not.
+        # How old a published value can be: one round of budget-limited turns revisits
+        # every slot. Derived, because both terms move with the firmware.
         turns_per_round = -(-self.bytes_published // self.budget)
         self.staleness_us = self.period_us * turns_per_round
         # Stated where it is derived, beside the publisher's own line,
@@ -441,12 +438,8 @@ class TelemetryProvider:
         if obs.pa is not None:
             return self._inner.read(obs)
 
-        # Read the address itself. Safe only where nothing is writing —
-        # a stopped machine, or a structure built once — because this
-        # path has no sequence to check and cannot tell a torn value
-        # from a whole one. What it adds over the published copy is
-        # `staleness_us` worth of motion: a stopped machine takes no
-        # further turn, so its last turn is as far as publication got.
+        # Read the address itself, safe only when nothing writes (a stopped machine or
+        # a build-once structure): there is no sequence here to tell torn from whole.
         if not live:
             return self._inner.read(obs)
 
@@ -456,11 +449,8 @@ class TelemetryProvider:
         before = _u64(descriptor, _TLM["NOVA_TLM_DESC_SEQ_OFF"])
         if before % 2:
             raise elfsym.TornRead(f"{obs.topic}: the publisher is inside the window")
-        # Against the cursor this caller brought, not against whoever
-        # read last: the saving belongs to the reader that already has
-        # this copy, and a second reader must not be answered with a
-        # word about the first one's. A caller with no cursor compares
-        # equal to nothing and is always given the value.
+        # Compared with this caller's cursor, not the last reader's, so one reader's
+        # copy never answers another. No cursor compares equal to nothing.
         if since == before:
             raise Unchanged(obs.topic)
 

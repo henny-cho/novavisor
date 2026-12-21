@@ -444,11 +444,8 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
     if not isinstance(guests, list) or not 1 <= len(guests) <= abi.MAX_GUESTS:
         sys.exit(f"nova dtb: {path}: 'guests' must list 1..{abi.MAX_GUESTS} entries")
 
-    # PA windows pack from the IPA base with Block-aligned starts —
-    # the same cursor rule guest_config.cpp applies at boot. The whole
-    # packed region must stay inside the board's guest PA region; where
-    # that region sits relative to the IVC page is a per-board choice,
-    # and collisions are caught by the physical-range check below.
+    # Guest windows pack upward with Block-aligned starts, the cursor rule boot applies,
+    # and must end inside the board's guest PA region; overlaps fall to the range check.
     align = layout["NOVA_GUEST_PA_ALIGN"]
     load_pa = layout["NOVA_BOARD_GUEST_PA_BASE"]
     parsed = []
@@ -809,11 +806,8 @@ def main() -> int:
                      f"{layout['NOVA_GUEST_DTB_SIZE']:#x} guest window reservation")
         (args.outdir / f"guest{i}.dtb").write_bytes(blob)
         digest.update(blob)
-        # Round-trip through dtc: the byte-level writer cannot see
-        # malformed structure in what it just emitted. Unconditional —
-        # ./bootstrap installs dtc, so a missing one is a broken
-        # environment, and skipping the check quietly is how an image
-        # nobody validated reaches a board.
+        # Round-trip through dtc: the writer cannot see malformed structure in its
+        # own output. Always run: bootstrap installs dtc, so a missing one is a fault.
         r = subprocess.run(
             ["dtc", "-I", "dtb", "-O", "dts", "-o", "/dev/null",
              str(args.outdir / f"guest{i}.dtb")],

@@ -27,11 +27,8 @@ L = abi.read_defines(
     ],
 )
 LIFECYCLE = abi.read_define_family(abi.TRACE_RING, "NOVA_TRACE_LC_")
-# How much a board spends on the T layer is that board's decision, so a
-# fixture states its own rather than borrowing one. Room for a few rings
-# of CAPACITY and nothing more — the arithmetic under test is
-# `pa - ram_base`, and a real board's 16 MiB would make every case a
-# 16-megabyte file.
+# A fixture states its own T-layer budget: a few rings of CAPACITY, since the
+# arithmetic under test is `pa - ram_base` and a real board's would be megabytes.
 REGION_SIZE = 0x10000
 RAM_BASE = 0x4000_0000
 # Close to the base on purpose: what matters is the `pa - ram_base`
@@ -226,11 +223,8 @@ class DrainTest(unittest.TestCase):
         records = reader.drain()
         kept = [record for record in records if record.code != trace.GAP_CODE]
         lost = trace.dropped_in(records)
-        # One short of the capacity. The slot the writer would fill next
-        # is the one holding the oldest record, and nothing in the
-        # region distinguishes "head is resting here" from "the writer
-        # is halfway through this slot" — so that record is given up
-        # rather than handed out as two events spliced together.
+        # One short of capacity: the writer's next slot holds the oldest record and may
+        # be half-written, so it is given up rather than returned spliced.
         self.assertEqual(len(kept), CAPACITY - 1)
         self.assertEqual(lost, CAPACITY * 2 + 1)
         # Every record between the cursor and the head is accounted for.

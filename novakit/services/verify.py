@@ -86,11 +86,8 @@ def run_scenario(scenario: expect.Scenario, sink: Sink, *, scope: str) -> int:
         if diagnostics is not None:
             report.write_diagnostics(diagnostics, scenario.label, result)
 
-    # One run's lifetime is this function, so its observation surfaces
-    # open and close here. The scenario builder cannot hold them: the
-    # soak path builds every variant's scenario before running any, and
-    # a surface made there would pin a guest's RAM in tmpfs for the
-    # whole soak.
+    # Surfaces live for this one run. The soak builds every variant's scenario first,
+    # so a surface opened there would pin a guest's RAM in tmpfs for the whole soak.
     opened = (
         surfaces.make_surfaces(board.aperture_bytes(scenario.command))
         if expect.needs_observation(scenario.steps)

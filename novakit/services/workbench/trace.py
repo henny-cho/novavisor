@@ -78,12 +78,8 @@ _VOCABULARY = {
 # the moment, its number, and what its words mean.
 GAP_CODE = events.BY_ID["trace.gap"].code
 
-# The window a fill rate is measured over, taken from the same header
-# that declares the rate a board is sized against. A rate has no meaning
-# without one, and measuring over a different span than the declaration
-# makes the two incomparable — the densest microsecond of a boot is
-# hundreds of times the busiest second, and sizing a ring against it
-# would reserve for a burst no depth ever has to survive.
+# The window a fill rate is measured over, from the header that declares the rate
+# a board is sized against; measured over any other span the two would not compare.
 HORIZON_SECONDS = _LAYOUT["NOVA_TRACE_HORIZON_MS"] / 1000
 # How finely the window slides. Ten puts a burst's boundary within a
 # tenth of the window instead of splitting it across two of them.

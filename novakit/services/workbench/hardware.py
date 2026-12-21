@@ -99,12 +99,8 @@ def _physical_regions(values: dict) -> list[dict]:
                 KIND_GUEST, "guest windows"),
         _region(values["NOVA_BOARD_IVC_SHM_PA"], values["NOVA_IVC_SHM_SIZE"],
                 KIND_SHARED, "IVC page"),
-        # Drawn because it is now big enough to matter. At 640 KiB it was
-        # invisible at this scale and its absence cost nothing; sized by
-        # the stall it has to survive it is 16 to 32 MiB, and a map that
-        # left that as "unused" was lying about the largest reservation
-        # on the board — on the one view a reader consults to find out
-        # what is at an address.
+        # Every reservation is drawn: a map showing the trace ring as unused would
+        # misstate what is at those addresses.
         _region(values["NOVA_BOARD_TRACE_PA"], values["NOVA_BOARD_TRACE_SIZE"],
                 KIND_TRACE, "트레이스 링"),
         _region(values["NOVA_BOARD_PRISTINE_PA"], values["NOVA_BOARD_PRISTINE_SIZE"],

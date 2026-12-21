@@ -29,11 +29,8 @@ from dataclasses import dataclass
 
 from . import trace
 
-# Records the history holds: 2^19 * 32 B = 16 MiB of the bridge's memory.
-# Stated in records because that is the cost, and not in seconds because
-# the same budget is twenty quiet minutes or one Linux boot — which is
-# why the span goes on the wire rather than being left for a reader to
-# discover by hitting it.
+# Records the history holds: 2^19 * 32 B = 16 MiB of the bridge's memory. Stated
+# in records, which is the cost; the seconds that buys depend on the run.
 DEFAULT_CAPACITY = 1 << 19
 
 

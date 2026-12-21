@@ -38,11 +38,8 @@ def board_machine_dir(board: str) -> Path:
     return BOARD_DIR / (variant.group(1) if variant else board)
 
 
-# A version, a digest, a tag, a commit. Deliberately narrower than what
-# bash would accept: `$(…)`, backticks and `${…}` are all ordinary
-# characters to this file's own grammar but commands to the shell that
-# sources it, so the charset is the guard rather than a list of
-# forbidden shapes.
+# A version, a digest, a tag, a commit. The charset is the guard: `$(…)`, backticks
+# and `${…}` are plain text here but commands to the bash that sources the versions file.
 _ENTRY = re.compile(r"([A-Z][A-Z0-9_]*)=([A-Za-z0-9_.:/+-]+)")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 

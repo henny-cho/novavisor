@@ -108,11 +108,8 @@ def verify_manifest(elf: Path | None = None) -> int:
             failures += 1
             print(f"[workbench] {obs.topic}: unknown page layout {obs.layout!r}", file=sys.stderr)
 
-    # Every stop point must still be a function in this image, and no
-    # two of them the same one. Other images may lack a stop, so only
-    # the full profile tells a renamed stop from an absent one; two
-    # events at one address are one stop wearing two names, and arming
-    # either fires both.
+    # Every stop must still be a distinct function in this image: only the full profile
+    # tells renamed from absent, and two events at one address would fire together.
     edge_ids = {edge.id for edge in EDGES}
     entries: dict[int, str] = {}
     for event in EVENTS:

@@ -130,11 +130,8 @@ _HEADER = struct.Struct("<QIIIIII")
 _ROW = struct.Struct("<HBBB3x6I")
 _RECORD = struct.Struct("<" + _WORD * 3)
 _INDEX = struct.Struct("<" + _WORD)
-# The spellings above and the layout the ABI declares are two statements
-# of one thing. Tied here, because untied they part silently: a record
-# grown to four words would still be packed as three and leave the rest
-# of each slot holding the last command that used it, and a header field
-# inserted upstream would shift every field this reader takes after it.
+# The struct spellings above must match the ABI layout: a grown record would be packed
+# short over a stale tail, and an inserted header field would shift every read after it.
 if _RECORD.size != REC_SIZE:
     raise SystemExit(f"command record is {REC_SIZE} bytes; this packs {_RECORD.size}")
 if _ROW.size != OPS_ROW:

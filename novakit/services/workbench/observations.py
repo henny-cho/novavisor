@@ -120,11 +120,8 @@ POLICY: dict[str, Policy] = {
     # Devices panel
     "dev.uart": Policy(rate_hz=5),
     "dev.dma": Policy(rate_hz=5, shape=derive.none_if_unset, stamps=("deadline",)),
-    # Polled rather than read once with the tables it points at: a fault
-    # quarantines a stream, and the entry that changes is this one. At
-    # the firmware's own rate because a stream's transit through
-    # `translate` is short enough that 5 Hz never caught it, and an
-    # unmoving table now costs a word.
+    # Polled, since a fault quarantines a stream by rewriting this entry. At the
+    # publish rate, as a stream's pass through `translate` is too brief for 5 Hz.
     "smmu.stream": Policy(rate_hz=PUBLISH_HZ, shape=derive.smmu_streams),
     "dev.watchdog": Policy(rate_hz=2),
 }

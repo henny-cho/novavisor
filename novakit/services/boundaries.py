@@ -77,11 +77,8 @@ def _layer_of(path: Path, base: Path) -> str:
 # the top layer, where the next consumer has to depend on an adapter.
 COMMANDS_MAY_REACH = {"commands", "services"}
 
-# Modules that decide what a run must do, and must not learn how the
-# machine is read to do it. The scenario state machine is handed its
-# non-console steps as callables precisely so that a new kind of step
-# grows a handler and not this module; an import here is that seam
-# giving way, and nothing else would notice.
+# Modules that decide what a run must do but not how the machine is read: their
+# non-console steps arrive as injected callables, and an import here breaks that seam.
 BLIND_TO_WORKBENCH = ("services/expect.py",)
 
 
@@ -95,11 +92,8 @@ def find_layer_violations(root: Path) -> list[tuple[Path, int, str, str]]:
         for node in ast.walk(ast.parse(path.read_text())):
             if not isinstance(node, ast.ImportFrom) or not node.level:
                 continue
-            # Where the import lands, not how many dots it took to get
-            # there: climb level - 1 packages from this module's own,
-            # then descend through the dotted name. A nested package
-            # spends a dot on itself, so counting dots would read
-            # `from .. import x` in workbench/ as leaving services.
+            # Resolve the target rather than count dots: a nested package spends one
+            # on itself, so `from .. import x` in workbench/ stays inside services.
             climb = node.level - 1
             start = own[: len(own) - climb] if climb <= len(own) else ()
             target = (*start, *((node.module or "").split(".") if node.module else ()))

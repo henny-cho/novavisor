@@ -588,13 +588,8 @@ def answer(topology: dict, request: dict, live=None) -> dict:
     found = walks.probe(regime, at)
     data["probe"] = _probe_wire(found, fmt)
     if regime["ground"] == LIVE:
-        # A guest rewrites these tables as it runs, and a walk reads one
-        # level at a time: the answer can be two moments spliced. A single
-        # descriptor is one word and cannot tear, so what is checked is the
-        # chain — walked again from a second look at the bank, so a root
-        # that moved counts as movement too, and reported as differing
-        # rather than retried, because how many tries would settle it is
-        # not a number anyone knows.
+        # A live guest may rewrite its tables mid-walk. Walk again from a second look
+        # at the bank and report any difference as `moving` rather than retrying.
         walks.again()
         data["moving"] = walks.probe(regime, at) != found
         if found.output is not None:

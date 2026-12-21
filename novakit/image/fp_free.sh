@@ -1,10 +1,6 @@
 #!/usr/bin/env bash
-# Verify an EL2 image contains no FP/SIMD instructions outside the
-# explicit allow-list. EL2 runs with CPTR_EL2.TFP set (guest FP state is
-# switched lazily), so any stray FP/SIMD use would self-trap — or, with
-# the trap momentarily clear during a bank swap, corrupt guest state.
-# -mgeneral-regs-only keeps compiler-generated code clean; this catches
-# what the flag cannot see (prebuilt libc routines, hand-written asm).
+# Verify an EL2 image has no FP/SIMD instruction outside the allow-list below.
+# -mgeneral-regs-only keeps compiled code clean; this catches libc and hand-written asm.
 #
 # Usage: fp_free.sh <objdump> <elf>
 set -euo pipefail

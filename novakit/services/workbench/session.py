@@ -491,11 +491,8 @@ class Session:
         # is still inside the scenario, and the handle is the only way
         # stop() can end it before the timeout.
         self._verify_child = None
-        # The worker marshals text and step results with call_soon_threadsafe.
-        # A fast-finishing child can complete the executor future before
-        # it is even awaited, and awaiting a done future never yields —
-        # skipping the queued callbacks. One yield lets them land, so
-        # progress frames always precede the outcome frame.
+        # Yield once: a fast child may finish before the await, and awaiting a done
+        # future never yields, so queued progress frames would land after the outcome.
         await asyncio.sleep(0)
         for raw in self._assembler.flush():
             self._ingest(raw)

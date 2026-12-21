@@ -45,21 +45,15 @@ class Event:
     edge: str = ""
     args: tuple[str, ...] = field(default_factory=tuple)
     label: str = ""
-    # Everything past here is named at the call site. `args` and
-    # `fields` are both tuples of strings sitting next to each other,
-    # and a positional list is a swap nothing would catch: the
-    # breakpoint would read the record's words and the mark would show
-    # the registers, both plausibly.
+    # Keyword-only from here: `args` and `fields` are adjacent string tuples, and
+    # a positional swap would read plausibly wrong at both the stop and the mark.
     _: KW_ONLY
     # The record type the firmware writes for this moment. A stop point
     # and a trace hook are one fact, so they share an entry rather than
     # two tables free to disagree.
     code: int = 0
-    # What the record's three argument words hold, in order. A separate
-    # list from `args`, which names the AAPCS64 registers a breakpoint
-    # reads: a stop sees the call, a record sees what was written down.
-    # A packed word is spelled `x|y` for the pair it holds, and decode()
-    # splits it at the pair shift the ABI header declares.
+    # What the record's three argument words hold, in order (a stop reads `args`).
+    # A packed word is spelled `x|y`; decode() splits it at the ABI's pair shift.
     fields: tuple[str, str, str] = ("", "", "")
     # Which of `fields` travel as hex strings: addresses and bit
     # patterns, which read as nothing in decimal (the pair of Policy.hex).
@@ -74,11 +68,8 @@ class Event:
     # it needs it back, and knowing which entry that is belongs here
     # with every other per-event fact.
     reply: bool = False
-    # Which of `fields` a run's totals are broken down by, when counting
-    # the event as one kind is too coarse to act on: a thousand traps is
-    # a number, a thousand traps that are all one EC is a cause. Named
-    # rather than indexed, so the declaration cannot drift from the
-    # layout beside it.
+    # Which of `fields` a run's totals break down by, when one count per event is
+    # too coarse to act on. Named rather than indexed, so it cannot drift from `fields`.
     group: str = ""
     # For a field that holds a code, the ABI define prefix whose family
     # names it: decode() reports the member's name, not the number.
@@ -208,11 +199,8 @@ EVENTS: tuple[Event, ...] = (
     Event("smmu.fault", "nova::smmu::(anonymous)::dispatch_faults", "", ("stream", "vm"),
           "SMMU 변환 폴트", code=_CODES["NOVA_TRACE_EV_SMMU_FAULT"],
           fields=("stream", "vm", "generation")),
-    # The two hops the board drew with nothing watching them. A device's
-    # transaction leaving for the SMMU is a moment the firmware has; the
-    # walk that follows it is the SMMU's own, in hardware, with no
-    # instruction to break on — so what is witnessed there is the route
-    # being established, which is what the edge is about.
+    # The DMA and SMMU-walk edges. The walk runs in SMMU hardware with nothing to
+    # break on, so its witness is the moment the route is established.
     Event("dma.start", "nova::dma_device::start_dma", paths.EDGE_DMA,
           ("", "vm", "generation", "source"),
           "장치가 전송을 시작", code=_CODES["NOVA_TRACE_EV_DMA_START"],
@@ -260,11 +248,8 @@ EVENTS: tuple[Event, ...] = (
     # whose only instantiations carry template arguments, so no stop.
     Event("panic", "", "", (), "EL2 패닉", code=_CODES["NOVA_TRACE_EV_PANIC"],
           fields=("", "caller", ""), hex=("caller",)),
-    # Not a moment in the firmware but a statement about the stream:
-    # written by the reader where the records it could not recover
-    # would have been. No symbol, so it is never offered as a stop
-    # point; no edge, because the grade rule in paths.py says exactly
-    # this — a stretch nothing was watching is evidence for no path.
+    # Written by the reader where unrecoverable records would have been. No symbol,
+    # so never a stop; no edge, since an unwatched stretch is evidence for no path.
     Event("trace.gap", "", "", label="관측되지 않은 구간",
           code=_HOST_CODES["NOVA_TRACE_HOST_EV_GAP"],
           fields=("count", "from", ""), span="ts"),

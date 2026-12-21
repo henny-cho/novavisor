@@ -116,11 +116,8 @@ class PollerTest(unittest.TestCase):
         self.assertEqual([(obs.topic, value) for obs, value in changed], [("fast", 2)])
 
     def test_an_unmoved_value_costs_a_publish_and_nothing_else(self):
-        # The publisher answering "it has not moved" is not the same as
-        # reading it and finding it equal: nothing was decoded. What the
-        # poller must not do is treat the silence as a value -- the
-        # cached reading has to survive it, so the next real change is
-        # still measured against what the UI is showing.
+        # "Not moved" is not a value: nothing was decoded, so the cached reading must
+        # survive it and the next real change is measured against what the UI shows.
         first = self.poller.tick()
         self.assertEqual([obs.topic for obs, _ in first], ["fast", "slow"])
 
@@ -251,11 +248,8 @@ class ElfRamProviderTest(unittest.TestCase):
                 ram.seek(sched.address - RAM_BASE)
                 ram.write(_cpu_sched(0x2000))
 
-            # The one place the provider is left to resolve the image
-            # itself, which is what `view=None` means. Everything else
-            # here is handed the suite's parse, since paying seconds of
-            # DWARF walk to reach an assertion about mmap arithmetic
-            # buys nothing.
+            # The one case where the provider resolves the image itself (`view=None`);
+            # elsewhere the suite's parse saves seconds of DWARF walk.
             provider = snapshot.ElfRamProvider(ELF, ram_path, RAM_BASE)
             self.addCleanup(provider.close)
             observed = {obs.topic: obs for obs in OBSERVATIONS}

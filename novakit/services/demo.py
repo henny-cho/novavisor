@@ -89,11 +89,8 @@ def run(name: str, *, debug: bool = False) -> int:
     if debug:
         return _debug(name)
     *_, command = _launch(name)
-    # A run somebody is sitting in front of is a run being watched, so
-    # it gets the surfaces that make it readable — the same ones a
-    # scenario asks for when its steps do the watching. Without them
-    # there is no machine for `nova workbench command` to drive, and
-    # reproducing a CI failure by hand would need a second way to start.
+    # A watched run gets the surfaces a scenario asks for, so `nova workbench command`
+    # can drive it and a CI failure reproduces by hand through the same start.
     opened = surfaces.make_surfaces()
     command = board.attach_workbench(
         list(command),

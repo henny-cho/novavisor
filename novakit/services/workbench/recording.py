@@ -33,23 +33,8 @@ from pathlib import Path
 from . import trace
 from .protocol import Topic
 
-# 2: meta gained `complete` and dropped the frame and record totals.
-# 3: the topology's command contract became one row per op the machine
-#    carries out, replacing a list of opcode names and two named bands.
-#    A version 2 recording would load and draw no controls at all, so
-#    the gate has to move with the shape it guards.
-# 4: a verify frame carries the step's kind and subject in place of the
-#    pattern it used to assume, so a replayed run describes steps that
-#    are not console patterns.
-# 5: meta carries how the run's trace ended and the topology names the
-#    image by content, so a run's totals can be re-derived and refused
-#    when they belong to a different build. A version 4 file can answer
-#    neither, and a report that guessed at both would be a wrong table
-#    rather than a missing one.
-# 6: sched.switch's second word became when the outgoing vCPU was
-#    switched in rather than which vCPU it was, so a version 5 file's
-#    switches would draw as spans of nonsense width and count as
-#    latency samples.
+# Bumped whenever a recorded shape changes; load() refuses any other version
+# rather than misdraw an old file.
 VERSION = 6
 META = "meta.json"
 WIRE = "wire.jsonl"

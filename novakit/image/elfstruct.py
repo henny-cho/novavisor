@@ -40,15 +40,8 @@ from pathlib import Path
 
 from ..core import proc
 
-# Demangled name patterns of the chains cib builds and installs into its
-# service slots. Nothing branches to them — `nexus.init()` stores their
-# address — so the reachability walk has to be told they are entered.
-#
-# Not anchored at the start: c++filt prints the return type ahead of a
-# *template* function, so the callback chain demangles as "void
-# callback::builder<...>::run<...>" while the flow chain, whose run() is
-# an ordinary member of a template class, carries no prefix. Matching the
-# qualified name at a word boundary reads both.
+# cib chains that `nexus.init()` stores but nothing branches to, so the walk is told
+# they are entered. Unanchored: c++filt prints a template function's return type first.
 CIB_CHAIN_PATTERNS = (
     re.compile(r"\bcallback::builder<.*>::run<"),
     re.compile(r"\bflow::graph_builder<.*>::built_flow<.*>::run\b"),

@@ -189,20 +189,12 @@ class Bridge:
         # timestamps are in comes from the meta.
         self._history.freq_hz = int(rec.meta.get("freq_hz", 0))
         self._history.append(rec.records)
-        # The world the recording was made in — its catalogue, board map
-        # and request limits — rather than this process's guesses about a
-        # machine that is not here.
-        #
-        # The last description, not the first: a run republishes its
-        # world when what it can witness changes, and the trace rings are
-        # placed well after the topology first goes out.
+        # Adopt the recording's world (catalogue, board map, request limits) from its
+        # last topology frame: a run republishes it as what it can witness changes.
         for frame in reversed(rec.frames):
             if frame.get("topic") == Topic.TOPO.value:
-                # The world, without the session state the recorded run
-                # merged into it on the way out. Phase, pause, run
-                # identity and the last seal are facts about a connection
-                # to a machine, and this connection is to a file: a
-                # replay seals from its own recorded frames.
+                # Drop the session state the run merged in: phase, pause, identity
+                # and seal describe a connection, and this one is to a file.
                 session_keys = set(self._live_state())
                 world = {
                     key: value
@@ -832,15 +824,9 @@ def _window_payload(
     return payload
 
 
-# What a client may send: the topic, what answers it, and what the
-# session has to be for that answer to mean anything. One row per topic,
-# and the accepted set is read off the rows — a topic without a handler
-# cannot be admitted, and a handler's precondition is applied by the
-# dispatch rather than remembered by whoever writes the next one.
-#
-# `trace` and `probe` travel both ways. A separate topic for "asking
-# about traces" would say the same word twice, and the Kind already
-# tells a request from what the bridge sends unasked.
+# What a client may send: the topic, its handler, and what the session must be for
+# the answer to mean anything. Admission and preconditions are read off the rows.
+# `trace` and `probe` travel both ways; the Kind tells a request from an unasked send.
 HANDLERS = (
     Handler(Topic.UART, Bridge._send_uart),
     Handler(Topic.TRACE, Bridge._answer_window, query=True),
@@ -990,11 +976,8 @@ async def _replay_forever(*, host: str, port: int, ui_root: Path, directory: Pat
         bridge.load_replay(loaded)
         await bridge.open(host, port)
         meta = loaded.meta
-        # Whether the run ended is a fact about the evidence, so it is
-        # said where the evidence is described: a truncated recording
-        # answers every question a whole one does, right up to the point
-        # it stops, and a reader who does not know that reads the end of
-        # the file as the end of the run.
+        # Say whether the run ended: a truncated recording answers like a whole one
+        # up to where it stops, and its end would otherwise read as the run's.
         ending = "" if meta.get("complete") else " — INCOMPLETE, the run was killed"
         print(
             f"[workbench] replaying {loaded.directory} — "

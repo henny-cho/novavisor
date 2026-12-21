@@ -94,21 +94,10 @@ class Envelopes:
         ts: int | None = None,
         reply_to: str | None = None,
     ) -> dict:
-        # Every field here takes a string as readily as its enum, and
-        # for two different reasons. S-layer topics come from the
-        # observation manifest, where the fixed enum covers only the
-        # structural ones. `kind` and `src` come, in a replay, from
-        # whatever the run that made the recording wrote — and coercing
-        # an unfamiliar one into this build's enum would raise, killing
-        # the connection over a field the reader never looked at. What a
-        # recording says about itself travels; nothing here rewrites it.
-        #
-        # `ts` is given only when the moment being published is not now:
-        # a replayed frame happened when the recording says it did, and
-        # stamping it with this process's clock would put a run from
-        # yesterday on the reader's screen as if it were live. The seq
-        # is never given, because it belongs to this connection's
-        # ordering and not to the run.
+        # Fields take a string as readily as their enum: manifest topics and a replay's
+        # `kind`/`src` may lie outside this build's enums; coercing them would raise.
+        # `ts` is given only for a past moment (a replayed frame); `seq` never is, since
+        # it orders this connection rather than the run.
         self._seq += 1
         frame = {
             "v": PROTOCOL_VERSION,
