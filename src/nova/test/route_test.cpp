@@ -4,6 +4,7 @@
 #include "nova/route.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <gtest/gtest.h>
 #include <utility>
@@ -46,6 +47,34 @@ TEST(RouteTable, MalformedAndOverflowRefused) {
   }
   EXPECT_FALSE(table.declare(9, 9, &one));
   EXPECT_EQ(table.find(9), nullptr);
+}
+
+TEST(RouteTable, FindsEveryKeyWhateverOrderItWasDeclaredIn) {
+  Table table;
+  ASSERT_TRUE(table.declare(0x40, 0x4F, &two));
+  ASSERT_TRUE(table.declare(0x30, 0x30, &one));
+  ASSERT_TRUE(table.declare(0x10, 0x1F, &one));
+  ASSERT_TRUE(table.declare(0x20, 0x2F, &two)); // adjacent to both neighbours
+  EXPECT_EQ(table.find(0x10), &one);
+  EXPECT_EQ(table.find(0x2F), &two);
+  EXPECT_EQ(table.find(0x30), &one);
+  EXPECT_EQ(table.find(0x4F), &two);
+  EXPECT_EQ(table.find(0x0F), nullptr);
+  EXPECT_EQ(table.find(0x50), nullptr);
+  const auto routes = table.routes();
+  for (std::size_t at = 1; at < routes.size(); ++at) {
+    EXPECT_GT(routes[at].lo, routes[at - 1].hi); // kept in key order, disjoint
+  }
+}
+
+TEST(RouteTable, AGapBetweenRoutesBelongsToNobody) {
+  Table table;
+  ASSERT_TRUE(table.declare(0x30, 0x3F, &two));
+  ASSERT_TRUE(table.declare(0x10, 0x1F, &one));
+  EXPECT_EQ(table.find(0x25), nullptr);
+  EXPECT_FALSE(table.declare(0x18, 0x32, &one)); // spans the gap into both neighbours
+  EXPECT_TRUE(table.declare(0x20, 0x2F, &one));
+  EXPECT_EQ(table.find(0x25), &one);
 }
 
 TEST(RouteCall, CountsRefusalsAndKeepsTheFirst) {

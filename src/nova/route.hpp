@@ -3,6 +3,7 @@
 // Key ranges claimed once at init: dispatch is one lookup instead of a broadcast whose every subscriber
 // re-decides ownership.
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -23,24 +24,33 @@ public:
   };
 
   // Claim the closed range [lo, hi]. False when full, the range is empty, the handler is null, or any key
-  // is already claimed.
+  // is already claimed. Routes stay sorted by lo and disjoint, so only the two neighbours of the insertion
+  // point can overlap.
   [[nodiscard]] constexpr auto declare(Key lo, Key hi, Handler handler) noexcept -> bool {
     if (count_ == Capacity || hi < lo || handler == nullptr) {
       return false;
     }
-    for (const Route& route : routes()) {
-      if (lo <= route.hi && route.lo <= hi) {
-        return false;
-      }
+    std::size_t at = 0;
+    while (at < count_ && routes_[at].lo <= lo) {
+      ++at;
     }
-    routes_[count_++] = Route{.lo = lo, .hi = hi, .handler = handler};
+    if ((at < count_ && routes_[at].lo <= hi) || (at > 0 && lo <= routes_[at - 1].hi)) {
+      return false;
+    }
+    std::move_backward(routes_.begin() + at, routes_.begin() + count_, routes_.begin() + count_ + 1);
+    routes_[at] = Route{.lo = lo, .hi = hi, .handler = handler};
+    ++count_;
     return true;
   }
 
-  // The handler that claimed `key`; nullptr when nobody did.
+  // The handler that claimed `key`; nullptr when nobody did. Key order, not declaration order, decides the
+  // cost: the scan stops at the first route starting past `key`.
   [[nodiscard]] constexpr auto find(Key key) const noexcept -> Handler {
     for (const Route& route : routes()) {
-      if (route.lo <= key && key <= route.hi) {
+      if (key < route.lo) {
+        break;
+      }
+      if (key <= route.hi) {
         return route.handler;
       }
     }
