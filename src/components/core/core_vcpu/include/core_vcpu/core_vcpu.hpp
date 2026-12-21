@@ -8,6 +8,7 @@
 #include "contracts/command.hpp"
 #include "contracts/telemetry.hpp"
 #include "core_vcpu/fp_model.hpp"
+#include "core_vcpu/power_model.hpp"
 #include "core_vcpu/sched_model.hpp"
 #include "hal/cpu.hpp"
 #include "hal/fp.hpp"
@@ -42,11 +43,6 @@ struct Vcpu {
 } // namespace nova
 
 namespace nova::vcpu {
-
-// Cross-core-visible PSCI power state. kOnPending is reserved by the requesting core before a start becomes
-// visible, so concurrent callers cannot both report success. kOffPending is a CPU_OFF deciding its VM's fate
-// before it retires; both pending states count as on.
-enum class PowerState : std::uint8_t { kOff, kOnPending, kOn, kOffPending };
 
 // Residency is the vGIC's record of what this core's interface holds. A trap handler names the
 // trapping vCPU by its call's `self` instead: a retirement inside the same trap empties residency.
@@ -92,7 +88,7 @@ void               cancel_start(VcpuSlot slot) noexcept;
 
 // Complete a reserved PSCI CPU_ON: seed the slot at `entry` with context_id in x0 (SP stays 0 — PSCI
 // leaves it to the guest); a boot vCPU takes the next instance token. False when the reservation is
-// absent, the slot is foreign-affinity, or its VM has retired; the reserver rolls back.
+// absent (only a lifecycle cancels one) or the slot is foreign-affinity; the reserver rolls back.
 [[nodiscard]] auto start_vcpu(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) noexcept -> bool;
 
 // CPU_OFF, before its decision: the resident `self` reads as kOffPending until retire_vcpu publishes it off.

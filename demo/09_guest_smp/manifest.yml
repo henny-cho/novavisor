@@ -21,7 +21,8 @@ guests:
 # the round-trip loop (the boot vCPU waits for the READY flag); the
 # first reset marker is followed by a second vCPU1-online line only
 # after the quiesce ACK and pristine restore. The stats line prints
-# after AFFINITY_INFO confirms CPU_OFF; the boot vCPU exits last.
+# after AFFINITY_INFO confirms CPU_OFF; the sibling takes the VM over and
+# exits last.
 
 # The two compositions this demo must hold on: the full profile, and
 # the tier a real board closes before an IOMMU is characterized. Same
@@ -57,6 +58,8 @@ variants:
         where: { intid: 25 }
         within_seconds: 10
       - pattern: "guest smp: 100 ipi rounds ok"
+        within_seconds: 10
+      - pattern: "guest smp: handoff ok"
         within_seconds: 10
       - pattern: "demo_exit code=0"
         within_seconds: 10

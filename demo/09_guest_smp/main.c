@@ -6,7 +6,8 @@
 // round-trips through trapped ICC_SGI1R writes — vCPU 0 on physical
 // core 0, vCPU 1 on core 1, truly in parallel. The first run resets
 // while vCPU 1 is active, proving EL2 waits for its quiesce ACK before
-// restoring RAM. The second run exercises CPU_OFF + AFFINITY_INFO.
+// restoring RAM. The second run exercises CPU_OFF + AFFINITY_INFO, then
+// hands the VM to the sibling and turns vCPU 0 off at once.
 //
 // Distinct INTIDs per direction (PING to vCPU 1, PONG to vCPU 0) keep
 // each side acking only its own SGIs. One-shot SGI wake-ups use the
@@ -50,6 +51,7 @@ static volatile uint32_t g_burst       = 0; // vCPU 0 -> vCPU 1: hold everything
 static volatile uint32_t g_burst_ready = 0; // vCPU 1 is masked and waiting
 static volatile uint32_t g_burst_sent  = 0; // vCPU 0 has sent all of them
 static volatile uint32_t g_burst_seen  = 0; // one bit per burst INTID vCPU 1 took
+static volatile uint32_t g_handoff     = 0; // vCPU 0 -> vCPU 1: take the VM and exit
 
 static inline void irq_mask(void) {
   __asm__ volatile("msr daifset, #2");
@@ -121,6 +123,10 @@ static void take_burst(void) {
 // Secondary vCPU main (from common/secondary.S, own stack, BSS shared).
 // Returning powers the vCPU off.
 void secondary_main(void) {
+  if (g_handoff) {
+    hvc_puts_lit("guest smp: handoff ok\n");
+    hvc_exit(0); // EXIT stops the whole VM
+  }
   __asm__ volatile("msr vbar_el1, %0" ::"r"(_demo_vectors));
   gicr_wake_at(my_vcpu()); // own redistributor frame (SGIs enabled at reset)
   icc_init();
@@ -219,5 +225,12 @@ int main(void) {
   }
 
   hvc_puts_lit("guest smp: 100 ipi rounds ok\n");
-  return 0;
+
+  // Hand the VM to the sibling and turn off at once: an accepted CPU_ON must start the sibling even when
+  // this vCPU is already off by the time the sibling's core takes the request.
+  g_handoff = 1;
+  if (psci_cpu_on(/*mpidr=*/1, (uint64_t)_secondary_start, sibling_stack) != PSCI_SUCCESS) {
+    return 3;
+  }
+  psci_cpu_off();
 }

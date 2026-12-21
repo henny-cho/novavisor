@@ -479,8 +479,7 @@ template <auto Complete>
 // No sibling of `self` runs or is starting: every other vCPU is off or leaving with its own CPU_OFF.
 [[nodiscard]] auto last_on(VcpuSlot self) noexcept -> bool {
   for (std::size_t v = 0; const auto slot = vcpu_slot(vm_of(self), v); ++v) {
-    const vcpu::PowerState state = vcpu::power_state(*slot);
-    if (*slot != self && (state == vcpu::PowerState::kOn || state == vcpu::PowerState::kOnPending)) {
+    if (*slot != self && vcpu::carries_vm(vcpu::power_state(*slot))) {
       return false;
     }
   }

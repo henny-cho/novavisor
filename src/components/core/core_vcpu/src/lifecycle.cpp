@@ -93,8 +93,8 @@ void seed_boot(VcpuSlot slot) noexcept {
   reseed_owner_state(slot);
 }
 
-// True while a vCPU of `vm` is on or has a start reserved. `except` names a slot to ignore: a target
-// excludes itself when checking that its VM is already alive (CPU_ON) or that no sibling is (boot reseed).
+// True while a vCPU of `vm` is on or has a start reserved. `except` names a slot to ignore: the boot vCPU
+// excludes itself when checking that no sibling is on or reserved (reseed, publish).
 [[nodiscard]] auto vm_has_live(VmId vm, std::optional<VcpuSlot> except = std::nullopt) noexcept -> bool {
   for (std::size_t v = 0; const auto slot = vcpu_slot(vm, v); ++v) {
     if (slot != except && published_power(*slot) != PowerState::kOff) {
@@ -191,9 +191,8 @@ auto publish_boot(VmId vm) noexcept -> bool {
 }
 
 auto start_vcpu(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) noexcept -> bool {
-  if (owner(slot) != cpu::id() || g_vcpus[slot].state != sched::State::kOff ||
-      published_power(slot) != PowerState::kOnPending || !vm_has_live(vm_of(slot), slot)) {
-    return false; // the VM itself has retired — nothing to join
+  if (owner(slot) != cpu::id() || g_vcpus[slot].state != sched::State::kOff || !may_start(published_power(slot))) {
+    return false; // a lifecycle cancelled the reservation, or the slot is not this core's
   }
   seed(slot, entry, /*sp=*/0, context_id);
   g_vcpus[slot].state = sched::State::kReady;

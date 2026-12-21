@@ -208,6 +208,7 @@ else()
     nova_add_test(diag_model_test)      # per-VM diagnostic budget
     nova_add_test(timer_queue_test)     # intrusive deadline queue: order, ownership, re-entrancy
     nova_add_test(sched_model_test)     # scheduler pick/predicates
+    nova_add_test(power_model_test)     # vCPU power state: who carries the VM, which start runs
     nova_add_test(smccc_model_test)     # SMCCC arch service + FEATURES gate
     nova_add_test(device_lifecycle_model_test) # per-device lifecycle registry
     nova_add_test(lifecycle_model_test) # VM quiesce tracker, restart budget, finish decision
