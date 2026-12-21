@@ -22,8 +22,9 @@ enum {
   // EL2-owned DMA test device
   HVC_DMA_FAULT_INJECT = NOVA_HVC_FN_DMA_FAULT_INJECT,
   // Diagnostics
-  HVC_DIAG_EL2_FAULT  = NOVA_HVC_FN_DIAG_EL2_FAULT,
-  HVC_DIAG_IRQ_SAMPLE = NOVA_HVC_FN_DIAG_IRQ_SAMPLE,
+  HVC_DIAG_EL2_FAULT       = NOVA_HVC_FN_DIAG_EL2_FAULT,
+  HVC_DIAG_IRQ_SAMPLE      = NOVA_HVC_FN_DIAG_IRQ_SAMPLE,
+  HVC_DIAG_UNBOUND_SERVICE = NOVA_HVC_FN_DIAG_UNBOUND_SERVICE,
 };
 
 static inline void hvc_putc(char c) {
@@ -66,6 +67,11 @@ static inline void hvc_irq_sample(uint64_t vintid, uint64_t deadline, uint64_t e
 static inline void hvc_diag_el2_fault(void) {
   (void)smccc_call(HVC_DIAG_EL2_FAULT, 0, 0, 0);
   smccc_park();
+}
+
+// Ask EL2 to call a service nothing exports (stdx panic smoke). Never returns where served.
+static inline void hvc_diag_unbound_service(void) {
+  (void)smccc_call(HVC_DIAG_UNBOUND_SERVICE, 0, 0, 0);
 }
 
 static inline void hvc_yield(void) {

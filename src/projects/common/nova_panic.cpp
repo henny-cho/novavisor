@@ -1,35 +1,15 @@
-// libstdc++'s assertion sink and a stdx panic handler, both ending in the first-failure report. The handler
-// specialization binds only where it is visible, which is this file alone: cib's own stdx::panic calls miss it.
+// The fatal sinks a hosted runtime would provide: libstdc++'s assertion hook and the stdx panic every TU binds
+// through stdx_panic.hpp, both ending in the first-failure report.
 
 #include "hal/console.hpp"
 #include "hal/panic.hpp"
 
 #include <cstdint>
-#include <stdx/ct_string.hpp>
-#include <stdx/panic.hpp>
 #include <string_view>
 
-namespace nova {
-
-struct NovaPanicHandler {
-  template <typename... Args>
-  static auto panic(Args&&... /*args*/) noexcept -> void {
-    ::nova::panic::fail("stdx assertion failed");
-  }
-
-  template <stdx::ct_string S, typename... Args>
-  static auto panic(Args&&... /*args*/) noexcept -> void {
-    ::nova::panic::fail(std::string_view{S.data(), S.size()});
-  }
-};
-
-} // namespace nova
-
-namespace stdx {
-// The name is stdx's, so the project's g_ prefix cannot apply.
-template <>
-inline auto panic_handler<> = nova::NovaPanicHandler{}; // NOLINT(readability-identifier-naming)
-} // namespace stdx
+void nova::stdx_panic(std::string_view reason) noexcept {
+  panic::fail(reason);
+}
 
 namespace std {
 

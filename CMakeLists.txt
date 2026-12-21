@@ -138,6 +138,12 @@ if(CMAKE_CROSSCOMPILING)
     # The profile name for the boot identity line. Every component links nova_platform, so it enters the
     # build once here.
     target_compile_definitions(nova_platform INTERFACE NOVA_PROFILE_NAME="${NOVA_PROJECT}")
+    # cib as components and the composition root link it: stdx binds its panic handler per TU, so every TU that
+    # can instantiate stdx::panic sees the specialization first. The assembly root defines the sink it calls.
+    add_library(nova_cib INTERFACE)
+    target_link_libraries(nova_cib INTERFACE cib)
+    target_compile_options(nova_cib INTERFACE
+        "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include ${CMAKE_SOURCE_DIR}/src/components/infra/cib_binding/stdx_panic.hpp>")
 
     # Only the composed components are built.
     foreach(component IN LISTS NOVA_COMPONENTS)

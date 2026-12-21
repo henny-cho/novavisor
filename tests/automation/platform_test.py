@@ -285,7 +285,7 @@ class PlatformContractTests(unittest.TestCase):
                 nova_validate_platform_manifest()
                 nova_resolve_components()
                 message(STATUS "components=${{NOVA_COMPONENTS}}")
-                add_library(cib INTERFACE)
+                add_library(nova_cib INTERFACE)
                 add_library(nova_platform INTERFACE)
                 foreach(component IN LISTS NOVA_COMPONENTS)
                     nova_add_component(${{component}} REQUIRES ${{requires_${{component}}}})

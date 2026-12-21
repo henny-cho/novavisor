@@ -55,7 +55,7 @@ function(nova_add_component name)
         set(scope INTERFACE)
     endif()
     target_include_directories(${name} ${scope} ${CMAKE_CURRENT_SOURCE_DIR}/include)
-    target_link_libraries(${name} ${scope} cib nova_platform ${ARG_PUBLIC_DEPS})
+    target_link_libraries(${name} ${scope} nova_cib nova_platform ${ARG_PUBLIC_DEPS})
     set_target_properties(${name} PROPERTIES LINK_LIBRARIES_ONLY_TARGETS ON NOVA_REQUIRES "${ARG_REQUIRES}")
 endfunction()
 

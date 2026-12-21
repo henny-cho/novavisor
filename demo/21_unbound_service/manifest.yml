@@ -1,0 +1,37 @@
+name: "21_unbound_service"
+description: "A call into a cib service no component exports reaches the first-failure panic report through stdx."
+phase: 25
+enabled: true
+timeout_seconds: 15
+payload_mode: embedded
+
+guests:
+  - name: "unbound_service"
+    binary: "unbound_service.bin"
+    load_addr:   0x50000000
+    ipa_base:    0x50000000
+    entry:       0x50000000
+    memory_size: 0x00100000
+    vcpus: 1
+
+# The full profile composes the diagnostic hypercall and panics; the standard tier leaves it unclaimed, so the
+# guest's request is refused and the guest exits.
+variants:
+  - name: "full"
+    expects_panic: true
+    steps:
+      - pattern: "unbound service: calling a service nothing exports"
+        within_seconds: 5
+      - pattern: "\\[NOVA PANIC\\] Attempting to run callback before it is initialized"
+        within_seconds: 10
+      - event: panic
+        within_seconds: 10
+  - name: "standard"
+    preset: "aarch64-standard-release"
+    steps:
+      - pattern: "unknown HVC func_id=0x0*1402"
+        within_seconds: 5
+      - pattern: "unbound service: returned"
+        within_seconds: 5
+      - pattern: "demo_exit code=0"
+        within_seconds: 10

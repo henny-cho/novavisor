@@ -45,6 +45,10 @@
  * the guest's virtual time; EL2 rebases them into one trace record. Returns nothing where served. */
 #define NOVA_HVC_FN_DIAG_IRQ_SAMPLE 0x1401 /* diag_hvc */
 
+/* DIAG_UNBOUND_SERVICE: call a cib service no component exports, so cib's uninitialized stub panics through
+ * stdx in CI. Never returns where served. */
+#define NOVA_HVC_FN_DIAG_UNBOUND_SERVICE 0x1402 /* diag_hvc */
+
 /* Virtual timer PPI as the guest sees it, for TIMER_SET and native CNTV expiry alike. The guest
  * must enable it at its redistributor first. */
 #define NOVA_TIMER_VINTID 27
