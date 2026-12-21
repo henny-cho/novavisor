@@ -1,14 +1,5 @@
-// demo/03_ivc_pingpong/vectors.S — minimal EL1 vector table.
-//
-// Only the current-EL-SPx IRQ entry (+0x280) is populated: the guests
-// run at EL1h with vIRQs unmasked and receive the IVC doorbell (SGI,
-// vINTID 0) here. Every other entry wedges in a WFE loop so a stray
-// exception shows up as a hang instead of silent corruption.
-//
-// The IRQ handler acks/EOIs through ICC_IAR1_EL1 / ICC_EOIR1_EL1 —
-// which HCR_EL2.IMO redirects to the hardware-virtualized ICV_* view —
-// and bumps g_irq_count; the mailbox payload itself is consumed by
-// main()'s poll loop.
+// Only the EL1h IRQ entry (+0x280) is live; every other entry wedges in wfe so a stray exception hangs visibly.
+// The handler acks and EOIs the doorbell SGI (vINTID 0) via the ICV view and only counts it; main() polls the mailbox.
 
 .macro VEC_HANG
     .align 7

@@ -1,11 +1,5 @@
-// demo/10_console_mux/vectors.S — EL1 vector table for both guests.
-//
-// Only the current-EL-SPx IRQ entry (+0x280) is populated. The handler
-// acks through ICC_IAR1_EL1 (hardware-virtualized ICV view), hands the
-// vINTID to the C handler (RX drain — demo_irq in console_demo.h),
-// then priority-drops through ICC_EOIR1_EL1. Caller-saved registers
-// are preserved around the C call; the demo builds with
-// -mgeneral-regs-only, so no FP state is at risk.
+// Only the EL1h IRQ entry (+0x280) is live: ack via ICC_IAR1_EL1 (ICV view), call demo_irq(vINTID), then
+// priority-drop via ICC_EOIR1_EL1. Only GP caller-saved registers are kept; the guest builds -mgeneral-regs-only.
 
 .macro VEC_HANG
     .align 7
@@ -25,7 +19,7 @@ _demo_vectors:
 
     // --- Current EL with SP_ELx (EL1h — the demo's mode) ---
     VEC_HANG                    // +0x200 Synchronous
-    .align 7                    // +0x280 IRQ ← the SGIs land here
+    .align 7                    // +0x280 IRQ ← the vuart RX SPI lands here
     b _demo_irq_handler
 
     VEC_HANG                    // +0x300 FIQ

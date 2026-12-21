@@ -47,11 +47,8 @@ variants:
         where: { stream: 16 }
         equals: { state: "translate" }
         within_seconds: 5
-      # The guest's own Stage 1 geometry, read while it runs: a 4 KiB
-      # granule over 32 bits, with the high half switched off. This guest
-      # is alone on its core and so never switches out, so a bank only
-      # switch-out wrote would still read as the reset value here — and
-      # no address of this guest's could be translated at all.
+      # The guest's Stage 1 geometry, read live: 4 KiB granule, 32-bit space, high half off. This guest never
+      # switches out, so a value only switch-out saves would still read as reset here.
       - observe: "ctx.el1"
         equals: { "el1.tcr": "0x80803520" }
         within_seconds: 10

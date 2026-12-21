@@ -1,10 +1,5 @@
-// Phase 11 demo, reset half: PSCI SYSTEM_RESET self-reboot.
-//
-// A warm reset reloads the pristine guest image, so this guest cannot
-// remember its own run in .data/BSS — the boot counter lives in the
-// IVC shared page, which is outside the reset scope (and proves that
-// only the guest window is rolled back). Run 1 launches the sibling
-// and reboots itself through the standard PSCI path; run 2 exits.
+// Reset guest: run 1 starts the sibling and reboots itself through PSCI SYSTEM_RESET; run 2 exits. A warm
+// reset reloads the pristine image, so the run count lives in the shared page, outside the reset scope.
 
 #include "demo_hvc.h"
 #include "guest_psci.h"

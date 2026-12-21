@@ -1,11 +1,5 @@
-// Phase 12 demo, responder (slot 2 — physical core 1).
-//
-// Pure echo loop on the other physical core: pop the sequence number
-// from ring 0, push it straight back on ring 1. Announces itself with
-// MSG_READY (so the initiator's statistics exclude this VM's boot),
-// answers MSG_DONE with the same marker — ordering the farewell line
-// before the initiator's final fault — and retires through PSCI
-// SYSTEM_OFF after surviving the initiator's three warm resets.
+// Responder on core 1: echoes ring 0 back on ring 1. MSG_READY keeps its boot out of ping's RTT, and echoing
+// MSG_DONE orders its farewell before ping's final fault; it then retires through PSCI SYSTEM_OFF.
 
 #include "demo_hvc.h"
 #include "guest_psci.h"

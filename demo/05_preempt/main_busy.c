@@ -1,12 +1,5 @@
-// Phase 9 demo, busy half: a deliberately non-cooperative guest.
-//
-// After one management call to launch its sibling (HVC_VM_START), this
-// guest never yields, never sleeps, never traps until it is done: it
-// burns through five 200 ms intervals of VIRTUAL time (cntvct — the
-// same clock the sibling's CNTV deadlines use, so the demo's expected
-// output order is deterministic regardless of host speed). Without
-// time-slice preemption the sibling would starve until this guest
-// exits; its ticks appearing in between prove the slice works.
+// Busy guest: after starting its sibling it never yields or sleeps and traps only to print each mark, burning
+// five 200 ms intervals of the virtual time the sibling's CNTV deadlines use. Only a slice lets the sibling tick.
 
 #include "demo_hvc.h"
 

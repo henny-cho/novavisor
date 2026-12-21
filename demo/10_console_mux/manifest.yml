@@ -25,12 +25,8 @@ guests:
     vcpus: 1
     uart: vuart
 
-# Deterministic order: vm0 prints its banner before starting vm2, so
-# the banners cannot race; only vm2's ticks are asserted (vm0's
-# interleave freely across the cores). Input is sent only after the
-# pattern before it matched: "ping" goes to the initial focus (vm0),
-# whose echo+exit precedes the focus switch (Ctrl-T = \x14) — the
-# cycle skips retired VMs, landing on vm2 — and "pong" echoes there.
+# vm0 prints its banner before starting vm2, so the banners cannot race; only vm2's ticks are asserted. "ping"
+# goes to the initial focus vm0; after it exits, Ctrl-T (\x14) skips the retired VM to vm2 for "pong".
 
 # The two compositions this demo must hold on: the full profile, and
 # the tier a real board closes before an IOMMU is characterized. Same

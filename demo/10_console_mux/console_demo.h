@@ -1,11 +1,5 @@
-// Shared logic for both console-mux guests. Each VM talks to its own
-// emulated PL011 with standard driver code: banner and tick lines go
-// out through DR polling (the hypervisor tags them per VM), then one
-// host line is received over the RX interrupt path — UART SPI enabled
-// at the distributor, IMSC unmasked at the device — and echoed back.
-//
-// The wait uses the mask-check-wfi pattern: a one-shot wake arriving
-// between the flag check and the wfi must not be lost.
+// Shared flow of both console-mux guests: lines go out by polled PL011 writes, then one host line arrives over
+// the RX interrupt (UART SPI at the GICD, IMSC at the device) and is echoed back.
 
 #ifndef NOVAVISOR_DEMO_CONSOLE_DEMO_H
 #define NOVAVISOR_DEMO_CONSOLE_DEMO_H
@@ -77,6 +71,7 @@ static int run_console_demo(int peer_vm) {
     }
   }
 
+  // Mask-check-wfi: a one-shot wake landing between the check and the wfi still ends the wfi.
   while (!g_line_done) {
     irq_mask();
     if (!g_line_done) {

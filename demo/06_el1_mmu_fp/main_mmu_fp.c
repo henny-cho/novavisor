@@ -1,13 +1,5 @@
-// Phase 10 demo, guest A: Stage 1 MMU + FP under time-sharing.
-//
-// Boots with the MMU off, builds its own page tables and turns Stage 1
-// on (the alias read only works if translation is live), then starts
-// its sibling and computes the Leibniz series for pi/4 in doubles —
-// 2M sequential iterations whose IEEE result is bit-exact and known.
-// The sibling (MMU off, different series, double the work) runs
-// concurrently under the 10 ms slice, so the FP register file bounces
-// between the two guests dozens of times mid-accumulation; both
-// results coming out exact proves the lazy FP switch leaks nothing.
+// Guest A: turns its own Stage 1 on, starts B, then sums the pi/4 Leibniz series in doubles. The IEEE result
+// is bit-exact, so one FP register leaked across the 10 ms slice fails the compare.
 
 #include "demo_hvc.h"
 #include "el1_mmu.h"

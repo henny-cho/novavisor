@@ -1,9 +1,5 @@
-// demo/19_irq_latency/vectors.S — EL1 vectors for the latency workload.
-//
-// The native GIC demo's table with one addition: the virtual counter is
-// read at entry, ahead of the ack, and handed to the C handler. That
-// read is the sample's far endpoint, so the ack, the call and the
-// hypercall inside it all fall outside the number being reported.
+// The native GIC demo's table plus one read: cntvct at entry, ahead of the ack, is the sample's far endpoint,
+// so the ack, the C call and its hypercall stay outside the reported latency.
 
 .macro VEC_HANG
     .align 7

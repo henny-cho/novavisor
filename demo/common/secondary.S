@@ -1,9 +1,5 @@
-// NovaVisor demo EL1 secondary vCPU entry (opt-in source for SMP demos).
-//
-// PSCI CPU_ON lands here with x0 = context_id; the caller passes this
-// vCPU's stack top there (PSCI leaves SP undefined). BSS is NOT
-// touched — the boot vCPU initialized it, and re-zeroing would race
-// the running primary. FP access is enabled exactly like _start.
+// PSCI CPU_ON entry for secondary vCPUs: x0 = context_id carries the stack top (PSCI leaves SP undefined).
+// BSS is left alone: the boot vCPU zeroed it, and re-zeroing would race the running primary.
 
 #include "nova/abi/psci.h"
 

@@ -1,9 +1,5 @@
-// Guest-side PL011 driver for the emulated vuart.
-//
-// The frame sits at the QEMU virt physical UART address but is NOT
-// mapped in Stage 2 — every access traps and is emulated by the
-// hypervisor's vuart. This is the standard-driver path an unmodified
-// OS takes: poll FR for TX, take the UART SPI for RX.
+// Guest PL011 driver for the emulated vuart: the frame is unmapped in Stage 2, so every access traps to EL2.
+// This is the standard-driver path an unmodified OS takes: poll FR for TX, take the UART SPI for RX.
 
 #ifndef NOVAVISOR_DEMO_PL011_EL1_H
 #define NOVAVISOR_DEMO_PL011_EL1_H

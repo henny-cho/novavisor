@@ -20,11 +20,8 @@ guests:
     memory_size: 0x00100000
     vcpus: 1
 
-# Order is deterministic: A's in-place reset keeps A resident, so its
-# lines (and exit) precede B's first slice; the watchdog expiry lands
-# >= 700 ms of wall time after B boots, long after A's quick exit; B's
-# second run follows its reset causally. The final halt line proves
-# SYSTEM_OFF retired B cleanly.
+# Order is deterministic: A's in-place reset keeps it resident, so A exits before B's first slice; the watchdog
+# fires >= 700 ms after B boots, and B's second run follows its reset causally.
 
 # The two compositions this demo must hold on: the full profile, and
 # the tier a real board closes before an IOMMU is characterized. Same

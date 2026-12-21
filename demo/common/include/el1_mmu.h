@@ -1,20 +1,9 @@
-// NovaVisor demo EL1 Stage 1 MMU helper.
-//
-// Minimal guest-owned translation regime: a single level-1 table with
-// 1 GiB block entries (4 KiB granule, T0SZ=32 so walks start at L1):
+// Guest-owned Stage 1 regime: one level-1 table of 1 GiB blocks (4 KiB granule, T0SZ=32 so walks start at L1).
 //   [0] VA 0x00000000 -> PA 0x00000000  Device   (emulated GIC frames)
 //   [1] VA 0x40000000 -> PA 0x40000000  Normal   (guest RAM window)
 //   [2] VA 0x80000000 -> PA 0x40000000  Normal   (ALIAS of [1])
-// The alias slot is the point: after enabling, the guest can read its
-// own data through VA = PA + EL1_MMU_ALIAS_OFFSET, which only works if
-// translation is genuinely on.
-//
-// "PA" here is the guest's IPA — Stage 2 translates and isolates below
-// this, tagged by VMID, whether the guest's Stage 1 is on or off.
-//
-// QEMU TCG does not model caches, so no cache maintenance is done
-// around the SCTLR_EL1.{M,C,I} transition; real hardware would need to
-// clean the table region and invalidate around the switch.
+// "PA" is the guest's IPA. Reading through VA = PA + EL1_MMU_ALIAS_OFFSET works only with translation on.
+// QEMU TCG models no caches, so the SCTLR_EL1.{M,C,I} switch skips the clean/invalidate real hardware needs.
 
 #ifndef NOVAVISOR_DEMO_EL1_MMU_H
 #define NOVAVISOR_DEMO_EL1_MMU_H

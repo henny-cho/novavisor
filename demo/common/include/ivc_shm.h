@@ -1,14 +1,5 @@
-// NovaVisor demo IVC shared-memory mailbox.
-//
-// Guest-owned protocol on the shared page the hypervisor maps into
-// every VM on the config's ivc_page, at NOVA_IVC_SHM_IPA (nova/abi/guest_layout.h). One mailbox per
-// direction: the sender writes the payload, publishes it by bumping
-// `seq`, then rings the peer's doorbell (hvc_ivc_doorbell).
-//
-// Concurrency note: VCPUs are time-shared cooperatively on one core —
-// the peers never run concurrently — so a compiler barrier before the
-// seq publish is all the ordering this protocol needs. A real SPSC
-// ring with acquire/release atomics arrives with SMP.
+// Guest-owned mailbox protocol on the IVC page: the sender writes the payload, bumps `seq` to publish it, then
+// rings the peer (hvc_ivc_doorbell). The peers time-share one core, so a compiler barrier orders the publish.
 
 #ifndef NOVAVISOR_DEMO_IVC_SHM_H
 #define NOVAVISOR_DEMO_IVC_SHM_H

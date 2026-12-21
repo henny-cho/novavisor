@@ -1,13 +1,5 @@
-// Phase 10 demo, guest B: FP with the MMU left OFF.
-//
-// Computes the alternating harmonic series for ln 2 — 4M sequential
-// double iterations, double guest A's work so it deterministically
-// finishes second. Its accumulator shares the physical FP register
-// file with A's under the 10 ms slice; an exact result proves the lazy
-// switch kept them apart. Staying flat-mapped while A runs translated
-// also proves the Stage 1 regime (SCTLR/TCR/TTBR...) is banked per
-// guest — a leak of A's regime would send this guest through A's page
-// tables, which don't exist in B's memory.
+// Guest B, MMU left off: the ln 2 series with twice A's iterations, so it finishes second. An exact sum means
+// the lazy FP switch kept its registers apart from A's; staying flat-mapped means A's Stage 1 regime never leaked in.
 
 #include "demo_hvc.h"
 

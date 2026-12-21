@@ -1,11 +1,4 @@
-// Phase 7 demo, initiator VM (guest_table index 0).
-//
-// Starts the responder VM, then runs 1000 ping-pong rounds: publish a
-// message in the shared mailbox, ring the peer's doorbell, and
-// poll+yield until the echo arrives. Reaching the final HVC_PUTS proves
-// the whole Phase 7 chain: HVC_VM_START, per-VM Stage 2 (both VMs link
-// at the same IPA), cooperative VCPU switching, and doorbell vIRQ
-// delivery through the LR0 shadow.
+// Initiator VM (slot 0): starts pong, then runs 1000 rounds of publish, doorbell, and poll+yield for the echo.
 
 #include "demo_hvc.h"
 #include "ivc_shm.h"

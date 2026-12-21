@@ -1,13 +1,5 @@
-// Phase 6 demo: one-shot virtual timer interrupt.
-//
-// Requests a ~100 ms one-shot from the hypervisor via HVC_TIMER_SET,
-// then waits in WFI until the injected virtual timer PPI (vINTID 27)
-// arrives through the guest vector table (vectors.S). Reaching the
-// final HVC_PUTS proves the whole Phase 6 chain: GICv3 bring-up, EL2
-// IRQ trap, List Register injection, and the guest-side ICV handshake.
-//
-// Since the vGIC became the delivery authority (Phase 8), the guest
-// must enable PPI 27 at its emulated redistributor before arming.
+// Arms a ~100 ms one-shot through HVC_TIMER_SET and waits in wfi for the injected vINTID 27.
+// The vGIC is the delivery authority, so PPI 27 must be enabled at the emulated GICR before arming.
 
 #include "demo_hvc.h"
 #include "gic_el1.h"

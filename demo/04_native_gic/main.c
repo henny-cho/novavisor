@@ -1,19 +1,6 @@
-// Phase 8 demo: architecture-standard interrupt and timer path.
-//
-// Apart from console output and exit (HVC PUTS/EXIT), this guest uses
-// no paravirtual services — it does what an unmodified OS does at boot:
-//   1. install a vector table (VBAR_EL1),
-//   2. program the distributor/redistributor over MMIO (trapped and
-//      emulated by the hypervisor's vGIC): wake handshake, group,
-//      priority, enable for the virtual timer PPI 27,
-//   3. initialize the CPU interface (ICC_* — hardware-virtualized ICV),
-//   4. drive a periodic timer directly from CNTV_CTL/TVAL (never
-//      trapped); each expiry arrives as vINTID 27, and the handler
-//      re-arms, which also clears the hypervisor's IMASK.
-//
-// Five observed ticks prove the whole chain, then the guest turns off
-// what it turned on: a wfi with something still deliverable is a NOP,
-// so a source left armed turns the startup stub's idle loop into a spin.
+// Boots as an unmodified OS would, with no paravirtual service beyond PUTS/EXIT: trapped GICD/GICR MMIO, the
+// ICV CPU interface, and an untrapped CNTV timer that the handler re-arms.
+// After five ticks it turns off what it turned on: a deliverable source makes wfi a NOP, so the idle loop would spin.
 
 #include "demo_hvc.h"
 #include "gic_el1.h"

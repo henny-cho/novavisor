@@ -1,8 +1,4 @@
-// Phase 5 demo: first EL1 guest.
-//
-// Prints a greeting via HVC_PUTS and exits. The mere fact this program
-// reaches main() and observes its output confirms that Stage 2 MMU,
-// VCPU context switch, and HVC dispatch are all working end-to-end.
+// Smallest guest: anything it prints already needs Stage 2, the vCPU switch and HVC dispatch working end to end.
 
 #include "demo_hvc.h"
 

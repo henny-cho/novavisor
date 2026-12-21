@@ -1,13 +1,5 @@
-// demo/02_timer/vectors.S — minimal EL1 vector table for the timer demo.
-//
-// Only the current-EL-SPx IRQ entry (+0x280) is populated: the demo
-// runs at EL1h with vIRQs unmasked. Every other entry wedges in a WFE
-// loop so a stray exception shows up as a hang instead of silent
-// corruption.
-//
-// The IRQ handler acks/EOIs through ICC_IAR1_EL1 / ICC_EOIR1_EL1 —
-// which HCR_EL2.IMO redirects to the hardware-virtualized ICV_* view —
-// and bumps g_irq_count for main()'s WFI loop.
+// Only the EL1h IRQ entry (+0x280) is live; every other entry wedges in wfe so a stray exception hangs visibly.
+// The handler acks and EOIs via ICC_IAR1/EOIR1_EL1 (the ICV view under HCR_EL2.IMO) and bumps g_irq_count.
 
 .macro VEC_HANG
     .align 7

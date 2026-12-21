@@ -16,13 +16,9 @@ guests:
     memory_size: 0x00100000
     vcpus: 2
 
-# Order is deterministic: the core-1 banner precedes all guest output
-# (secondaries come online during RuntimeStart); "vcpu1 online" gates
-# the round-trip loop (the boot vCPU waits for the READY flag); the
-# first reset marker is followed by a second vCPU1-online line only
-# after the quiesce ACK and pristine restore. The stats line prints
-# after AFFINITY_INFO confirms CPU_OFF; the sibling takes the VM over and
-# exits last.
+# Order is deterministic: secondaries come online in RuntimeStart, before any guest output, and the boot vCPU
+# waits on READY before the round trips. A second "vcpu1 online" follows only the quiesce ACK and pristine
+# restore; the rounds line follows AFFINITY_INFO's OFF, and the sibling takes the VM over and exits last.
 
 # The two compositions this demo must hold on: the full profile, and
 # the tier a real board closes before an IOMMU is characterized. Same

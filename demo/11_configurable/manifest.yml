@@ -4,12 +4,8 @@ phase: 15
 enabled: true
 timeout_seconds: 40
 
-# The guest parses the DTB the hypervisor passes in x0; each variant
-# rebuilds the hypervisor with its config (./nova build --config) and
-# checks the guest's report matches the YAML's declared values. The
-# guests list is shared; memory_size/vcpus below document the LARGE
-# variant (the fields are validation/documentation only — the DTB is
-# the authority the demo exists to prove).
+# Each variant rebuilds the hypervisor with its config and checks the guest's DTB report against it. The
+# memory_size/vcpus below describe the large variant and are only ABI-checked; the guest reports the DTB.
 guests:
   - name: "vm0"
     binary: "configurable.bin"

@@ -1,13 +1,5 @@
-// Interrupt-latency sample volume.
-//
-// The isolation SLO judges a p99.9 of "periodic timer fires -> handler
-// entry", and neither end is visible to EL2: the entry happens inside
-// the guest, and a private timer vIRQ leaves no completion record to
-// stand in for it. So the guest measures both and reports them, once
-// per interrupt, a hundred thousand times.
-//
-// Not part of the demo suite (manifest.enabled=false). It demonstrates
-// nothing; it exists to be measured, and its output is one line.
+// Neither end of "timer fires -> handler entry" is visible to EL2 (a private timer vIRQ leaves no completion
+// record), so the guest reports both, once per interrupt. A measurement workload, not a demo.
 
 #include "demo_hvc.h"
 #include "gic_el1.h"

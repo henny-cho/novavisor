@@ -1,8 +1,5 @@
-// Phase 7 demo, responder VM (guest_table index 1).
-//
-// Started by ping via HVC_VM_START. Echoes every mailbox message back
-// and rings ping's doorbell, until the message carries the last-round
-// flag — then exits cleanly (the scheduler keeps ping running).
+// Responder VM (slot 1), started by ping: echoes each mailbox message and rings ping's doorbell until the
+// last-round flag arrives, then exits while the scheduler keeps ping running.
 
 #include "demo_hvc.h"
 #include "ivc_shm.h"

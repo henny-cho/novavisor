@@ -1,12 +1,5 @@
-// Phase 15 demo: one guest binary, configuration from the DTB.
-//
-// The boot vCPU receives its DTB IPA in x0, parses /memory and /cpus
-// with the minimal reader, and reports what it found — the harness
-// checks the report against the config YAML the hypervisor was built
-// with (configs/small.yml vs configs/large.yml), proving the whole
-// generate -> embed -> x0 -> guest-parse pipeline end to end. When the
-// config grants a second vCPU, it is actually brought up via PSCI to
-// show the value is live, not just advertised.
+// Parses /memory and /cpus from the DTB passed in x0 and reports them for the harness to check against the
+// hypervisor's config. A granted second vCPU is booted via PSCI, so the value is live, not just advertised.
 
 #include "demo_hvc.h"
 #include "fdt_el1.h"

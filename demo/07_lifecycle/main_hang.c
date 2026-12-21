@@ -1,11 +1,5 @@
-// Phase 11 demo, hang half: watchdog recovery.
-//
-// Run 1 keeps a 500 ms watchdog window fed three times, then goes
-// silent in a busy loop — a simulated hang that never traps. Only the
-// hypervisor's watchdog can recover it: the missed window warm-resets
-// the VM, and run 2 (told apart by the shared-page boot counter — the
-// guest window itself comes back pristine) completes and powers off
-// through PSCI SYSTEM_OFF.
+// Hang guest: run 1 feeds a 500 ms watchdog window three times, then spins without trapping, so only the
+// watchdog's warm reset can recover it. Run 2, counted in the shared page, disarms and powers off.
 
 #include "demo_hvc.h"
 #include "guest_psci.h"

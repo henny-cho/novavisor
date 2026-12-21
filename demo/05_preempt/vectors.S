@@ -1,10 +1,5 @@
-// demo/05_preempt/vectors.S — EL1 vector table for the sleeper guest.
-//
-// Same architectural sequence as demo 04's handler — ack via
-// ICC_IAR1_EL1 (ICV view), bump g_tick, re-arm CNTV (writing
-// CTL=ENABLE also clears the hypervisor-set IMASK), priority-drop via
-// ICC_EOIR1_EL1 — except the period comes from g_period_ticks so the
-// C side owns the schedule.
+// Sleeper IRQ entry: ack, bump g_tick, re-arm CNTV, priority-drop. The period is read from g_period_ticks so
+// main_sleeper.c owns the schedule; writing CTL=ENABLE also clears the IMASK EL2 set when forwarding.
 
 .macro VEC_HANG
     .align 7

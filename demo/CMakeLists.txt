@@ -1,11 +1,5 @@
-# NovaVisor demo guests — EL1 bare-metal programs loaded by the hypervisor.
-#
-# This is an independent CMake project (not part of the hypervisor build).
-# It uses the same aarch64-none-elf cross toolchain but targets EL1
-# (no hypervisor cib dependency, no -fno-rtti/-fno-exceptions since
-# all demos are C).
-#
-# Invoked by ./nova demo build and verify.
+# Demo guests: EL1 bare-metal C programs, a CMake project separate from the hypervisor that shares its
+# aarch64-none-elf toolchain but none of its cib or C++ flags. Driven by ./nova demo build and verify.
 
 cmake_minimum_required(VERSION 3.25)
 project(novavisor_demos LANGUAGES C ASM)
@@ -62,12 +56,8 @@ add_custom_command(
 add_custom_target(demo_linker_script DEPENDS ${DEMO_LINKER_SCRIPT})
 
 # add_demo_guest(<name> [FPSIMD] <sources...>)
-#   Produces <name> (ELF) and <name>.bin (raw binary for QEMU -device loader).
-#   The binary is what the hypervisor actually consumes at the manifest's
-#   load_addr.
-#   The hypervisor switches FP/SIMD state lazily, so guests MAY use it —
-#   but GP-only stays the default so a demo's use of FP is a deliberate,
-#   visible choice (FPSIMD keyword), not an artifact of -O2 vectorization.
+#   <name> (ELF) and <name>.bin, the raw image loaded at the manifest's load_addr. Guests build GP-only unless
+#   FPSIMD is given, so a demo's FP use is deliberate rather than -O2 vectorization.
 function(add_demo_guest name)
     cmake_parse_arguments(ARG "FPSIMD" "" "" ${ARGN})
     add_executable(${name} ${ARG_UNPARSED_ARGUMENTS} $<TARGET_OBJECTS:demo_common>)
@@ -92,26 +82,23 @@ function(add_demo_guest name)
     )
 endfunction()
 
-# Enable demos phase-by-phase. A demo's add_subdirectory line is added
-# when its phase starts; the demo itself is marked enabled=true in
-# manifest.yml only once the hypervisor features pass its manifest checks.
+# Building a guest does not enable its demo: manifest.yml's `enabled` decides whether it runs.
 add_subdirectory(01_hello)
-add_subdirectory(02_timer)            # Phase 6
-add_subdirectory(03_ivc_pingpong)     # Phase 7
-add_subdirectory(04_native_gic)       # Phase 8
-add_subdirectory(05_preempt)          # Phase 9
-add_subdirectory(06_el1_mmu_fp)       # Phase 10
-add_subdirectory(07_lifecycle)        # Phase 11
-add_subdirectory(08_smp_pingpong)     # Phase 12
-add_subdirectory(09_guest_smp)        # Phase 13
-add_subdirectory(10_console_mux)      # Phase 14
-add_subdirectory(11_configurable)     # Phase 15
+add_subdirectory(02_timer)
+add_subdirectory(03_ivc_pingpong)
+add_subdirectory(04_native_gic)
+add_subdirectory(05_preempt)
+add_subdirectory(06_el1_mmu_fp)
+add_subdirectory(07_lifecycle)
+add_subdirectory(08_smp_pingpong)
+add_subdirectory(09_guest_smp)
+add_subdirectory(10_console_mux)
+add_subdirectory(11_configurable)
 add_subdirectory(15_dma_isolation)
 add_subdirectory(16_edu_passthrough)
 add_subdirectory(17_edu_dma)
-add_subdirectory(18_panic_smoke)      # Phase 25
-add_subdirectory(19_irq_latency)      # measurement workload
+add_subdirectory(18_panic_smoke)
+add_subdirectory(19_irq_latency) # measurement workload
 add_subdirectory(20_containment)
 add_subdirectory(21_unbound_service)
-# Real-OS demos (Zephyr/Linux, Phase 16+) reference external images and
-# need no cmake subdir.
+# Real-OS demos (Zephyr/Linux) reference external images and need no cmake subdir.

@@ -1,15 +1,5 @@
-// Phase 12 demo, initiator (slot 0 — physical core 0).
-//
-// True parallel round-trips: the responder lives in slot 2, whose
-// affinity is physical core 1, so both sides busy-poll their SPSC ring
-// ends simultaneously — no traps, yields, or doorbells inside a round.
-// The measured RTT is real cross-core latency: ring 0 carries the
-// sequence number to pong, ring 1 brings the echo back, and each round
-// is timed with the virtual counter on this core.
-//
-// A shared run counter survives warm reset. Three guest faults restart
-// ping while pong keeps polling on core 1; the fourth exhausts the
-// restart budget after MSG_DONE orders pong's normal retirement.
+// Initiator on core 0 while pong polls on core 1: a round takes no trap, yield or doorbell, so the timed RTT is
+// cross-core latency. Runs 1-3 end in guest faults; run 4 retires pong (MSG_DONE), then exhausts the restart budget.
 
 #include "demo_hvc.h"
 #include "guest_ring.h"

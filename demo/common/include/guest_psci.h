@@ -1,10 +1,4 @@
-// NovaVisor guest PSCI helpers.
-//
-// Inline stubs for the standard PSCI calls (Arm DEN0022) over the HVC
-// conduit. Function IDs come from nova/abi/psci.h — the single source
-// shared with the hypervisor's implementation (the psci component).
-//
-// The register contract is the conduit's, in guest_smccc.h.
+// Standard PSCI calls (Arm DEN0022) over the SMCCC HVC conduit, with the function IDs the hypervisor serves.
 
 #ifndef NOVAVISOR_GUEST_PSCI_H
 #define NOVAVISOR_GUEST_PSCI_H

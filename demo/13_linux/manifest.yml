@@ -20,12 +20,9 @@ guests:
     vcpus: 1
     uart: vuart
 
-# /init prints `uname -a` and execs an interactive shell; the demo
-# never exits — the prompt (flushed by the WFI console drain) is the
-# final pass condition. TCG plus trap-driven earlycon makes the boot
-# minutes-long in wall clock; budgets reflect that.
-# "aarch64 GNU/Linux" pins the uname output — a bare "aarch64" would
-# already match the compiler triple in the version banner.
+# The guest never exits: the shell prompt, flushed by the wfi console drain, is the pass condition, and TCG plus
+# trap-driven earlycon stretch the boot to minutes. "aarch64 GNU/Linux" pins the `uname -a` line from /init; a
+# bare "aarch64" already matches the compiler triple in the version banner.
 steps:
   - pattern: "Booting Linux on physical CPU"
     within_seconds: 120

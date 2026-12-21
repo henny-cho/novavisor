@@ -1,9 +1,5 @@
-// demo/04_native_gic/vectors.S — EL1 vector table for the native GIC demo.
-//
-// Only the current-EL-SPx IRQ entry (+0x280) is populated: ack through
-// ICC_IAR1_EL1 (the ICV view), hand the vINTID to demo_irq in main.c,
-// then priority-drop through ICC_EOIR1_EL1. Caller-saved registers are
-// preserved around the C call; -mgeneral-regs-only, so no FP is at risk.
+// Only the EL1h IRQ entry (+0x280) is live: ack via ICC_IAR1_EL1 (ICV view), call demo_irq(vINTID), then
+// priority-drop via ICC_EOIR1_EL1. Only GP caller-saved registers are kept; the guest builds -mgeneral-regs-only.
 
 .macro VEC_HANG
     .align 7

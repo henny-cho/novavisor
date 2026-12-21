@@ -1,18 +1,5 @@
-// Phase 13 demo: one VM running as an SMP guest.
-//
-// The boot vCPU powers its sibling on with PSCI CPU_ON (entry =
-// common/secondary.S, context_id = a private stack top), each vCPU
-// wakes its own redistributor frame, and the two exchange 100 IPI
-// round-trips through trapped ICC_SGI1R writes — vCPU 0 on physical
-// core 0, vCPU 1 on core 1, truly in parallel. The first run resets
-// while vCPU 1 is active, proving EL2 waits for its quiesce ACK before
-// restoring RAM. The second run exercises CPU_OFF + AFFINITY_INFO, then
-// hands the VM to the sibling and turns vCPU 0 off at once.
-//
-// Distinct INTIDs per direction (PING to vCPU 1, PONG to vCPU 0) keep
-// each side acking only its own SGIs. One-shot SGI wake-ups use the
-// mask-check-wfi pattern: an IRQ landing between the flag check and
-// the wfi would otherwise be consumed early and never wake anyone.
+// One VM, two vCPUs on two physical cores: CPU_ON boots the sibling, each wakes its own GICR frame, and the pair
+// trade IPIs through trapped ICC_SGI1R writes. Separate PING/PONG INTIDs keep each side acking only its own SGIs.
 
 #include "demo_hvc.h"
 #include "gic_el1.h"

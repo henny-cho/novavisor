@@ -1,14 +1,5 @@
-// Phase 9 demo, sleeper half: wfi-driven periodic ticker.
-//
-// Standard-path setup as in demo 04 (VBAR, emulated GICR enable for
-// PPI 27, ICV init), then five 400 ms CNTV periods with wfi waits in
-// between. Every wait exercises the wfi trap: while the busy sibling
-// runs, a blocked-VCPU wake via the hypervisor's mirrored CNTV
-// deadline; after the sibling exits, the EL2 idle loop as well.
-//
-// Virtual-time schedule vs the sibling: tick 2 (0.8 s) lands before
-// "busy done" (1.0 s) only if preemption lets this guest run at all,
-// and ticks 3–5 (1.2–2.0 s) complete only if wake-from-idle works.
+// Sleeper guest: demo 04's standard-path GIC setup, then five 400 ms CNTV periods with a wfi wait in each.
+// Each wfi traps and blocks the vCPU until EL2's mirror of its CNTV deadline wakes it; once busy exits, EL2 idles.
 
 #include "demo_hvc.h"
 #include "gic_el1.h"
