@@ -4,6 +4,8 @@
 // coordinator does once a lifecycle may end. Which lifecycle an ACK belongs to is the claim word's epoch
 // (claim_model.hpp), checked before the tracker is asked.
 
+#include "vm_power/claim_model.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -11,10 +13,7 @@
 
 namespace nova::lifecycle {
 
-inline constexpr std::uint8_t kMaxQuiesceRetries = 3;
-
 enum class AckResult : std::uint8_t { kIgnored, kPending, kReady };
-enum class TimeoutResult : std::uint8_t { kIgnored, kRetry, kFailed };
 
 template <std::size_t MaxVcpus>
 class QuiesceTracker {
@@ -30,10 +29,7 @@ class QuiesceTracker {
   }
 
 public:
-  void begin(std::uint32_t live_mask) noexcept {
-    pending_mask_ = live_mask & allowed_mask();
-    retries_      = 0;
-  }
+  void begin(std::uint32_t live_mask) noexcept { pending_mask_ = live_mask & allowed_mask(); }
 
   [[nodiscard]] auto acknowledge(std::size_t vcpu) noexcept -> AckResult {
     if (vcpu >= MaxVcpus) {
@@ -49,24 +45,9 @@ public:
 
   [[nodiscard]] auto ready() const noexcept -> bool { return pending_mask_ == 0U; }
   [[nodiscard]] auto pending_mask() const noexcept -> std::uint32_t { return pending_mask_; }
-  [[nodiscard]] auto retries() const noexcept -> std::uint8_t { return retries_; }
-
-  // A timeout asks the coordinator to resend quiesce only for the still-pending vCPUs. After a bounded
-  // number of retries the caller must fail closed without restoring memory.
-  [[nodiscard]] auto on_timeout() noexcept -> TimeoutResult {
-    if (ready()) {
-      return TimeoutResult::kIgnored;
-    }
-    if (retries_ >= kMaxQuiesceRetries) {
-      return TimeoutResult::kFailed;
-    }
-    ++retries_;
-    return TimeoutResult::kRetry;
-  }
 
 private:
   std::uint32_t pending_mask_ = 0;
-  std::uint8_t  retries_      = 0;
 };
 
 // Warm resets allowed between cold starts: a guest that cannot recover in a few attempts will not in fifty.
@@ -106,6 +87,13 @@ enum class FinishAction : std::uint8_t { kWait, kStop, kRestore, kIsolate };
     return FinishAction::kIsolate; // memory a device may still reach is never restored
   }
   return stop || !budget_left ? FinishAction::kStop : FinishAction::kRestore;
+}
+
+// What the coordinator does with the lifecycle a claim word names: wait until it is active and may end.
+[[nodiscard]] constexpr auto finish_verdict(std::uint64_t claim, bool all_acked, DmaGate dma, bool budget_left) noexcept
+    -> FinishAction {
+  return phase_of(claim) == Phase::kActive ? finish_action(all_acked, stop_of(claim), dma, budget_left)
+                                           : FinishAction::kWait;
 }
 
 } // namespace nova::lifecycle

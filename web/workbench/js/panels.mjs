@@ -323,11 +323,11 @@ export function createPanels({ tabs, host }) {
         body.append(section("VM 라이프사이클"));
         body.append(
           table(
-            ["vm", "phase", "stop", "epoch", "pending", "retries", "budget"],
+            ["vm", "phase", "stop", "epoch", "pending", "budget"],
             at("smp.lifecycle")
               .rows()
-              .map((vm, index) => {
-                const pending = vm.get("pending_mask_");
+              /* The quiesce tracker is its pending mask alone, so it decodes as the number. */
+              .map((pending, index) => {
                 const word = claim.get(index);
                 const phase = word.get("phase");
                 return [
@@ -343,7 +343,6 @@ export function createPanels({ tabs, host }) {
                     `0b${(pending.shown ?? 0).toString(2).padStart(bits, "0")}`,
                     pending.moved,
                   ),
-                  vm.get("retries_"),
                   budget.get(index),
                 ];
               }),

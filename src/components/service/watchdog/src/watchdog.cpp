@@ -36,9 +36,6 @@ struct Pending {
 DomainArray<VmId, Pending>        g_pending;
 DomainArray<VmId, sync::SpinLock> g_pending_lock; // the VM's vCPUs post from their own cores
 
-// How soon a refused reset is asked for again; the arming stays meanwhile.
-inline constexpr std::uint64_t kResetRetryMs = 10;
-
 void on_expiry(VmId vm) noexcept;
 
 // The arming still belongs to the running instance and its newest heartbeat.
@@ -81,7 +78,7 @@ void apply_pending(VmId vm) noexcept {
 
 // Record the newest request; queue an owner call only when none is in flight. The sequence is issued
 // under the lock, so the stored request is always the one carrying the latest sequence.
-[[nodiscard]] auto post_heartbeat(VmId vm, std::uint64_t deadline) noexcept -> bool {
+void post_heartbeat(VmId vm, std::uint64_t deadline) noexcept {
   bool kick = false;
   {
     sync::Guard guard{g_pending_lock[vm]};
@@ -91,12 +88,9 @@ void apply_pending(VmId vm) noexcept {
                      .sequence   = sync::next_nonzero(g_update_sequence[vm]),
                      .queued     = true};
   }
-  if (kick && smp::run_on<&apply_pending>(vcpu::owner(boot_slot(vm)), vm) == smp::RunResult::kUnreachable) {
-    sync::Guard guard{g_pending_lock[vm]};
-    g_pending[vm].queued = false; // owner core offline: the next heartbeat tries again
-    return false;
+  if (kick) {
+    smp::run_on<&apply_pending>(vcpu::owner(boot_slot(vm)), vm);
   }
-  return true;
 }
 
 // Expiry runs in the soft_timer IRQ drain — even a guest hung in a
@@ -108,12 +102,8 @@ void on_expiry(VmId vm) noexcept {
     return;
   }
   console::line("[watchdog] VM ", console::Dec{vm.raw()}, " missed its heartbeat window — resetting\n");
-  if (vm_power::reset(vm) == vm_power::LifecycleResult::kRefused) {
-    // Transient: keep this arming and ask again shortly instead of leaving a hung VM unwatched.
-    soft_timer::arm<&on_expiry>(g_heartbeat[vm], hyp_timer::deadline_after_ms(kResetRetryMs), vm);
-    return;
-  }
-  disarm(vm); // accepted, or a lifecycle in flight replaces this instance, or nothing runs
+  static_cast<void>(vm_power::reset(vm)); // accepted, covered by a lifecycle in flight, or nothing runs
+  disarm(vm);
 }
 
 } // namespace
@@ -142,7 +132,8 @@ void watchdog_component::handle_hvc(const HvcCall& call) noexcept {
     call.ctx->x[0] = kSmcccNotSupported;
     return;
   }
-  call.ctx->x[0] = post_heartbeat(vm, plan.deadline) ? 0 : kSmcccNotSupported;
+  post_heartbeat(vm, plan.deadline);
+  call.ctx->x[0] = 0;
 }
 
 } // namespace nova

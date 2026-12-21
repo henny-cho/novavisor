@@ -1,8 +1,10 @@
 // The cross-core mailbox and the remote half of the vIRQ reevaluate fan-out.
 
 #include "core_vcpu/core_vcpu.hpp"
+#include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/gic.hpp"
+#include "hal/panic.hpp"
 #include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/sync.hpp"
@@ -27,21 +29,22 @@ auto online(cpu::CpuId core) noexcept -> bool {
   return g_online[core].load(std::memory_order_acquire);
 }
 
-auto submit(cpu::CpuId core, const Request& request) noexcept -> RunResult {
+void submit(cpu::CpuId core, const Request& request) noexcept {
   if (!online(core)) {
-    return RunResult::kUnreachable;
+    panic::fail("[smp] cross-call to offline core ", console::Dec{core.raw()});
   }
-  Mailbox& box = g_mail[core];
+  Mailbox& box    = g_mail[core];
+  bool     queued = false;
   {
     sync::Guard guard{box.lock};
-    if (!box.req.push(request)) {
-      return RunResult::kUnreachable; // only a core that stopped draining exceeds the token bound
-    }
+    queued = box.req.push(request);
+  }
+  if (!queued) {
+    panic::fail("[smp] core ", console::Dec{core.raw()}, " stopped draining its mailbox");
   }
   // Only a crossing is recorded: the edge this lights is drawn between two cores.
   trace_emit(NOVA_TRACE_EV_CROSS_CALL, static_cast<std::uint32_t>(cpu::id().raw()), core.raw());
   gic::send_sgi(core, kCrossCallSgi);
-  return RunResult::kQueued;
 }
 
 } // namespace nova::smp

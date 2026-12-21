@@ -1,6 +1,6 @@
-// Host tests for the VM lifecycle policy: restore waits for every live vCPU's ACK with bounded retries,
-// each VM spends only its own restarts, and the finish decision over every input. Which lifecycle an ACK
-// belongs to is the claim word's question (claim_model_test).
+// Host tests for the VM lifecycle policy: restore waits for every live vCPU's ACK, each VM spends only its
+// own restarts, and the finish decision over every input. Which lifecycle an ACK belongs to is the claim
+// word's question (claim_model_test).
 
 #include "vm_power/lifecycle_model.hpp"
 
@@ -13,10 +13,9 @@ namespace {
 using nova::lifecycle::AckResult;
 using nova::lifecycle::DmaGate;
 using nova::lifecycle::finish_action;
+using nova::lifecycle::finish_verdict;
 using nova::lifecycle::FinishAction;
-using nova::lifecycle::kMaxQuiesceRetries;
 using nova::lifecycle::kMaxRestarts;
-using nova::lifecycle::TimeoutResult;
 using Tracker = nova::lifecycle::QuiesceTracker<2>;
 
 TEST(QuiesceModel, RestoreIsReadyOnlyAfterEveryAck) {
@@ -50,35 +49,12 @@ TEST(QuiesceModel, OutOfRangeAckIsIgnored) {
   EXPECT_EQ(tracker.pending_mask(), 0b01U);
 }
 
-TEST(QuiesceModel, TimeoutRetriesAreBounded) {
+TEST(QuiesceModel, ABeginReplacesThePendingSet) {
   Tracker tracker;
   tracker.begin(0b11U);
-  for (std::uint8_t retry = 1; retry <= kMaxQuiesceRetries; ++retry) {
-    EXPECT_EQ(tracker.on_timeout(), TimeoutResult::kRetry);
-    EXPECT_EQ(tracker.retries(), retry);
-    EXPECT_EQ(tracker.pending_mask(), 0b11U);
-  }
-  EXPECT_EQ(tracker.on_timeout(), TimeoutResult::kFailed);
-  EXPECT_EQ(tracker.pending_mask(), 0b11U);
-}
-
-TEST(QuiesceModel, TimeoutRetriesOnlyPendingVcpus) {
-  Tracker tracker;
+  ASSERT_EQ(tracker.acknowledge(1), AckResult::kPending);
   tracker.begin(0b11U);
-  ASSERT_EQ(tracker.acknowledge(0), AckResult::kPending);
-  EXPECT_EQ(tracker.on_timeout(), TimeoutResult::kRetry);
-  EXPECT_EQ(tracker.pending_mask(), 0b10U);
-  EXPECT_EQ(tracker.acknowledge(1), AckResult::kReady);
-  EXPECT_EQ(tracker.on_timeout(), TimeoutResult::kIgnored);
-}
-
-TEST(QuiesceModel, ABeginStartsAFreshCount) {
-  Tracker tracker;
-  tracker.begin(0b11U);
-  ASSERT_EQ(tracker.on_timeout(), TimeoutResult::kRetry);
-  tracker.begin(0b01U);
-  EXPECT_EQ(tracker.retries(), 0);
-  EXPECT_EQ(tracker.pending_mask(), 0b01U);
+  EXPECT_EQ(tracker.pending_mask(), 0b11U); // the previous lifecycle's ACK does not count
 }
 
 TEST(RestartBudget, EachVmSpendsOnlyItsOwnAndOnlyItsColdStartRefills) {
@@ -118,6 +94,16 @@ TEST(FinishAction, ADeviceThatWouldNotStopIsolatesWhateverElseHolds) {
       EXPECT_EQ(finish_action(true, stop, DmaGate::kFailed, budget), FinishAction::kIsolate);
     }
   }
+}
+
+TEST(FinishVerdict, OnlyAnActiveLifecycleEnds) {
+  using namespace nova::lifecycle;
+  const std::uint64_t reserved = *claim_idle(0, false);
+  EXPECT_EQ(finish_verdict(reserved, true, DmaGate::kNone, true), FinishAction::kWait); // begin has not run
+  EXPECT_EQ(finish_verdict(activate(reserved), true, DmaGate::kNone, true), FinishAction::kRestore);
+  EXPECT_EQ(finish_verdict(isolate(activate(reserved)), true, DmaGate::kNone, true), FinishAction::kWait);
+  EXPECT_EQ(finish_verdict(settle(activate(reserved)), true, DmaGate::kNone, true), FinishAction::kWait);
+  EXPECT_EQ(finish_verdict(claim_or_mark_stop(activate(reserved)), true, DmaGate::kNone, true), FinishAction::kStop);
 }
 
 TEST(FinishAction, ADrainedVmRestoresOnlyWithoutAStopAndWithARestartLeft) {

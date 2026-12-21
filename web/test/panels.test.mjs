@@ -257,6 +257,23 @@ describe("drawers from the manifest", () => {
     ]);
   });
 
+  it("reads each VM's quiesce tracker as its pending mask", () => {
+    const { panels, host } = harness(["smp"]);
+    panels.setTopology(TOPO({ "smp.lifecycle": {}, "smp.claim": {}, "smp.online": {}, "smp.budget": {} }));
+    panels.apply(snapshot("smp.online", [true, true]));
+    panels.apply(snapshot("smp.claim", [{ phase: 2, stop: false, epoch: 3 }, { phase: 0, stop: false, epoch: 0 }]));
+    panels.apply(snapshot("smp.budget", [1, 3]));
+    panels.apply(snapshot("smp.lifecycle", [2, 0]));
+    panels.settle();
+
+    /* The tracker holds only the mask, so the image decodes each VM's as
+       the number itself; a field lookup would draw every VM as idle. */
+    assert.deepEqual(
+      rowsOf(findAll(host, "ptable")[0]).map((row) => row[4]),
+      ["0b10", "0b00"],
+    );
+  });
+
   it("flattens a list per core into one table", () => {
     const { panels, tabs, host } = harness();
     panels.setTopology(TOPO({ "novel.lr": {} }));

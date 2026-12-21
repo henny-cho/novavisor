@@ -12,12 +12,8 @@ from tests import REPO
 # (line, badge, severity, field subset) — verbatim firmware shapes.
 CLASSIFY_TABLE = (
     ("[smp] core 1 online", Badge.SMP, Severity.INFO, {"core": "1"}),
-    ("[vm_power] failed to return quiesce ACK", Badge.SMP, Severity.WARN, {}),
     ("[core_vcpu] guest fault in VM 1 vCPU 0", Badge.FAULT, Severity.WARN, {"vm": "1"}),
     ("[vm_power] DMA fault in VM 2", Badge.FAULT, Severity.WARN, {"vm": "2"}),
-    ("[vm_power] VM 0 lifecycle refused: coordinator mailbox unavailable", Badge.SMP, Severity.WARN, {}),
-    ("[vm_power] VM 0 lifecycle refused: target core offline", Badge.SMP, Severity.WARN, {}),
-    ("[vm_power] VM 1 fault recovery refused — vCPU stays off", Badge.SMP, Severity.WARN, {}),
     ("[watchdog] VM 0 missed its heartbeat window", Badge.WDG, Severity.WARN, {"vm": "0"}),
     ("[mux] focus vm2", Badge.MUX, Severity.INFO, {"focus": "2"}),
     (

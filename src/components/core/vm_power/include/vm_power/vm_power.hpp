@@ -24,7 +24,6 @@ enum class LifecycleResult : std::uint8_t {
   kAccepted, // this request owns the VM's lifecycle now
   kBusy,     // another lifecycle owns the VM; nothing changed
   kOff,      // the VM is not running; nothing to do
-  kRefused,  // the coordinator could not take it now; nothing changed
 };
 
 // VM_START and CPU_ON; kAccepted is final for a target on this core and "queued" for one elsewhere.

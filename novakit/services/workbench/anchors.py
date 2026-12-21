@@ -169,7 +169,6 @@ _WARN_MARKERS = (
     "overflow",
     "quarantin",
     "suppress",
-    "deferred",
     "parking",
     "corrupt",
     "invalid",

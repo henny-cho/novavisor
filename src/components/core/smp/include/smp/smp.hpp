@@ -12,7 +12,6 @@
 #include "vgic/vgic.hpp"
 
 #include <cib/top.hpp>
-#include <cstdint>
 #include <flow/flow.hpp>
 
 namespace nova::smp {
@@ -35,23 +34,18 @@ struct Request {
   BoundCall<24> call{};
 };
 
-enum class RunResult : std::uint8_t {
-  kRanHere,     // the target is this core and the call already ran
-  kQueued,      // the target's IRQ drain runs it
-  kUnreachable, // the target is offline or its mailbox is full; nothing was queued
-};
-
-// Queue `request` in `core`'s mailbox and announce it with the cross-call SGI.
-[[nodiscard]] auto submit(cpu::CpuId core, const Request& request) noexcept -> RunResult;
+// Queue `request` in `core`'s mailbox and announce it with the cross-call SGI. Every caller targets a core a
+// vCPU was booted or reserved on, which stays online and drains a bounded box, so a failure is EL2's: panic.
+void submit(cpu::CpuId core, const Request& request) noexcept;
 
 // Run Fn(arg) on `core`: inline when it is this core, else queued; sender and receiver share Arg's type.
 template <auto Fn, typename Arg>
-[[nodiscard]] auto run_on(cpu::CpuId core, const Arg& arg) noexcept -> RunResult {
+void run_on(cpu::CpuId core, const Arg& arg) noexcept {
   if (core == cpu::id()) {
     Fn(arg);
-    return RunResult::kRanHere;
+    return;
   }
-  return submit(core, Request{.call = BoundCall<24>::make<Fn>(arg)});
+  submit(core, Request{.call = BoundCall<24>::make<Fn>(arg)});
 }
 
 } // namespace nova::smp

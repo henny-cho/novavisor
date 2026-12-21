@@ -123,7 +123,7 @@ export function readings() {
                     { stream: 1, state: "abort" }],
     "ivc.page": { a2b: { widx: "0x5", ridx: "0x2", slots: [0, 0, 0, 0] } },
     "smp.online": [true, true],
-    "smp.lifecycle": [{ pending_mask_: 0, retries_: 0 }],
+    "smp.lifecycle": [0],
     "smp.claim": [{ phase: 0, stop: false, epoch: 1 }, { phase: 0, stop: false, epoch: 0 }],
     "smp.mail": [{ req: { count: 0, items: [] } }, { req: { count: 2, items: [] } }],
     "smp.budget": [3, 3],

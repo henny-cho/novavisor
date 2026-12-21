@@ -57,7 +57,7 @@ inline constexpr std::uint64_t kEpochMask  = kStopBit - 1U;
   return word(Phase::kIsolated, stop_of(w), epoch_of(w));
 }
 
-// The lifecycle `epoch` named is the active one: its ACKs count and its timeout may retry.
+// The lifecycle `epoch` named is the active one: its ACKs count.
 [[nodiscard]] constexpr auto active_in(std::uint64_t w, std::uint64_t epoch) noexcept -> bool {
   return phase_of(w) == Phase::kActive && epoch_of(w) == epoch;
 }

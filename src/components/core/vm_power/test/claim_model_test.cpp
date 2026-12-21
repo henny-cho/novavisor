@@ -2,6 +2,7 @@
 // which epoch a late message must carry to still count.
 
 #include "vm_power/claim_model.hpp"
+#include "vm_power/lifecycle_model.hpp"
 
 #include <cstdint>
 #include <gtest/gtest.h>
@@ -63,6 +64,24 @@ TEST(ClaimModel, OnlyTheCurrentEpochCarriesAndIsolationKeepsRetiringLateTargets)
   EXPECT_TRUE(carries(isolate(active), 7));
   EXPECT_FALSE(carries(settle(active), 7));                                   // settled: nothing left to quiesce
   EXPECT_FALSE(carries(*claim_idle(word(Phase::kIdle, false, 6), false), 7)); // reserved: not begun
+}
+
+// A SYSTEM_OFF or EXIT racing a reset: the finish the coordinator computes is a stop, never a restore.
+TEST(ClaimModel, AStopMarkedWhileReservedTurnsTheResetIntoAStop) {
+  const std::uint64_t reserved = *claim_idle(kIdle, false);
+  const std::uint64_t active   = activate(claim_or_mark_stop(reserved));
+  EXPECT_EQ(finish_verdict(active, /*all_acked=*/true, DmaGate::kNone, /*budget_left=*/true), FinishAction::kStop);
+}
+
+TEST(ClaimModel, AStopDuringAnActiveResetTurnsItsFinishIntoAStop) {
+  QuiesceTracker<2> tracker;
+  tracker.begin(0b11U);
+  const std::uint64_t marked = claim_or_mark_stop(activate(*claim_idle(kIdle, false)));
+  EXPECT_EQ(tracker.acknowledge(0), AckResult::kPending);
+  EXPECT_EQ(finish_verdict(marked, tracker.ready(), DmaGate::kNone, true), FinishAction::kWait);
+  EXPECT_EQ(tracker.acknowledge(1), AckResult::kReady);
+  EXPECT_EQ(finish_verdict(marked, tracker.ready(), DmaGate::kNone, true), FinishAction::kStop);
+  EXPECT_FALSE(stop_of(*claim_idle(settle(marked), false))); // the stop never leaks into the next reset
 }
 
 } // namespace
