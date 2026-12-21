@@ -38,8 +38,8 @@ void               stop_current(VcpuSlot self) noexcept;
 void               cpu_off(VcpuSlot self) noexcept; // the last vCPU out stops the VM
 // Before MainLoop only: replace the seeded boot instance with a fresh one; 0 when refused.
 [[nodiscard]] auto renew_preboot(VmId vm) noexcept -> std::uint64_t;
-// Every core online: attach VM 0's devices to the instance core_vcpu booted, as every boot instance's are
-// before it runs, then boot the VMs configured to start on their own.
+// Boot core, before MainLoop: attach VM 0's devices to the instance core_vcpu booted, then boot the VMs
+// configured to start on their own.
 void autostart() noexcept;
 
 } // namespace nova::vm_power
@@ -62,15 +62,14 @@ struct vm_power_component {
 
   constexpr static auto AUTOSTART = flow::action<"vm_power_autostart">([]() noexcept { vm_power::autostart(); });
 
-  // A VM may boot on any core, so autostart waits for all of them.
-  constexpr static auto config =
-      cib::config(cib::extend<cib::RuntimeStart>(boot::kCoresOnline >> *AUTOSTART >> boot::kObservable),
-                  cib::extend<HvcRouteService>(&vm_power_component::hvc_routes),
-                  cib::extend<VmFaultService>(&vm_power_component::handle_vm_fault),
-                  cib::extend<DmaFaultService>(&vm_power_component::handle_dma_fault),
-                  cib::extend<CommandService>(&vm_power_component::commands),
-                  cib::extend<TelemetryService>(&vm_power_component::telemetry),
-                  cib::extend<HaltVetoService>(&vm_power_component::veto_halt));
+  // Wait for every core and telemetry before booting VMs or attaching VM 0's devices.
+  constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(boot::kObservable >> *AUTOSTART),
+                                             cib::extend<HvcRouteService>(&vm_power_component::hvc_routes),
+                                             cib::extend<VmFaultService>(&vm_power_component::handle_vm_fault),
+                                             cib::extend<DmaFaultService>(&vm_power_component::handle_dma_fault),
+                                             cib::extend<CommandService>(&vm_power_component::commands),
+                                             cib::extend<TelemetryService>(&vm_power_component::telemetry),
+                                             cib::extend<HaltVetoService>(&vm_power_component::veto_halt));
 };
 
 } // namespace nova
