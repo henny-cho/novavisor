@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -159,6 +160,8 @@ def _measurement() -> int:
 def _firmware_chain() -> int:
     # The N1SDP deliverable is the FIP: TF-A for that platform around the BL33, whose copy inside reads back equal.
     tfa.package_platform("n1sdp", tfa.build_profile("n1sdp"))
+    # The board header against the vendor tree that TF-A ships; the host lane has no TF-A source and skips it.
+    proc.run([sys.executable, "-m", "unittest", "-v", "tests.image.board_dt_test"])
     return tfa.verify_chain(build_only=False)
 
 
