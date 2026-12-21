@@ -41,7 +41,7 @@ inline constexpr std::uint64_t kDmaPollMs        = 1;
 // belongs to the VM boot vCPU's owner core.
 DomainArray<VmId, std::atomic<std::uint64_t>>                g_claim; // [63:62] phase, [61] stop, [60:0] epoch
 DomainArray<VmId, lifecycle::QuiesceTracker<kMaxVcpusPerVm>> g_lifecycle;
-lifecycle::RestartBudget<kMaxGuests>                         g_budget;
+DomainArray<VmId, lifecycle::RestartBudget>                  g_budget;
 DomainArray<VmId, lifecycle::DmaGate>                        g_dma;
 DomainArray<VmId, soft_timer::Timer>                         g_quiesce_timer;
 DomainArray<VmId, soft_timer::Timer>                         g_dma_poll_timer;
@@ -140,9 +140,9 @@ void restore_image(VmId vm) noexcept {
 // Owner core, every vCPU off: bring the next instance up with DMA attached to its generation before it runs.
 [[nodiscard]] auto boot_instance(VmId vm, Instance kind) noexcept -> bool {
   if (kind == Instance::kCold) {
-    g_budget.refill(vm.raw());
+    g_budget[vm].refill();
   } else {
-    g_budget.spend(vm.raw());
+    g_budget[vm].spend();
     restore_image(vm); // before the reseed, so the guest's virtual counter starts as it runs
   }
   const std::uint64_t generation = next_instance(vm);
@@ -159,8 +159,8 @@ void restore_image(VmId vm) noexcept {
 // A guest marks its stop while still published on (stop_current), so it was either in the live set and has
 // acked since, or marked before begin's scan: either way the bit is final once every ACK is in.
 void finish(VmId vm) noexcept {
-  const std::uint64_t word = claim_word(vm);
-  const auto action = lifecycle::finish_verdict(word, g_lifecycle[vm].ready(), g_dma[vm], g_budget.left(vm.raw()));
+  const std::uint64_t word   = claim_word(vm);
+  const auto          action = lifecycle::finish_verdict(word, g_lifecycle[vm].ready(), g_dma[vm], g_budget[vm].left());
   if (action == lifecycle::FinishAction::kWait) {
     return;
   }

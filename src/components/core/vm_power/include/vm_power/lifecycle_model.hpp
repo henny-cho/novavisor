@@ -6,7 +6,6 @@
 
 #include "vm_power/claim_model.hpp"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -53,23 +52,22 @@ private:
 // Warm resets allowed between cold starts: a guest that cannot recover in a few attempts will not in fifty.
 inline constexpr std::uint8_t kMaxRestarts = 3;
 
-// One count per VM, so a crash loop spends only its own VM's restarts.
-template <std::size_t N>
+// One VM's warm resets since its cold start; each VM holds its own, so a crash loop spends only its own.
 class RestartBudget {
 public:
-  [[nodiscard]] constexpr auto left(std::size_t index) const noexcept -> bool { return counts_[index] < kMaxRestarts; }
+  [[nodiscard]] constexpr auto left() const noexcept -> bool { return count_ < kMaxRestarts; }
 
   // Spend one restart; the coordinator restores only while one is left.
-  constexpr void spend(std::size_t index) noexcept {
-    if (left(index)) {
-      ++counts_[index];
+  constexpr void spend() noexcept {
+    if (left()) {
+      ++count_;
     }
   }
 
-  constexpr void refill(std::size_t index) noexcept { counts_[index] = 0; } // cold start
+  constexpr void refill() noexcept { count_ = 0; } // cold start
 
 private:
-  std::array<std::uint8_t, N> counts_{};
+  std::uint8_t count_ = 0;
 };
 
 // The device half of a lifecycle: drained (or no DMA), still draining, or a device that would not stop.

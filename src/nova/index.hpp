@@ -1,5 +1,7 @@
 #pragma once
 
+#include "nova/sync.hpp"
+
 #include <array>
 #include <cstddef>
 #include <optional>
@@ -43,18 +45,19 @@ private:
   std::size_t raw_{};
 };
 
-// An array addressed only by its own index domain; its size is the domain's bound.
+// An array addressed only by its own index domain; its size is the domain's bound. Entries may be written
+// from different cores (a core's, a vCPU's, a VM's), so each owns a cache line and no write evicts a neighbour.
 template <typename Key, typename T>
 class DomainArray {
 public:
-  constexpr DomainArray() noexcept = default;
-  constexpr explicit DomainArray(const std::array<T, Key::kBound>& init) noexcept : data_(init) {}
-
-  [[nodiscard]] constexpr auto operator[](Key key) noexcept -> T& { return data_[key.raw()]; }
-  [[nodiscard]] constexpr auto operator[](Key key) const noexcept -> const T& { return data_[key.raw()]; }
+  [[nodiscard]] constexpr auto operator[](Key key) noexcept -> T& { return cells_[key.raw()].value; }
+  [[nodiscard]] constexpr auto operator[](Key key) const noexcept -> const T& { return cells_[key.raw()].value; }
 
 private:
-  std::array<T, Key::kBound> data_{};
+  struct alignas(sync::kCacheLine) Cell {
+    T value{};
+  };
+  std::array<Cell, Key::kBound> cells_{};
 };
 
 } // namespace nova

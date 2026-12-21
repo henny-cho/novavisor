@@ -9,7 +9,7 @@
 
 namespace nova::sync {
 
-// Destructive-interference size of every supported core; per-core slots and contended lock words pad to it.
+// Destructive-interference size of every supported core; domain-indexed entries and contended lock words pad to it.
 inline constexpr std::size_t kCacheLine = 64;
 
 class SpinLock {

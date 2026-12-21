@@ -1,6 +1,6 @@
-// Host tests for the VM lifecycle policy: restore waits for every live vCPU's ACK, each VM spends only its
-// own restarts, and the finish decision over every input. Which lifecycle an ACK belongs to is the claim
-// word's question (claim_model_test).
+// Host tests for the VM lifecycle policy: restore waits for every live vCPU's ACK, a spent restart budget
+// stays spent until a cold start, and the finish decision over every input. Which lifecycle an ACK belongs to is the
+// claim word's question (claim_model_test).
 
 #include "vm_power/lifecycle_model.hpp"
 
@@ -57,21 +57,17 @@ TEST(QuiesceModel, ABeginReplacesThePendingSet) {
   EXPECT_EQ(tracker.pending_mask(), 0b11U); // the previous lifecycle's ACK does not count
 }
 
-TEST(RestartBudget, EachVmSpendsOnlyItsOwnAndOnlyItsColdStartRefills) {
-  nova::lifecycle::RestartBudget<2> budget;
-  unsigned                          first = 0;
-  for (; budget.left(0); budget.spend(0)) {
-    ++first;
+TEST(RestartBudget, ASpentBudgetStaysExhaustedUntilItsColdStartRefillsIt) {
+  nova::lifecycle::RestartBudget budget;
+  unsigned                       spent = 0;
+  for (; budget.left(); budget.spend()) {
+    ++spent;
   }
-  EXPECT_EQ(first, kMaxRestarts);
-  EXPECT_TRUE(budget.left(1)); // a crash loop in VM 0 leaves VM 1's restarts alone
-  while (budget.left(1)) {
-    budget.spend(1);
-  }
-  budget.spend(1); // spending past the end stays exhausted
-  budget.refill(0);
-  EXPECT_TRUE(budget.left(0));
-  EXPECT_FALSE(budget.left(1));
+  EXPECT_EQ(spent, kMaxRestarts);
+  budget.spend(); // spending past the end stays exhausted
+  EXPECT_FALSE(budget.left());
+  budget.refill();
+  EXPECT_TRUE(budget.left());
 }
 
 constexpr std::array<bool, 2>    kBools{false, true};

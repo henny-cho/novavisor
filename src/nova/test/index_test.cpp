@@ -1,4 +1,6 @@
 #include "nova/abi/guest.hpp"
+#include "nova/index.hpp"
+#include "nova/sync.hpp"
 
 #include <array>
 #include <cstddef>
@@ -64,4 +66,9 @@ TEST(DomainArray, IndexesOnlyByItsOwnDomain) {
   EXPECT_EQ(values[Small::at<0>()], 0);
   static_assert(IndexableBy<DomainArray<Small, int>, Small>);
   static_assert(!IndexableBy<DomainArray<Small, int>, std::size_t>); // a raw number never indexes
+}
+
+TEST(DomainArray, GivesEveryEntryItsOwnCacheLine) {
+  static_assert(alignof(DomainArray<Small, char>) == nova::sync::kCacheLine);
+  static_assert(sizeof(DomainArray<Small, char>) == Small::kBound * nova::sync::kCacheLine);
 }
