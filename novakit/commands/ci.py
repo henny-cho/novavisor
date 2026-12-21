@@ -11,13 +11,13 @@ from ..services import ci as service
 
 Lane = Enum(
     "Lane",
-    {name.upper(): name for name in (*service.ALL_METADATA_LANES, "all")},
+    {name.upper(): name for name in (*service.BY_NAME, "all")},
     type=str,
 )
 
 
 def run(
-    lane: Annotated[Lane, typer.Argument(help="Lane to run; all runs every lane.")],
+    lane: Annotated[Lane, typer.Argument(help="Lane to run; all runs every push lane.")],
     metadata: Annotated[
         bool,
         typer.Option("--metadata", help="Print lane environment and cache metadata for CI."),

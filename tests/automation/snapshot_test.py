@@ -69,22 +69,37 @@ class EvidenceTest(unittest.TestCase):
         observe.artifact_of(at).write_text("{}")
         return at
 
-    def test_a_kept_image_registers_both_files_for_checksumming(self):
+    def test_a_kept_image_checksums_both_files(self):
         """Or the bundle's sha256sums would not cover what it copied."""
         evidence = report.Evidence(self.paths)
         evidence.keep_image(self.image(self.root / "src" / "novavisor.elf"), "variant-1-novavisor.elf")
-        self.assertEqual(
-            sorted(path.name for path in evidence.collected),
-            ["variant-1-novavisor.elf", "variant-1-novavisor.observe.json"],
-        )
         evidence.finish()
         sums = (evidence.root / "sha256sums.txt").read_text()
-        self.assertIn("variant-1-novavisor.observe.json", sums)
+        self.assertIn("variant-1-novavisor.elf\n", sums)
+        self.assertIn("variant-1-novavisor.observe.json\n", sums)
+
+    def test_a_second_collector_keeps_the_first_ones_checksums(self):
+        """A failed soak inside a lane collects twice into one directory."""
+        first = report.Evidence(self.paths)
+        first.keep_image(self.image(self.root / "src" / "novavisor.elf"), "variant-1-novavisor.elf")
+        first.finish()
+        second = report.Evidence(self.paths)
+        second.keep(self.image(self.root / "other" / "guest.bin"))
+        second.finish()
+        sums = (second.root / "sha256sums.txt").read_text()
+        self.assertIn("variant-1-novavisor.elf\n", sums)
+        self.assertIn("guest.bin\n", sums)
+
+    def test_a_new_run_starts_from_an_empty_bundle(self):
+        stale = report.Evidence(self.paths)
+        stale.keep(self.image(self.root / "old" / "guest.bin"))
+        self.paths.initialize()
+        self.assertFalse((self.root / "evidence").exists())
 
     def test_an_image_that_is_not_there_is_skipped_not_raised(self):
         evidence = report.Evidence(self.paths)
         evidence.keep_image(self.root / "absent.elf")
-        self.assertEqual(evidence.collected, [])
+        self.assertEqual(list(evidence.root.iterdir()), [])
 
     def test_a_failed_demo_bundle_carries_the_view_of_every_variant(self):
         """The bundle is opened after the run is gone; it must still answer."""
@@ -102,7 +117,7 @@ class EvidenceTest(unittest.TestCase):
             self.image(self.root / "build" / "p" / "novavisor.elf")
             evidence = report.Evidence(self.paths)
             evidence.keep_preset("p")
-        self.assertIn("p-novavisor.observe.json", [path.name for path in evidence.collected])
+        self.assertTrue((evidence.root / "p-novavisor.observe.json").is_file())
 
 
 class SnapshotTest(unittest.TestCase):

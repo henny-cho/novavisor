@@ -4,33 +4,25 @@ on:
   schedule:
     - cron: "17 18 * * *"
   workflow_dispatch:
-    inputs:
-      runs:
-        description: Recovery attempts per target
-        required: false
-        default: ""
-        type: string
 
 permissions:
   contents: read
   packages: read
 
 jobs:
+  # Each soak is a lane like the push lanes, so `./nova ci <lane>` reproduces it locally.
   soak:
+    name: lane (${{ matrix.lane }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: dma
-            demo: "15"
-            default-runs: "10"
+          - lane: soak-dma
             timeout: 45
-          - target: mixed
-            demo: "14"
-            default-runs: "5"
+          - lane: soak-mixed
             timeout: 90
     concurrency:
-      group: soak-${{ matrix.target }}
+      group: ${{ matrix.lane }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
@@ -47,8 +39,6 @@ jobs:
     defaults:
       run:
         shell: bash
-    env:
-      SOAK_DIR: build/soak-${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,25 +46,16 @@ jobs:
 
       - uses: ./.github/actions/lane
         with:
-          name: soak-${{ matrix.target }}
+          name: ${{ matrix.lane }}
 
-      # A demo without external images reports that and succeeds, so the
-      # target list stays the only place a target is described.
-      - name: Fetch external guest images
-        run: ./nova demo fetch ${{ matrix.demo }}
-
-      - name: Run recovery soak
-        run: |
-          ./nova demo soak ${{ matrix.demo }} \
-            --runs "${{ inputs.runs || matrix.default-runs }}" \
-            --summary "${SOAK_DIR}/summary.csv" \
-            --artifacts "${SOAK_DIR}"
+      - name: Run ${{ matrix.lane }} lane
+        run: ./nova ci ${{ matrix.lane }}
 
       - name: Upload failure evidence
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: soak-${{ matrix.target }}-${{ github.run_id }}
+          name: ${{ matrix.lane }}-evidence
+          path: build/ci-evidence/
           retention-days: 14
-          if-no-files-found: error
-          path: ${{ env.SOAK_DIR }}/
+          if-no-files-found: ignore

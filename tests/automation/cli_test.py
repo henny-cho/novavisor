@@ -320,6 +320,35 @@ class CliTests(unittest.TestCase):
             self.assertEqual(ci.run_lane("second"), 0)
             self.assertEqual(calls, ["c"])
 
+    def test_a_soak_lane_fetches_then_soaks_its_demo_into_the_evidence(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        evidence = report.ArtifactPaths(Path(directory.name))
+        calls = []
+        with (
+            mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": ""}),
+            mock.patch.object(ci, "EVIDENCE", evidence),
+            mock.patch.object(ci.demo, "fetch", lambda name: (calls.append(("fetch", name)), 0)[1]),
+            mock.patch.object(
+                ci.demo,
+                "soak",
+                lambda name, runs, **paths: (calls.append(("soak", name, runs, paths)), 0)[1],
+            ),
+        ):
+            self.assertEqual(ci.run_lane("soak-dma"), 0)
+        self.assertEqual(
+            calls,
+            [
+                ("fetch", "15_dma_isolation"),
+                (
+                    "soak",
+                    "15_dma_isolation",
+                    10,
+                    {"summary": evidence.root / "soak-summary.csv", "artifact_dir": evidence.root},
+                ),
+            ],
+        )
+
     def test_a_lane_refuses_two_steps_under_one_name(self):
         # The summary keys on the step name, so a repeat would report two
         # outcomes under one heading.

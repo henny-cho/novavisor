@@ -79,8 +79,8 @@ def fetch(name: str | None, *, all_demos: bool = False) -> int:
         return suite.fetch_all()
     if name is None:
         raise ValueError("one demo or all_demos=True is required")
-    script = config.DEMO_DIR / name / "fetch.sh"
-    if not script.exists():
+    script = manifest.fetch_script(name)
+    if script is None:
         print(f"[{suite.SCOPE}] {name}: no external images to fetch")
         return 0
     return proc.call(["bash", str(script)])

@@ -42,6 +42,8 @@ class ArtifactPaths:
 
     def initialize(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
+        # The bundle checksums whatever its directory holds, so a previous run's must not be there.
+        shutil.rmtree(self.root / "evidence", ignore_errors=True)
         for pattern in ("*.qemu-tail.log", "*.diagnostics.json"):
             for stale in self.root.glob(pattern):
                 if stale.is_file():
@@ -174,25 +176,20 @@ class Evidence:
     def __init__(self, artifacts: ArtifactPaths):
         self.root = artifacts.root / "evidence"
         self.root.mkdir(parents=True, exist_ok=True)
-        self.collected: list[Path] = []
 
     def keep(self, src: Path, rename: str | None = None) -> None:
         if src.is_file():
-            dest = self.root / (rename or src.name)
-            shutil.copy2(src, dest)
-            self.collected.append(dest)
+            shutil.copy2(src, self.root / (rename or src.name))
 
     def keep_image(self, elf: Path, rename: str | None = None) -> None:
         """An image, meaning the ELF and whatever answers for it.
 
-        What that includes is `artifacts.copy_image`'s to decide; this
-        only registers what it produced. Restating the policy here is
-        how a snapshot and an evidence bundle come to hold different
-        ideas of what an image is.
+        What that includes is `artifacts.copy_image`'s to decide. Restating
+        the policy here is how a snapshot and an evidence bundle come to
+        hold different ideas of what an image is.
         """
         if elf.is_file():
-            self.collected.extend(
-                artifacts.copy_image(elf, self.root / (rename or elf.name)))
+            artifacts.copy_image(elf, self.root / (rename or elf.name))
 
     def keep_preset(self, preset: str) -> None:
         """The inputs and output of one build preset, tagged with its name."""
@@ -204,14 +201,18 @@ class Evidence:
             self.keep(dtb, f"{preset}-{dtb.name}")
 
     def finish(self) -> None:
+        """Identify the machine and checksum everything in the directory, whichever collector put it there."""
         (self.root / "environment.txt").write_text("\n".join((
             _first_line(["git", "-C", str(config.REPO), "rev-parse", "HEAD"]),
             _first_line([board.QEMU, "--version"]),
             _first_line(["aarch64-none-elf-gcc", "--version"]),
         )) + "\n", encoding="utf-8")
+        kept = sorted(
+            item for item in self.root.iterdir()
+            if item.is_file() and item.name not in ("environment.txt", "sha256sums.txt")
+        )
         (self.root / "sha256sums.txt").write_text("".join(
-            f"{hashlib.sha256(item.read_bytes()).hexdigest()}  {item.name}\n"
-            for item in self.collected
+            f"{hashlib.sha256(item.read_bytes()).hexdigest()}  {item.name}\n" for item in kept
         ), encoding="utf-8")
 
 

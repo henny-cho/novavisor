@@ -64,15 +64,14 @@ def verify_all(paths: report.ArtifactPaths | None = None) -> int:
 
 
 def fetch_all() -> int:
-    names = [
-        name
+    scripts = [
+        script
         for name, demo_manifest in manifest.iter_demos()
-        if demo_manifest.get("enabled", False)
-        and (config.DEMO_DIR / name / "fetch.sh").exists()
+        if demo_manifest.get("enabled", False) and (script := manifest.fetch_script(name)) is not None
     ]
-    for name in names:
-        result = proc.call(["bash", str(config.DEMO_DIR / name / "fetch.sh")])
+    for script in scripts:
+        result = proc.call(["bash", str(script)])
         if result != 0:
             return result
-    print(f"[{SCOPE}] fetched {len(names)} demo image set(s).")
+    print(f"[{SCOPE}] fetched {len(scripts)} demo image set(s).")
     return 0

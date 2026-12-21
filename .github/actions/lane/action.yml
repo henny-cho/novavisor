@@ -2,7 +2,7 @@ name: Prepare a CI lane
 description: Restore exactly the caches a named lane needs
 inputs:
   name:
-    description: host | static | runtime | soak-dma | soak-mixed
+    description: a lane from ./nova ci --help
     required: true
 runs:
   using: composite

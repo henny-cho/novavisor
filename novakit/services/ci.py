@@ -7,10 +7,11 @@ import shutil
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
 from ..core import actions, config, cpu_profiles, proc
 from ..image import abi, observe
-from . import cmake, firmperf, gates, report, suite, tfa
+from . import cmake, demo, firmperf, gates, manifest, report, suite, tfa
 from .workbench import checks, events, recording
 
 RUNTIME_PRESETS = (
@@ -185,20 +186,37 @@ LANES = (
         timeout_minutes=40,
     ),
 )
-BY_NAME = {lane.name: lane for lane in LANES}
 
-SOAK_LANES = {
-    "soak-dma": Lane("soak-dma", (), need_guests=False, need_firmware=False, cache_scope="target", timeout_minutes=60),
-    "soak-mixed": Lane("soak-mixed", (), need_guests=True, need_firmware=False, cache_scope="target", timeout_minutes=60),
-}
-ALL_METADATA_LANES = {**BY_NAME, **SOAK_LANES}
+
+def _soak(name: str, runs: int) -> int:
+    if demo.fetch(name) != 0:
+        return 1
+    return demo.soak(name, runs, summary=EVIDENCE.root / "soak-summary.csv", artifact_dir=EVIDENCE.root)
+
+
+def _soak_lane(lane: str, name: str, runs: int, timeout_minutes: int) -> Lane:
+    # A demo with a fetch script boots external images, so the lane restores their cache.
+    return Lane(
+        lane,
+        (("soak", partial(_soak, name, runs)),),
+        need_guests=manifest.fetch_script(name) is not None,
+        timeout_minutes=timeout_minutes,
+    )
+
+
+# Nightly recovery soaks: one demo verified over and over. Not part of `all`, which is what a push runs.
+SOAK_LANES = (
+    _soak_lane("soak-dma", "15_dma_isolation", runs=10, timeout_minutes=45),
+    _soak_lane("soak-mixed", "14_mixed_recovery", runs=5, timeout_minutes=90),
+)
+BY_NAME = {lane.name: lane for lane in (*LANES, *SOAK_LANES)}
 
 
 def lane_metadata(name: str) -> dict[str, str]:
     """Provide the single source of truth for CI workflow cache and environment parameters."""
-    if name not in ALL_METADATA_LANES:
+    if name not in BY_NAME:
         raise ValueError(f"unknown lane: {name}")
-    lane = ALL_METADATA_LANES[name]
+    lane = BY_NAME[name]
     versions = config.tool_versions()
     return {
         "guests": "true" if lane.need_guests else "false",
@@ -241,7 +259,7 @@ def _append_summary(lane: str, steps: list[tuple[str, str, float]]) -> None:
 
 
 def run_lane(lane: str) -> int:
-    """Run one lane (or every lane), timing each step and reporting the table."""
+    """Run one lane (or every push lane), timing each step and reporting the table."""
     steps: list[tuple[str, str, float]] = []
     EVIDENCE.initialize()
 

@@ -53,6 +53,12 @@ def iter_demos() -> list[tuple[str, dict]]:
     return out
 
 
+def fetch_script(name: str) -> Path | None:
+    """The script that populates a demo's external images, or None when it boots only in-tree guests."""
+    script = config.DEMO_DIR / name / "fetch.sh"
+    return script if script.exists() else None
+
+
 def demo_id(name: str) -> str:
     # The demo's ID is its directory's numeric NN_ prefix ("02_timer" → "02").
     prefix = name.split("_", 1)[0]

@@ -63,11 +63,6 @@ class WorkflowContractTest(unittest.TestCase):
             {"contents": "read", "packages": "read"},
         )
 
-        text = (WORKFLOWS / "ci.yml").read_text()
-        self.assertIn("./nova ci ${{ matrix.lane }}", text)
-        for lane in ci_service.BY_NAME:
-            self.assertIn(f"lane: {lane}", text)
-
     def test_every_lane_runs_the_same_way(self):
         # Two job definitions for the same kind of work is how the pinned
         # toolchain grew a second provisioning path once before.
@@ -76,10 +71,6 @@ class WorkflowContractTest(unittest.TestCase):
 
         self.assertEqual(sorted(ci["jobs"]), ["ci", "lane"])
         self.assertIn(lanes["container"]["image"], pinned_images())
-        self.assertEqual(
-            [entry["lane"] for entry in lanes["strategy"]["matrix"]["include"]],
-            [lane.name for lane in ci_service.LANES],
-        )
 
     def test_the_gate_compares_one_matrix_result_without_interpolation(self):
         # A shell line built from ${{ }} is a shell line an expression can
@@ -118,29 +109,24 @@ class WorkflowContractTest(unittest.TestCase):
                 cache["with"][field],
             )
 
-    def test_the_lane_action_knows_every_lane_and_soak_target(self):
-        # All lanes and soak targets must be registered in the CI metadata table,
-        # which provides the single source of truth for workflow environments.
-        soak = yaml.safe_load((WORKFLOWS / "soak.yml").read_text())
-        targets = [
-            f"soak-{entry['target']}"
-            for entry in soak["jobs"]["soak"]["strategy"]["matrix"]["include"]
-        ]
-
-        self.assertTrue(targets)
-        for name in (*ci_service.BY_NAME, *targets):
+    def test_the_lane_action_knows_every_lane(self):
+        for name in ci_service.BY_NAME:
             with self.subTest(lane=name):
                 meta = ci_service.lane_metadata(name)
                 self.assertIn("cache_scope", meta)
                 self.assertIn("compiler", meta)
                 self.assertIn("timeout_minutes", meta)
 
-    def test_ci_workflow_matrix_matches_lane_timeout_ssot(self):
-        ci_doc = yaml.safe_load((WORKFLOWS / "ci.yml").read_text())
-        matrix_includes = ci_doc["jobs"]["lane"]["strategy"]["matrix"]["include"]
-        for entry in matrix_includes:
-            lane_name = entry["lane"]
-            yaml_timeout = entry["timeout"]
-            ssot_lane = ci_service.BY_NAME[lane_name]
-            with self.subTest(lane=lane_name):
-                self.assertEqual(yaml_timeout, ssot_lane.timeout_minutes)
+    def test_each_workflow_runs_its_lanes_with_the_lane_timeout(self):
+        # A job's timeout must be known before the job starts, so the matrix restates it; this holds it to the lane.
+        for workflow, job_name, lanes in (
+            ("ci.yml", "lane", ci_service.LANES),
+            ("soak.yml", "soak", ci_service.SOAK_LANES),
+        ):
+            text = (WORKFLOWS / workflow).read_text()
+            job = yaml.safe_load(text)["jobs"][job_name]
+            matrix = job["strategy"]["matrix"]["include"]
+            with self.subTest(workflow=workflow):
+                self.assertEqual([entry["lane"] for entry in matrix], [lane.name for lane in lanes])
+                self.assertEqual([entry["timeout"] for entry in matrix], [lane.timeout_minutes for lane in lanes])
+                self.assertIn("./nova ci ${{ matrix.lane }}", text)
