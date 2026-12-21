@@ -1,10 +1,6 @@
-/* Two reasons to hide a row, kept apart.
-
-   The board narrows the log to the badges a path is evidence for; the
-   reader switches badges off for their own reasons. Folded into one
-   set, dropping the board's narrowing would restore chips the reader
-   had muted themselves — state lost silently, and it reads as the log
-   misbehaving rather than the board. */
+/* Two reasons to hide a row, kept apart: the board's narrowing and the
+   reader's muted badges. Folded into one set, dropping the narrowing would
+   silently restore chips the reader had muted. */
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

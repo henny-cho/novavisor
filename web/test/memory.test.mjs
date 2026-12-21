@@ -1,16 +1,6 @@
-/* The address view: what an answer draws.
-
-   Three of the things drawn here had never been drawn — the hop through
-   the translation beneath, the recheck that says a chain moved, and the
-   age of the root a live walk started from. The lane exists; this view
-   was simply not in it, so a renderer could be written and never run.
-
-   Nothing here decodes a descriptor or knows where a level's index
-   sits: the answers below are shaped the way the bridge shapes them,
-   and what is checked is what a reader ends up looking at.
-
-   The probe box is the other half — what the view asks for when someone
-   types an address, picks a regime, or comes back to the view. */
+/* The address view: what an answer draws (the hop through the translation
+   beneath, a chain that moved, the age of the walk's root) from answers shaped
+   as the bridge shapes them, and what the probe box asks for. */
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

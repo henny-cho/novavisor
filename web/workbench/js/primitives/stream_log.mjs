@@ -53,11 +53,8 @@ export class StreamLog {
        one full pass answers. */
     this.cut = null;
     this.edge = undefined;
-    /* How many rows this stream put in the container. Counted rather
-       than asked for: `childElementCount` walks the children, and the
-       append that precedes the question has just invalidated whatever
-       the engine had cached — which made capping the log cost more than
-       drawing it. */
+    /* Rows this stream put in the container, counted: asking
+       `childElementCount` after an append re-walks the children. */
     this.held = 0;
     /* The chunks whose shown row count may have moved since they last
        declared it. */
@@ -112,11 +109,8 @@ export class StreamLog {
     return fresh;
   }
 
-  /* The oldest chunk goes whole. Taking rows one at a time moved the
-     head of a scroller pinned to its bottom on every one of them, and
-     the position had to be resolved again each time. The chunk rows
-     arrive in is never dropped, so a batch smaller than one always has
-     somewhere to land. */
+  /* The oldest chunk goes whole, so a pinned scroller is re-resolved once
+     rather than per row. The chunk rows arrive in is never dropped. */
   #drop() {
     const chunk = this.#chunk(this.container.firstElementChild, true);
     if (!chunk || chunk === this.container.lastElementChild) return false;
@@ -171,13 +165,9 @@ export class StreamLog {
     this.dirty = true;
   }
 
-  /* Move the cut to `ts` and settle only the rows that changed side.
-
-     Rows arrive in time order, so the ones past the cut are a suffix
-     and the cut is a boundary rather than a test to run on every row.
-     The walk starts where the boundary was and stops once it has
-     crossed; `settle(row, past)` applies the caller's own rule, which
-     may turn on more than the cut. */
+  /* Move the cut to `ts` and settle only the rows that changed side: rows are
+     in time order, so the walk starts at the old boundary and stops once past.
+     `settle(row, past)` applies the caller's own rule. */
   cutTo(ts, settle) {
     this.cut = ts;
     /* No cut is a bound nothing is past, so it needs no case of its

@@ -724,7 +724,7 @@ moved count and topic routing are generic.
 
 | Test | Guards |
 |---|---|
-| `tests/workbench/ui_test.py` | the agreements no one language's tools see: markup → stylesheet → module (every referenced asset exists, every import resolves, token parity with the frozen sim), and the vocabulary the bridge publishes against the UI that names it |
+| `tests/workbench/ui_test.py` | the agreements no one language's tools see: markup → stylesheet → module (every referenced asset exists, every import resolves), and the vocabulary the bridge publishes against the UI that names it |
 | `tests/workbench/manifest_test.py` | the layouts the manifest reads by hand and the shape rules that hold with no image at all (that every entry *resolves* is the static lane's `manifest` step) |
 | `tests/workbench/snapshot_test.py` | poll gating and change reporting (fake provider), `ElfRamProvider` against seeded RAM, short-backend rejection |
 | `tests/workbench/trace_test.py` | the reader against a region the test writes: geometry it refuses, every record between cursor and head, and one synthetic record per catalogued kind held to its decoded output |
@@ -768,5 +768,4 @@ import itself.
   frame, where the layout happens anyway.
 - The served UI lives in `web/workbench/`; the design mock it came from
   (`web_sim/novavisor-sim.html`) is local-only and never tracked, so
-  `tokens.css` is the authoritative palette and a parity test compares the
-  two whenever the mock is present.
+  `tokens.css` is the authoritative palette.

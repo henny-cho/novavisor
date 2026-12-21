@@ -30,16 +30,9 @@ export function clockLabel(ns) {
   return stamp(ns, 1);
 }
 
-/* Counter ticks as whole microseconds. The firmware stamps records and
-   published copies with CNTPCT and states CNTFRQ beside them, so every
-   duration on this screen is this one division — a shadow's age, a
-   panel's place against the newest reading, the gap between two marks,
-   how old the root a walk used was.
-
-   Null when the rate is not known yet: ticks shown as a duration would
-   be wrong by whatever the clock turns out to be. Whole microseconds
-   because nothing here is drawn finer, and the alternative is each
-   caller rounding its own way. */
+/* Counter ticks as whole microseconds: every duration on screen is this one
+   division by CNTFRQ. Null while the rate is unknown, since ticks shown as a
+   duration would be wrong by whatever the clock turns out to be. */
 export function micros(ticks, hz) {
   return hz ? Math.round((Number(ticks) * 1e6) / hz) : null;
 }

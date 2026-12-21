@@ -1,12 +1,6 @@
-/* Provenance in the measurement drawer.
-
-   A stop's whole product is what moved, so a cell drawn from a bare
-   number has already thrown it away — it would render perfectly and
-   silently never light up. The arrangement that prevents it is a mask
-   shaped like the value, walked beside it, and a table that refuses
-   anything else. Both halves are exercised here, and so is the third:
-   that the refusal reaches a reader rather than being filed away as a
-   value the drawer could not decode. */
+/* Provenance in the measurement drawer: a cell drawn from a bare number has
+   lost what moved and never lights up, so a mask walks beside the value, the
+   table refuses anything else, and the refusal reaches a reader. */
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -500,13 +494,9 @@ describe("panel faults", () => {
   });
 });
 
-/* Where a reading sits on the firmware's own clock.
-
-   The publisher stamps every slot with the counter the trace records
-   carry, precisely so a reading can be placed against the events around
-   it. The arrival time answers a different question — when this process
-   got to it — and a drawer that shows only that leaves the reader
-   comparing two different quantities. */
+/* Where a reading sits on the firmware's own clock: every slot carries the
+   trace records' counter, while arrival time only says when this process got
+   to it. */
 describe("readings on the machine's clock", () => {
   const stamped = (topic, at) => ({
     kind: "snapshot",

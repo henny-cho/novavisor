@@ -165,10 +165,8 @@ b{font-weight:700}
 .gitem .gv{font-family:var(--mono);font-size:var(--fs-meta);color:var(--ink3);flex:none}
 
 /* ---------------- board view ---------------- */
-/* Vertical position is privilege: EL1 on top, then EL2, the PE, the
-   interconnect, devices, memory. A path through the machine is then a
-   vertical traversal, and the direction of an edge carries meaning
-   without a caption. */
+/* Vertical position is privilege, EL1 on top down to memory, so an edge's
+   direction carries meaning without a caption. */
 .view{
   flex:none;display:flex;flex-direction:column;min-height:0;
   height:var(--wb-view,520px);
@@ -313,11 +311,8 @@ b{font-weight:700}
 .pe-layer{background:color-mix(in srgb,var(--raised) 64%,transparent);border-color:var(--line)}
 .mem-layer{padding-bottom:4px}
 .wires{position:absolute;inset:0;pointer-events:none;z-index:3}
-/* The overlay stays transparent to the pointer so block clicks reach
-   the board underneath. A path is the one thing on this view a reader
-   can ask to see the recorded order of, so it takes clicks — through an
-   invisible companion, because the visible width is what says how well
-   the path is observed and must not be widened to make a target. */
+/* The overlay lets clicks through to the blocks. A path takes clicks through
+   an invisible companion: its visible width says how well it is observed. */
 .edge-hit{stroke:transparent;stroke-width:11;fill:none;pointer-events:stroke;cursor:pointer}
 /* Paths through the machine. Thin and quiet next to the residency wires:
    a wire says where a vCPU lives right now, a path says what the machine
@@ -332,21 +327,6 @@ b{font-weight:700}
 .edge.console{opacity:.5}
 .edge.poll{opacity:.42;stroke-dasharray:3 3}
 .edge.none{opacity:.22;stroke:var(--ink3);stroke-dasharray:1 4}
-/* A pulse: one shot, added as a class and gone when it ends. No frame
-   loop exists, so a board with nothing arriving animates nothing.
-
-   Two motions for two grades — a sampled delta marches in steps because
-   that is what a poll is, a console line runs smooth because its
-   timestamp is exact.
-
-   Each grade is written twice under two keyframe names, and the pair
-   must differ by NAME, not merely by selector. A CSS animation is
-   identified by its animation-name: swap the class for another that
-   resolves to the same name and the browser keeps the animation it
-   already has, mid-flight, so a second piece of evidence shows nothing.
-   Measured before this was split — the clock read 216ms, then 316ms,
-   never restarting. The duplication is the price of restarting without
-   the forced layout the usual trick needs. */
 /* Focus: everything not touching the chosen block steps back rather
    than disappearing, so the reader keeps the shape of the machine while
    reading one part of it. */
@@ -355,6 +335,10 @@ b{font-weight:700}
 .bands .blk.on,.bands .chip.on,.bands .seg.on{outline:1px solid var(--hyp);outline-offset:1px}
 .edge.off{opacity:.05}
 .filters.narrowed{border-left:2px solid var(--hyp);padding-left:5px}
+/* A pulse: one shot added as a class, so nothing animates without arrivals;
+   steps for a sample, smooth for an exact console line. Each grade has two
+   classes with differently named keyframes, as a class resolving to the same
+   name would not restart the running animation. */
 .edge.lit-a{animation:nv-lit-a 640ms steps(8,end) 1}
 .edge.lit-b{animation:nv-lit-b 640ms steps(8,end) 1}
 .edge.hit-a{animation:nv-hit-a 420ms ease-out 1}
@@ -589,11 +573,8 @@ b{font-weight:700}
 .cin input:disabled{opacity:.55}
 
 /* ---------------- right column ---------------- */
-/* Flex, not grid tracks: a pane that lands in an implicit row is sized by
-   its own content, and the event log grows without bound — it would
-   squeeze the flexible track (the panel drawer) to nothing. Here every
-   pane is content-sized behind its own scroller and only the last one
-   takes the remainder, so adding a pane cannot silently collapse another. */
+/* Flex, not grid tracks: every pane is content-sized behind its own scroller
+   and only the last takes the remainder, so no pane can collapse another. */
 .side{
   grid-area:side;display:flex;flex-direction:column;min-height:0;
   background:var(--panel);border-left:1px solid var(--line)
@@ -707,12 +688,8 @@ b{font-weight:700}
 .ptable th { color: var(--ink3); font-weight: 600; text-align: left; padding: 1px 8px 1px 0; border-bottom: 1px solid var(--line); }
 .ptable td { color: var(--ink); padding: 1px 8px 1px 0; white-space: nowrap; }
 .ptable tr:nth-child(even) td { background: color-mix(in srgb, var(--panel) 60%, transparent); }
-/* Moved since the previous stop. The tab badge says how many values in
-   this panel's topics moved; these say which of them are on screen.
-   Colour on the value rather than a background, so a wide table stays
-   readable when half of it moved. A reading shown in a heading or a
-   note is marked the same way, so escaping the table does not mean
-   escaping the highlight. */
+/* Moved since the previous stop: colour on the value rather than a background,
+   so a wide table stays readable; headings and notes are marked the same. */
 .ptable td.moved, .pcell.moved, .psec-h.moved, .pnote.moved { color: var(--warn) }
 .ptable td.moved, .psec-h.moved { font-weight: 650 }
 .ptable td.moved { background: color-mix(in srgb, var(--warn) 9%, transparent); }
@@ -726,10 +703,8 @@ b{font-weight:700}
 .pcell.on { background: var(--hyp); border-color: var(--hyp); }
 
 /* ---------------- memory map ----------------
-   The other occupant of the view slot: rows, one per run of table slots,
-   indented by how deep the walk was. Monospace with fixed column widths,
-   because the reading is addresses and a column that shifts cannot be
-   compared down the page. */
+   One row per run of table slots, indented by walk depth, in fixed-width
+   columns so addresses compare down the page. */
 .mmap{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--bg)}
 .view.folded>.mmap{display:none}
 .mmap-h{

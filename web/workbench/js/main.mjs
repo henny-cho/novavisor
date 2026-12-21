@@ -211,12 +211,9 @@ const timeline = createTimeline({
     /* The drawer's readings against the moment just picked: both are
        counter values, so the comparison is the machine's own. */
     panels.setReference(record.ts);
-    /* One catalogue, two consumers: the moment a reader picked out of
-       the trace is a stop point too, so offering the next one is a
-       lookup rather than a second table. Only where the catalogue says
-       the firmware has a symbol to break on — arming a lane that has
-       none clears every breakpoint and leaves the machine to be
-       interrupted wherever it happens to be. */
+    /* The picked moment is a stop point too, where the catalogue says the
+       firmware has a symbol for it; arming a lane without one would clear
+       every breakpoint. */
     markedEvent = record.stop ? record.id : null;
     stopHereButton.hidden = !markedEvent;
     if (markedEvent) stopHereButton.title = `다음 ${markedEvent}에서 정지`;
@@ -772,11 +769,9 @@ function onFrame(frame) {
     case "life":
       onLife(frame.ts, data);
       break;
-    /* Where in the run the reader is looking. The strip, the panels and
-       the console were three views that could only agree about the
-       present; this is the one number that makes them agree about a
-       past. The panels arrive as ordinary snapshots just before it, so
-       nothing here has to put them anywhere. */
+    /* Where in the run the reader is looking: the one moment the strip, the
+       panels and the console agree on. The panels' readings arrive as
+       snapshots just before it. */
     case "cursor":
       consoleView.cutAt(data.wire ?? null);
       events.cutAt(data.wire ?? null);

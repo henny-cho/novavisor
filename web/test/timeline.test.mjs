@@ -1,11 +1,6 @@
-/* The cursor over the trace strip: one selection, moved four ways.
-
-   A click, an arrow key, a tour and playback all push the same cursor,
-   and everything downstream of a selection — the caption, the board
-   focus, the grade badge — hangs off that one announcement. These
-   exercise the module rather than read it: the cursor holds a record
-   and derives its position, so the test that matters is what "the next
-   one" answers after the list underneath it has changed. */
+/* The cursor over the trace strip: one selection moved four ways (click,
+   arrow key, tour, playback). It holds a record and derives its position, so
+   what matters is what "the next one" answers after the list has changed. */
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -102,11 +97,8 @@ describe("timeline cursor", () => {
     const { timeline, chosen } = harness();
     timeline.apply(answer(1000, [{ ts: 0, code: 1 }, { ts: 100, code: 3 }]));
 
-    /* The chrome offers "stop at the next one of these" from a mark, and
-       a lane the firmware has no symbol for cannot answer it: arming one
-       clears every breakpoint and leaves the machine to be interrupted
-       wherever it is. The catalogue already says which, so the mark
-       carries that rather than the chrome deciding again. */
+    /* A lane with no firmware symbol cannot be a stop, since arming one clears
+       every breakpoint; the catalogue says which, and the mark carries it. */
     timeline.select(0);
     assert.equal(chosen.at(-1).record.stop, true);
     timeline.select(1);

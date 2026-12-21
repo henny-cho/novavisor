@@ -1,18 +1,6 @@
-/* The board: the machine drawn as layers, with measured values in place.
-
-   Three rules hold this together.
-
-   Vertical position is privilege — EL1, EL2, the PE, the interconnect,
-   devices, memory — so a path through the machine reads as a vertical
-   traversal and an edge's direction means something on its own.
-
-   Nothing structural is written here. Addresses, sizes, interrupt
-   numbers and the CPU count all arrive in `topo.board`, generated from
-   the same headers the linker script and the DTB generator read.
-
-   No value without evidence. A block shows what a topic actually
-   carries and says which layer it came from; what is not observed today
-   says so rather than being filled in plausibly. */
+/* The board: the machine drawn in privilege order with measured values in
+   place. Structure (addresses, sizes, interrupts, CPU count) arrives in
+   `topo.board`, and what is not observed says so rather than being guessed. */
 
 import { accentOf, clear, el, enumName, stamp, vmAccent, vmSlot } from "./format.mjs";
 import { observationOf } from "./world.mjs";
@@ -37,21 +25,8 @@ const LR_GLYPH = {
   "pending+active": "◆",
 };
 
-/* The classes a pulse cycles through: two per grade.
-
-   It alternates because re-adding a class the element already has does
-   not restart a CSS animation — the style change is coalesced and the
-   browser sees nothing change. The usual fix is to read a layout
-   property in between, which is the one thing this view never does.
-
-   Each class must resolve to a *differently named* set of keyframes, not
-   just a different selector: an animation is identified by its name, so
-   two classes sharing one name leave the running animation alone. The
-   CSS carries the pair; this only decides which is next.
-
-   The failure without it is silent — a second piece of evidence during a
-   pulse would show nothing, and the screen would read as though nothing
-   had happened. */
+/* The classes a pulse cycles through, two per grade: re-adding a class does
+   not restart a CSS animation, and each class names its own keyframes. */
 const PULSE = ["lit-a", "lit-b", "hit-a", "hit-b"];
 
 /* Address-map segment captions, keyed by the kind the bridge assigns.
@@ -194,14 +169,9 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     geometry = null;
   }
 
-  /* Wires and height both depend on the laid-out box, which is only
-     right after the browser has reflowed — a resize handler that reads
-     it synchronously catches the previous frame's geometry, and
-     widening the window never fires a second event to correct it.
-
-     Blocks are watched alongside the grid: a band can keep its height
-     while a block inside it shrinks, which moves an anchor without
-     moving `bands`. */
+  /* Wires and height follow the laid-out box, which is right only after the
+     reflow an observer reports. Blocks are watched too: one can shrink and
+     move an anchor while its band keeps its height. */
   const watch = new ResizeObserver(() => {
     invalidate();
     drawOverlay();
@@ -249,16 +219,9 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
 
   const endpoint = (box, bottom) => (box ? [box.cx, bottom ? box.bottom : box.top] : null);
 
-  /* The board is measured here and nowhere else, so a snapshot can
-     never force a layout. What is read: the grid's own box, the EL2
-     band the wires thread through, the gaps between its chips, and one
-     box per registered block.
-
-     Blocks register unconditionally at build time, so which boxes exist
-     follows the topology and never a value. A box that appeared only
-     while some badge was shown would turn that badge's every flicker
-     into a full re-measure — which is exactly how the injection-mismatch
-     badge cost fourteen forced layouts a batch before B2. */
+  /* The board is measured here and nowhere else, so a snapshot never forces
+     a layout. Blocks register at build time, so which boxes exist follows the
+     topology and never a value. */
   function measure() {
     const hyp = live.hypBand;
     if (!hyp) return null;
@@ -489,13 +452,8 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     }
   }
 
-  /* Light a path because evidence for it just arrived.
-
-     `exact` picks the motion, not the colour: a console line is precise
-     in time and runs smooth, while a snapshot delta marches in steps
-     because that is what a sample is. A path graded as polled still
-     gets the smooth motion when a console line is what lit it — the
-     better evidence wins for that one pulse. */
+  /* Light a path because evidence for it just arrived. `exact` picks the
+     motion, not the colour: smooth for a console line, stepped for a sample. */
   function flash(edge, exact) {
     edge.turn ^= 1;
     const next = PULSE[(exact ? 2 : 0) + edge.turn];
@@ -611,11 +569,8 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     const edges = byBadge.get(String(data && data.badge));
     if (!edges) return;
     for (const edge of edges) {
-      /* A path the firmware records for itself does not also get lit by
-         a line of its own log output. Two sources for one fact means
-         the pulse count is neither, and the console is the weaker of
-         the two — it says a message was printed, not that the event
-         happened. */
+      /* A path the firmware records for itself is not also lit by its own log
+         line, which only says a message was printed. */
       if (edge.grade === "direct") continue;
       edge.last = { ts, message: data.message };
       put(edge.tip, edgeTitle(edge));
@@ -625,13 +580,9 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     }
   }
 
-  /* What the firmware recorded for itself, drained from its rings.
-
-     The counts are per drain window rather than per event: the bridge
-     sees every record and sends the tally, because a browser cannot be
-     handed a few thousand frames a second and a cap with a silent drop
-     would make the number a lie. So the pulse says "this path was used
-     in the last window", and the caption says how many times. */
+  /* What the firmware recorded for itself, as per-drain-window tallies from
+     the bridge: the pulse says the path was used in the window, the caption
+     says how many times. */
   function traced(ts, data) {
     const counts = (data && data.edges) || {};
     const last = (data && data.last) || {};
@@ -651,12 +602,8 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     }
   }
 
-  /* The machine stopped on this path, and here is what it was carrying.
-
-     Unlike every other route into this view, nothing here is inferred.
-     The values are the event's own arguments, read out of the argument
-     registers while the machine was held still — so the caption states
-     them rather than describing how closely they were watched. */
+  /* The machine stopped on this path. The values are the event's own argument
+     registers, read while it was held, so the caption states them. */
   function stopped(ts, data) {
     const edge = byId.get(String(data && data.edge));
     if (!edge) return;
@@ -704,13 +651,8 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
   const slotOf = (vm, index) => vm * stride() + index;
   const vmOfSlot = (slot) => Math.floor(slot / stride());
 
-  /* Name a block so something can point at it later.
-
-     Called once per block while building, never from a paint: the set
-     of geometry is a property of the machine, not of what it is doing.
-     An id registered here is the only kind of endpoint a wire or an
-     edge may name, so a typo fails at build rather than drawing a line
-     to the origin. */
+  /* Name a block so a wire or an edge can point at it: once per block at build,
+     never from a paint. An edge naming an unregistered id is hidden. */
   function anchor(id, node) {
     live.anchors.push({ id, node });
     node.dataset.anchor = id;
@@ -1223,11 +1165,9 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
           const carried = bySlot.get(at);
           put(cell, carried ? LR_GLYPH[carried.state] || "?" : "·");
           cell.classList.toggle("held", Boolean(carried));
-          /* Where the interrupt came from, when the firmware knows. A
-             bound EoI token means real silicon is still waiting to be
-             deactivated; no token means the hypervisor made this one up
-             — a timer, a doorbell, a vSGI — and there is no physical
-             number to show. Inventing one would be the easy lie. */
+          /* Where the interrupt came from: a bound EoI token means silicon
+             awaits deactivation; none means the hypervisor made it up, and
+             no physical number is invented for it. */
           const origin = carried?.pintid === undefined
             ? "하이퍼바이저 생성 · 물리 대응 없음"
             : `물리 SPI ${carried.pintid} · gen ${carried.generation}`;
@@ -1509,11 +1449,9 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
       try {
         paint(sections);
       } catch (error) {
-        /* A shape the board cannot walk redraws next tick instead of
-           taking the view down, and the wires go rather than point at a
-           residency that was never finished being read. Printed,
-           because a paint that silently stops looks like a machine that
-           stopped moving. */
+        /* A shape the board cannot walk redraws next tick instead of taking
+           the view down; wires hide, and the failure is printed so a stalled
+           paint does not pass for a stalled machine. */
         console.error("board paint failed", sections, error);
         for (const link of live.links || []) showWire(link, false);
       }
@@ -1543,15 +1481,9 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
       paintAll();
       fitHeight();
     },
-    /* Topics the run had not read yet at the point the reader is looking
-       at. Removed rather than blanked: an absent topic is the state this
-       board starts every session in and already paints correctly, so
-       nothing new has to handle it — and leaving the later value would
-       put a reading on screen at a moment the machine had not produced
-       it, which the panels beside it are careful not to do.
-
-       The seek republishes every topic it *does* have a reading for, so
-       moving the cursor forward brings them straight back. */
+    /* Topics the run had not read yet at the cursor, removed so no later value
+       shows at that moment. Absent is every session's starting state, and a
+       seek forward republishes what it has. */
     setUnread(topics) {
       for (const topic of topics || []) {
         if (!latest.delete(topic)) continue;

@@ -1,12 +1,6 @@
-/* Design tokens — the single palette shared with the design mock this UI
-   came from (local-only). Names and values are identical on both
-   sides so a colour decision is made exactly once; a contract test
-   compares them. Nothing but custom properties and the theme switch
-   belongs in this file.
-
-   The default block is the light theme; the workbench boots with
-   data-nv-theme="dark" on <html>, so the dark block below is what a
-   first-time visitor sees. */
+/* Design tokens: the single palette, custom properties and the theme switch
+   only. The default block is light; the workbench boots with
+   data-nv-theme="dark" on <html>, so the dark block is what a first visit shows. */
 :root{
   /* light (default) */
   --bg:#eef1f4; --panel:#ffffff; --raised:#f4f7f9; --sunken:#e8edf1;

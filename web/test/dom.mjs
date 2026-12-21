@@ -1,16 +1,6 @@
-/* A DOM small enough to read.
-
-   The workbench views are plain functions over elements: they build
-   nodes, set text, and read back a handful of properties. What a test
-   of them needs is a tree with identity, not a browser — so this is the
-   tree, and every member below is one some module under test actually
-   touches. jsdom would be a large dependency answering the same
-   question, and its fidelity is precisely what is not in doubt here.
-
-   Where a browser's behaviour would otherwise hide a fault it is copied
-   rather than approximated: a <select> reports its first option's
-   value, because a test that had to set it by hand would pass over a
-   picker the page never populated. */
+/* A DOM small enough to read: a tree with identity, holding only members some
+   module under test touches. Where a browser's behaviour would hide a fault it
+   is copied, not approximated: a <select> reports its first option's value. */
 
 class Style {
   constructor() {

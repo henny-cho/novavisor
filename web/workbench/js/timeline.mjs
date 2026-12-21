@@ -1,21 +1,7 @@
 /* The time axis: what the firmware recorded, in the order it happened.
  *
- * The board answers "what is the machine doing"; this answers "in what
- * order did it do it". That is the ring's one unique product, and until
- * now it reached the browser only as counts — `vgic.bind -> +111us
- * inject -> +325us eoi` existed in the CLI and nowhere a reader could
- * see it.
- *
- * Drawn on a canvas because the board's per-batch layout budget is
- * zero rects, and a few thousand marks as DOM nodes would spend it many
- * times over. A canvas costs one size query and forces no layout.
- *
- * The canvas is an output, never the storage. Live following moves the
- * x mapping every frame and a resize rescales it, so a strip that kept
- * its history in already-painted pixels would lose it the first time
- * the window changed and — since following only ever asks for the tail
- * — would never get it back. Records are held here and every frame is
- * drawn from them.
+ * Drawn on a canvas, which costs one size query and no layout, from records
+ * held here: the canvas is output, never storage.
  */
 
 import { micros } from "./format.mjs";
@@ -26,11 +12,9 @@ import { micros } from "./format.mjs";
 const HOLD = 1 << 16;
 /* How often following asks for what has arrived since last time. */
 const FOLLOW_MS = 250;
-/* Resolution asked for when the point is to get the records rather than
-   a picture of them: a response carries records *or* density, never
-   both, so asking high costs nothing and just means "enumerate these if
-   you can". The ceiling is the bridge's and travels with the topology —
-   a copy of the number here is a copy to drift from. */
+/* Resolution asked for when the point is the records: a response carries
+   records or density, never both, so asking high only means "enumerate if you
+   can". The real ceiling is the bridge's and travels with the topology. */
 const FALLBACK_BUCKETS = 4096;
 /* How much of the recent past a following strip shows. Following means
    following the end, so the window is a duration rather than "whatever
@@ -45,11 +29,8 @@ const GUTTER = 96; /* lane captions */
 const MARK_W = 2;
 /* How far off a mark a click may land and still mean it. */
 const SLACK_PX = 6;
-/* Playback pacing. The order is exact and the real gap is always
-   printed; what is compressed is idle time, because a run replayed at
-   its true rate is either a blur or a wait, and one replayed at even
-   spacing lies about the timing. Between these two bounds the delay
-   tracks the real gap, so a burst still reads as a burst. */
+/* Playback pacing: the delay tracks the real gap within these bounds, so idle
+   time is compressed while a burst still reads as a burst. */
 const STEP_MIN_MS = 90;
 const STEP_MAX_MS = 900;
 
@@ -79,11 +60,9 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
   let cpus = 1; /* cores the board published; a span lane holds one sub-lane each */
   let ceiling = FALLBACK_BUCKETS; /* what the bridge will answer in */
   let span = null; /* what the bridge still holds */
-  /* A chosen window is kept apart from the follow tail. The tail is
-     append-only in arrival order, which is time order because the drain
-     merges the rings by CNTPCT; dropping an older window into it would
-     make the newest record an old one and send following back to
-     re-fetch everything since. */
+  /* A chosen window is kept apart from the follow tail, which is append-only
+     in time order; an older window dropped into it would send following back
+     to re-fetch everything since. */
   let chosen = null; /* {from,to,cols} for an explicit window */
   let dense = null; /* that window too busy to enumerate: {from,to,hist} */
   let follow = true;
@@ -283,11 +262,8 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
 
   function tick() {
     if (!follow || !span || !span.n) return;
-    /* From the present when there is nothing held yet. Asking from the
-       start of the history instead would ask for the whole run, come
-       back as density every time because a run does not fit in a
-       screenful of columns, and never leave the client holding a single
-       record to draw a mark from. */
+    /* From the present when nothing is held: asking from the history's start
+       asks for the whole run, which always comes back as density. */
     const from = held_count() ? newest() + 1 : span.to;
     if (span.to < from || pending === span.to) {
       schedule();
@@ -329,14 +305,8 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
     return { from: Math.max(first, last - width), to: Math.max(last, first + 1) };
   }
 
-  /* Where everything is, in one place and one unit.
-     The paint works in device pixels and a pointer arrives in CSS
-     pixels, so the same three numbers — gutter, plot width, lane height
-     — were being derived twice with a factor between them. Two
-     derivations of one geometry drift the moment either is edited, and
-     the symptom is a click that selects something other than what the
-     reader aimed at. `scale` is the only place the two unit systems
-     meet: `1` answers in CSS pixels, the device ratio in device ones. */
+  /* All geometry in one place: `scale` is where the two unit systems meet,
+     1 for CSS pixels (the pointer) and the device ratio for the paint. */
   function geometry(scale) {
     const box = canvas.getBoundingClientRect();
     const width = Math.max(1, box.width * scale);
@@ -417,11 +387,8 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
      lookup rather than a scan of the lane list. */
   let laneByCode = new Map();
 
-  /* The bins, kept between paints: a following strip repaints several
-     times a second and their shape moves only when a lane appears or
-     the canvas resizes, both of which the key catches. `owner` is not
-     cleared — it is read only where a count from this pass put
-     something. */
+  /* The bins, kept between paints and rebuilt only when lanes or the canvas
+     change. `owner` is not cleared; only cells this pass counted are read. */
   let bins = null;
   function binsFor(columns) {
     if (!bins || bins.columns !== columns || bins.rows !== lanes.length) {
@@ -437,12 +404,8 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
     return bins;
   }
 
-  /* Records binned into the columns the strip actually has.
-     One path for every zoom, because the alternative is a mode switch
-     that draws two hundred events per pixel as two hundred overlapping
-     marks — a solid block, which reads as "continuously busy" whether
-     it was two events or two thousand. Sparse windows fall out of the
-     same arithmetic as single ticks. */
+  /* Records binned into the strip's columns, one path for every zoom, so a
+     dense window reads as counts rather than a solid block of marks. */
   function bin(window_, columns) {
     const width = Math.max(1, window_.to - window_.from);
     const { counts, owner } = binsFor(columns);
@@ -545,20 +508,9 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
     context.fillRect(Math.round(x), 0, Math.max(1, at.scale), at.height);
   }
 
-  /* Records that cover a stretch rather than an instant, drawn as the
-     stretch. A gap's whole content is how much of the axis nothing was
-     watching, and a two-pixel tick at its far end says the opposite —
-     that the strip either side of it is continuous.
-
-     A lane is split into one sub-lane per core, hatched in that core's
-     colour. Stretches on different cores overlap in time, so one band
-     per lane would stack them and a run of switches would read as a
-     solid block rather than a gantt of who held which core.
-
-     Painted before the marks, so a mark that survived inside a busy
-     window still sits on top. A `from` of zero means the hole opened
-     before anything was recorded, so the band runs off the left edge
-     rather than claiming a start it does not have. */
+  /* Records covering a stretch are drawn as the stretch, one hatched sub-lane
+     per core, under the marks. A `from` of zero means the hole opened before
+     anything was recorded, so the band runs off the left edge. */
   function bands(window_, at, colours) {
     if (!lanes.some((id) => byId.get(id)?.span)) return;
     const width = Math.max(1, window_.to - window_.from);
@@ -607,15 +559,9 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
     return lanes[Math.floor((event.clientY - box.top) / geometry(1).lane)] ?? null;
   }
 
-  /* Nearest in time, within the lane the pointer is on and within a few
-     pixels of it. Marks are two pixels wide, so demanding an exact hit
-     would put the fields out of reach of a mouse — but an unbounded
-     nearest answers a click on empty space with a record from the far
-     side of the strip, and in a window shown as density it would answer
-     every click with the same one.
-
-     A position, so the click moves the cursor straight to it rather
-     than building a record and searching for where it came from. */
+  /* Nearest in time within the pointer's lane and a few pixels: an exact hit
+     is out of a mouse's reach, an unbounded one answers empty space with a
+     far record. A position, so the cursor moves straight to it. */
   function nearest(rows, ts, lane, slack) {
     let best = -1;
     let distance = slack;
@@ -635,25 +581,14 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
 
   /* ---------------- selection ---------------- */
 
-  /* One cursor over the records on screen, moved three ways: a click,
-     an arrow key, and playback. Sharing it keeps the caption, the focus
-     and the grade badge to one path.
-
-     The cursor holds the *record*, not an index into the list it came
-     from. That list is derived from the window and rebuilt on demand, so
-     a resize, a drag or an arriving batch changes it and a stored index
-     would then name a different record than the caption did.
-
-     "The next one" stays answerable: rebuild the list, find where this
-     record sits in it, and move. */
+  /* One cursor over the records on screen, shared by click, key, tour and
+     playback. It holds the record, not an index: the list is rebuilt from the
+     window, so "the next one" re-finds the record and moves. */
   let picked = null; /* the record the cursor is on */
   let playing = null; /* the playback timer */
 
-  /* The half-open index range covering [from,to] in whichever buffer is
-     answering. Both arrive in time order — the drain merges the rings
-     by CNTPCT and a bounded batch always advances — so a window is a
-     contiguous stretch to be found rather than a set to be filtered
-     for, and nothing here sorts. */
+  /* The half-open index range covering [from,to] in whichever buffer answers.
+     Both are in time order, so a window is found by search and never sorted. */
   function range(count, tsAt, from, to) {
     const seek = (want) => {
       let low = 0;
@@ -674,19 +609,9 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
      so there is none to answer for. */
   const EMPTY_CURSOR = { n: 0 };
 
-  /* The marks on screen: their positions in whichever buffer is
-     answering for the window, in time order. One reader for the three
-     that ask which marks are there — a click, a gap band, and the
-     cursor — so none of them can disagree about what is drawn.
-
-     Positions, not records. A step needs a count and a place in it, so
-     one record is built — the one the cursor lands on — plus its two
-     neighbours for the caption.
-
-     Filtered to what the catalogue names, since that is what `bin()`
-     draws — an uncatalogued record would be an invisible mark that a
-     step lands on and playback stops dead at, with nothing to caption
-     it. A firmware hook ahead of this UI produces them. */
+  /* The marks on screen as positions in the answering buffer, one reader for
+     click, gap band and cursor. Filtered to the catalogue as `bin()` is, so no
+     step lands on an invisible mark. */
   function onScreen() {
     const window_ = bounds();
     if (!window_) return EMPTY_CURSOR;
@@ -732,11 +657,9 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
     return -1;
   }
 
-  /* A record and what the catalogue says about it. The one place the
-     two are joined, so a fact the bridge publishes per event reaches
-     every consumer of a mark by being named here once. `stop` is such a
-     fact: the catalogue names lanes the firmware has no symbol for, and
-     those cannot be halted at. */
+  /* A record joined with what the catalogue says about it, in one place, so a
+     per-event fact reaches every consumer of a mark; `stop` says the firmware
+     has a symbol to halt at. */
   function named(record) {
     const entry = record && byCode.get(record.code);
     if (!entry) return null;
@@ -818,15 +741,8 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
     return false;
   }
 
-  /* Everything a path actually carried this run, in the order it
-     carried it.
-     Not a new mechanism. The bridge already answers a window filtered
-     by event; the cursor already walks whatever the window returned.
-     A tour is those two composed, which is why the board gained a
-     click and this file gained no second way to draw a record.
-
-     It replaces a scripted chain of numbered hops. A script can be
-     wrong about the machine; a recording cannot be wrong about itself. */
+  /* Everything a path carried this run, in order: the bridge's event-filtered
+     window walked by the same cursor, so a tour adds no second way to draw. */
   let touring = null; /* the request in flight, so its answer can start it */
   function tour(eventIds, label) {
     if (!span || !span.n || !eventIds.length) return false;

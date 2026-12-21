@@ -1,21 +1,6 @@
-/* What the workbench UI is not allowed to say.
-
-   The page ships without a bundler, so nothing between an editor and a
-   browser reads it. These rules are the checks that used to be regular
-   expressions over the source text: a real parser tells a literal from
-   a comment, and an operator from the same characters inside a string,
-   so each rule below states one contract and nothing near it.
-
-   `no-undef` is here for the same reason and is the most basic of
-   them: a free identifier stays unresolved until a browser reaches the
-   line. A refactor that moves a symbol and leaves a call behind ships,
-   and the first thing to notice is the reader.
-
-   Every rule is a contract about *where a fact lives*. The bridge owns
-   the machine's vocabulary — badges, addresses, sample rates, the stop
-   catalogue — and publishes it in the topology snapshot; a copy typed
-   into a module is a second answer that drifts the day the first one
-   moves, with nothing on screen to say which is stale. */
+/* What the workbench UI is not allowed to say: the bridge publishes the
+   machine's vocabulary in the topology, so a copy typed into a module is a
+   second answer that drifts. `no-undef` catches what no browser reached yet. */
 
 import { readFileSync } from "node:fs";
 

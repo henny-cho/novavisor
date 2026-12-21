@@ -1,19 +1,7 @@
-/* What the workbench UI costs, measured in a browser against the page
-   itself.
-
-   The page is served and loaded unmodified; only `WebSocket` is stubbed,
-   so every scenario below is the real client handling a real frame batch
-   rather than a rehearsal of one. Node's test DOM is a tree with no
-   style engine and cannot answer this: much of what a batch costs is the
-   layout it leaves behind, and that is where the surprises have been.
-
-   Each scenario reports the two halves apart — the script the batch runs,
-   and the style and layout it leaves for the next frame — because a fix
-   for one is not a fix for the other. `share` is the number that says
-   whether the UI keeps up: cost times the rate the bridge really
-   publishes at, as a fraction of one core.
-
-   Prints JSON. What counts as too slow is the caller's to say. */
+/* What the workbench UI costs in a real browser: the page served unmodified,
+   only `WebSocket` stubbed. Script and leftover style/layout are reported
+   apart; `share` is cost times the real publish rate, as a fraction of one
+   core. Prints JSON, and what counts as too slow is the caller's to say. */
 
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
@@ -158,13 +146,8 @@ function scenarios() {
 }
 
 /* A session that has been running a while: the board built, the strip
-   holding records, and both logs filled past their caps.
-
-   Filled deliberately rather than left to whatever a scenario before it
-   appended. The logs cost what they cost by the row, so a page whose
-   panes are half full answers a different question depending on which
-   scenario ran first — and the answer worth having is the steady one a
-   long session reaches and stays at. */
+   holding records, and both logs filled past their caps on purpose, so every
+   scenario measures the steady state rather than whatever ran before it. */
 const OVER_CAP = 8000;
 
 function session() {
@@ -262,12 +245,9 @@ async function main() {
     }),
   ];
 
-  /* The memory view with an answered walk on screen, moved by the S-layer
-     frames of the run it sits in. On fresh pages like connect: the shared
-     session page is never sent a probe answer, so its walk is never
-     shown, and a scenario that measured it there would measure nothing.
-     What matters is the steady frame after the answer — the walk itself
-     belongs to the answer and must not be rebuilt by them. */
+  /* The memory view with an answered walk on screen, moved by S-layer frames.
+     Run on fresh pages: the shared page never gets a probe answer. What is measured is an S-layer
+     frame after the answer, which must not rebuild the walk the answer drew. */
   const walking = [];
   const walkFrames = [
     wire.topology(),

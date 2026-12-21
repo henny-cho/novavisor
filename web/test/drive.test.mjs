@@ -1,12 +1,6 @@
-/* The one panel that acts on the machine.
-
-   It holds no list of opcodes: the run publishes a row per op it
-   carries out, saying how many arguments it reads and what each one
-   means and accepts, and the controls follow. So the questions worth
-   asking are what it builds from a given answer, what it sends when
-   pressed, and when it declines to build again. That last one is not
-   cosmetic: the topology is republished whenever anything on it moves,
-   and a rebuild on each would clear the INTID a reader had just typed. */
+/* The one panel that acts on the machine: what it builds from the published
+   op rows, what it sends when pressed, and when it declines to rebuild, since
+   a republished topology must not clear the INTID a reader just typed. */
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";

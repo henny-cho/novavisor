@@ -1,16 +1,6 @@
-/* A value arriving must never make the browser reflow.
-
-   The board separates measuring from writing: geometry is read in one
-   seam and cached there, and everything a topic can reach only writes
-   text. A single getBoundingClientRect on that path costs a forced
-   layout per changed value — fourteen a batch before the split — and
-   nothing on screen looks wrong when it happens.
-
-   Naming the draw-path entry points is not enough on its own: a helper
-   two calls down measures just as expensively. So the check is a walk
-   of the module's own call graph from those entries. The walk stops at
-   the seam, where the module is supposed to measure and where it caches
-   what it read — a module with nothing to measure names no seam. */
+/* A value arriving must never make the browser reflow: from each draw-path
+   entry this walks the module's own call graph and reports any layout read it
+   reaches, stopping at the seam where measuring happens and is cached. */
 
 const holder = (functions, name, node) => {
   const found = functions.get(name);

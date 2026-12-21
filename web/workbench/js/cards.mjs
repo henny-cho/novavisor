@@ -1,6 +1,6 @@
 /* VM cards: one per guest in the topology snapshot, each showing what the
-   bridge actually knows at M1 — identity, vCPU count, console volume and
-   the last line that guest printed. No state is inferred here. */
+   bridge knows of it — identity, vCPU count, console volume and the last
+   line that guest printed. No state is inferred here. */
 
 import { clear, el, vmAccent, vmSlot } from "./format.mjs";
 import { hostsGuest } from "./world.mjs";

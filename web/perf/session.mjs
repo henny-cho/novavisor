@@ -1,11 +1,6 @@
-/* A run as the wire delivers it.
-
-   Every frame here is one the bridge really sends, in the shape its
-   protocol states, so what the measurement drives is the client's own
-   handling rather than a rehearsal of it. The machine comes from the
-   bridge; what is written here is the run over it — two guests, a boot
-   burst, a drain — a demo's numbers rather than a stress test's, because
-   a tool that measures a run nobody makes reports a cost nobody pays. */
+/* A run as the wire delivers it: bridge frames in the protocol's own shape,
+   over two guests, a boot burst and a drain. A demo's numbers rather than a
+   stress test's, so the cost measured is one a real run pays. */
 
 const US = 1_000;
 let seq = 0;

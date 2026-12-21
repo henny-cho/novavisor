@@ -1,13 +1,6 @@
-/* Drive: asking the machine for an event instead of waiting for one.
-
-   The controls are built from what the machine published: one row per
-   op it carries out, saying how many arguments it reads and what each
-   one means and accepts. Nothing here holds a list of opcodes, so an op
-   added to the firmware arrives as a control without this file moving.
-
-   Nothing here confirms a command. The bridge reports only what could
-   not be sent; what could is answered by EL2 with a trace record, which
-   is what puts the instruction and its consequences on one axis. */
+/* Drive: asking the machine for an event instead of waiting for one. Controls
+   follow the op rows the machine published, so no opcode list lives here, and
+   a sent command is answered by EL2's trace record, not by the bridge. */
 
 import { clear, el } from "./format.mjs";
 
@@ -111,14 +104,9 @@ export function createDrive({ root, note, send }) {
       for (const control of buttons) control.disabled = !live;
     },
 
-    /* What this run accepts, from the topology. Absent means the
-       firmware placed no ring, and the panel says so — controls that
-       quietly do nothing are what this milestone exists to remove.
-
-       Rebuilt only when that answer changes. The topology is
-       republished whenever anything on it moves (the page tables land,
-       an edge is regraded), and rebuilding on each would clear the
-       INTID a reader had just typed. */
+    /* What this run accepts, from the topology; absent means no command ring,
+       and the panel says so. Rebuilt only when that answer changes, since the
+       topology republishes often and a rebuild clears a typed INTID. */
     setWorld(topology) {
       const command = topology?.command;
       const ops = Array.isArray(command?.ops) ? command.ops : null;
@@ -145,13 +133,8 @@ export function createDrive({ root, note, send }) {
     },
 
 
-    /* EL2's own verdict, arriving as a trace record like everything
-       else the machine says — so a refusal reads the way an acceptance
-       does. Shown beside the wait, which is the other half of the same
-       contract and would otherwise vanish at the first command.
-
-       Trailing zeros are dropped, interior ones kept: `spi 0 33` names
-       VM 0, where `mark 1 0` says nothing the tag did not. */
+    /* EL2's own verdict, shown beside the wait. Trailing zero arguments are
+       dropped and interior ones kept: `spi 0 33` names VM 0. */
     answered(record) {
       if (!record || !world) return;
       const args = [record.a, record.b];

@@ -1,21 +1,6 @@
-/* Panel drawer: live tables fed by S-layer snapshot topics. Values render
-   exactly as decoded (field names come from the firmware's own debug
-   info); the only display rule is that a saturated 64-bit sentinel reads
-   as "—". Panels re-render from the latest per-topic value, so frame
-   order and rate never matter here.
-
-   Which drawer a reading goes in is its own topic name: the manifest
-   spells every topic `subsystem.thing`, so the prefix is the drawer and
-   a topic the bridge adds arrives in a named drawer with nothing
-   written here. A drawer may override the drawing — the seven below
-   join several topics into one table — and whatever an override leaves
-   follows it as the shape the bridge sent.
-
-   Drawers are independent toggles rather than tabs: the sizes differ by
-   an order of magnitude (Sysreg is ten rows and only moves on a pause,
-   the context dump is forty), so which ones fit together is the
-   reader's call, not a fixed cap. Only visible drawers render, and only
-   those a changed topic actually feeds. */
+/* Panel drawer: live tables re-rendered from the latest value per S-layer
+   topic. A topic's prefix names its drawer, overrides join several topics,
+   and drawers toggle independently; only visible ones a change feeds render. */
 
 import { clear, el, elapsed, enumName, micros, signed, stamp } from "./format.mjs";
 import {
@@ -38,16 +23,8 @@ const drawerOf = (topic) => topic.split(".")[0];
 
 export function createPanels({ tabs, host }) {
   const latest = new Map(); // topic -> {value, ts, at, src}
-  /* Where a reading sits on the firmware's own clock, and what it is
-     placed against.
-
-     The publisher stamps every slot with the counter the trace records
-     carry. Arrival time answers a different question — when this process
-     got to the reading — and differs by the poll interval and the decode.
-
-     With a mark selected the reference is that mark, so a panel says
-     whether what it shows predates the moment the reader clicked. With
-     none it is the newest reading held, so a lagging panel says so. */
+  /* Readings are placed on the firmware's own counter, against the selected
+     mark or, with none, the newest reading held, so a lagging panel shows. */
   let counterHz = 0;
   let reference = null;
   /* Per topic, the mask of what moved between the last two stops.
@@ -564,11 +541,9 @@ export function createPanels({ tabs, host }) {
     return found;
   }
 
-  /* How old a shadow of hardware registers is, against the copy that
-     carried it. Which topic dates which is the manifest's to say, so it
-     arrives on the topology rather than being spelled here. Both stamps
-     are the firmware's counter, so the difference is the machine's own;
-     zero means the slot has never held a guest. */
+  /* How old a shadow of hardware registers is against the copy that carried
+     it. The manifest names which topic dates it; zero means the slot never
+     held a guest. */
   function shadowAge(topic, slot) {
     const dater = observations[topic]?.as_of;
     if (!dater) return null;
@@ -636,11 +611,8 @@ export function createPanels({ tabs, host }) {
           nodes.body.append(generic(held));
         }
       } catch (error) {
-        /* Nothing escapes: a throw here would leave the dirty set
-           uncleared and freeze this drawer for the session. What failed
-           is printed rather than guessed at — a bare cell is a fault in
-           this file, and anything else is as likely to be one as it is
-           to be a shape decoded out of live guest RAM. */
+        /* Nothing escapes: a throw would leave the dirty set uncleared and
+           freeze this drawer for the session, so the failure is printed. */
         console.error("panel render failed", id, error);
         const said = error instanceof BareCell
           ? "이 표는 값의 출처를 잃었다 — 패널 코드의 결함이다"
@@ -678,12 +650,8 @@ export function createPanels({ tabs, host }) {
       /* Absent on the first stop of a run; `false` or `{}` when a stop
          genuinely moved nothing, which is a different answer. */
       if (data.changed !== undefined) moved.set(frame.topic, data.changed);
-      /* Coalesced to one render per flush window, and only for the
-         drawers this topic actually feeds — its own bundle plus every
-         drawer whose override reads it: six topics at 20 Hz would
-         otherwise rebuild the same table over a hundred times a second,
-         throwing away hover, text selection and the slot picker each
-         time. Every drawer still draws the newest value. */
+      /* Coalesced to one render per flush window, and only for the drawers
+         this topic feeds: its own bundle and every override that reads it. */
       for (const id of interest.get(frame.topic) ?? []) {
         if (visible.has(id)) dirty.add(id);
       }
@@ -694,11 +662,6 @@ export function createPanels({ tabs, host }) {
       for (const id of dirty) render(id);
       dirty.clear();
     },
-    /* Topics with no reading at the cursor's moment. Held rather than
-       cleared, so moving the cursor back and forth costs nothing — and
-       drawn as "not yet read", because the alternative is leaving a
-       later value on screen at a moment the machine had not produced
-       it, which is the one thing a cursor exists to prevent. */
     /* The rate the stamps are in, from the trace summary. Without it a
        stamp is a number, not a moment. */
     setClock(hz) {
@@ -714,6 +677,8 @@ export function createPanels({ tabs, host }) {
       reference = next;
       renderAll();
     },
+    /* Topics with no reading at the cursor: held rather than cleared, so the
+       cursor moves for free, and drawn as unread so no later value shows. */
     setUnread(topics) {
       unread = new Set(Array.isArray(topics) ? topics : []);
       for (const id of visible) dirty.add(id);

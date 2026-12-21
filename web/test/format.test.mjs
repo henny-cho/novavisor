@@ -150,8 +150,8 @@ describe("budgetWords", () => {
 
   it("decides once whether there is a stall, for the line and the tooltip", () => {
     /* The first looks of a run: a stall measured before a rate has been.
-       The line used to drop it on the rate, and the tooltip to explain
-       it on the gap — two gates on one budget, disagreeing. */
+       One gate decides it for both the line and the tooltip, so the two
+       cannot disagree on one budget. */
     const early = { capacity: 4096, peak_rate: 0, worst_gap_ms: 12.0, worst_cpu_ms: 1.0, gaps: { 50: 1 } };
     const words = budgetWords(early);
     assert.equal(words.text, "링 4096건 · 최악 정체 12ms (1/1) · 미실행 92%");

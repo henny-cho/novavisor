@@ -47,12 +47,9 @@ export function createEvents({ list, filters, resetButton, clearButton }) {
     filters.classList.toggle("narrowed", narrowed !== null);
   }
 
-  /* Everything after `ts` is the future of wherever the reader is
-     looking. Hidden, not dropped: the cursor moves both ways.
-
-     Only the rows between the old cut and the new one changed side, and
-     the stream walks to them; the badge filter has not moved, so the
-     rest already show what `shows` would say. */
+  /* Hide everything after `ts`, the future of where the reader is looking,
+     without dropping it: the cursor moves both ways. Only rows that changed
+     side are touched, since the badge filter has not moved. */
   function cutAt(ts) {
     stream.cutTo(ts, (row) => {
       row.hidden = !shows(row);

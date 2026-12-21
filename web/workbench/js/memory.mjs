@@ -1,14 +1,6 @@
-/* Memory Map view: what an address means on this machine, read off the
-   page tables the run built.
-
-   Nothing here decodes a descriptor or knows where a level's index sits.
-   Rows arrive carrying the span they cover and the permissions they
-   grant, because that encoding has one source — the headers the
-   hypervisor compiles.
-
-   A row is a run of slots: mapping a region leaves hundreds of entries
-   differing only in output address, and the bridge folds them before
-   they travel. */
+/* Memory Map view: what an address means on this machine, read off the page
+   tables the run built. Rows arrive decoded and folded by the bridge, so
+   nothing here knows a descriptor's encoding. */
 
 import { clear, el, elapsed, micros } from "./format.mjs";
 import { observationOf } from "./world.mjs";
@@ -183,12 +175,9 @@ export function createMemory({ pick, form, input, note, body, request }) {
     }
   }
 
-  /* How old the root a live walk started from was. The answer names
-     both the topic that dates it and the slot, so nothing here decides
-     either; both stamps are the firmware's counter, so the difference
-     is the machine's own. A guest's root is a shadow of a register,
-     refreshed when the guest traps, and an answer that showed only
-     where it landed would be presenting a copy as the present. */
+  /* How old the walk's root was, on the firmware's own counter. A guest's
+     root is a shadow refreshed when the guest traps, so showing only where
+     the walk landed would present a copy as the present. */
   function rootAge(rooted) {
     if (!rooted || !counterHz) return null;
     const stamps = readings.get(rooted.as_of);
@@ -358,11 +347,8 @@ export function createMemory({ pick, form, input, note, body, request }) {
 
     accepts: (topic) => TOPICS.has(topic),
 
-    /* An S-layer reading, in the shape every panel takes one. The map
-       does not change under a run; what a stream may do does. Stored,
-       never drawn: the batch's settle below is the only caller that
-       paints a live frame, so ten reads a second cost one redraw of the
-       two small sections rather than a rebuild of the whole walk. */
+    /* An S-layer reading, stored and never drawn here: only the batch's
+       settle paints, redrawing two small sections rather than the walk. */
     apply(frame) {
       if (frame.kind !== "snapshot") return;
       const values = frame.data?.values;
