@@ -45,23 +45,24 @@ class ProfileDataTest(unittest.TestCase):
     def test_each_board_names_profiles_the_file_declares(self):
         """A manifest pointing at a profile that is gone breaks configure.
 
-        A variant board includes the manifest of the machine it varies, so its declarations are that
-        manifest's as well.
+        A variant board includes the manifest of the machine it varies, so it inherits that manifest's
+        profiles unless it sets its own after the include.
         """
+
+        def declared(manifest: Path, key: str) -> list[str]:
+            return [
+                line.split('"')[1]
+                for line in manifest.read_text().splitlines()
+                if f"NOVA_BOARD_{key}_CPU_PROFILE" in line
+            ]
+
         for manifest in sorted(REPO.glob("src/hal/board/*/board.cmake")):
-            text = manifest.read_text()
-            machine = config.board_machine_dir(manifest.parent.name)
-            if machine != manifest.parent:
-                text += "\n" + (machine / "board.cmake").read_text()
+            machine = config.board_machine_dir(manifest.parent.name) / "board.cmake"
             for kind, key in (("build", "BUILD"), ("runtime", "RUNTIME")):
-                declared = [
-                    line.split('"')[1]
-                    for line in text.splitlines()
-                    if f"NOVA_BOARD_{key}_CPU_PROFILE" in line
-                ]
+                effective = declared(manifest, key) or declared(machine, key)
                 with self.subTest(board=manifest.parent.name, kind=kind):
-                    self.assertEqual(len(declared), 1, "each board picks exactly one")
-                    self.assertIn(declared[0], cpu_profiles.names(kind))
+                    self.assertEqual(len(effective), 1, "each board picks exactly one")
+                    self.assertIn(effective[0], cpu_profiles.names(kind))
 
     def test_the_old_free_form_cpu_strings_are_gone(self):
         """Three declarations were the defect; leaving one keeps it."""

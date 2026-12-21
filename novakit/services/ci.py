@@ -25,8 +25,8 @@ RUNTIME_PRESETS = (
     "aarch64-n1-on-n1-release",
 )
 # Where a failing lane may have left something worth keeping: every tree
-# it builds, plus the firmware profile's.
-EVIDENCE_PRESETS = (config.HV_PRESET, *RUNTIME_PRESETS, "aarch64-n1sdp-release")
+# it builds, the firmware profiles' included.
+EVIDENCE_PRESETS = (config.HV_PRESET, *RUNTIME_PRESETS, *(profile.preset for profile in tfa.PROFILES.values()))
 EVIDENCE = report.ArtifactPaths(config.BUILD_ROOT / "ci-evidence")
 
 
@@ -157,7 +157,8 @@ def _measurement() -> int:
 
 
 def _firmware_chain() -> int:
-    tfa.build_profile("n1sdp")
+    # The N1SDP deliverable is the FIP: TF-A for that platform around the BL33, whose copy inside reads back equal.
+    tfa.package_platform("n1sdp", tfa.build_profile("n1sdp"))
     return tfa.verify_chain(build_only=False)
 
 

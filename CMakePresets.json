@@ -86,7 +86,7 @@
     {
       "name": "aarch64-qemu-tfa-release",
       "displayName": "QEMU TF-A Chain Release",
-      "description": "BL33 image for the real TF-A chain on QEMU virt (firmware handoff smoke)",
+      "description": "BL33 image for the real TF-A chain on QEMU virt, on the N1 core of the board it stands in for",
       "inherits": "aarch64-base",
       "binaryDir": "${sourceDir}/build/aarch64-qemu-tfa-release",
       "cacheVariables": {
