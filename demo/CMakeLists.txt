@@ -2,7 +2,7 @@
 #
 # This is an independent CMake project (not part of the hypervisor build).
 # It uses the same aarch64-none-elf cross toolchain but targets EL1
-# (no hypervisor CIB/ETL dependencies, no -fno-rtti/-fno-exceptions since
+# (no hypervisor cib dependency, no -fno-rtti/-fno-exceptions since
 # all demos are C).
 #
 # Invoked by ./nova demo build and verify.

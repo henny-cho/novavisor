@@ -77,7 +77,7 @@ function(nova_add_guest_project)
         nova_arch
         nova_platform
         ${NOVA_COMPONENTS}
-        cib etl
+        cib
         nova_warnings
         -Wl,--start-group -lgcc -lc -Wl,--end-group
     )

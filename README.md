@@ -2,7 +2,7 @@
 
 NovaVisor is a C++23-based, component-assembled embedded multi-core hypervisor that pursues zero-cost abstraction by eliminating runtime callback overhead. It targets ARM64 (AArch64) / EL2 bare-metal; the QEMU `virt` board is the primary development target, with real-hardware ports (Raspberry Pi 4 / i.MX8) on the roadmap.
 
-Core technologies: Intel `compile-time-init-build (cib)` for static composition, ETL for heap-free containers, C++23 freestanding standard library (`std::expected`, `std::span`, `std::mdspan`), and the ARM GNU cross toolchain `aarch64-none-elf-gcc` 15.2.Rel1.
+Core technologies: Intel `compile-time-init-build (cib)` for static composition, fixed-capacity containers with no heap, C++23 freestanding standard library (`std::span`, `std::optional`, `std::array`), and the ARM GNU cross toolchain `aarch64-none-elf-gcc` 15.2.Rel1.
 
 ---
 

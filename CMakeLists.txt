@@ -103,7 +103,7 @@ if(CMAKE_CROSSCOMPILING)
     # Silence CPM version-mismatch warnings from CIB's transitive deps.
     nova_pin_cib_transitive_packages()
 
-    # 1. Intel compile-time-init-build (cib)
+    # Intel compile-time-init-build (cib)
     # Pinned to the commit before cib main adopted add_versioned_package(URI ...)
     # keyword syntax, which the bundled cicd-repo-infrastructure@3e2bef0 does not
     # yet forward to CPM — causing CPM NAME inference to fail for boost_mp11.
@@ -123,16 +123,6 @@ if(CMAKE_CROSSCOMPILING)
     if(TARGET fmt)
         set_target_properties(fmt PROPERTIES EXCLUDE_FROM_ALL TRUE)
     endif()
-
-    # 2. Embedded Template Library (ETL)
-    # Pinned to a specific commit for reproducible builds. Upstream tag 20.47.1
-    # is the nearest tagged release; this commit is 1 ahead of that tag.
-    message(STATUS "Fetching ETL library...")
-    CPMAddPackage(
-        NAME etl
-        GITHUB_REPOSITORY ETLCPP/etl
-        GIT_TAG 3e4d41ca57de475f4b769320308e80a103c8f5d6
-    )
 
     # Only the selected architecture and board enter the build graph.
     nova_add_board_target()
@@ -168,7 +158,7 @@ if(CMAKE_CROSSCOMPILING)
 else()
     # ===========================================================================
     # Host GTest suite (native build) — header-only utilities that depend
-    # only on <cstdint>, so none of the bare-metal deps (cib/etl) are fetched.
+    # only on <cstdint>, so the bare-metal dependency (cib) is not fetched.
     # ===========================================================================
     enable_testing()
 
