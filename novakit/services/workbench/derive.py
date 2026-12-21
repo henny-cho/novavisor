@@ -1,13 +1,6 @@
-"""Firmware bit encodings, decoded once, on the bridge.
+"""Firmware bit encodings, decoded once on the bridge before they reach the wire.
 
-A raw value that means something other than its number — an all-bits-set
-"none", a packed list register — becomes what it means here, before it
-reaches the wire. Every reader downstream then sees the fact, and none
-of them has to carry a copy of the encoding.
-
-An observation opts in through `Obs.shape`. It is opt-in on purpose: a
-bitmap with every bit set means "all", not "none", and only the
-observation knows which it is.
+An observation opts in through `Obs.shape`, since only it knows whether all-bits-set means "none" or "all".
 """
 
 from __future__ import annotations
@@ -50,12 +43,9 @@ _SPI_BASE = abi.SPI_INTID_BASE
 
 
 def none_if_unset(value: object, info: elfsym.TypeInfo) -> object:
-    """Turn the firmware's all-bits-set "none" into null.
+    """Turn the firmware's all-bits-set "none" sentinel into null, recursively.
 
-    A sentinel such as kNoDeadline is `~0` of its own width, so the width
-    comes from the DWARF type and no constant has to be read twice. Without
-    this a JSON reader has to guess the boundary — past 2^53 the number it
-    receives is not the one sent. A std::optional decodes to null by itself.
+    The sentinel's width comes from the DWARF type, so no constant is read twice.
     """
     if info.kind == "array":
         return [none_if_unset(item, info.element) for item in value]
@@ -74,14 +64,9 @@ def none_if_unset(value: object, info: elfsym.TypeInfo) -> object:
 
 
 def _binding(token: object) -> dict:
-    """The physical interrupt an EoI token is holding open, if any.
+    """Return the physical interrupt an EoI token holds open, or no fields at all when it holds none.
 
-    An absent token is not missing data. Three call sites post a virtual
-    interrupt and only one binds a token — post_spi_tracked, for a device
-    SPI whose physical deactivation is owed until the guest EoIs. A
-    timer or a doorbell has no physical interrupt behind it at all, so
-    the fields are left out rather than nulled: "no physical origin" and
-    "origin unknown" must not look the same.
+    Omitted rather than nulled, so "no physical origin" never looks like "origin unknown".
     """
     if not isinstance(token, dict) or not token.get("generation"):
         return {}
@@ -89,20 +74,7 @@ def _binding(token: object) -> dict:
 
 
 def vgic_inflight(value: object, info: elfsym.TypeInfo) -> object:
-    """The list-register shadow as the interrupts it is carrying.
-
-    Sending the array as it stands would be 128 words a snapshot, nearly
-    all of them zero: the shadow is sized for the architectural maximum
-    of 16 while the machine reports four. What a reader wants is the few
-    entries actually in flight, so only those travel — and the change
-    gate then fires on injections rather than on rewrites that carry the
-    same set.
-
-    The EoI token rides with the register it belongs to. An entry and its
-    physical binding are one fact, and joining them here means no reader
-    has to correlate two topics by slot to learn which silicon an
-    interrupt came from.
-    """
+    """Return, per vCPU, the list registers carrying an interrupt, each joined with its EoI token's binding."""
     del info  # the shape is fixed by the register, not by the type
     per_vcpu = []
     for cpu in value:
@@ -128,17 +100,9 @@ def vgic_inflight(value: object, info: elfsym.TypeInfo) -> object:
 
 
 def vgic_posted(value: object, info: elfsym.TypeInfo) -> object:
-    """SPI tokens bound but not yet taken into a list register.
+    """Return, per VM, the SPI tokens bound but not yet moved into a list register.
 
-    This is one hop of the injection path made directly observable.
-    post_spi_tracked() writes the token here; refill() *moves* it into
-    the vCPU's lr_token, clearing the source. So a valid token is in
-    exactly one of the two places at any instant, and which one says
-    where the interrupt has got to: still pending in the emulated
-    distributor, or already in a register the guest can take.
-
-    Only bound tokens travel, so an idle machine sends an empty list per
-    VM and the change gate emits it once.
+    `refill()` moves a token into `lr_token` and clears it here, so a valid token is in exactly one place.
     """
     del info
     return [
@@ -180,19 +144,9 @@ def vgic_dist(value: object, info: elfsym.TypeInfo) -> object:
 
 
 def trap_syndrome(value: object, info: elfsym.TypeInfo) -> object:
-    """The last trap each vCPU took, as the three words that identify it.
+    """Return each vCPU's last trap as ESR, decoded EC/IL/ISS, FAR and ELR, or None before any trap.
 
-    The Context panel wants all forty registers twice a second; the board
-    wants the syndrome current. One topic cannot serve both, so this one
-    keeps the three words that identify a trap and drops the rest — which
-    makes the faster poll cost less bandwidth than the slower one it
-    split from, not more.
-
-    The class number travels, not a name: the names are the firmware's
-    own enum, published once in the topology.
-
-    Frequency is still not claimed. The firmware latches the last trap
-    per vCPU, so a sample says what happened, never how often.
+    The EC travels as a number the topology names; a latched sample says what happened, never how often.
     """
     del info
     out = []
@@ -236,17 +190,9 @@ def claim_words(value: object, info: elfsym.TypeInfo) -> object:
 
 
 def enum_vocabulary(view: observe.View | None) -> dict[str, dict[int, str]]:
-    """Names for the coded fields the board shows, out of what the build read.
+    """Return names for the coded fields the board shows (`esr_ec`, `lifecycle_phase`) from the build's view.
 
-    A lookup, because reading the enum costs a walk of the whole debug
-    section and the build has already done it — so there is nothing here
-    to cache and nothing to decide about when a cache went stale.
-
-    No image yields nothing rather than failing: the topology is
-    published before the first build finishes, and a class shown as its
-    number is still the truth. So does an image with no such enum in its
-    DWARF — an optimized build inlines away the last variable of the
-    type and the description goes with it.
+    No image, or an enum optimized out of the DWARF, yields no names rather than failing.
     """
     if view is None:
         return {}
@@ -255,15 +201,7 @@ def enum_vocabulary(view: observe.View | None) -> dict[str, dict[int, str]]:
 
 
 def guest_table(value: object, info: elfsym.TypeInfo) -> object:
-    """The guest table as the entries the machine actually built.
-
-    The array is sized for the configuration ceiling and the machine
-    fills a prefix, so a vmid tells a built entry from an unused slot —
-    zero is reserved and the firmware never issues one.
-
-    Only what places a guest travels; entry point, stack and the DTB
-    pointer describe how it starts, which nothing on screen asks.
-    """
+    """Return the guest table entries the machine built (non-zero `vmid`), keeping only what places a guest."""
     del info
     return [
         {
@@ -293,15 +231,10 @@ def timer_heads(value: object, info: elfsym.TypeInfo) -> object:
 
 
 def smmu_streams(value: object, info: elfsym.TypeInfo) -> object:
-    """Stream table entries as what each one lets a device do.
+    """Return each configured stream table entry as what it lets a device do.
 
-    Three states: translating through a VM's own Stage 2 tables, aborted
-    so every transaction is refused, or never configured. The root
-    travels rather than the VM that owns it, because which VM owns which
-    root is published beside this.
-
-    Only configured streams travel — a board declares far more stream IDs
-    than a run assigns, and the rest are an all-zero entry.
+    `translate` with its VMID and Stage 2 root, `abort` (every transaction refused), or `config:<bits>`
+    for any other configuration; unconfigured streams are omitted.
     """
     del info
     ste = translation.STE

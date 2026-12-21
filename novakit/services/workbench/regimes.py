@@ -1,17 +1,7 @@
 """The translation regimes a run has, and the tables behind them.
 
-Two questions, answered separately because their answers change at
-different times. The roster — which regimes exist, where each is rooted,
-what encoding it uses — is read every poll: a guest turns its own MMU on
-long after EL2 built its tables. The copy is read once, and only of the
-regimes whose ground says it can be: those tables are written during EL2
-init and never again, the same fact that lets `nova_stage2_switch`
-retarget VTTBR without invalidating a TLB.
-
-A regime says which of the two it is. The copy rides the topology and
-the walker reads it instead of RAM, which is how a late joiner and a
-replay with no RAM get the same bytes; a regime whose ground moves has
-no copy to ride, so its answer is a reading taken at a moment.
+The roster is re-read every poll (a guest enables its MMU late); EL2's tables, written once in init,
+are copied once.
 """
 
 from __future__ import annotations
@@ -89,19 +79,10 @@ def _regime(
     ground: str = CAPTURED,
     vcpu: int | None = None,
 ) -> dict:
-    """One translation, named for who drives it.
+    """One translation's roster entry, keyed by the VM or vCPU that owns its root register.
 
-    `tables` is the pool behind this root, which is the walk's limit —
-    zero where there is no pool, which is also where there is no tree.
-
-    A regime is keyed by whichever unit owns the register that roots it:
-    VTTBR and a stream table entry are the VM's, TTBR_EL1 is a vCPU's, so
-    two vCPUs of one VM are two regimes and the same address in them is
-    two questions. `space` says so, and `beside` compares only within one.
-
-    `root` is absent for a live ground: the register moves, so what would
-    be on the topology is a value that was true once. It is read at the
-    moment a walk is asked for instead.
+    `tables` is the walk's limit (0: no pool, no tree), `space` the address space `beside` compares
+    within; a live ground has no `root`, which is read when walked.
     """
     who = "el2" if vm is None else f"vm{vm}"
     owner = "EL2" if vm is None else f"VM {vm}"
@@ -168,15 +149,9 @@ def _el2_regime(resolved: dict[str, elfsym.ResolvedSymbol]) -> dict:
 
 
 def _guest_stage1_regimes(reader) -> list[dict]:
-    """Every guest half that is translating right now.
+    """List every guest Stage 1 half translating right now, as `live` regimes without a root.
 
-    Listed only where the guest has left it on — its MMU enabled, that
-    half not disabled, its granule one the architecture defines — because
-    a half the guest told the hardware to fault on is not a regime to
-    offer, and a bank never taken is not a half anyone knows about.
-
-    What is listed is that it exists. Where it is rooted moves with the
-    process the vCPU is running, so it is read when a walk asks.
+    A half counts only with the guest's MMU on, the half enabled and a defined granule.
     """
     listed = []
     for slot, bank in enumerate(reader.read(_BANKS).value or []):
@@ -216,16 +191,7 @@ def _guest_geometry_of(held: dict, high: bool) -> translation.Geometry | None:
 
 
 def roster(reader, resolved: dict[str, elfsym.ResolvedSymbol]) -> list[dict]:
-    """Which regimes this run has, right now.
-
-    Cheap enough to ask every poll, which is the point: EL2's are there
-    from init, and a guest's appear when it enables its own MMU.
-
-    The reader answers both questions a roster asks — bytes at an
-    address for what EL2 built, and the published bank for what a guest
-    turned on — so nothing has to be read for this by somebody else and
-    handed in at whatever rate they read it.
-    """
+    """Return the regimes this run has right now; empty until EL2 has built its Stage 2 tables."""
     if not resolved:
         return []
     stage2 = _stage2_regimes(reader, resolved)
@@ -235,14 +201,9 @@ def roster(reader, resolved: dict[str, elfsym.ResolvedSymbol]) -> list[dict]:
 
 
 def copy_tables(reader, resolved: dict[str, elfsym.ResolvedSymbol]) -> dict | None:
-    """Every table of every captured regime, once, as the wire carries it.
+    """Copy every captured table for the wire: its set words by address, and extents saying where zeros are.
 
-    None for a reader with no image behind it, which resolves nothing and
-    has no map.
-
-    Only words that are set travel; an empty slot is the invalid
-    descriptor and the extents say where the zeros were, so what arrives
-    is the same bytes rather than fewer of them.
+    None for a reader with no image behind it.
     """
     if not resolved:
         return None
@@ -262,17 +223,9 @@ def copy_tables(reader, resolved: dict[str, elfsym.ResolvedSymbol]) -> dict | No
 
 
 class Capture:
-    """A run's topology, kept at the two rates its halves change at.
+    """A run's topology at the two rates its halves change at: the roster every look, the table copy once.
 
-    The roster is a hundredth of a millisecond, and a guest's regimes
-    appear when it enables its own MMU, so it is read every look. The
-    copy is thirteen of the same tables EL2 wrote once during init and
-    never again, so it is read until it lands and then not again. One
-    constructor for both would charge the cheap half the dear one's
-    price on every poll.
-
-    The one place a topology is assembled, so a bridge, a fixture and a
-    scenario are looking at the same thing put together the same way.
+    The one place a topology is assembled, for the bridge, fixtures and scenarios alike.
     """
 
     def __init__(self, reader, resolved: dict[str, elfsym.ResolvedSymbol]):
@@ -285,13 +238,9 @@ class Capture:
         self.topology: dict | None = None
 
     def refresh(self) -> dict | None:
-        """This run's topology, when it reads differently than last look.
+        """Return this run's topology when it reads differently than last look, else None.
 
-        None while EL2 has not built its tables, while the bank the
-        roster needs is mid-copy — the next look has it, and a poll has
-        nobody waiting on it — and whenever the roster comes back the
-        same, since a topology republished unchanged says nothing and
-        costs every client a rebuild.
+        Also None while EL2 has not built its tables or the bank is mid-copy; the next look has it.
         """
         try:
             listed = roster(self._reader, self._resolved)
@@ -327,13 +276,9 @@ class Tables:
         )
 
     def read_bytes(self, pa: int, size: int) -> bytes:
-        """Bytes from the copy, or nothing at all.
+        """Return captured bytes; a read outside the extents or not descriptor-aligned raises `ValueError`.
 
-        A read outside what was captured fails rather than returning
-        zeros — zeros are invalid descriptors, and a walk given them
-        would call an address unmapped when the copy is merely short.
-        Reads are descriptor-aligned because that is all a table holds;
-        an unaligned one would land between words and come back empty.
+        Never zeros for an uncaptured range, which a walk would read as unmapped.
         """
         stride = translation.DESCRIPTOR_BYTES
         held = any(base <= pa and pa + size <= base + span for base, span in self.extents)
@@ -363,19 +308,10 @@ def address_of(value) -> int:
 
 
 class _Walks:
-    """One walk per regime per request, kept for whoever asks next.
+    """One walk per regime per request, shared by the tree, the probes and the isolation difference.
 
-    The chosen regime's tree and both sides of the isolation difference
-    overlap; walking twice would be two places building one answer.
-
-    Which bytes a regime is walked over is the regime's own answer: a
-    captured ground reads the copy, live or in replay, and a live one
-    reads this moment's memory through the guest's Stage 2 — so a replay,
-    which has no memory, cannot walk it and says so instead.
-
-    A live regime's root is in a bank the firmware publishes, and this
-    reads it: one copy per look, so a regime's geometry, its root and
-    the walk that follows them are one moment rather than three.
+    A captured regime reads the copy; a live one reads this moment's memory through the guest's Stage 2,
+    its geometry, root and walk all taken from one look at the bank.
     """
 
     def __init__(self, topology: dict, live=None):
@@ -390,12 +326,9 @@ class _Walks:
         self._held = None
 
     def _look(self) -> Reading:
-        """This look at the published EL1 banks.
+        """Return this request's look at the published EL1 banks, held until `again()`.
 
-        Read here rather than handed in: a walk rooted by whoever read
-        last is rooted at whenever that was, and the answer would then
-        put this moment's table bytes under a root from a poll period
-        ago.
+        Raises `ValueError` in a replay, which has no publisher to ask.
         """
         if self._held is None:
             if self._live is None:
@@ -421,17 +354,8 @@ class _Walks:
         return bank
 
     def rooted(self, regime: dict) -> dict | None:
-        """How old the root this walk used is, and what dates it.
-
-        The same two things a published shadow carries — the clock of
-        the copy and the topic whose `synced_at` it is measured against
-        — so a derived answer is aged by the rule published readings
-        already follow rather than by one of its own. None where there
-        is no publisher to have stamped it.
-
-        The flat vCPU slot rather than the pair, because the age is
-        indexed by it; deriving it from vm and vcpu would put the ABI's
-        stride on the far side.
+        """Return the age of the root this walk used as a published shadow carries it: `at`, `as_of` and the
+        flat vCPU `slot`; None where no publisher stamped it.
         """
         at = self._look().stamp
         if at is None:
@@ -530,13 +454,7 @@ def _siblings(captured: dict, regime: dict) -> list[dict]:
 
 
 def _isolation(walks: _Walks, captured: dict, regime: dict) -> dict | None:
-    """One VM's two Stage 2 translations, by their difference.
-
-    They are separate table sets rather than one with an overlay, so the
-    reading is where they disagree: a window only the CPU reaches is
-    memory no device can touch, one only DMA reaches is a device able to
-    write where the guest cannot look.
-    """
+    """Return where a VM's CPU and DMA Stage 2 reach differ (`cpu_only`, `dma_only`); None without both."""
     sides = {
         entry["role"]: entry
         for entry in (regime, *_siblings(captured, regime))
@@ -555,16 +473,10 @@ def _isolation(walks: _Walks, captured: dict, regime: dict) -> dict | None:
 
 
 def answer(topology: dict, request: dict, live=None) -> dict:
-    """Walk one regime for a client.
+    """Walk one regime for a client: its root, plus tree and isolation if captured, or the root's age if live.
 
-    A captured regime is read from the copy live and in replay alike, so
-    the walk is not reimplemented on either side of a recording. A live
-    one is rooted and read now, through the guest's Stage 2, and carries
-    no tree: its map is thousands of tables and the question a reader has
-    is about one address. The root travels with the answer either way,
-    because for a live regime it is part of what was asked — and it
-    carries how old that root was, because a bank is a shadow of a
-    register and the difference is the machine's own.
+    With an address, adds the probe, the translation beneath a live hit, and the same address in this VM's
+    regimes of the same space; a live probe is walked twice and any difference reported as `moving`.
     """
     wanted = str(request.get("regime", ""))
     regime = next((entry for entry in topology["regimes"] if entry["id"] == wanted), None)

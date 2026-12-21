@@ -1,9 +1,7 @@
 """Event vocabulary, owned in exactly one place.
 
-The bridge classifies console output with these names and the UI renders
-them verbatim from the `topo` snapshot, so neither side ever invents a
-label. A contract test holds every firmware log tag to a badge, which
-turns log-vocabulary drift into a test failure instead of a blank panel.
+The bridge classifies with these names and the UI renders them verbatim from the `topo` snapshot; a
+contract test holds every firmware log tag to a badge.
 """
 
 from __future__ import annotations

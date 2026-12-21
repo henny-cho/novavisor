@@ -1,14 +1,7 @@
-"""Console text to structured events, as pure functions.
+"""Console text to structured events, as pure functions over the firmware's log prefixes.
 
-The firmware's log is a de-facto wire format: guest output carries a
-"[vmN] " prefix and every hypervisor subsystem prints under a fixed
-"[tag] " anchor. Splitting and classifying take a line in and hand
-events out — no I/O, no clock — so the whole contract is unit-testable.
-
-Classification is two-staged on purpose. The tag alone yields a badge
-(a total mapping, so an unrecognised message under a known tag still
-lands in the right subsystem), while regex rules only refine severity
-and extract fields — the single fragile part stays small.
+A known "[tag] " yields a badge for any message under it; regex rules then refine badge or severity
+and extract fields. Guest "[vmN] " lines and unknown tags yield no event.
 """
 
 from __future__ import annotations

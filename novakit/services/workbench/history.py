@@ -1,26 +1,9 @@
-"""The bridge's memory of a run: an overwriting ring of drained records.
+"""The bridge's memory of a run: an overwriting ring of drained records, kept as their raw 32 bytes.
 
-The firmware's rings are sized for one second at the peak fill a board
-declares. That is the right size for a handover buffer, whose capacity
-is a latency budget rather than a memory, but it means the cause of
-anything a reader notices late is already overwritten down there.
-
-The same discipline moves up one level — fixed budget, overwrite rather
-than block, reader works out what it can no longer see — with one
-deliberate difference in what a wrap means. Two events look alike and
-are opposites:
+A wrap here is the horizon working, not a loss, so it is published as a `span`, never as `dropped`:
 
     the firmware ring wrapped before a drain   the bridge was late
     this history wrapped onto its own oldest   the horizon, working
-
-Reporting the second as `dropped` would leave the T layer's one
-actionable number permanently non-zero on any session more than a few
-minutes old. This publishes a `span` instead: what it still holds, and
-whether it has been round once.
-
-Records are kept as the 32 raw bytes the firmware wrote. As Record
-objects the same count costs several times the memory, and the decode is
-only ever wanted for the window somebody asked about.
 """
 
 from __future__ import annotations
@@ -58,12 +41,9 @@ class Span:
 
 
 class History:
-    """Drained records, in time order, in one fixed allocation.
+    """Drained records in time order, in one fixed allocation, so a window is found by bisection.
 
-    Time order is what lets a window be found by bisection rather than by
-    scanning, and append() enforces it rather than assuming it: the drain
-    sorts each batch, but the stream is those batches concatenated and a
-    boundary between two of them can step backwards.
+    `append()` enforces the order: each batch is sorted, but the boundary between two can step backwards.
     """
 
     def __init__(self, capacity: int = DEFAULT_CAPACITY):
@@ -80,15 +60,7 @@ class History:
         self._head = 0
 
     def reset(self) -> None:
-        """Start a new epoch, keeping the allocation.
-
-        A new run's timestamps restart low, and appending them to the
-        last run's puts both in one order: every record of the new run is
-        older than everything held, so append() lifts the whole buffer
-        and evicts each one by its own reinstatement. Everything the
-        history reports is derived from `_head`, so winding it back is
-        the whole of being empty.
-        """
+        """Start a new run's epoch: empty the history and forget its clock, keeping the allocation."""
         self._head = 0
         self.freq_hz = 0
 
@@ -141,13 +113,7 @@ class History:
         return (self._head - len(self) + index) % self.capacity
 
     def _at(self, index: int) -> int:
-        """Timestamp of the index'th oldest retained record.
-
-        Read back out of the buffer rather than mirrored into an array
-        beside it: a mirror is a second thing append() has to keep true,
-        and the first edit that forgets leaves the bisection searching
-        the wrong order over records that are all still there.
-        """
+        """Timestamp of the index'th oldest retained record, read from the buffer, never a mirror."""
         return trace.timestamp_at(self._bytes, self._slot(index) * trace.REC_SIZE)
 
     def _record(self, index: int) -> trace.Record:
@@ -170,18 +136,9 @@ class History:
         return low
 
     def slice(self, first: int, last: int) -> bytes:
-        """The packed records of this window, copied out of the ring.
+        """Copy out the packed records with `first` <= ts <= `last`, in at most two runs.
 
-        Copied rather than viewed, and in whole runs rather than record
-        by record: the drain writes into this buffer while it works, and
-        a reader unpacking straight from it would decode one record out
-        of two. The copy is two memcpys — the retained run is contiguous
-        unless it crosses the ring's seam, and then it is exactly two
-        pieces.
-
-        This half has to happen where the drain cannot interleave with
-        it. Turning the bytes into records is the other half, costs a
-        hundred times as much, and can happen anywhere.
+        Must run where the drain cannot interleave; decoding the bytes can happen anywhere.
         """
         start, stop = self._bisect(first), self._bisect(last + 1)
         if start >= stop:

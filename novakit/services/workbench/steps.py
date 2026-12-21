@@ -1,17 +1,7 @@
-"""Carrying out the steps a console cannot: read state, wait for an
-event, drive the machine.
+"""Carrying out the steps a console cannot: read state, wait for an event, drive the machine.
 
-The readers and the writer are the bridge's own — the provider the
-poller reads, the ring reader the timeline drains, the page writer the
-drive panel uses. What this module adds is a predicate over each, and
-the seam that hands them to a scenario without the scenario learning
-what a shared memory region is.
-
-Everything opens lazily. A run's surfaces exist from the launch, but
-the regions inside them do not: EL2 formats its rings and publishes its
-command page during init, so a step reaching for one before then waits
-rather than fails. That is the whole of the "wait until it is
-advertised" rule, and it lives here so no caller repeats it.
+Reuses the bridge's own readers and command writer, adding a predicate over each. Everything opens
+lazily, so a step reaching a region before EL2 has published it waits rather than fails.
 """
 
 from __future__ import annotations
@@ -29,12 +19,9 @@ _POLL_SECONDS = expect.POLL_SECONDS
 
 
 class Machine:
-    """One run's readable surfaces, opened on first use.
+    """One run's readable surfaces, opened on first use and kept open across a scenario's steps.
 
-    The readers stay open across the steps of a scenario: an `event`
-    step must see records that arrived while an earlier step waited, and
-    a reader reopened per step would restart its cursor and re-report
-    the whole ring.
+    A reader reopened per step would restart its cursor and re-report the whole ring.
     """
 
     def __init__(self, elf: Path, shm: Path, *, on_reading=None):
@@ -69,12 +56,9 @@ class Machine:
         return self._provider
 
     def reading(self, topic: str) -> object:
-        """This topic's value now.
+        """Return this topic's value now, read without a cursor so every call gets the value itself.
 
-        No cursor is passed, so the publisher answers with the value
-        every time rather than with news about someone else's copy: a
-        scenario asks what a topic reads, and two steps of one run may
-        be asking about the same one.
+        Raises `KeyError` for a topic this image or build does not publish.
         """
         if topic in self.view().absent:
             raise KeyError(f"this composition does not publish {topic}")
@@ -87,17 +71,9 @@ class Machine:
         raise KeyError(f"this build publishes no observation named {topic}")
 
     def walk(self, regime: str, address: str) -> dict | None:
-        """Where one address in one regime lands, and what it lands on.
+        """Return where `address` lands in `regime`, or None until EL2 has published its tables.
 
-        None while EL2 has not published its tables, which is ordinary
-        during a boot.
-
-        Assembled where every caller assembles it: the capture holds the
-        topology at the two rates its halves move at, and the provider
-        is the one reader both the tables and the bank rooting them come
-        from. Refreshed on every look because a guest's own regimes
-        appear when it turns its MMU on, which is usually after the step
-        before this one carried.
+        Refreshes the capture on every look, since a guest's own regimes appear when it enables its MMU.
         """
         if self._capture is None:
             self._capture = regimes.Capture(self.provider(), self.provider().regimes)
@@ -111,13 +87,7 @@ class Machine:
         )
 
     def records(self) -> list[trace.Record]:
-        """Everything the rings have produced so far in this run.
-
-        Drained cumulatively rather than per look: a step may be
-        satisfied by a record that arrived while an earlier step was
-        still waiting, and a reader that only returned the newest batch
-        would drop it between two polls.
-        """
+        """Return every record the rings have produced in this run so far, drained cumulatively."""
         if self._tracer is None:
             self._tracer = trace.TraceReader(
                 self._shm,
@@ -129,27 +99,15 @@ class Machine:
         return self._records
 
     def after_anchor(self):
-        """Decoded records the scenario has not yet moved past, with
-        their index.
-
-        A step list is a narrative, and the ring is where its order can
-        actually be settled: console output and trace records reach this
-        process by different routes, so only records can be placed
-        against records.
-        """
+        """Yield `(index, decoded record)` for every record past the scenario's anchor."""
         timers = self.view().timers
         for index in range(self._anchor, len(self.records())):
             yield index, trace.decode(self._records[index], timers)
 
     def anchor_at(self, index: int) -> None:
-        """Move the line between what is past and what this run is still
-        waiting for.
+        """Move the anchor forward to `index`; it never moves back.
 
-        An observation moves it to what was seen; an action moves it to
-        the moment it was issued, because EL2 emits a command's verdict
-        *after* carrying it out — so the effects of a command are older
-        records than its answer, and anchoring on the answer would put
-        them out of reach.
+        An action anchors where it was issued, since its effects are older records than its verdict.
         """
         self._anchor = max(self._anchor, index)
 
@@ -179,13 +137,7 @@ NOT_YET = (FileNotFoundError, snapshot.NotPublishedYet, elfsym.TornRead)
 
 
 def _at(fields: dict, name: str) -> object:
-    """One field, named by path: `el1.tcr` descends where the value does.
-
-    A reading is shaped like the firmware struct it came from, so some of
-    what a step wants to name is a member of a member. A flat name would
-    stringify the whole inner record and compare that, which passes and
-    fails for reasons nobody wrote down.
-    """
+    """Return a field by dotted path (`el1.tcr`), or "" where the path leaves the value."""
     held: object = fields
     for part in name.split("."):
         if not isinstance(held, dict):
@@ -251,14 +203,7 @@ def observe_handler(machine: Machine) -> expect.StepHandler:
 
 
 def _walked(answer: dict) -> dict:
-    """A walk's answer as a step names it: one line, VA to PA.
-
-    Four names, and they are the ones a person reads off the screen —
-    where this regime's walk ended, where the translation beneath took
-    that output, whether it faulted, and whether the chain moved under
-    the walk. The answer nests them, because that is the shape a map is
-    drawn from; a step is a sentence about whether the chain closed.
-    """
+    """Flatten a walk's answer to the four names a step compares: `output`, `through`, `fault`, `moving`."""
     probe = answer.get("probe", {})
     beneath = answer.get("through", {}).get("probe", {})
     return {
@@ -270,16 +215,9 @@ def _walked(answer: dict) -> dict:
 
 
 def walk_handler(machine: Machine) -> expect.StepHandler:
-    """One address, walked in one regime, closing to a physical address.
+    """Return a handler that walks one address in one regime and compares where it closes.
 
-    A question this process asks and answers, where a `command` is one
-    the machine carries out — so the two are separate words rather than
-    one that would leave a demo unable to say which happened.
-
-    Everything a run is not ready for yet waits: a guest that has not
-    turned its MMU on has no regime to name, and a bank caught mid-copy
-    is a moment. Only an address that is not an address fails outright,
-    since no run can satisfy it.
+    Anything a run is not ready for waits; only an address that does not parse fails outright.
     """
 
     def handler(step: dict):
@@ -349,12 +287,9 @@ def event_handler(machine: Machine) -> expect.StepHandler:
 
 
 def issue(machine: Machine, text: str) -> str:
-    """Put one command in the ring. Empty when it went, else why not.
+    """Put one command in the ring; return "" when it went, else why not.
 
-    Anchors before writing: EL2 emits a verdict after carrying a command
-    out, so everything the command causes is an older record than its
-    answer, and a reader that anchored on the answer could not reach
-    them.
+    Anchors before writing, since everything the command causes precedes its verdict in the ring.
     """
     words = text.split()
     writer = machine.writer()
@@ -422,12 +357,9 @@ def handlers_for(machine: Machine) -> dict[str, expect.StepHandler]:
 
 
 def carry_out(machine: Machine, text: str, seconds: float, sleep) -> tuple[str, str]:
-    """Issue one command from a terminal and wait for its verdict.
+    """Issue one command from a terminal and wait up to `seconds` for its verdict.
 
-    Returns the machine's own result name and a line to print. Shares
-    `issue` and `verdict` with the scenario step, so the wait for the
-    page to be advertised and the reading of the answer have one
-    implementation and two callers.
+    Returns the machine's result name ("" when there is none) and a line to print.
     """
     op_name = text.split()[0]
     waited = 0.0

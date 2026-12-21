@@ -1,11 +1,7 @@
 """Writing a run to disk, and reading it back.
 
-The recorder is a tee on `StateStore.publish`, the single function every
-downlink envelope passes through, and it sits ahead of the frame window
-that sheds console frames on overrun. So the file holds everything the
-wire carried, including what a throttled client never received.
-
-One directory per run, numbered in the order they were recorded:
+The recorder tees `StateStore.publish` ahead of the frame window, so the file holds everything the
+wire carried. One directory per run, numbered in recording order:
 
     DIR/
       run-1/
@@ -14,12 +10,7 @@ One directory per run, numbered in the order they were recorded:
         wire.jsonl  one envelope per line, in publish order
         trace.bin   drained records, arrival order, gap records included
 
-Two files because envelopes are JSON and records are the firmware's own
-32 bytes; a single container would be a third format to maintain.
-
-The file holds no derived data — no keyframe index, no frame or record
-totals. `fold()` rebuilds the index at load and `len()` answers the
-totals, so there is nothing stored that can disagree with the stream.
+Nothing derived is stored: `fold()` rebuilds the seek index at load and `len()` answers the totals.
 """
 
 from __future__ import annotations
@@ -68,22 +59,10 @@ def _named(world: dict | None) -> dict:
 
 
 class Recorder:
-    """A run being written down.
+    """A run being written down, one directory per machine run.
 
-    `publish()` is synchronous on the bridge's only thread, so nothing
-    here touches the disk: frames go into a list and records into a
-    buffer, and the 50 ms flush loop writes both. The file trails the
-    live view by at most one batch.
-
-    Each machine gets its own directory. Everything downstream — the
-    history's bisection, the window protocol, the seek index, the
-    CNTPCT-to-wire mapping — reads a recording as one monotonic stream,
-    and a restart begins the machine's clock again, so two runs
-    concatenated would produce a span that runs backwards and windows
-    that answer with the wrong records.
-
-    The meta is written at open and again at close, so the directory is
-    loadable at every instant rather than only after a clean exit.
+    `publish()` runs on the bridge's only thread, so frames and records are buffered for the flush loop to
+    write. The meta is written at open and at close, so the directory loads at every instant.
     """
 
     def __init__(self, root: Path, meta: dict | None = None):
@@ -123,13 +102,9 @@ class Recorder:
         self.note(run_id=run_id, **_named(self._world))
 
     def note(self, **fields) -> None:
-        """Merge facts learned after the run started into the meta.
+        """Merge facts learned after the run started into the meta, written through at once.
 
-        The counter frequency is the one that matters: it comes off the
-        trace region header, which nobody has read when the recorder
-        opens, and a reader needs it before it can interpret any
-        timestamp. Written through immediately, so a killed run still
-        carries the clock it was stamped in.
+        The counter frequency is the one that matters: a killed run still carries the clock it was stamped in.
         """
         self._meta.update(fields)
         self._write_meta(complete=False)
@@ -162,14 +137,9 @@ class Recorder:
             self._bytes.clear()
 
     def _write_meta(self, *, complete: bool) -> dict:
-        """Write what this recording is, as of now.
+        """Write the meta as of now; `complete` stays False until `close()`.
 
-        `complete` is about the file, not the run: a killed one looks
-        exactly like a finished one minus its last line, and False until
-        close() rewrites it. Whether the *trace* is whole is a separate
-        question with its own fields, written by whoever seals the run —
-        overlapping the two would make a truncated file indistinguishable
-        from a lapped ring.
+        `complete` is about the file, not the run: whether the trace is whole has fields of its own.
         """
         meta = {
             "v": VERSION,
@@ -249,15 +219,9 @@ def _drains_of(frames: list[dict]) -> tuple[tuple[int, int], ...]:
 
 @dataclass(frozen=True)
 class Recording:
-    """A loaded run, with the index derived from its own frames.
+    """A loaded run, with its seek index, topics, drain pairs and sealed ledger derived from its own stream.
 
-    Deriving in __post_init__ rather than at the call site means holding
-    a Recording is holding one whose index agrees with its stream: there
-    is no loader step to forget and no order of operations to get wrong.
-
-    `marks` accepts a different checkpoint interval so a test can show
-    the interval cannot change an answer. It cannot be given a different
-    answer.
+    `marks` may be passed only so a test can show the checkpoint interval never changes an answer.
     """
 
     directory: Path
@@ -313,12 +277,9 @@ class Recording:
         return self.ledger.quantile_of(key, permille)
 
     def wire_ts(self, cntpct: int) -> int:
-        """When the bridge learned of a record stamped `cntpct`.
+        """Return the timestamp of the first drain frame whose span reached `cntpct`, else the last frame's.
 
-        The first drain whose span reached that timestamp handed it over,
-        so everything published before that frame precedes it in the
-        order the browser saw — which is what a cursor cuts on. No
-        interpolation: the answer is a frame that exists.
+        No interpolation: the answer is a frame that exists.
         """
         at = bisect.bisect_left(self.drains, (cntpct,))
         if at < len(self.drains):
@@ -375,18 +336,10 @@ def _run_index(directory: Path) -> tuple[int, str]:
 
 
 def load_all(directory: Path) -> list[Recording]:
-    """Every run under a `--record` directory, in the order recorded.
+    """Load every run under a `--record` directory in recorded order; a single run's directory loads as one.
 
-    A measurement repeats a demo to see the spread, so the runs are read
-    as a set. A directory that is itself one run reads as a set of one,
-    which is what lets a caller hand over either.
-
-    Ordered by the number the recorder assigned, not by mtime: a
-    recording is a thing people copy, and a copy re-stamps every mtime
-    in whatever order the directory was walked.
-
-    A directory is a run once the launch numbered it: a verify, or a
-    build that failed, opened a file of its own and no machine ran in it.
+    Orders by the recorder's run number, not mtime, skips files no machine ran in, and raises `Unreadable`
+    when none remain.
     """
     directory = Path(directory)
     if (directory / META).is_file():
@@ -402,12 +355,9 @@ def load_all(directory: Path) -> list[Recording]:
 
 
 def load(directory: Path) -> Recording:
-    """Read a recording whole, in the order it was written.
+    """Read a recording whole, or the newest run under a `--record` root.
 
-    Not streamed: a recording exists to be seeked around in, and
-    answering "go to the middle" means holding the middle anyway. A
-    twenty-minute run is a few hundred megabytes, which is what the
-    bridge already holds live.
+    Raises `Unreadable` for a bad meta, another version, or a corrupt line before the last.
     """
     directory = Path(directory)
     meta_path = directory / META

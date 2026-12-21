@@ -1,16 +1,7 @@
-"""The board map: the hardware structure the UI draws, read from the
-headers that already define it.
+"""The board map the UI draws, read from the board's layout header and device inventory.
 
-One machine description, two renderings. `image/dtb.py` turns these
-values into a device tree the guest boots on; this turns them into the
-picture a reader looks at. Nothing below is typed in twice — porting to
-another board edits `board_layout.h` and `device_inventory.yml`, and both
-renderings follow.
-
-The map is structure only: addresses, sizes and interrupt numbers that
-hold for the machine whatever runs on it. Anything that changes per run
-(who owns a device, which vCPU is resident) is measured elsewhere and
-joined by the UI.
+Structure only: addresses, sizes and interrupt numbers that hold whatever runs. Per-run facts are
+measured elsewhere and joined by the UI.
 """
 
 from __future__ import annotations
@@ -41,14 +32,9 @@ KIND_ASSIGNED = "assigned"
 
 
 def platform(board: str = DEFAULT_BOARD) -> dict[str, int]:
-    """The board numbers the observation layer needs before there is any
-    picture to draw: where the machine's RAM aperture starts (QEMU backs
-    exactly that span with the file the bridge mmaps, so a physical
-    address is an offset into it), how many PEs the scheduler runs on,
-    where the IVC page sits, and where the trace rings are reserved.
+    """Return the board numbers the observation layer needs: RAM aperture, PE count, IVC page, trace rings.
 
-    Same headers `board_map` reads — a value typed into the bridge
-    instead would read the wrong offset on any board but this one.
+    A PA is an offset from `NOVA_BOARD_PHYS_RAM_BASE` into the mmapped RAM file. Exits on a missing define.
     """
     try:
         return abi.read_defines(
@@ -71,13 +57,7 @@ def _region(base: int, size: int, kind: str, name: str) -> dict:
 
 
 def _with_holes(base: int, size: int, placed: list[dict]) -> list[dict]:
-    """Order the placed regions and name the gaps between them.
-
-    An address strip that shows only what is occupied reads as if the
-    machine were full. The gaps are part of the map, so they are regions
-    too — computed here rather than left for the UI to infer from
-    neighbouring bases.
-    """
+    """Sort the placed regions and fill every gap, and the tail, with an "unused" hole region."""
     regions: list[dict] = []
     cursor = base
     for region in sorted(placed, key=lambda item: item["base"]):
@@ -200,20 +180,10 @@ def board_map(
     *,
     cpu_compatible: str = "",
 ) -> dict:
-    """The drawable machine description for one board.
+    """Return one board's drawable description from its layout header and device inventory.
 
-    Every value is looked up in a header or the device inventory; a
-    renamed define fails here (and in CI) instead of quietly blanking a
-    block in the browser.
-
-    `direct` names the paths the caller can actually witness this run —
-    see events.observable(). Empty means nothing is watching, which is a
-    picture the board is still entitled to be drawn in.
-
-    `cpu_compatible` is the core a guest is told it runs on, which the
-    run's CPU profile owns rather than the board's numeric layout. Empty
-    where no image has been built yet: unknown, and said so, rather than
-    a baseline core the run may not be using.
+    `direct` names the paths this run can witness (see `events.observable`); an empty `cpu_compatible`
+    means no image is built yet and is shown as unknown.
     """
     # Every integer constant of both headers; a board without a PCIe aperture has no ECAM define and
     # draws one block fewer, which is the fact about it.

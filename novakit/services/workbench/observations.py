@@ -1,17 +1,7 @@
-"""How each observation is sampled and drawn.
+"""How each observation is sampled and drawn: a rate, a shape and a spelling per topic.
 
-The other half — which global feeds which topic, and which members
-travel — is the build's, since only an image can answer it. This half is
-a rate, a shape and a spelling, and nothing in it can be checked against
-an ELF.
-
-The two meet at the topic, checked both ways: a policy for a topic
-nobody resolves samples nothing, and a resolved symbol with no policy
-goes out at a rate nobody chose.
-
-The one exception carries no symbol: a page of guest memory has no
-DWARF, so its address and layout are declared here and held to the board
-map by the manifest check.
+Which global feeds a topic is the build's answer, and the two halves must name the same topics or the
+import exits. A guest-memory page has no DWARF, so its address and layout are declared here.
 """
 
 from __future__ import annotations
@@ -190,13 +180,7 @@ def _check_rates() -> None:
 
 
 def _check_as_of() -> None:
-    """A shadow's age must be readable, and no slower than the shadow.
-
-    Which memory shadows hardware cannot be derived from an ELF, so it
-    is declared. What is checked is that the declaration names a topic
-    that exists and arrives at least as often — a slower stamp would
-    leave a window where a new value wears an old age.
-    """
+    """Exit unless each `as_of` names an observed topic arriving at least as often as what it dates."""
     rates = {obs.topic: obs.rate_hz for obs in OBSERVATIONS}
     for obs in OBSERVATIONS:
         if not obs.as_of:
@@ -228,13 +212,7 @@ COMMAND_PAGE = "nova::command::(anonymous)::g_page"
 
 
 def asserted_names() -> set[str]:
-    """Every observable a demo's steps name.
-
-    The observation manifest says what the firmware publishes; this says
-    which of it any run is ever held to. A screen that shows a value
-    without saying whether anything checks it presents a claim and a
-    guarantee as the same thing.
-    """
+    """Return every observable a demo's steps name; a walk step names the `ctx.el1` bank it roots in."""
     named: set[str] = set()
     for _name, demo in manifest.iter_demos():
         for variant in manifest.manifest_variants(demo):
@@ -251,13 +229,7 @@ def asserted_names() -> set[str]:
 
 
 def issued_ops() -> set[str]:
-    """Every host command a demo's steps issue.
-
-    The same question `asserted_names` asks of the two observation
-    layers, asked of the one the host writes into: a build offering an
-    opcode no run ever sends is a path with no consumer, and nothing
-    else counts them.
-    """
+    """Return every host command opcode a demo's steps issue."""
     return {
         str(expect.step_subject(step)).split()[0]
         for _name, demo in manifest.iter_demos()
@@ -268,12 +240,9 @@ def issued_ops() -> set[str]:
 
 
 def observation_rates(view: observe.View | None = None) -> dict[str, dict]:
-    """What the UI needs to say about a topic beyond its value.
+    """Return, for each topic this image answers, what the UI shows beside its value.
 
-    Sample rate, whether a demo holds this run to it, and which topic
-    dates it when the memory shadows hardware — facts the manifests know
-    and the UI cannot. Only for what this image answers: advertising a
-    topic it cannot publish is a drawer that never fills.
+    Sample rate, whether a demo asserts it, and its `as_of`, stamps and durations when declared.
     """
     asserted = asserted_names()
     out: dict[str, dict] = {}

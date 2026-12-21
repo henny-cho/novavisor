@@ -147,19 +147,10 @@ class TraceDrain:
         return True
 
     def pump(self) -> bool:
-        """Drain the firmware's rings and publish what fired.
+        """Drain the rings once and publish the per-path summary with span and budget.
 
-        Returns whether records are still waiting, which is the caller's
-        cue to come straight back rather than hold to its tick.
-
-        Counts per path, not the records: a few thousand events a second
-        is nothing to the bridge and a great deal to a browser. The
-        records stay in the history for a window request to ask for.
-
-        What the drain could not recover arrives as records too, so the
-        history holds the holes in the same order and shape as everything
-        else, and the summary's loss count is read back off them rather
-        than tallied beside them.
+        Returns whether records still wait, the caller's cue to come straight back. Records, holes included,
+        go to the history rather than the wire.
         """
         if not self.attach() or self.tracer is None or self.budget is None:
             return False
@@ -201,20 +192,10 @@ class TraceDrain:
             self.recorder.drained(records)
 
     def drain_to_head(self, producer_dead: bool) -> trace.RunTotals:
-        """Everything the rings still hold, once the producer is gone.
+        """Drain what the rings still hold once the producer is confirmed gone, then seal the run.
 
-        Not a quiesce: the gdb stub owns stopping the machine, so this
-        waits for a machine that has already stopped rather than stopping
-        one. Without that confirmation the heads keep moving and there is
-        nothing to drain up to, so the run seals incomplete instead.
-
-        Reaching the heads is not the whole of it. A lapped ring's count
-        is held until a surviving record can carry it, and with the
-        producer gone none is coming — flush_held turns those into gap
-        records so the loss is in the stream rather than in the reader.
-
-        The deadline only bounds the wait; missing it seals incomplete
-        rather than raising.
+        Without that confirmation, or with no reader to attach, it seals incomplete rather than raising; once
+        drained to the head or to `TAIL_DEADLINE_S`, held losses are flushed as gap records.
         """
         if not producer_dead:
             return self.ledger.seal(producer_dead=False, tail_drained=False)

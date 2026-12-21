@@ -1,15 +1,6 @@
-"""Asking a running bridge for what it holds.
+"""Client end of the bridge socket: asks a running bridge for the history it holds.
 
-The other side of the wire from `server.py`, and the only other module
-that knows there is one. A terminal wanting the ordered records has to
-ask the process that has them: two consumers reading the firmware's
-rings with two cursors would answer differently about one run, and the
-rings hold seconds where the bridge's history holds minutes.
-
-Kept out of `trace.py` deliberately. That module reads a region of
-memory and knows nothing about sockets — the boundary the automation
-layer test enforces is not "one file may import websockets" but "only
-the files whose job is the wire".
+Never reads the rings itself, so a terminal and the browser cannot disagree about one run.
 """
 
 from __future__ import annotations
@@ -39,18 +30,9 @@ class _RequestIds:
 
 
 def tail(port: int, seconds: float, limit: int, forever: bool) -> int:
-    """The terminal twin against a running bridge's history.
+    """Print the newest `seconds` of a running bridge's trace history, following it when `forever`.
 
-    One history, two consumers. Reading the rings directly would give
-    this the same two-and-a-bit seconds the browser stopped being
-    limited to, and the two would then disagree about one run — same
-    firmware, two cursors, different answers.
-
-    A terminal asks for a stretch of time, not for everything: a window
-    wide enough to hold more records than it was asked to enumerate
-    comes back as density, which is the right answer to the browser's
-    question and nothing this can print. `seconds` is that stretch, and
-    a window still too busy says so rather than printing nothing.
+    A window that stays too dense to list is reported rather than printed as nothing. Returns the exit status.
     """
     try:
         from websockets.sync.client import connect  # noqa: TID251
@@ -108,17 +90,9 @@ def _frames(socket, seconds: float = 15.0):
 
 
 def _ask(socket, seconds: float = 3.0):
-    """What the bridge holds, in what clock, answerable at what width.
+    """Return the bridge's newest trace span, its tick frequency and its bucket ceiling.
 
-    All three are the bridge's to state. A client that guessed the range
-    would be inventing the one number the history publishes precisely so
-    nobody has to, and one that guessed the width would carry a copy of
-    a limit it does not own.
-
-    The *newest* account of the span, not the first to arrive: a
-    connection is replayed the backlog, so the first summary describes
-    the history as it was at its first record — a window of one, which
-    is why asking for everything once printed a single line.
+    The newest span, not the first: the connect backlog's first summary describes a one-record history.
     """
     latest, freq, ceiling = None, 0, MAX_BUCKETS
     for frame in _frames(socket, seconds):
@@ -137,17 +111,9 @@ def _ask(socket, seconds: float = 3.0):
 def _narrow(
     socket, first: int, last: int, limit: int, ceiling: int, ids: _RequestIds
 ) -> list[trace.Record]:
-    """The newest records in a stretch, narrowing until they can be sent.
+    """Return the newest records in `first..last`, narrowing toward the newest end until they can be listed.
 
-    A window holding more records than the resolution asked for comes
-    back as density — right for a strip of pixels, useless to a
-    terminal. So the terminal does what a reader dragging the strip
-    does: it asks again for less of the same stretch.
-
-    The density is the count, and `ceiling` is what will be enumerated,
-    so the factor to narrow by is their ratio rather than a guess. One
-    resolution throughout: asking at one width and aiming at another is
-    how a loop like this ends up not converging on either.
+    Each round scales the stretch by `ceiling` / density; after `_NARROW_TRIES` it reports and returns `[]`.
     """
     for _ in range(_NARROW_TRIES):
         records, dense = _window(socket, first, last, ceiling, ids)
@@ -165,13 +131,9 @@ def _narrow(
 def _window(
     socket, first: int, last: int, buckets: int, ids: _RequestIds
 ) -> tuple[list[trace.Record], int]:
-    """One window: its records, or how many were too many to list.
+    """Ask for one window: `(records, 0)`, or `([], count)` when it is too dense to list.
 
-    A response carries records or the density standing in for them. A
-    terminal wants the records, so it asks for room — and when the
-    answer is a density it returns the count instead of an empty list,
-    because "nothing happened" and "too much happened" are not the same
-    report.
+    Raises `RuntimeError` when the bridge rejects or cancels the query.
     """
     request_id = ids.make()
     socket.send(json.dumps({

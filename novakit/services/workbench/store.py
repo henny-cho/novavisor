@@ -1,9 +1,7 @@
 """Frame batching and late-joiner state, free of any socket.
 
-Everything the bridge learns flows through `StateStore.publish`; the
-flush loop drains one `FrameWindow` per batch interval and is the only
-socket writer. A client may see a frame twice across connect replay and
-the next flush — the monotonic `seq` lets it drop duplicates.
+Readings reach every client through `StateStore.publish` and the flush loop's one `FrameWindow` per
+interval; `stamp()` mints a frame for one socket only. A client may see a frame twice across connect replay and the next flush; `seq` dedupes it.
 """
 
 from __future__ import annotations
@@ -73,13 +71,9 @@ class StateStore:
         ts: int | None = None,
         reply_to: str | None = None,
     ) -> dict:
-        """Mint an envelope and broadcast it to every client.
+        """Mint an envelope, hand it to the frame observer, and queue it for every client.
 
-        `replay=False` keeps it out of the connect backlog — for
-        per-request noise (rejections) that must not evict history.
-
-        `ts` names the moment when it is not now: a recorded frame
-        happened when the recording says it did.
+        `replay=False` keeps per-request noise out of the connect backlog; `ts` dates an earlier frame.
         """
         frame = self.stamp(topic, kind, data, src=src, ts=ts, reply_to=reply_to)
         # Ahead of the window, which sheds console frames on overrun: an
@@ -101,13 +95,7 @@ class StateStore:
         ts: int | None = None,
         reply_to: str | None = None,
     ) -> dict:
-        """Mint an envelope and hand it straight back, announcing nothing.
-
-        For a caller delivering to one socket itself. Publishing a whole
-        recording instead pushed it through the broadcast window, which
-        shed thousands of frames, re-sent what it kept on the next flush,
-        and reported the shedding as the bridge having fallen behind.
-        """
+        """Mint an envelope and return it without broadcasting, for a caller delivering to one socket."""
         return self._envelopes.make(
             topic, kind, data, src=src, ts=ts, reply_to=reply_to
         )
@@ -119,15 +107,7 @@ class StateStore:
         return self._topology
 
     def adopt_topology(self, data: dict) -> None:
-        """Set the world without announcing it.
-
-        For startup, before the socket is open: there is nobody to
-        announce it to, and the frame would sit in the backlog to be
-        replayed after every future connect's fresh topology — an older
-        description of the world arriving second. In a replay the stale
-        copy carries no phase, so it re-enables the controls the fresh
-        one had just disabled.
-        """
+        """Set the world without announcing it, for startup before the socket opens."""
         self._topology = data
 
     def set_topology(self, data: dict) -> dict:
@@ -150,17 +130,9 @@ class StateStore:
         return frames
 
     def connect_frames(self, live_state: dict | None = None) -> list[dict]:
-        """Replay for a new connection: fresh topology, then history.
+        """Return a new connection's replay: a fresh topology carrying `live_state`, then the backlog.
 
-        Published rather than privately minted, so the sequence number it
-        consumes is one every other client also receives. It carries the
-        connect-time session state (phase, pause, run identity) that a
-        late joiner cannot recover from evictable life events. The
-        backlog is captured first, so the fresh topology appears once.
-
-        Kept out of the backlog: it describes the session for the one
-        client that asked, every later connect gets its own, and stored
-        it would arrive after the fresh copy that replaced it.
+        The topology is published, so its `seq` is one every client sees, but kept out of the backlog.
         """
         history = list(self._backlog)
         topo = self.publish(

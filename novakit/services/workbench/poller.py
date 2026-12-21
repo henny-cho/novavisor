@@ -63,17 +63,10 @@ class ObservationPoller:
             self.session.adopt_memory_map(topology)
 
     def ensure_writer(self) -> commands.Writer | None:
-        """This run's write window, opened once the page exists.
+        """Return this run's command writer, opened at the image's command-page symbol once EL2 formats it.
 
-        Where the page is, is the image's answer and not the board's: the
-        firmware allocates it as an ordinary global, so the symbol table
-        is the only thing that knows the address. The demo step writes
-        through the same symbol, which is what keeps one page under both.
-
-        Opening the window is also what tells a reader the run takes
-        commands, so the rows go out here: the panel is built from them,
-        and a window opened without publishing them is a machine that
-        accepts commands nobody is offered.
+        Opening publishes the command rows. A build without the page, or with a layout this cannot read,
+        settles the run with no writer.
         """
         session = self.session
         if session.phase is not Phase.RUNNING or session.surfaces is None:

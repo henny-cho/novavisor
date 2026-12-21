@@ -1,24 +1,7 @@
-"""The event catalogue: where the machine can be stopped, and what each
-stop means.
+"""The event catalogue: where the machine can be stopped, and what each stop means.
 
-The S layer samples state, so a transition shorter than its interval is
-absent rather than merely late: the interrupt bind this catalogue's
-first entry names lives a few dozen cycles inside one lock and was never
-caught by polling, at 10 Hz or at 500 Hz.
-
-A breakpoint arrives *at* the event and the machine then holds still, so
-a stop yields the whole machine rather than a 32-byte record.
-
-One catalogue, two consumers. A stop point and a trace hook are the same
-fact about the firmware: "here is a moment worth naming". The trace ring
-will emit from these functions; the halt layer breaks on them. Writing
-them twice would let the two drift into disagreeing about what the
-machine does.
-
-`edge` ties an event to the path it lights on the board, so a hit is
-evidence for that path rather than a line in a log. `args` names the
-AAPCS64 argument registers in order (x0, x1, ...) — an empty name skips
-a position that carries a pointer or something else not worth showing.
+One entry serves both the halt layer (break on `symbol`) and the trace ring (`code`). `edge` names the
+path a hit is evidence for; `args` names the AAPCS64 argument registers in order, "" skipping one.
 """
 
 from __future__ import annotations
@@ -127,12 +110,9 @@ class Event:
 
     @property
     def stop(self) -> bool:
-        """Whether the machine can be halted here.
+        """Whether the machine can be halted here: the entry names a function to break on.
 
-        Every firmware moment can. A record the host writes about the
-        stream itself cannot — there is no instruction to break on —
-        and the missing symbol is that fact rather than a hole in the
-        table.
+        Host-written records and header-template moments such as `panic` have none.
         """
         return bool(self.symbol)
 
@@ -279,18 +259,10 @@ def stops_in(symbols) -> dict[str, int]:
 
 
 def observable(symbols, tracing: bool) -> set[str]:
-    """Paths this run can produce direct evidence for.
+    """Return the paths this run can produce direct evidence for.
 
-    A different question from "which paths does the catalogue name".
-    The catalogue is a source constant: it says the same thing about a
-    stripped image, a build without the trace component, and a machine
-    with no debug stub — which is exactly the overstatement grades exist
-    to prevent, and it was the grade calculation itself making it.
-
-    Two ways to witness a moment, so two tests. The rings record it
-    wherever they are placed, symbols or not; a breakpoint needs the
-    symbol but nothing else. `symbols` is None when the image has not
-    been read yet, which rules nothing in.
+    A path counts when tracing is on and its event has a ring code, or when the image carries the event's
+    stop; `symbols` None (image not read yet) rules no stop in.
     """
     out = set()
     for event in EVENTS:

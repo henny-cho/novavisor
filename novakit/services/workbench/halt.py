@@ -1,23 +1,7 @@
-"""The H layer: halt-and-inspect over the gdb remote protocol.
+"""The H layer: halt-and-inspect over the gdb remote protocol, synchronous and run in an executor.
 
-Everything here is synchronous socket work the bridge runs in an
-executor.
-
-**One stop owner.** Attaching to QEMU's stub stops the machine by
-itself, so the gdb connection *is* the pause: it is held for as long as
-the machine is stopped and dropped to let it run again. A QMP `stop`
-must not be mixed in — measured against QEMU 9/10, a QMP-stopped machine
-answers no `vCont` and no `Z` packet at all, with no error, so the two
-owners deadlock silently rather than failing. QMP is therefore read-only
-here: it reports the run state and nothing else.
-
-The virtual clock freezes with the machine either way, so a paused
-inspection never breaks watchdogs.
-
-Measured limit (QEMU 9/10, aarch64): the sysreg XML carries the EL2
-control set (HCR/VTTBR/VTCR/CNTVOFF/SCTLR/ELR/SPSR...) but no ICH_*/
-ICC_* — the GIC CPU interface is not exported to gdb. Resident LR
-inspection therefore stays with the S layer's shadow.
+The gdb connection is the pause: held while the machine is stopped, dropped to let it run. QMP stays
+read-only, since a QMP-stopped machine answers no `vCont` or `Z` packet (QEMU 9/10).
 """
 
 from __future__ import annotations
@@ -239,13 +223,9 @@ class GdbClient:
         return self._receive(timeout)
 
     def set_breakpoint(self, address: int) -> bool:
-        """Break at an address.
+        """Set a software (Z0) breakpoint at `address`; True when the stub accepts it.
 
-        Z0 rather than Z1: QEMU keeps both kinds out of band — a read
-        back from a breakpointed address returns the original
-        instruction, so EL2's read-only text is no obstacle — but the
-        hardware kind is limited to the debug registers the CPU models,
-        which is fewer than this catalogue has entries.
+        Z1 would cap the armed stops at the CPU's debug-register count.
         """
         return self._exchange(f"Z0,{address:x},4") == "OK"
 
@@ -321,10 +301,8 @@ def parse_stop(reply: str) -> dict[str, str]:
 class HaltInspector:
     """The machine's stop, owned for as long as it is held.
 
-    `pause()` takes ownership by attaching and returns the register
-    sweep; `resume()` gives it back. Between the two the connection
-    stays open, which is what lets the machine be advanced instead of
-    only read.
+    `pause()` attaches and returns the register sweep; `resume()` detaches. The open connection between
+    them is what lets the machine be advanced, not only read.
     """
 
     def __init__(
@@ -435,12 +413,9 @@ class HaltInspector:
         return self._thread or (gdb.threads[0] if gdb.threads else "1")
 
     def where(self) -> Stop:
-        """Decode the current stop: which catalogued event, if any.
+        """Decode the current stop: the catalogued event at the PC, if any, and its arguments from x0 onward.
 
-        Arguments are read at the entry breakpoint, where AAPCS64 still
-        has them in x0.. — a few instructions later they are gone, which
-        is why the catalogue breaks on entry rather than anywhere else
-        in the function.
+        The arguments hold only at an entry breakpoint, which is why every stop is a function entry.
         """
         gdb = self._require()
         thread = self._thread_id()
@@ -464,17 +439,10 @@ class HaltInspector:
         cancelled: Callable[[], bool] | None = None,
         timeout: float = 3.0,
     ) -> dict:
-        """Advance one thread by instructions.
+        """Advance the current thread by up to `count` instructions (~700 us each), to look inside an event.
 
-        Measured at ~700 us per instruction over the RSP socket, so this
-        is for looking *inside* an event, never for reaching one: a few
-        hundred steps is a fraction of a second, a few million is a day.
-        `cancelled` is asked between instructions, so an abort ends the
-        batch where it stands and the count reports how far it got.
-
-        A step that does not retire is the normal answer at `wfi`, where
-        the hypervisor idles between events — the instruction completes
-        only when an interrupt arrives. Saying so beats hanging.
+        `cancelled` is asked between instructions. A step that does not retire (normal at `wfi`) interrupts
+        the machine, sets `stalled` and ends the batch.
         """
         gdb = self._require()
         thread = self._thread_id()

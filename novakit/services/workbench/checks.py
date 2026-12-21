@@ -1,10 +1,7 @@
-"""What the manifest claims beyond what the build already proved.
+"""Check what the observation manifest claims beyond what the build already proved.
 
-The build resolves every observed global against the image it linked and
-proves the members that travel exist, so this is not that check again.
-It reads the same document and asks what is left: the bridge's own
-constants against the image's extents, every stop point a function and
-no two of them the same one, and the hand-declared layouts known.
+On the full profile: no observed global absent, every page layout known, every stop a distinct
+function, every event lighting a known path.
 """
 
 from __future__ import annotations
@@ -144,16 +141,7 @@ def verify_manifest(elf: Path | None = None) -> int:
 
 
 def _report_census() -> None:
-    """How much of what this can see, anything is ever held to.
-
-    A dial, not a gate. Requiring a predicate per observable would only
-    produce predicates written to pass, and a number nobody can read is
-    how the gap between what the workbench watches and what CI re-asks
-    grew unnoticed in the first place.
-
-    All three layers, always. Counting only the ones this repository has
-    started asserting would make the fraction look like progress.
-    """
+    """Print how many S, T and C observables any demo asserts or issues; a dial, not a gate."""
     asserted = asserted_names()
     for layer, names in (
         ("S", [obs.topic for obs in OBSERVATIONS]),

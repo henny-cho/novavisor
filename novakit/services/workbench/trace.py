@@ -1,21 +1,9 @@
 """The T layer: draining the firmware's event rings.
 
-Independent of the S layer by construction. This needs the board's
-reserved address and nothing else — no ELF, no `.symtab`, no DWARF — so
-symbol resolution failing does not take the event stream with it, and a
-stripped release image is still readable.
-
-The reader owns no index in the region. It keeps its cursor in the
-host's own memory and derives what it missed:
+Needs only the board's reserved address (no ELF, no symbols), so a stripped image still yields its
+events. The cursor lives in host memory, and losses are derived rather than accumulated:
 
     lost = (head - cursor) - records actually recovered
-
-Derived rather than accumulated: counting the pre-copy and post-copy
-skips separately double-counts wherever a lapping writer makes the two
-overlap.
-
-The recoverable depth is capacity - 1, not capacity; see
-`_oldest_intact`. The difference only shows when the reader is behind.
 """
 
 from __future__ import annotations
@@ -125,16 +113,10 @@ def format_region(
     stride: int | None = None,
     header_rings: int | None = None,
 ) -> None:
-    """Write a region header the way the firmware writes one.
+    """Write a region header the way the firmware does.
 
-    Beside the reader that consumes it, because the two are one layout:
-    a caller spelling the struct out itself is a copy that stays right
-    exactly until a field moves, and then decodes neighbours as geometry.
-
-    The overrides are how a caller writes a header the firmware could not
-    have — a wrong magic, a stride that disagrees with the capacity —
-    which is what the reader's vetting is for. Left alone the fields stay
-    consistent with each other.
+    The overrides write headers the firmware could not, which the reader must refuse; left alone the
+    fields agree.
     """
     _HEADER.pack_into(
         buffer,
@@ -160,14 +142,7 @@ class NotFormatted(RuntimeError):
 
 
 class NotYetFormatted(NotFormatted):
-    """Nothing has been placed here yet.
-
-    EL2 formats the region in its first init action, later than QEMU
-    creating and sizing the backing file, so an empty region right after
-    launch is a moment in a launch rather than a fact about an image.
-    Distinct from its parent because this one is answered by asking
-    again and a version disagreement never will be.
-    """
+    """Nothing placed here yet, or the backend is still short: a launch in progress, worth asking again."""
 
 
 # The image symbol that settles whether a build carries the ring writer.
@@ -197,13 +172,7 @@ class Record:
 
 
 def pack_into(buffer, offset: int, record: Record) -> None:
-    """Write a record back in the firmware's own layout.
-
-    Everything holding many records holds them like this. As Record
-    objects the same count costs several times the bytes, and a holder
-    that decoded on the way in would pay for every record to answer
-    about the few a reader asks for.
-    """
+    """Write a record back in the firmware's own layout, the form every holder of many records keeps."""
     _RECORD.pack_into(
         buffer, offset, record.ts, record.code, record.cpu, 0, record.a, record.b, record.c
     )
@@ -244,13 +213,9 @@ class Geometry:
 
 
 class _GcClock:
-    """How long this process has spent inside garbage collection.
+    """Total time this process has spent in garbage collection, timed from `gc.callbacks`.
 
-    CPython reports collections, not their cost, so the pause is timed
-    from the interpreter's own start/stop callbacks. The callback list
-    is process-wide, so one instance is installed for the process and
-    never removed — a bridge that stopped counting halfway would make
-    the attribution of a later stall depend on when it was asked.
+    Installed once per process and never removed.
     """
 
     def __init__(self) -> None:
@@ -277,31 +242,15 @@ _GC: _GcClock | None = None
 
 
 def _gap_bucket(interval: float) -> int:
-    """Which power-of-two millisecond band an interval falls in.
-
-    Buckets appear where there is data instead of being declared, so no
-    table of edges travels with the histogram and none has to be revised
-    when the loop's cadence or the ring's depth changes. Band 0 holds
-    everything under a millisecond — the loop's own tick lives there and
-    is the denominator the outliers are read against.
-
-    The bands are plain durations on purpose. Judging them against the
-    horizon needs the horizon, which is published beside them and moves
-    as the peak fill grows: binning by that ratio here would freeze each
-    look against whatever the peak happened to be at the time.
-    """
+    """Return the power-of-two millisecond band an interval falls in; band 0 holds everything under 1 ms."""
     ms = interval * 1000
     return 1 << int(ms).bit_length() - 1 if ms >= 1 else 0
 
 
 class Budget:
-    """What the ring's depth is worth on this host, measured.
+    """What the ring's depth is worth on this host: fastest per-ring fill and longest gap between looks.
 
-    Capacity is a latency budget: how long the host may go without
-    emptying a ring before the firmware laps it. Both terms are runtime
-    facts — how fast the busiest ring fills, and how long this host
-    actually goes between looks — so the instrument measures its own
-    rather than inheriting the figures a board was sized against.
+    Capacity is a latency budget, so both terms are measured at run time, not taken from the board's sizing.
     """
 
     def __init__(
@@ -326,24 +275,10 @@ class Budget:
         self._worst_cpu = self._worst_gc = 0.0
 
     def looked(self, records: list[Record], at: float) -> None:
-        """Record one opportunity to drain, and what it found.
+        """Record one opportunity to drain at `at`, and the records it found.
 
-        The interval is between looks, not between drains that found
-        something: a ring that was empty was never at risk, so counting
-        idle stretches would turn the worst case into a measure of how
-        quiet the run was.
-
-        The rate is per ring, because the depth is per ring. A record's
-        `cpu` names the ring that wrote it, and a total across four of
-        them would claim a horizon four times shorter than the real one.
-
-        How fast a ring filled is read off the records' own timestamps,
-        not off the interval that collected them. The two agree only
-        while the reader keeps up: a bounded drain working through a
-        backlog hands over records made across a second inside a turn of
-        a few milliseconds, and dividing by the turn would call that a
-        fill rate the firmware never reached — shrinking the horizon on
-        evidence that the reader, not the machine, was busy.
+        The interval is between looks, not productive drains; the fill rate is per ring, read off the
+        records' own timestamps.
         """
         spent, paused = self._cpu_now(), self._gc_now()
         if self._at is not None:
@@ -423,15 +358,9 @@ class Budget:
 
 
 class TraceReader:
-    """One run's rings, read from the shared RAM file.
+    """One run's rings, read from the shared RAM file at `trace_pa - ram_base`.
 
-    `ram_base` is where the machine's RAM aperture starts, so a physical
-    address is read at `pa - ram_base` — the same constant the S layer's
-    provider uses, and the only address arithmetic here.
-
-    `region_size` comes from the board too. It is how much a board spent
-    on the T layer, and every ring's depth follows from it, so a copy
-    kept here would be this reader's opinion of another machine's map.
+    `ram_base` and `region_size` are board facts the caller supplies; the region header is vetted first.
     """
 
     def __init__(self, ram_path: Path, ram_base: int, trace_pa: int, region_size: int):
@@ -506,31 +435,9 @@ class TraceReader:
         )
 
     def drain(self, limit: int | None = None) -> list[Record]:
-        """Everything written since the last call, oldest first, plus a
-        record for everything that was not.
+        """Return everything written since the last call, oldest first across rings, a gap record per hole.
 
-        `limit` caps how many records this call may decode, so one drain
-        costs a bounded amount of the caller's time no matter how far
-        behind it is. Without it the cost is the backlog, the backlog is
-        the last call's duration, and the two feed each other.
-
-        Ordered across rings by timestamp. CNTPCT is common to every PE,
-        so that ordering is the machine's real one — the thing a sampled
-        layer cannot supply at any rate.
-
-        A hole comes back as a record rather than a count beside the
-        list. This function knows both of its ends; a caller handed an
-        integer can only say something was lost, never that it was lost
-        *there*, and two marks drawn as neighbours across eight thousand
-        missing records make the causal chain a reader takes from them
-        fiction.
-
-        Every head is read before any ring is copied. Reading one head
-        and copying before looking at the next skews the batch boundary
-        by the length of that copy: a record written to an already-read
-        ring in that window waits for the next drain and arrives stamped
-        earlier than one this drain is about to hand over. Snapshotting
-        the heads shrinks the window to a few eight-byte reads.
+        `limit` caps the records decoded per call. Every head is read before any ring is copied.
         """
         heads = [self._head(ring) for ring in range(self.geometry.rings)]
         if limit is not None:
@@ -551,19 +458,10 @@ class TraceReader:
         )
 
     def _bounded(self, heads: list[int], limit: int) -> list[int]:
-        """Heads moved back so the batch is both small and whole.
+        """Move the heads back so a bounded batch is small and ends at one moment.
 
-        Small alone is not enough. A ring stopped short leaves records
-        older than ones another ring just handed over, and the next
-        batch would then carry records the last one had already passed —
-        the buffer holding them in time order pays for that by lifting
-        everything newer, one record at a time, which is the stall this
-        cap exists to prevent moved somewhere else.
-
-        So the batch ends at a moment rather than at a count: the oldest
-        record being left behind sets the cutoff, and every ring stops at
-        or below it. The ring that sets the cutoff hands over its whole
-        share, so a bounded drain always advances.
+        The oldest record left behind sets a cutoff every ring stops at; the ring setting it hands over its
+        whole share, so the drain always advances.
         """
         starts = [
             max(self._cursor[ring], self._oldest_intact(head))
@@ -611,14 +509,7 @@ class TraceReader:
         return low
 
     def _with_early(self, records: list[Record]) -> list[Record]:
-        """Fold the pre-placement drops in, once, at the front.
-
-        A different loss from a lapped ring — these predate the region,
-        so no drain however prompt could have caught them — but the same
-        hole in the run, and early boot is where a reader is most likely
-        to be looking. `b` is zero: nothing precedes them, so the hole
-        has no near end.
-        """
+        """Prepend one gap record for the pre-placement drops to the first batch with records; `b` is 0."""
         if not self._early_pending or not records:
             return records
         early, self._early_pending = self._early_pending, 0
@@ -628,15 +519,9 @@ class TraceReader:
         return records
 
     def _oldest_intact(self, head: int) -> int:
-        """The oldest index still whole when the writer's head reads
-        `head`.
+        """Return the oldest index still whole when the writer's head reads `head`: one short of the capacity.
 
-        One short of the capacity. Head at H means the writer has
-        published H records and is inside the slot for index H, which is
-        the slot index H - capacity occupies, so that record is already
-        being destroyed and a reader keeping the last `capacity` would
-        hand out one record assembled from two events. It costs nothing
-        while the reader keeps up: the cursor is newer than this bound.
+        The slot of index `head - capacity` is the one the writer is overwriting.
         """
         capacity = self.geometry.capacity
         return head - capacity + 1 if head >= capacity else 0
@@ -713,18 +598,10 @@ class TraceReader:
         return sum(self._pending) + self._early_pending
 
     def flush_held(self) -> list[Record]:
-        """Turn the held losses into gap records, once, at the end.
+        """Turn the losses still held for a surviving record into gap records, once the producer is gone.
 
-        A held count needs a surviving record to sit beside: `_drain_one`
-        defers it until one arrives, and `_with_early` folds the
-        pre-placement drops into the first batch that has one. With the
-        producer gone and every cursor at its head, no record is coming,
-        so the count would be lost with the reader.
-
-        Emitted here instead, through the same record shape the drain
-        uses, so history, the recording and the ledger see one kind of
-        fact and not two. The hole opens where this ring last handed out
-        a record and does not close: nothing follows it.
+        Each opens where its ring last handed out a record and never closes; a loss from before placement
+        has no near end (`b` is 0).
         """
         held: list[Record] = []
         for ring, missed in enumerate(self._pending):
@@ -753,21 +630,8 @@ class TraceReader:
 class RunTotals:
     """What one run's records add up to, and whether that is all of them.
 
-    `lost` is every gap record's count summed — pre-placement drops, a
-    lapped ring, and the terminal flush alike. The kinds are not told
-    apart because completeness does not need them told apart: an early
-    hole and a first lap can be written identically in the raw stream
-    (both carry b=0 when nothing precedes them), so a reader that claimed
-    to distinguish them would be claiming more than the records say.
-
-    `absent` is a different axis from `complete`: an image built without
-    a trace ring was never measured, which is not the same as measured
-    and found wanting.
-
-    Three of the fields are raw and the rest follow from them and the
-    records. Kept together because a run's completeness is one
-    description: split across the wire and a file, the two would answer
-    differently about the same run.
+    `lost` sums every gap record whatever its cause; `absent` (no ring in the image) is a different axis
+    from `complete`. Only the `RAW` fields are stored; the rest follow from the records.
     """
 
     events: dict[tuple[int, int], int]
@@ -887,12 +751,9 @@ SLO_PERMILLE = 999
 
 
 def quantile(samples: list[int], permille: int) -> int:
-    """x[ceil(p·n)] of the sorted samples, 1-based, no interpolation.
+    """Return x[ceil(p·n)] of the sorted samples (1-based, no interpolation), p in permille.
 
-    The isolation SLO fixes this formula so two implementations cannot
-    pass the same run differently. Permille rather than a float: 0.999·n
-    lands on either side of an integer depending on rounding, and the
-    ceiling would then pick a neighbour the rule does not name.
+    The isolation SLO fixes this formula. Raises `ValueError` for no samples.
     """
     if not samples:
         raise ValueError("a quantile of nothing")
@@ -930,18 +791,9 @@ def dropped_in(records: list[Record]) -> int:
 
 
 def summarise(records: list[Record]) -> dict:
-    """What crosses the wire: counts per path, and the last of each.
+    """Summarise a batch for the wire: per-path counts, each path's last record, `dropped`, and any reply.
 
-    The records themselves stay here. A few thousand events a second is
-    nothing to a bridge and a great deal to a browser, and a cap with a
-    silent drop would make "everything that happened" a lie. The board
-    needs which paths fired and how often; a reader who wants the events
-    asks for them.
-
-    A record the catalogue marks as a reply travels beside them, off the
-    edge index: it sits on no path, and the control that asked for it
-    needs it back. A batch without one leaves the field absent and the
-    last verdict standing.
+    The records themselves stay on the bridge; a batch without a reply omits `command`.
     """
     edges: dict[str, int] = {}
     last: dict[str, dict] = {}
@@ -961,16 +813,7 @@ def summarise(records: list[Record]) -> dict:
 
 
 def histogram(records: list[Record], first: int, last: int, buckets: int) -> dict[str, list[int]]:
-    """How many of each event fell in each column of a window.
-
-    Always the whole window: a reader who dragged the window out wants
-    to know what happened and how much of it, and a 1200-pixel strip
-    could not draw fifty thousand separate marks anyway.
-
-    Keyed by event rather than by path. Three events share the `post`
-    edge, and a lane per path would sum them into one column that no
-    longer says which fired; the UI has the catalogue and can group.
-    """
+    """Count each event per column of a window, over the whole window, keyed by event id."""
     span = max(1, last - first + 1)
     out: dict[str, list[int]] = {}
     for record in records:
@@ -992,12 +835,9 @@ def window(
     buckets: int,
     wanted: set[str],
 ) -> tuple[int, dict[str, list[int]], dict[str, list[int]] | None]:
-    """Count, chart, and conditionally retain one packed window.
+    """Count, chart and conditionally keep one packed window: `(count, density, columns or None)`.
 
-    The density needs every record, while marks are useful only when
-    they fit the caller's columns. Keep primitive mark fields until the
-    count crosses that limit, then discard them and finish the same
-    scan for the density.
+    The columns are dropped once the count exceeds `buckets`; the density counts every record.
     """
     span = max(1, last - first + 1)
     hist: dict[str, list[int]] = {}
@@ -1036,14 +876,10 @@ def window(
 
 
 def decode(record: Record, timers: dict[int, str] | None = None) -> dict:
-    """A record as the event it is, with its arguments named.
+    """Return a record as its event with named arguments, spelled by the catalogue's fields.
 
-    The catalogue's field spellings are the decode: a plain name takes
-    its word, `x|y` splits one at the ABI's pair shift, a span reports
-    its width instead of its endpoints, and a field the catalogue points
-    at a name family reports the member rather than the code. Only
-    mmio's flag word and command's paired vocabularies are left over.
-    A timer's address is named from `timers`, the image's own table.
+    `x|y` splits at the ABI pair shift, a span reports `ticks`, a name family gives the member's name,
+    and a timer address is named from `timers`.
     """
     entry = events.BY_CODE.get(record.code)
     out: dict = {"event": entry.id if entry else str(record.code), "cpu": record.cpu, "ts": record.ts}

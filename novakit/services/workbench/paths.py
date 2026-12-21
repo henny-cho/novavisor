@@ -1,20 +1,7 @@
-"""Paths through the machine, and what would count as evidence for one.
+"""Paths through the machine, and the grade of evidence that can light each one.
 
-Which blocks a path joins is structure — the same kind of fact as an
-address or an interrupt number — so it travels the way the rest of the
-board map travels. Keeping the table here also puts the badge names next
-to the taxonomy that defines them and the topics next to the manifest
-that publishes them: rename either and a test fails, instead of an edge
-going quietly dark.
-
-Each edge carries the words it is drawn under, the way a block and a
-stop carry theirs. The UI falls back to the id, so an uncaptioned path
-still draws — under an internal word, which is what the caption is for.
-
-A grade is not decoration. It fixes how the edge is stroked and what its
-tooltip may claim, so a path can never look more certain than the thing
-watching it. A path with nothing watching it is still published — the
-machine has that path either way — and says so in grey.
+A grade fixes how the UI strokes an edge and what its tooltip may claim; an unwatched path is still
+published, graded `none`. The UI falls back to the edge id when there is no label.
 """
 
 from __future__ import annotations
@@ -92,17 +79,9 @@ def _expand(edge: Edge, cpus: int) -> list[tuple[str, str]]:
 
 
 def edges(cpus: int, blocks: Iterable[str], direct: Iterable[str] = ()) -> list[dict]:
-    """Concrete paths for one board.
+    """Return one board's concrete paths as a flat list, dropping any with an endpoint the board lacks.
 
-    Expanded and filtered here so the UI gets a flat list and resolves
-    every endpoint by name. A board with no SMMU has fewer paths — a fact
-    about the board, not a line drawn to nowhere.
-
-    `direct` names the paths the machine can be stopped on. Those are
-    upgraded, because a breakpoint is not another sample: it is the
-    event itself, with the whole machine held still around it. The
-    caller supplies the set rather than this module reading the event
-    catalogue, which names paths from here — one direction only.
+    Paths named in `direct` (witnessed directly this run, see `events.observable`) are graded `direct`.
     """
     known = set(blocks) | set(BANDS) | set(CHIPS) | set(SEGMENTS)
     known |= {f"core{cpu}" for cpu in range(cpus)}

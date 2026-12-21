@@ -1,9 +1,7 @@
 """QEMU session lifecycle: one live child, one owner, one text path.
 
-Every byte the firmware prints enters through `_on_readable` and leaves
-as store frames; every phase transition is a published `life` event.
-Blocking work (guest and hypervisor builds, child teardown) runs in the
-default executor so the event loop keeps serving connections.
+Firmware output enters through `_on_readable` and leaves as store frames; every phase change is a
+`life` event. Blocking work (builds, child teardown) runs in the default executor.
 """
 
 from __future__ import annotations
@@ -73,15 +71,9 @@ def _catalog() -> list[dict]:
 
 
 def image_answers(elf: Path | None = None) -> observe.View | None:
-    """What the build answered about an image, or nothing and why.
+    """Return the build's view of an image, read fresh each time, or None.
 
-    Read fresh: milliseconds where the walk it replaces was seconds, and
-    a cache would need a rule for when it had gone stale.
-
-    Two absences, told apart. No image is not a fault — the topology
-    goes out before the first build finishes. A built image whose view
-    is missing or answers another question is refused with the reason
-    said once, and the client still gets a board and a catalogue.
+    No image yet is silent; a built image whose view is missing or stale is reported once.
     """
     path = cmake.default_image() if elf is None else Path(elf)
     if not path.is_file():
@@ -103,25 +95,15 @@ def _say_once(message: str) -> None:
 
 
 def image_capability(view: observe.View | None, tracing: bool = False) -> set[str]:
-    """Which paths this run can show direct evidence for.
-
-    `tracing` is false before a machine exists, which is honest rather
-    than pessimistic: the rings are placed by EL2 well after the
-    topology first goes out, and grading now for a layer that has not
-    arrived is the overstatement the grades exist to prevent. The bridge
-    republishes when it does arrive.
-    """
+    """Return the paths this run can show direct evidence for; `tracing` stays False until the rings exist."""
     return events.observable(None if view is None else view.symbols, tracing)
 
 
 def world(view: observe.View | None, elf: Path | None) -> dict:
-    """What every topology says regardless of which target is running.
+    """Return what every topology says whatever the target: board, catalogue, stops, vocabulary, timers,
+    observations, limits and image identity.
 
-    One place, because these are answers about the machine and the
-    image rather than about the run, and two copies of them would let a
-    pre-run world and a running one describe different hardware. Public
-    for the same reason: the perf harness stages a session and would
-    otherwise be that second copy.
+    Public so the perf harness stages this world rather than a second copy of it.
     """
     identity = (
         cpu_profiles.runtime_profile(view.runtime_cpu).presented_identity
@@ -171,14 +153,7 @@ def _select_variant(demo_manifest: dict, name: str | None) -> dict:
 
 
 def requested_guests(demo_manifest: dict, variant: dict) -> list[dict]:
-    """What this run asked for, as far as the manifest is the one asking.
-
-    The placement the board map cannot state: where the guests land
-    inside the window it describes. A variant built from a config states
-    only their names — that document is what the DTB and the guest table
-    are both made from, and the manifest's `memory_size` is the payload
-    reservation beside it, a different number about a different thing.
-    """
+    """Return the guests this run's manifest asks for; a config-built variant gives only their names."""
     guests = demo_manifest.get("guests", [])
     if variant.get("config"):
         return [{"name": guest.get("name")} for guest in guests]
@@ -273,8 +248,8 @@ class Session:
         self.elf_path: Path | None = None
         # What the build resolved about this run's image.
         self.view: observe.View | None = None
-        # H-layer machine state: the bridge sets it around QMP stop/cont
-        # and every phase transition that replaces the machine clears it.
+        # H-layer machine state: the halt controller sets it while it holds
+        # the gdb stop, and every phase transition that replaces the machine clears it.
         self.paused = False
         # Bumped on every RUNNING transition: snapshot readers key their
         # resolved state on it, since a rebuild moves symbols.
@@ -285,14 +260,7 @@ class Session:
         self.on_run_end: Callable[[int, bool], object] | None = None
 
     def regrade_paths(self, tracing: bool) -> None:
-        """Republish the board with the paths this run can now witness.
-
-        Capability is not settled when the topology first goes out: EL2
-        places the trace rings long after it. Graded against this run's
-        image, which `select` resolves before the machine launches, so
-        the rings cannot appear before it; by the rings alone when the
-        run has no image.
-        """
+        """Republish the board's edges as graded for this run's image and `tracing`, if that changed them."""
         topology = self._store.topology
         board = topology.get("board")
         if not board:
@@ -307,28 +275,13 @@ class Session:
         self._store.set_topology(topology | {"board": board | {"edges": regraded}})
 
     def adopt_command_ring(self, facts: dict) -> None:
-        """Publish what this run will accept being told.
-
-        On the topology for the same reason the page tables are: a
-        reader arriving late still has to know the machine can be driven
-        and how long it takes to answer. Absent when the firmware placed
-        no ring, which is the honest way to say a run cannot be driven.
-        """
+        """Put this run's command offer on the topology, so a late reader learns the machine can be driven."""
         self._store.set_topology(self._store.topology | {"command": facts})
 
     def adopt_guest_table(self, entries: list) -> None:
-        """Replace what this run was asked for with what it built.
+        """Replace the requested guests' placement with what EL2 built, keeping only the requested names.
 
-        The manifest is a request and the table EL2 filled is the
-        answer; where they differ the answer is what is true of the
-        machine on screen. So the placement becomes the machine's and
-        only the name stays from the request — the one thing the
-        firmware has none of.
-
-        A difference is said as well as drawn: a guest that landed
-        elsewhere is a generator that rounded or a configuration nobody
-        reloaded, both worth knowing before reading anything placed
-        against it.
+        Fields that differ from what the request stated are also published as a `guests-differ` life event.
         """
         topology = self._store.topology
         asked = topology.get("guests")
@@ -370,23 +323,11 @@ class Session:
             )
 
     def adopt_memory_map(self, captured: dict) -> None:
-        """Publish this run's page tables, once they exist.
-
-        Held on the topology rather than sent as a frame: the frame
-        window sheds under load, where a late joiner still has to be able
-        to walk. The same placement carries it into a recording and back
-        out, since a replay adopts the world the run last published.
-        """
+        """Put this run's page tables on the topology, so late joiners and recordings carry them."""
         self._store.set_topology(self._store.topology | {"memory": captured})
 
     def _end_run(self, run: int | None, producer_dead: bool) -> None:
-        """Announce that this run's writer is gone, once per run.
-
-        A run ends on three paths — the bridge closing, a target being
-        replaced, and the machine exiting on its own — and each has to
-        hand the same fact to whoever finalises the run. Idempotence is
-        the finaliser's; this only reports.
-        """
+        """Hand the end of a run's writer to `on_run_end`; the finaliser owns idempotence."""
         if run is not None and self.on_run_end is not None:
             self.on_run_end(run, producer_dead)
 
@@ -510,13 +451,7 @@ class Session:
         self._set_phase(Phase.EXITED, code=0 if result.ok else 1)
 
     def _publish_reading(self, topic: str, value: object) -> None:
-        """A value a step read, on the topic the panels already know.
-
-        The same frame the poller would send, because it is the same
-        reading — the scenario's reader is the only one during a verify
-        run, so a panel drawn from anywhere else would be drawn from
-        nothing.
-        """
+        """Publish a value a verify step read on its own topic, exactly as the poller would."""
         self._store.publish(topic, Kind.SNAPSHOT, {"values": value}, src=Src.SNAP)
 
     def _publish_step(self, step: expect.StepResult, total: int) -> None:

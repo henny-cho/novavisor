@@ -1,10 +1,7 @@
 """The wire contract: one envelope shape, one serializer, one time axis.
 
-Every WebSocket message is a JSON *array* of envelopes (one batch
-window), and `encode` is the only serializer, so no code path can leak
-a bare object the UI would misparse. Timestamps are session-monotonic
-nanoseconds anchored at bridge start; a hardware-counter mapping can
-later slot in behind the same `Clock.now` call without touching users.
+Every WebSocket message is a JSON array of envelopes and `encode` is the only serializer. Timestamps
+are session-monotonic nanoseconds from bridge start.
 """
 
 from __future__ import annotations
@@ -137,12 +134,10 @@ class Uplink:
 
 
 def parse_uplink(text: str, accepted: frozenset[Topic]) -> Uplink:
-    """One client message, or a fault the client is told about.
+    """Parse one client message against the caller's accepted topics.
 
-    What may arrive is the caller's own dispatch table rather than a
-    second list kept here: two lists to keep in step is how a topic ends
-    up recognised by the parser and answered by nobody. Outside it, a
-    topic is refused by name with a reason the reader sees.
+    Raises `ProtocolError` for malformed JSON or no usable `request_id` (the socket closes), otherwise
+    `UplinkError`, answered on the wire.
     """
     try:
         payload = json.loads(text)

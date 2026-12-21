@@ -1,9 +1,7 @@
-"""The S layer: polled snapshots of firmware state, behind a seam.
+"""The S layer: polled snapshots of firmware state, behind the `SnapshotProvider` seam.
 
-`SnapshotProvider` is the swappable boundary: today it is DWARF-described
-reads from the mmapped guest RAM file; a firmware-published telemetry
-block can later implement the same shape without touching the poller or
-anything downstream of the store.
+A live run reads the firmware's published telemetry region over raw reads of the mmapped RAM file;
+the poller and everything downstream see only the provider.
 """
 
 from __future__ import annotations
@@ -111,15 +109,9 @@ def _hexify(value):
 
 @dataclass(frozen=True)
 class Reading:
-    """One look at one topic, and everything known about that look.
+    """One look at one topic: its value, and the publisher's sequence and stamp for that look.
 
-    The sequence and the stamp travel with the value because they
-    describe it. Held on the provider they would describe whichever
-    caller read last, and a run has more readers than one: the poller
-    publishing panels, a walk asking where a guest is rooted, a
-    scenario's predicate. Both are None where the read had no publisher
-    to ask — an address read, a script, a replay — which is a different
-    thing from a topic that has not moved yet and must not read as one.
+    `seq` and `stamp` are None where no publisher was asked (an address read, a script, a replay).
     """
 
     value: object
@@ -151,21 +143,9 @@ def settled(
     monotonic: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
 ) -> Reading:
-    """One whole copy of a topic, waiting out the publisher's window.
+    """Read one whole copy of a topic, retrying torn reads for up to one publisher period.
 
-    A tear is a moment rather than a state: the publisher opens its
-    window on every visit to a slot and closes it inside the same turn,
-    so a read that landed in one succeeds on the next look. Refusing at
-    the first tear would throw away one read in a hundred for a reason
-    that is gone in one period.
-
-    Bounded by a turn of the publisher's own clock, read from the region
-    rather than chosen. A retry count is a number nobody can justify —
-    measured copies outran eight immediate tries inside one turn, and
-    the same eight would be far too many on a slower publisher.
-
-    Yields between tries: the copy is another core's work, and holding
-    the interpreter through it delays this process rather than that one.
+    Yields between tries and re-raises `TornRead` once the period is spent.
     """
     deadline = monotonic() + provider.period_us / 1_000_000
     while True:
@@ -180,25 +160,16 @@ def settled(
 class MemoryReader(Protocol):
     """Bytes at a physical address, wherever they come from.
 
-    Apart from `SnapshotProvider` because the questions differ: a
-    snapshot is one named symbol decoded through its declared layout,
-    where a walk follows addresses it learns as it reads. Apart, a
-    replay serves the walk from a recorded copy without pretending it
-    can also serve a live symbol read.
+    Separate from `SnapshotProvider`, so a replay serves walks from a copy without claiming symbol reads.
     """
 
     def read_bytes(self, pa: int, size: int) -> bytes: ...
 
 
 class ElfRamProvider:
-    """Decode firmware globals straight out of the shared RAM file.
+    """Decode firmware globals straight out of the shared RAM file, reading a PA at `pa - ram_base`.
 
-    `ram_base` is where the machine's RAM aperture starts: QEMU backs
-    exactly that span with this file, so a physical address is read at
-    `pa - ram_base`. It is a board fact, and the caller supplies it.
-
-    A caller that already has the image resolved passes it in; the
-    provider itself never holds the ELF open past construction.
+    Raises `ValueError` for a backend too small for what it observes; holds no ELF open past construction.
     """
 
     # Addresses are read as they are, so there is no window to land in
@@ -253,13 +224,7 @@ class ElfRamProvider:
         return Reading(_hexify(value) if obs.hex else value)
 
     def read_bytes(self, pa: int, size: int) -> bytes:
-        """Raw memory, for readers that learn their addresses as they go.
-
-        Slicing an mmap past its end returns what there is instead of
-        failing, so a read running off the backend is caught here: a
-        half-read table decodes as invalid entries, and the walk would
-        call an address unmapped when it is only unreadable.
-        """
+        """Return raw memory; a read past the backend raises `ValueError` rather than coming back short."""
         offset = pa - self._base
         if offset < 0 or size < 0 or offset + size > len(self._ram):
             raise ValueError(f"{pa:#x}+{size:#x} is outside the mapped RAM")
@@ -280,32 +245,10 @@ class ElfRamProvider:
 
 
 def changed_mask(before, after):
-    """What moved between two readings of one topic, shaped like the
-    value itself.
+    """Return what moved between two readings of one topic, as a sparse mask shaped like the value.
 
-    What a stop is *for* is seeing what moved, and a stop publishes the
-    whole manifest. Between two consecutive binds three or four values
-    actually changed, and finding them by eye across every panel is the
-    work this removes.
-
-    Leaves, not containers: "the scheduler changed" is true of almost
-    every stop and says nothing, where the one cell holding `fp_trap` is
-    the answer. A key present on one side only is a change too — a
-    reading that grew or lost a field is exactly the kind of thing worth
-    being told about — and so is one whose shape changed, which lands on
-    the scalar comparison and comes back true.
-
-    A mask rather than a list of paths like `sched.cpu[1].fp_trap`,
-    because a renderer walking the value would then have to build that
-    string to look itself up, and building it means implementing this
-    function's grammar a second time in another language. Shaped the
-    same as the value, the mask is walked with the value by the same
-    indexing, and there is no grammar to agree about. List indices are
-    string keys so that walking an array and walking an object are the
-    same code on the far side.
-
-    Sparse: only what moved appears, so the cost is the size of the
-    answer rather than the size of the reading.
+    Leaves only; a key on one side or a changed shape counts as moved. List indices become string keys,
+    so arrays and objects walk alike.
     """
     if isinstance(before, dict) and isinstance(after, dict):
         out = {}
@@ -350,21 +293,10 @@ def image_symbols(provider) -> elfsym.SymbolTable | None:
 
 
 class TelemetryProvider:
-    """Decode firmware globals out of the region the firmware publishes.
+    """Decode firmware globals out of the published telemetry region, composed over a `MemoryReader`.
 
-    The same DWARF decode as `ElfRamProvider` over different bytes. What
-    changes is not the layout — the compiler is still the only source of
-    that — but where the bytes come from and what is known about them.
-    They are a copy a core took at one instant, under a sequence that
-    says the copy was whole, stamped with the clock the trace ring uses.
-
-    Everything that is not a published global still goes to the reader
-    underneath: the page-table walk learns its addresses as it reads, and
-    the IVC page is guest memory the firmware does not publish.
-
-    Composed over a `MemoryReader` rather than replacing it, so the day
-    the bytes stop arriving by memory map, only what is underneath
-    changes.
+    Published reads are whole copies checked by sequence and stamped on the trace clock; guest pages,
+    walks and `live=False` reads go to the reader underneath.
     """
 
     def __init__(self, inner, view: observe.View):
@@ -486,58 +418,28 @@ class TelemetryProvider:
 
 
 class NotPublishedYet(Exception):
-    """The firmware has not opened its region yet.
-
-    Not a fault. EL2 opens the region during init, and the bridge starts
-    polling as soon as the RAM backend exists, so on a slow enough host
-    the first attempt lands ahead of it. Told apart from a real fault
-    because the two want opposite things: this one waits, and a fault
-    ends the run's S layer and says so.
-    """
+    """The firmware has not opened its region yet: wait and retry, where a fault ends the run's S layer."""
 
 
 def open_provider(
     elf_path: Path, ram_path: Path, ram_base: int, view: observe.View
 ) -> SnapshotProvider:
-    """The S reader for a live run.
-
-    Published state where the firmware publishes it, raw memory
-    underneath for what it does not: the page-table walk, which learns
-    its addresses as it reads, and the guest's own pages. One name for
-    the pair so callers compose nothing and the layering can change
-    without them.
-    """
+    """Return the S reader for a live run: telemetry over raw RAM reads."""
     return TelemetryProvider(ElfRamProvider(elf_path, ram_path, ram_base, view), view)
 
 
 class Unchanged(Exception):
-    """The publisher says this value has not moved past the caller's cursor.
+    """The publisher says this value has not moved past the caller's own cursor; nothing was decoded.
 
-    Distinct from reading it and finding it equal: nothing was decoded,
-    because the firmware answered the question with one word. That is
-    the whole point of the sequence — on a memory map it saves the
-    decode, and on a link narrower than a memory map it is the
-    difference between sending a value and not.
-
-    Only ever raised against a `since` the caller supplied, so it is an
-    answer to that reader alone. A caller with no cursor is asking for
-    the value, not for news about it, and always gets one.
+    Raised only against a `since` the caller supplied.
     """
 
 
 class SnapshotPoller:
-    """Rate-limit each observation and report only changed values.
+    """Rate-limit each observation and report only changed values; a torn read skips that tick.
 
-    A torn enum read aborts that observation's tick silently — the value
-    was mid-write and the next tick sees a consistent one.
-
-    Every cursor this reader keeps is its own: which sequence it last
-    took (`_seq`), when the firmware said that copy was made (`_stamp`),
-    what it published from it (`_last`), and when the topic is next due.
-    Kept here rather than under the provider so that another reader of
-    the same region — a walk asking where a guest is rooted, a
-    scenario's predicate — neither starves this one of readings nor
-    moves the clock it publishes them with.
+    Its cursors (sequence, stamp, last value, due time) are its own, so other readers of the region
+    neither starve it nor move its clock.
     """
 
     def __init__(
@@ -578,16 +480,7 @@ class SnapshotPoller:
         return changes
 
     def stamp(self, topic: str) -> int | None:
-        """When the firmware made the copy this poller last took.
-
-        None when the provider cannot say — a scripted or replayed one,
-        or a reader of raw addresses, neither of which has a publisher
-        to ask. A caller that cannot get a firmware clock falls back to
-        the envelope's arrival time, which is what it had before.
-
-        The clock of *this* reader's copy, so the value published and
-        the moment published with it are the same look.
-        """
+        """Return the firmware stamp of this poller's last copy of `topic`, or None without a publisher."""
 
         return self._stamp.get(topic)
 
@@ -598,22 +491,9 @@ class SnapshotPoller:
         return max(self._stamp.values(), default=None)
 
     def sweep(self) -> list[tuple[Obs, object]]:
-        """Every observation at once, rate and change gate ignored.
+        """Read every observation at once (`live=False`, no rate or change gate), for a stopped machine.
 
-        For a machine that has stopped. A reader who has just arrived at
-        an event wants the whole picture, including the fields that
-        happen not to have changed since the last poll, which is the
-        opposite of the delta the gate exists to find.
-
-        `live=False` because a stopped machine takes no further turn:
-        the published copy stays as old as its last one, where the
-        address is the instant the machine stopped at. Direct reads are
-        safe here for the same reason — nothing is writing.
-
-        The cache is updated, so resuming does not replay as changes the
-        values this already sent. The sequence cursor and the stamp are
-        not: an address read carries neither, and taking None for them
-        would forget which published copy this reader is past.
+        Updates the last-value cache, so resuming replays nothing, but leaves the sequence and stamp cursors.
         """
         values = []
         for obs in self._observations:

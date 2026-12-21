@@ -1,15 +1,7 @@
 """What the host may ask a running machine for, and how it asks.
 
-Opcodes and refusal reasons are one numbering shared with EL2, read from
-the ABI header the firmware compiles against — so an opcode added there
-arrives here as a name rather than a number nothing can spell. The names
-are the header's, lowercased: `NOVA_CMD_OP_SPI` is `spi` to a reader and
-to the wire.
-
-`Writer` is the whole of the host's reach into a running machine. QEMU
-backs the guest's RAM with a shared file, so this process could write
-any of it; what stops it is not discipline but the mapping's length,
-which is the ring's one page.
+Opcode, result and argument names are the ABI header's families, lowercased (`NOVA_CMD_OP_SPI` is
+`spi`). `Writer` maps only the ring's one page, the host's whole write reach into the machine.
 """
 
 from __future__ import annotations
@@ -217,12 +209,9 @@ def format_page(
     slots: int = SLOTS,
     row_size: int = OPS_ROW,
 ) -> None:
-    """Lay out a command page the way EL2 lays one out.
+    """Lay out a command page as EL2 does, for anything standing in for a machine.
 
-    The reader below is the only other place this layout is spelled, so
-    anything standing in for a machine builds its page here rather than
-    packing the fields a second time. The overridable arguments are what
-    a page can be wrong about, which is what a reader has to refuse.
+    The overridable arguments are what a page can be wrong about, which `Writer` must refuse.
     """
     _HEADER.pack_into(
         buffer, offset, magic, version, record_size, slots, period_us, len(ops), row_size
@@ -253,13 +242,7 @@ class NotFormatted(RuntimeError):
 
 
 class NotYetFormatted(NotFormatted):
-    """Nothing has been placed here yet.
-
-    EL2 formats the page in its last init action, so an empty one right
-    after launch is a moment in a boot. A build without the component
-    reads the same and never changes — the honest answer to "can this
-    run be driven" either way.
-    """
+    """No ring placed here yet; right after launch that is a boot in progress, so asking again may succeed."""
 
 
 class Full(RuntimeError):
@@ -294,28 +277,18 @@ _ORDER = threading.Lock()
 
 
 def _release_fence() -> None:
-    """Make the record visible before the index that publishes it.
+    """Make the record visible before the index that publishes it, pairing EL2's release store.
 
-    The firmware's side of this edge is a `memory_order_release` store.
-    Python has no fence, so this borrows one: taking and dropping a lock
-    is a synchronisation operation underneath, and its release is the
-    barrier. Not decoration — the host running the bridge is as often
-    ARM as x86, and there two plain stores really can be observed in the
-    other order by the core running the machine.
+    Taking and dropping a lock is the only fence Python has; on an ARM host two plain stores can be reordered.
     """
     with _ORDER:
         pass
 
 
 class Writer:
-    """One run's command ring, opened for writing.
+    """One run's command ring, mapped for writing at `page_pa - ram_base` in the RAM file.
 
-    `ram_base` is where the machine's RAM aperture starts, so the page
-    at `page_pa` is mapped at `page_pa - ram_base` — the same constant
-    the S layer's provider and the T layer's reader use.
-
-    The mapping is `PAGE` bytes long, and that is the whole boundary:
-    this process holds no other writable view of the machine.
+    The mapping is exactly `PAGE` bytes: this process holds no other writable view of the machine.
     """
 
     def __init__(self, ram_path: Path, ram_base: int, page_pa: int, page_bytes: int):
@@ -379,17 +352,10 @@ class Writer:
         return _INDEX.unpack_from(self._window, offset)[0]
 
     def issue(self, op: int, a: int = 0, b: int = 0) -> int:
-        """Put one command in the ring and return where it landed.
+        """Put one command in the ring and return the write index it landed at.
 
-        Raises `Full` when the ring is at depth. The refusal is the
-        point of this direction: EL2 drains on a declared period, so a
-        full ring means the host has outrun that period, and overwriting
-        would lose a command that was accepted.
-
-        A word too wide for the record is a `ValueError` here rather
-        than a packing failure escaping into the socket loop. EL2 checks
-        every argument it acts on; this checks the one thing EL2 never
-        sees, which is a number that could not be written down.
+        Raises `Full` when the ring is at depth (it never overwrites) and `ValueError` for a word too wide
+        for the record.
         """
         for word in (op, a, b):
             if not 0 <= word <= _WORD_MAX:
@@ -403,18 +369,9 @@ class Writer:
         return write
 
     def as_dict(self) -> dict:
-        """What a reader needs to offer this run's controls.
+        """Return the controls this run offers: one entry per published op row, with each argument's band.
 
-        One op per row the machine published, each carrying the number
-        of arguments it reads and what each one means and accepts — so
-        a panel builds a control from the answer rather than from a
-        list of opcodes it was written against.
-
-        The names come from the ABI header both sides compile against;
-        everything else comes from the page this run placed. Each row
-        also carries its own prose, so a panel draws the name it was
-        given or falls back to the opcode -- there is no second channel
-        to keep in step with the rows.
+        Names come from the ABI header, display text from `COMMAND_META`, everything else from the page.
         """
         return {
             "ops": [

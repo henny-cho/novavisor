@@ -1,16 +1,7 @@
-"""Address translation: descriptor encodings, and the walk over them.
+"""Address translation: descriptor encodings read from the hypervisor's headers, and the walk over them.
 
-Bit layouts are read from the headers the hypervisor compiles rather
-than restated here, so a field that moves moves here too and a header
-this cannot parse stops the tool instead of decoding into nonsense.
-
-Two encodings: a guest's Stage 2 (IPA to PA) puts the memory type in the
-descriptor, while a Stage 1 regime indexes it through a MAIR and carries
-a single privilege level's AP field. A guest's own Stage 1 shares that
-encoding and differs in geometry, which it takes from its own TCR_EL1,
-and in where its tables live: guest IPA space, so every table read is
-itself a Stage 2 translation. `GuestReader` is that second walk, put
-where the hardware puts it.
+Stage 2 carries the memory type in the descriptor; Stage 1 indexes a MAIR with one privilege level's AP.
+A guest's Stage 1 takes its geometry from TCR_EL1 and its tables from IPA space, read via `GuestReader`.
 """
 
 from __future__ import annotations
@@ -52,19 +43,10 @@ _SL0_START_LEVEL = {0b00: 2, 0b01: 1, 0b10: 0, 0b11: 3}
 
 @dataclass(frozen=True)
 class Geometry:
-    """How a walk descends.
+    """How a walk descends: each level's index shift (coarsest first) and its architectural level number.
 
-    `shifts` is where each level's index field starts in the input
-    address, coarsest first; `levels` is what the architecture calls
-    those levels. Both are derived: a level number from how far its
-    index sits above the granule, the starting level from the input
-    width.
-
-    `fill` is what the bits above `address_bits` must be for the address
-    to belong to this regime — zero for a low half or a Stage 2 input,
-    all ones for a high half, where the rule is a pattern rather than a
-    magnitude. `tagged` drops the top byte first, which is what a regime
-    with TBI set tells the hardware to do.
+    `fill` is what the bits above `address_bits` must be (0 low half or Stage 2, all ones high half);
+    `tagged` drops the top byte first (TBI).
     """
 
     name: str
@@ -171,17 +153,9 @@ _TG1_GRANULE = {0b01: 14, 0b10: 12, 0b11: 16}
 
 
 def guest_geometry(tcr: int, high: bool) -> Geometry:
-    """One half of a guest's Stage 1, from the register that defines it.
+    """Build one half of a guest's Stage 1 geometry from its live TCR_EL1.
 
-    A guest picks its own granule and input width while EL2's are build
-    constants, so this is the same construction over a live value rather
-    than a second kind of geometry. What half it is decides where every
-    field sits and what the bits above the input must be.
-
-    Whether the half exists at all is not answered here: EPD disables
-    one, SCTLR_EL1.M disables both, and an unpublished bank means the
-    regime is unknown — three different things that a single "no
-    geometry" would flatten into one.
+    Raises `ValueError` for a reserved granule; whether the half is enabled at all is the caller's question.
     """
     table = _TG1_GRANULE if high else _TG0_GRANULE
     field = (tcr >> (30 if high else 14)) & 0b11
@@ -284,16 +258,9 @@ class Format:
     wxn: bool = False
 
     def decode(self, raw: int, depth: int) -> Descriptor:
-        """Read one slot of the table at `depth`.
+        """Decode one slot of the table at `depth`, which tells a table from a page.
 
-        The depth separates a table descriptor from a page: both are the
-        same two bits and only the level says which the hardware reads.
-        By the same rule a block encoding at the last level is reserved,
-        so it decodes as invalid.
-
-        A leaf's output is aligned to what it maps — the bits below are
-        ignored by the hardware — so the tree and a probe cannot report
-        the address differently.
+        A last-level block is invalid; a leaf's output is aligned to what it maps, so tree and probe agree.
         """
         leaf = depth == self.geometry.depth - 1
         bits = raw & self.type_mask
@@ -337,13 +304,9 @@ STAGE1_FORMAT = _format(
 
 
 class Stage2Fault(ValueError):
-    """A guest table read the guest's Stage 2 refused.
+    """A guest table read that the guest's Stage 2 refused (the architecture's S1PTW).
 
-    Its own type because the two failures a walk can meet here are fixed
-    in different places: an address the guest never mapped is the guest's
-    business, and a guest table the host never mapped is ours. A reader
-    error alone cannot tell them apart, and the architecture does not —
-    it reports S1PTW beside the fault.
+    Its own type: an unmapped guest address is the guest's fault, an unmapped guest table the hypervisor's.
     """
 
     def __init__(self, ipa: int, found: "Probe"):
@@ -352,13 +315,7 @@ class Stage2Fault(ValueError):
 
 @dataclass(frozen=True)
 class GuestReader:
-    """A guest's IPA space, read through the guest's own Stage 2.
-
-    The walk takes a reader and a reader answers `read_bytes`, so a
-    regime whose tables live one translation further down needs nothing
-    else: this is what the hardware does to every level of a guest's
-    Stage 1 walk, in the shape the walk already accepts.
-    """
+    """A guest's IPA space, read through its own Stage 2; raises `Stage2Fault` where that maps nothing."""
 
     reader: object
     root: int
@@ -405,12 +362,9 @@ class Probe:
 
 @dataclass(frozen=True)
 class Node:
-    """A slot of a table, or a run of slots that say the same thing.
+    """A table slot, or a run of slots identical but for consecutive output addresses.
 
-    `map_range` lays a region down as consecutive entries differing only
-    in output address, so a mapped window arrives as hundreds of
-    identical descriptors; one node with a count is what the builder
-    wrote. Table descriptors never fold — each points somewhere else.
+    Table descriptors never fold: each points somewhere else.
     """
 
     depth: int
@@ -423,12 +377,9 @@ class Node:
 
 @dataclass(frozen=True)
 class Tree:
-    """Every mapping under one root.
+    """Every mapping under one root; invalid slots are absent.
 
-    Invalid slots are absent: they are most of every table, and their
-    count is the table size less what is here. `read` counts the tables
-    fetched and `unreadable` names those that could not be — without
-    which a short recording reads as a machine with fewer mappings.
+    `read` counts tables fetched, `unreadable` names those that could not be, `truncated` marks the limit.
     """
 
     root: int

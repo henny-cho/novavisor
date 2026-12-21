@@ -1,9 +1,7 @@
-"""The socket edge: one port serves the UI and fans out frames.
+"""The socket edge: one port serves the UI and fans out store frames on the flush cadence.
 
-Only this module touches websockets — lazily, mirroring the optional
-YAML import — and owns the flush cadence. Everything it forwards is a
-store frame produced elsewhere, so the wire content stays testable
-without a socket.
+The serving end of websockets, imported lazily. Every frame is produced elsewhere, so wire content
+is testable without a socket.
 """
 
 from __future__ import annotations
@@ -176,13 +174,7 @@ class Bridge:
 
 
     def load_replay(self, rec: recording.Recording) -> None:
-        """Show a recorded run instead of a live machine.
-
-        Everything below fills the structures the live bridge already
-        answers from — the history the window protocol reads, the
-        topology the UI builds itself from — so one run has one answer.
-        A replay served by its own code would be a second bridge.
-        """
+        """Serve a recorded run by filling the history and topology the live bridge answers from."""
         self._replay = rec
         self.session.phase = Phase.REPLAY
         # Nothing in a replay reads a region header, so the clock the
@@ -319,12 +311,9 @@ class Bridge:
             )
 
     def finalize_run(self, run: int, producer_dead: bool) -> trace.RunTotals:
-        """Seal one run's totals, once, whichever boundary got here first.
+        """Seal one run's totals once, whichever of the three run boundaries arrives first.
 
-        The three run boundaries — the bridge closing, a target being
-        replaced, and the machine exiting on its own — can arrive in any
-        order and more than once. The first caller drains the rings up to
-        the heads the dead writer left; the rest are handed what it found.
+        The first caller drains the rings to the dead writer's heads; later callers get the same totals.
         """
         sealed = self._sealed.get(run)
         if sealed is not None:
@@ -360,13 +349,9 @@ class Bridge:
         }
 
     def _live_state(self) -> dict:
-        """Session truth a late joiner cannot recover from the backlog:
-        life events are evictable, so phase, pause state, the inspection
-        in flight and the last run's summary ride the connect topo instead.
+        """What a late joiner cannot recover from evictable life events: session, phase, pause, halt, run, seal.
 
-        `sealed` is always a key, even with nothing sealed yet: the
-        replay strip removes exactly the names this returns, and a key
-        that appeared only on some bridges would survive into a replay.
+        `sealed` is always present, since a replay strips exactly these keys.
         """
         last = next(reversed(self._sealed.items()), None)
         return {
@@ -379,20 +364,10 @@ class Bridge:
         }
 
     def _connect_payload(self) -> list[dict]:
-        """What a joining client is given to build the world from.
+        """Return a joining client's start: the topology and backlog, plus the whole run in a replay.
 
-        Live, that is the topology and a bounded backlog. In a replay it
-        is the whole run: a window of the last few hundred frames would
-        hand back only the tail of a recording made so the earlier ones
-        survive.
-
-        Stamped rather than published, because the payload goes to one
-        socket right here; broadcasting it would push the whole run
-        through the frame window. Each frame keeps its recorded moment
-        and takes this socket's sequence: `ts` belongs to the run, `seq`
-        to the ordering of this connection. Kind and src travel verbatim
-        — they are what the recorded run wrote, and a value this build
-        does not recognise must not be rewritten or refused.
+        Stamped for this one socket, not broadcast. Recorded frames keep their `ts`, `kind` and `src` verbatim
+        and take this connection's `seq`.
         """
         frames = self.store.connect_frames(self._live_state())
         if self._replay is None:
@@ -534,32 +509,17 @@ class Bridge:
         return self._board
 
     def _image_has_tracing(self) -> bool:
-        """Does this build carry the ring writer?
+        """Whether this build carries the ring writer, per the S layer's symbol index; True while unknown.
 
-        Asked of the image rather than inferred from how many times the
-        region came back empty: that inference tells a slow machine its
-        image has no tracing.
-
-        Read from the S layer's already-parsed index rather than by
-        opening the ELF here, because the answer costs a third of a
-        second and only changes the wording of a notice. Until that
-        index exists the answer is unknown, which is not the same as no,
-        so the probing carries on either way.
+        Asked of the image: inferring it from empty regions would tell a slow machine it has no tracing.
         """
         symbols = snapshot.image_symbols(self._poller_service.provider)
         return symbols is None or symbols.has(trace.WRITER_SYMBOL)
 
     async def _answer_probe(self, request: Request) -> None:
-        """Walk this run's page tables and hand back the map.
+        """Walk this run's page tables for one client and reply with the map, kept out of the connect backlog.
 
-        Which bytes are walked is the regime's own answer. What EL2
-        built is on the topology, so a replay walks the tables its run
-        had by the same code as the run did. A guest's own tables are
-        not: they move while it runs, so they are read from RAM at the
-        moment the question is asked — which is why a replay can be told
-        a guest regime exists and still not be able to walk it.
-
-        Kept out of the connect backlog: every reader asks its own.
+        Rejected while the run has published no page tables.
         """
         captured = self.store.topology.get("memory")
         if not captured:
@@ -570,19 +530,9 @@ class Bridge:
         self._publish_reply(request, Topic.PROBE, answer, Src.SNAP)
 
     async def _answer_off_loop(self, build, *inputs):
-        """Build one answer on a worker while its run remains current.
+        """Build one answer on a worker and return it only if its run is still current.
 
-        The heavy answers a client asks for are tens of milliseconds at
-        best and over a second at worst, against a poll every fifty.
-        Built on this loop they delay the poll, the drain and every other
-        client, which is the same fault the drain's own budget exists to
-        prevent.
-
-        A restart while one is being built leaves it describing a machine
-        that no longer exists — a map of addresses nothing holds, or a
-        window of a run whose history has already been thrown away — so
-        the run is checked on the way back, as it is wherever else this
-        bridge builds something across an await.
+        Raises `QueryCancelled` when the run changed meanwhile, otherwise `QueryRejected` for a build error.
         """
         run = self.session.run_id
         loop = asyncio.get_running_loop()
@@ -623,13 +573,9 @@ class Bridge:
         return value
 
     def _issue_command(self, request: Request) -> None:
-        """Put one command in this run's ring.
+        """Put one command in this run's ring; only a refusal is published.
 
-        Nothing is published on success: EL2 answers with a trace
-        record, so the acknowledgement arrives on the same axis as the
-        effects it caused. A refusal is published, because nothing else
-        will say it — the command never reached EL2, so no record can
-        describe it.
+        Success is acknowledged by EL2's trace record, on the same axis as the effects it caused.
         """
         data = request.data
         name = str(data.get("op", ""))
@@ -653,16 +599,7 @@ class Bridge:
             self._reject(f"cmd: {error}", request.request_id)
 
     async def _answer_cursor(self, request: Request) -> None:
-        """Put the whole view at one point in the run.
-
-        One timestamp moves the strip, the panels and the console
-        together, because "what did the machine look like then" is one
-        question rather than three.
-
-        The table admits it only for a replay: a live machine's now is
-        the only point it has, and a panel returned to an earlier reading
-        would show a value nothing can be checked against.
-        """
+        """Seek a replay to `ts`: republish each topic's reading as of then, then a `cursor` frame."""
         try:
             ts = int(request.data.get("ts"))
         except (TypeError, ValueError):
@@ -699,16 +636,7 @@ class Bridge:
         )
 
     async def _answer_window(self, request: Request) -> None:
-        """Answer a request for part of the history, at its resolution.
-
-        The request carries how many columns the caller can draw, and
-        that single number settles both halves of the answer: the
-        density always covers the whole window, and the individual
-        records come only when there are few enough to be drawn as
-        marks. There is no separate cap to pick and no cliff at which
-        marks vanish — more points than pixels is a density by
-        definition.
-        """
+        """Answer a history window request at the caller's column count, `buckets` (1..`MAX_BUCKETS`)."""
         data = request.data
         if str(data.get("op", "")) != "window":
             raise QueryRejected(f"unknown op {data.get('op')!r}")
@@ -796,19 +724,10 @@ def _window_payload(
     buckets: int,
     wanted: set[str],
 ) -> dict:
-    """Turn a copied run of records into the answer a window asked for.
+    """Turn copied records into a window answer: the records as `cols` when they fit in `buckets`, else a
+    per-event density `hist` over the whole window.
 
-    Takes bytes rather than the history, so nothing it touches is being
-    written while it works and it can run anywhere. The request carries
-    how many columns the caller can draw, and that single number settles
-    both halves: the density always covers the whole window, and the
-    records themselves come only when there are few enough to be drawn
-    as marks. No separate cap to pick, and no cliff at which marks
-    vanish — more points than pixels is a density by definition.
-
-    Counted, charted, and conditionally retained in one pass over the
-    bytes. Primitive column candidates never exceed `buckets`; a wide
-    window drops them as soon as it crosses that boundary.
+    More records than columns is a density by definition, so there is no separate cap.
     """
     count, hist, cols = trace.window(packed, first, last, buckets, wanted)
     payload = {
@@ -915,12 +834,9 @@ async def _until_gone(session: Session, seconds: float) -> None:
 
 
 async def _measure_forever(*, target: Target, record: Path, runs: int) -> None:
-    """Run one demo `runs` times, recording each, then stop.
+    """Run one demo `runs` times through one bridge's selects, recording each run, then stop.
 
-    One bridge and repeated selects rather than a process per run: the
-    recorder rolls to a new directory on a run change, and going through
-    the same boundary the UI does means the measurement is of the code
-    paths that actually ship.
+    Exits when a run does not start.
     """
     surfaces = make_surfaces()
     _cancel_on_signals(asyncio.current_task())
