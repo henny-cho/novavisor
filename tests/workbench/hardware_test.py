@@ -111,11 +111,14 @@ class BoardMapTest(unittest.TestCase):
         # generator and this map both read.
         edu = next(device for device in self.inventory()["devices"] if device["compatible"] == "qemu,edu")
         values = abi.read_defines(abi.GUEST_LAYOUT, ["NOVA_EDU_BAR0_SIZE", "NOVA_EDU_SPI"])
-        values |= abi.read_defines(self.header, ["NOVA_BOARD_PCIE_MMIO_BASE", "NOVA_BOARD_EDU_DEVICE_ID"])
+        values |= abi.read_defines(
+            self.header, ["NOVA_BOARD_PCIE_MMIO_BASE", "NOVA_BOARD_EDU_DEVICE_ID", "NOVA_BOARD_EDU_STREAM_ID"]
+        )
         self.assertEqual(edu["mmio_base"], values["NOVA_BOARD_PCIE_MMIO_BASE"])
         self.assertEqual(edu["mmio_size"], values["NOVA_EDU_BAR0_SIZE"])
         self.assertEqual(edu["physical_intid"], values["NOVA_EDU_SPI"])
         self.assertEqual(edu["device_id"], values["NOVA_BOARD_EDU_DEVICE_ID"])
+        self.assertEqual(edu["streams"], [values["NOVA_BOARD_EDU_STREAM_ID"]])
 
     def test_the_map_survives_the_wire(self):
         # It travels inside the topo snapshot; a value JSON cannot carry

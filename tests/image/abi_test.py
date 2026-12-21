@@ -19,6 +19,41 @@ from novakit.services.workbench import translation
 from tests import REPO
 
 
+class DefineReaderTest(unittest.TestCase):
+    def header(self, body: str) -> Path:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        path = Path(directory.name) / "constants.h"
+        path.write_text(body)
+        return path
+
+    def test_a_define_folds_over_the_defines_above_it(self):
+        path = self.header(
+            "#define NOVA_X_SLOT 2\n"
+            "#define NOVA_X_FN 1U /* f */\n"
+            "#define NOVA_X_SID ((NOVA_X_SLOT << 3) | NOVA_X_FN)\n"
+            "#define NOVA_X_LIST 0x0, 0x1\n"
+        )
+        self.assertEqual(
+            abi.read_define_family(path, "NOVA_X_"), {"NOVA_X_SLOT": 2, "NOVA_X_FN": 1, "NOVA_X_SID": 0x11}
+        )
+
+    def test_a_named_define_that_is_not_one_integer_is_refused_with_its_reason(self):
+        path = self.header("#define NOVA_X_LIST 0x0, 0x1\n#define NOVA_X_SID (NOVA_X_SLOT << 3)\n")
+        with self.assertRaisesRegex(ValueError, "NOVA_X_LIST"):
+            abi.read_defines(path, ["NOVA_X_LIST"])
+        with self.assertRaisesRegex(ValueError, "NOVA_X_SLOT is not defined above it"):
+            abi.read_defines(path, ["NOVA_X_SID"])
+
+    def test_a_wrapped_define_reads_whole_and_the_last_definition_wins(self):
+        path = self.header(
+            "#define NOVA_X_SLOT 2\n"
+            "#define NOVA_X_SID ((NOVA_X_SLOT << 3) | \\\n    1)\n"
+            "#define NOVA_X_SLOT 0x0, 0x1\n"
+        )
+        self.assertEqual(abi.read_define_family(path, "NOVA_X_"), {"NOVA_X_SID": 0x11})
+
+
 class ConstexprReaderTest(unittest.TestCase):
     def header(self, body: str) -> Path:
         directory = tempfile.TemporaryDirectory()

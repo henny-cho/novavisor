@@ -5,7 +5,7 @@ devices:
   - id: edu0
     device_id: NOVA_BOARD_EDU_DEVICE_ID
     compatible: "qemu,edu"
-    streams: [0x10]
+    streams: [NOVA_BOARD_EDU_STREAM_ID]
     mmio: { base: NOVA_BOARD_PCIE_MMIO_BASE, size: NOVA_EDU_BAR0_SIZE }
     interrupt: { intid: NOVA_EDU_SPI, trigger: level }
     coherent: true

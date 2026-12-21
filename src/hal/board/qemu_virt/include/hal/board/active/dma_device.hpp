@@ -11,12 +11,13 @@
 
 namespace nova::board::active::pci_edu {
 
-inline constexpr arch::pci::Bdf kBdf{.bus = 0, .device = 2, .function = 0};
-inline constexpr std::uint16_t  kDmaDeviceId    = NOVA_BOARD_EDU_DEVICE_ID;
-inline constexpr std::uint32_t  kPciDeviceId    = 0x11E8'1234;
-inline constexpr std::uint64_t  kBar0           = NOVA_BOARD_PCIE_MMIO_BASE;
-inline constexpr std::uint64_t  kInternalBuffer = NOVA_EDU_INTERNAL_BUFFER;
-inline constexpr std::uint64_t  kBufferSize     = NOVA_EDU_BUFFER_SIZE;
+inline constexpr arch::pci::Bdf kBdf{.bus = 0, .device = NOVA_BOARD_EDU_SLOT, .function = NOVA_BOARD_EDU_FUNCTION};
+static_assert(arch::pci::valid(kBdf), "the EDU slot and function fit their configuration-address fields");
+inline constexpr std::uint16_t kDmaDeviceId    = NOVA_BOARD_EDU_DEVICE_ID;
+inline constexpr std::uint32_t kPciDeviceId    = 0x11E8'1234;
+inline constexpr std::uint64_t kBar0           = NOVA_BOARD_PCIE_MMIO_BASE;
+inline constexpr std::uint64_t kInternalBuffer = NOVA_EDU_INTERNAL_BUFFER;
+inline constexpr std::uint64_t kBufferSize     = NOVA_EDU_BUFFER_SIZE;
 // The EDU has no function reset, so it resets by draining (bus-master off, its transfer finished).
 inline constexpr dma::ResetCapability kResetCapability = dma::ResetCapability::kQuiesce;
 

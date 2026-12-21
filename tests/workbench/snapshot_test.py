@@ -29,7 +29,7 @@ RAM_BASE = hardware.platform()["NOVA_BOARD_PHYS_RAM_BASE"]
 _TLM = snapshot._TLM  # noqa: SLF001
 _PLACE = abi.read_defines(
     abi.TELEMETRY,
-    ["NOVA_TLM_PAYLOAD_OFF", "NOVA_TLM_PAYLOAD_BYTES", "NOVA_TLM_ALIGN"],
+    ["NOVA_TLM_PAYLOAD_OFF", "NOVA_TLM_REGION_SIZE", "NOVA_TLM_ALIGN"],
 )
 
 
@@ -347,7 +347,7 @@ class Publisher:
     def __init__(self, view, ram_path: Path):
         self._path = ram_path
         self.base = view.symbols.extent_of(snapshot.TELEMETRY_REGION)[0]
-        self._region = bytearray(_PLACE["NOVA_TLM_PAYLOAD_OFF"] + _PLACE["NOVA_TLM_PAYLOAD_BYTES"])
+        self._region = bytearray(_PLACE["NOVA_TLM_REGION_SIZE"])
         self._slot: dict[str, int] = {}
         self._at: dict[str, int] = {}
 

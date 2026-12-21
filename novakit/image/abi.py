@@ -40,9 +40,9 @@ GIC_SPI = REPO / "src" / "nova" / "arch" / "gicv3" / "spi.hpp"
 
 SRC = REPO / "src"
 _INCLUDE = re.compile(r'^#include\s+"([^"]+)"[^\n]*$', re.MULTILINE)
-# An integer #define value: one literal, its C suffix, and nothing after it but a comment. A list such as
-# a CPU affinity table is not one integer, so both readers refuse it alike.
-_DEFINE_VALUE = r"(0[xX][0-9a-fA-F]+|\d+)[uUlL]*\s*(?:/[*/].*)?$"
+# An integer #define: a literal, or an expression over the defines above it. A list such as a CPU
+# affinity table is not one integer, so a family leaves it out and a request by name refuses it.
+_DEFINE = re.compile(r"^#define\s+(\w+)[ \t]+(.+?)\s*$", re.MULTILINE)
 
 
 def _text(path: Path) -> str:
@@ -71,16 +71,31 @@ def _macro_text(path: Path, seen: frozenset[Path] = frozenset()) -> str:
     return _INCLUDE.sub(expand, _text(path))
 
 
+def _define_values(path: Path) -> tuple[dict[str, int], dict[str, str]]:
+    """Each #define that folds to one integer, and why each other one does not; the last definition wins."""
+    # Spliced before matching, as the preprocessor does, so a format-wrapped macro reads whole.
+    text = _COMMENT.sub("", _macro_text(path)).replace("\\\n", " ")
+    values: dict[str, int] = {}
+    refused: dict[str, str] = {}
+    for name, expression in _DEFINE.findall(text):
+        try:
+            values[name] = _evaluate(expression, values, f"{path.name}: {name}")
+            refused.pop(name, None)
+        except _Unfoldable as error:
+            values.pop(name, None)
+            refused[name] = str(error)
+    return values, refused
+
+
 def read_defines(path: Path, wanted: list[str]) -> dict[str, int]:
     """Pull integer #define constants from a platform header."""
-    text = _macro_text(path)
-    values: dict[str, int] = {}
-    for name in wanted:
-        match = re.search(rf"^#define\s+{re.escape(name)}\s+{_DEFINE_VALUE}", text, re.MULTILINE)
-        if match is None:
-            raise ValueError(f"{name} not found in {path}")
-        values[name] = int(match.group(1), 0)
-    return values
+    values, refused = _define_values(path)
+    if unfolded := [refused[name] for name in wanted if name in refused]:
+        raise ValueError("; ".join(unfolded))
+    missing = [name for name in wanted if name not in values]
+    if missing:
+        raise ValueError(f"{', '.join(missing)} not found in {path}")
+    return {name: values[name] for name in wanted}
 
 
 def read_define(path: Path, name: str) -> int:
@@ -96,12 +111,7 @@ def read_define_family(path: Path, prefix: str) -> dict[str, int]:
     record is skipped without a word. Read the family and there is one
     place to add to.
     """
-    return {
-        match.group(1): int(match.group(2), 0)
-        for match in re.finditer(
-            rf"^#define\s+({re.escape(prefix)}\w+)\s+{_DEFINE_VALUE}", _macro_text(path), re.MULTILINE
-        )
-    }
+    return {name: value for name, value in _define_values(path)[0].items() if name.startswith(prefix)}
 
 
 # An integer `inline constexpr` at file scope. The type spellings are a
@@ -229,7 +239,7 @@ MAX_VCPUS_PER_VM = LIMITS["NOVA_MAX_VCPUS_PER_VM"]
 GUEST_IPA_BASE = LIMITS["NOVA_GUEST_IPA_BASE"]
 UART_KINDS = ("none", "vuart")  # UartKind (nova/abi/guest.hpp)
 # The translation granule of every regime: page alignment and the smallest mapping.
-PAGE_SIZE = 1 << read_define(GRANULE_H, "NOVA_PAGE_SHIFT")
+PAGE_SIZE = read_define(GRANULE_H, "NOVA_PAGE_SIZE")
 # Where shared peripheral interrupts start, and the special INTIDs that end them.
 _SPI = read_constexprs(GIC_SPI, wanted={"kSpiIntidBase", "kSpecialIntidBase"})
 SPI_INTID_BASE = _SPI["kSpiIntidBase"]

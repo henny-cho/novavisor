@@ -67,6 +67,7 @@ class DevicePolicyTest(unittest.TestCase):
             INVENTORY.replace("base: 0x10000000", "base: NOVA_BOARD_PCIE_MMIO_BASE")
             .replace("size: 0x00100000", "size: NOVA_EDU_BAR0_SIZE")
             .replace("intid: 37", "intid: NOVA_EDU_SPI")
+            .replace("streams: [0x10]", "streams: [NOVA_BOARD_EDU_STREAM_ID]")
         )
         self.config_path.write_text(TWO_GUESTS.replace("guest_ipa: 0x10000000", "guest_ipa: NOVA_EDU_BAR0_IPA"))
         inventory, _, assigned = self.load()
@@ -76,6 +77,7 @@ class DevicePolicyTest(unittest.TestCase):
             (self.layout["NOVA_BOARD_PCIE_MMIO_BASE"], self.layout["NOVA_EDU_BAR0_SIZE"], self.layout["NOVA_EDU_SPI"]),
         )
         self.assertEqual(assigned[0]["guest_ipa"], self.layout["NOVA_EDU_BAR0_IPA"])
+        self.assertEqual(device["streams"], [self.layout["NOVA_BOARD_EDU_STREAM_ID"]])
 
     def test_an_unknown_constant_name_is_refused(self):
         self.inventory_path.write_text(INVENTORY.replace("intid: 37", "intid: NOVA_EDU_SPY"))

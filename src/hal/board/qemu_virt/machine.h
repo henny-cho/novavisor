@@ -3,6 +3,8 @@
 #ifndef NOVA_QEMU_VIRT_MACHINE_H
 #define NOVA_QEMU_VIRT_MACHINE_H
 
+#include "nova/arch/pci/regs.h"
+
 // NOLINTBEGIN(cppcoreguidelines-macro-usage, cppcoreguidelines-macro-to-enum, modernize-macro-to-enum)
 
 #define NOVA_BOARD_PHYS_RAM_BASE 0x40000000
@@ -29,6 +31,10 @@
 #define NOVA_BOARD_PCIE_MMIO_BASE 0x10000000
 #define NOVA_BOARD_PCIE_ECAM_BASE 0x3F000000
 
+/* The EDU on pcie.0 (bus 0). virt's iommu-map is the identity, so its StreamID is its requester ID. */
+#define NOVA_BOARD_EDU_SLOT      2
+#define NOVA_BOARD_EDU_FUNCTION  0
+#define NOVA_BOARD_EDU_STREAM_ID ((NOVA_BOARD_EDU_SLOT << NOVA_PCI_RID_DEVICE_SHIFT) | NOVA_BOARD_EDU_FUNCTION)
 #define NOVA_BOARD_EDU_DEVICE_ID 0 /* DMA registry index of the EDU device */
 
 // NOLINTEND(cppcoreguidelines-macro-usage, cppcoreguidelines-macro-to-enum, modernize-macro-to-enum)

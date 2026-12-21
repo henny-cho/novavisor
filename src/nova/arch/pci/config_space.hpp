@@ -2,6 +2,8 @@
 
 // PCI enhanced configuration (ECAM) address layout.
 
+#include "nova/arch/pci/regs.h"
+
 #include <cstdint>
 
 namespace nova::arch::pci {
@@ -13,15 +15,21 @@ struct Bdf {
 };
 
 [[nodiscard]] constexpr auto valid(Bdf bdf) noexcept -> bool {
-  return bdf.device < 32U && bdf.function < 8U;
+  return bdf.device < (1U << (NOVA_PCI_RID_BUS_SHIFT - NOVA_PCI_RID_DEVICE_SHIFT)) &&
+         bdf.function < (1U << NOVA_PCI_RID_DEVICE_SHIFT);
+}
+
+// The tag a valid(bdf) requester puts on its transactions; ECAM addresses the same fields one 4 KiB frame apart.
+[[nodiscard]] constexpr auto requester_id(Bdf bdf) noexcept -> std::uint16_t {
+  return static_cast<std::uint16_t>((bdf.bus << NOVA_PCI_RID_BUS_SHIFT) | (bdf.device << NOVA_PCI_RID_DEVICE_SHIFT) |
+                                    bdf.function);
 }
 
 [[nodiscard]] constexpr auto ecam_offset(Bdf bdf, std::uint16_t register_offset) noexcept -> std::uint64_t {
-  if (!valid(bdf) || register_offset >= 4096U) {
+  if (!valid(bdf) || register_offset >= (1U << NOVA_PCI_ECAM_FRAME_SHIFT)) {
     return 0;
   }
-  return (static_cast<std::uint64_t>(bdf.bus) << 20U) | (static_cast<std::uint64_t>(bdf.device) << 15U) |
-         (static_cast<std::uint64_t>(bdf.function) << 12U) | register_offset;
+  return (std::uint64_t{requester_id(bdf)} << NOVA_PCI_ECAM_FRAME_SHIFT) | register_offset;
 }
 
 // A BDF names one 4 KiB configuration frame; one outside the addressable fields names none.
