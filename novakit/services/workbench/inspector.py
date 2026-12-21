@@ -201,8 +201,7 @@ class HaltController:
             return
 
         async def arm_and_run(inspector: halt.HaltInspector) -> None:
-            await self.sweep_to_panels(inspector)
-            await self.advance(inspector, {"stops": stops})
+            await self.advance_from_here(inspector, {"stops": stops})
 
         await self._inspect("run", arm_and_run, reply_to)
 
@@ -270,9 +269,20 @@ class HaltController:
         await self.sweep_to_panels(inspector)
 
     async def halt_run(self, inspector: halt.HaltInspector, data: dict) -> None:
-        if not inspector.paused:
+        await self.advance_from_here(inspector, data)
+
+    async def advance_from_here(self, inspector: halt.HaltInspector, data: dict) -> None:
+        """Stop a running machine and advance it. A failed advance hands back a machine this call stopped,
+        as pause() does, so a refused stop never leaves the reader on a machine that stopped unannounced."""
+        stopped_here = not inspector.paused
+        if stopped_here:
             await self.sweep_to_panels(inspector)
-        await self.advance(inspector, data)
+        try:
+            await self.advance(inspector, data)
+        except Exception:
+            if stopped_here:
+                await self.halt_cont(inspector, data)
+            raise
 
 
 HALT_STEPS = {

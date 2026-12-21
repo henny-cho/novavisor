@@ -744,6 +744,17 @@ class DecodeTest(unittest.TestCase):
         self.assertEqual(trace.decode(record)["outcome"], str(unnamed))
 
 
+class _EverySymbol:
+    """An image carrying every function it is asked about, so only the catalogue decides."""
+
+    def has_function(self, name: str) -> bool:
+        del name
+        return True
+
+
+EVERY_SYMBOL = _EverySymbol()
+
+
 class CatalogueTest(unittest.TestCase):
     def test_every_event_carries_the_firmware_code(self):
         """One catalogue, two consumers. A hook the firmware numbers and
@@ -793,7 +804,7 @@ class CatalogueTest(unittest.TestCase):
         for event in events.STOPS:
             with self.subTest(event=event.id):
                 self.assertTrue(event.symbol)
-        for entry in events.catalogue():
+        for entry in events.catalogue(EVERY_SYMBOL):
             if entry["id"] == "trace.gap":
                 self.assertFalse(entry["stop"])
                 self.assertTrue(entry["span"])
@@ -802,6 +813,6 @@ class CatalogueTest(unittest.TestCase):
         """A breakpoint reads them off the entry itself, at the moment it
         lands; nothing on the far side of the wire has ever named one."""
         self.assertTrue(events.BY_ID["vgic.bind"].args)
-        for entry in events.catalogue():
+        for entry in events.catalogue(EVERY_SYMBOL):
             with self.subTest(event=entry["id"]):
                 self.assertNotIn("args", entry)

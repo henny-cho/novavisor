@@ -9,7 +9,8 @@ import threading
 import unittest
 from pathlib import Path
 
-from novakit.services.workbench import halt
+from novakit.image import elfsym
+from novakit.services.workbench import events, halt
 
 TARGET_XML = (
     '<?xml version="1.0"?><target>'
@@ -382,8 +383,12 @@ class ArmTest(unittest.TestCase):
         self.inspector.arm(["trap"])
         self.assertEqual(self.log.count("Z0,400044d8,4"), 1)
 
-    def test_unknown_names_are_ignored_not_guessed(self):
-        self.assertEqual(self.inspector.arm(["nope", "trap"]), ["trap"])
+    def test_a_refused_set_leaves_what_was_armed(self):
+        self.inspector.arm(["trap"])
+        with self.assertRaises(ValueError):
+            self.inspector.arm(["nope", "vgic.bind"])
+        self.assertEqual(self.inspector.armed, ["trap"])
+        self.assertNotIn("z0,400044d8,4", self.log)
 
     def test_resume_forgets_the_breakpoints_the_stub_dropped(self):
         """Letting go of the connection drops the stub's breakpoints, so
@@ -392,6 +397,32 @@ class ArmTest(unittest.TestCase):
         self.inspector.arm(["trap"])
         self.inspector.resume()
         self.assertEqual(self.inspector.armed, [])
+
+
+def image_carrying(*event_ids: str) -> elfsym.SymbolTable:
+    """A .symtab with an entry for exactly these stops, one word apart."""
+    return elfsym.SymbolTable({
+        f"{elfsym.mangle(events.BY_ID[name].symbol)}v": (0x40000000 + 4 * index, 4)
+        for index, name in enumerate(event_ids)
+    })
+
+
+class ImageStopsTest(unittest.TestCase):
+    """A subset or -O3 image lacks some stops; the rest still arm."""
+
+    def test_a_missing_stop_leaves_the_others_resolvable(self):
+        inspector = halt.HaltInspector(Path("/nonexistent"), Path("/nonexistent"), image_carrying("trap", "mmio"))
+        self.assertEqual(inspector.addresses(), {"trap": 0x40000000, "mmio": 0x40000004})
+
+    def test_the_catalogue_offers_only_what_the_image_carries(self):
+        offered = {entry["id"] for entry in events.catalogue(image_carrying("trap")) if entry["stop"]}
+        self.assertEqual(offered, {"trap"})
+        self.assertFalse(any(entry["stop"] for entry in events.catalogue(None)))
+
+    def test_arming_a_stop_the_image_lacks_is_refused(self):
+        inspector = halt.HaltInspector(Path("/nonexistent"), Path("/nonexistent"), image_carrying("trap"))
+        with self.assertRaisesRegex(ValueError, "mmio"):
+            inspector.arm(["trap", "mmio"])
 
 
 class StopReplyTest(unittest.TestCase):

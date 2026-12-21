@@ -357,9 +357,7 @@ class HaltInspector:
         if self._addresses is None:
             if self._symbols is None:
                 raise RuntimeError("no image to resolve breakpoints against")
-            self._addresses = {
-                event.id: self._symbols.address_of(event.symbol) for event in events.STOPS
-            }
+            self._addresses = events.stops_in(self._symbols)
         return self._addresses
 
     def arm(self, wanted: Iterable[str]) -> list[str]:
@@ -369,9 +367,11 @@ class HaltInspector:
         the difference is applied, so a UI that forgets to clear one
         cannot leave the machine stopping somewhere nobody asked about.
         """
-        gdb = self._require()
         where = self.addresses()
-        target = {name for name in wanted if name in where}
+        target = set(wanted)
+        if absent := sorted(target - where.keys()):
+            raise ValueError(f"stops this image does not carry: {', '.join(absent)}")
+        gdb = self._require()
         for name in sorted(set(self._armed) - target):
             gdb.clear_breakpoint(self._armed.pop(name))
         for name in sorted(target - set(self._armed)):

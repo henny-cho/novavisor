@@ -1290,6 +1290,13 @@ class Held:
         self.paused = False
 
 
+class Refusing(Held):
+    """An image that lacks the stop asked for: arming refuses before the machine runs."""
+
+    def begin(self, wanted) -> None:
+        raise ValueError(f"stops this image does not carry: {', '.join(sorted(wanted))}")
+
+
 def life_of(bridge) -> list[dict]:
     return [frame["data"] for frame in bridge.store.drain() if "phase" in frame["data"]]
 
@@ -1335,6 +1342,22 @@ class HaltFlightTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(phases.count("armed"), 1)
         self.assertEqual(held.interrupts, 1)
         self.assertIsNone(service.flight)
+
+    async def test_a_refused_run_hands_back_the_machine_it_stopped(self):
+        """Arming needs the machine stopped, so a refusal after that would
+        strand it stopped while the reader still sees it running."""
+        bridge = support.bridge()
+        service = bridge._halt_service
+        held = Refusing()
+        service.hold = lambda: held
+        service.inspector = held
+
+        await service.halt_command("run", {"stops": ["nope"]})
+
+        phases = [entry["phase"] for entry in life_of(bridge)]
+        self.assertEqual(phases, ["halt-begin", "resumed", "uplink-rejected", "halt-end"])
+        self.assertFalse(held.paused)
+        self.assertFalse(bridge.session.paused)
 
     async def test_a_hold_that_fails_still_lets_go_on_the_wire(self):
         bridge = support.bridge()

@@ -132,7 +132,7 @@ def world(view: observe.View | None, elf: Path | None) -> dict:
         "board": hardware.board_map(
             direct=image_capability(view), cpu_compatible=identity),
         "catalog": _catalog(),
-        "stops": events.catalogue(),
+        "stops": events.catalogue(None if view is None else view.symbols),
         "taxonomy": vocabulary() | derive.enum_vocabulary(view),
         # Every soft timer by address, as the image names it: a trace record and a queue head carry only
         # the address.

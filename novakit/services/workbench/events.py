@@ -279,6 +279,20 @@ BY_ID = {event.id: event for event in EVENTS}
 BY_CODE = {event.code: event for event in EVENTS if event.code}
 
 
+def carries(symbols, event: Event) -> bool:
+    """Whether this image has an entry to stop at for the event; None (no image read yet) has none.
+
+    A tier leaves components out and -O3 folds single-caller functions into their caller, so an
+    absent stop is the image's answer, not a catalogue fault.
+    """
+    return event.stop and symbols is not None and symbols.has_function(event.symbol)
+
+
+def stops_in(symbols) -> dict[str, int]:
+    """Each stop this image carries, at its entry address."""
+    return {event.id: symbols.address_of(event.symbol) for event in STOPS if carries(symbols, event)}
+
+
 def observable(symbols, tracing: bool) -> set[str]:
     """Paths this run can produce direct evidence for.
 
@@ -299,12 +313,12 @@ def observable(symbols, tracing: bool) -> set[str]:
             continue
         if tracing and event.code:
             out.add(event.edge)
-        elif symbols is not None and symbols.has_function(event.symbol):
+        elif carries(symbols, event):
             out.add(event.edge)
     return out
 
 
-def catalogue() -> list[dict]:
+def catalogue(symbols) -> list[dict]:
     """What the UI needs to offer the reader a choice of stop points.
 
     Addresses are deliberately absent: they change with every build, and
@@ -322,11 +336,11 @@ def catalogue() -> list[dict]:
             # clicks a mark. Named here so the UI never learns a layout
             # the bridge already knows.
             "fields": list(event.fields),
-            # Whether this entry can be armed, and where its records'
+            # Whether this image can be stopped here, and where its records'
             # stretch ends when they cover one. The UI builds a picker
             # and a lane from one list, and these are what let it do
             # both without a copy of the catalogue's exceptions.
-            "stop": event.stop,
+            "stop": carries(symbols, event),
             "span": event.span,
             # The word that holds a soft timer's address, named from the topology's `timers`.
             "timer": event.timer,

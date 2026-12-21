@@ -109,10 +109,10 @@ def verify_manifest(elf: Path | None = None) -> int:
             print(f"[workbench] {obs.topic}: unknown page layout {obs.layout!r}", file=sys.stderr)
 
     # Every stop point must still be a function in this image, and no
-    # two of them the same one. An inlined or renamed stop leaves the
-    # UI offering a breakpoint that can never be hit; two events at
-    # one address are one stop wearing two names, and arming either
-    # fires both.
+    # two of them the same one. Other images may lack a stop, so only
+    # the full profile tells a renamed stop from an absent one; two
+    # events at one address are one stop wearing two names, and arming
+    # either fires both.
     edge_ids = {edge.id for edge in EDGES}
     entries: dict[int, str] = {}
     for event in EVENTS:
