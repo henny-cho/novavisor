@@ -117,17 +117,8 @@ def attach_workbench(
 ) -> list[str]:
     """Extend a composed command with the workbench's observation surfaces.
 
-    Guest RAM becomes a shareable file the bridge can mmap read-only, and
-    a QMP socket exposes machine-level control. The frozen MACHINE_ARGS
-    stay untouched: the memory size is read back from the command's own
-    -m value, and the backend is merged into its -machine string.
-
-    Refused when the filesystem holding that file cannot fit it. QEMU
-    allocates the backend lazily, so a short one does not fail at launch:
-    it fails when the guest touches the page that does not fit, and the
-    machine dies with no output and nothing saying why. A container's
-    default /dev/shm is 64 MiB, which holds a small guest and not a
-    Linux one.
+    Adds a shareable guest-RAM file sized from the command's own -m and a QMP socket, leaving
+    MACHINE_ARGS untouched. Refused when the file's filesystem cannot hold the guest's RAM.
     """
     argv = list(command)
     memory_mib = argv[argv.index("-m") + 1]

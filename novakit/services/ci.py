@@ -85,10 +85,7 @@ CPU_PAIRINGS = (
 def _cpu_profiles() -> int:
     """That the pairings differ where they claim to, and that a bad one is refused.
 
-    The demos step runs 01_hello on both N1 pairings through their own
-    variants. This checks the premise those runs rest on — the images
-    really were built for different cores — and the negative the runs
-    cannot show, because a refused pairing never reaches QEMU.
+    The refusal is checked here because a refused pairing never reaches QEMU for a demo to show.
     """
     for preset, expected in CPU_PAIRINGS:
         elf = cmake.preset_dir(preset) / "novavisor.elf"

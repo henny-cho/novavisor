@@ -19,13 +19,9 @@ def selected_preset(*, release: bool = False, preset: str | None = None) -> str:
 
 
 def configure(preset: str, *, fresh: bool = False) -> None:
-    """Configure a preset, naming the interpreter its generators run under.
+    """Configure a preset, naming this interpreter as the one its generators run under.
 
-    The build graph runs programs out of this package, so they need the
-    environment its dependencies are installed in — the one already
-    running. `python3` on PATH is a different environment than the tool
-    that started the build. `fresh` drops the old cache, so a variable
-    the preset no longer sets does not survive in it.
+    `fresh` drops the old cache, so a variable the preset no longer sets does not survive in it.
     """
     command = ["cmake", "--preset", preset, f"-DNOVA_PYTHON={sys.executable}"]
     proc.run([*command, "--fresh"] if fresh else command)

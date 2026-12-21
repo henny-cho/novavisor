@@ -119,26 +119,17 @@ def build_qemu_cmd(
 
 
 def runtime_cpu(elf: Path) -> str:
-    """The QEMU CPU model this image was configured to run on.
+    """The QEMU CPU model this image was configured to run on, read from its own view.
 
-    Read from the image's own view rather than defaulted: the view is
-    bound to the image by content hash, so it cannot name the CPU of a
-    different build. A missing or stale view fails here by name instead
-    of silently falling back to the baseline core.
+    A missing or stale view fails by name rather than falling back to the baseline core.
     """
     return cpu_profiles.runtime_profile(observe.view_of(elf).runtime_cpu).qemu
 
 
 def copy_image(source: Path, destination: Path) -> tuple[Path, ...]:
-    """Copy an image and everything that answers questions about it.
+    """Copy an image and the observation view beside it; return every path written.
 
-    An image is not only its ELF. The observation view sits beside it
-    under a name only `observe.artifact_of` decides, and `observe` and
-    `walk` steps read an image through it — one that travelled alone is
-    an image no such step can read.
-
-    A source without a view copies the ELF alone rather than inventing
-    one; `observe.view_of` then reports the real absence by name.
+    A source without a view copies the ELF alone, so `observe.view_of` later reports the absence.
     """
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(source, destination)

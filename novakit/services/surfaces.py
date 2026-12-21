@@ -1,13 +1,7 @@
 """The filesystem endpoints one run is observed through.
 
-A run's observation surfaces belong to the run, not to whichever
-process is watching it: the bridge opens them for a session it serves,
-and the demo runner opens them for a scenario that asks a question the
-console cannot answer. Spelling the four names twice is how the second
-copy goes stale.
-
-Kept out of the workbench package for that reason. What lives there is
-the reading of these surfaces; what lives here is only where they are.
+Owned by the run, not its watcher: the bridge and the demo runner both open them here.
+Reading them is the workbench package's job; this module only says where they are.
 """
 
 from __future__ import annotations
@@ -45,14 +39,7 @@ class Surfaces:
 
     @property
     def port_path(self) -> Path:
-        """Where the bridge says which port it answers on.
-
-        The observation surfaces are already how a second process finds
-        a session — the CLI twin globs for them — and the bridge's own
-        history is reachable only over its socket. A port beside the
-        sockets is the same discovery answering one more question,
-        rather than a second convention for finding the same session.
-        """
+        """Where the bridge says which port it answers on, found the way its sockets are."""
         return self.directory / "port"
 
     def reset(self) -> None:
@@ -74,11 +61,8 @@ class Surfaces:
 def sweep_stale_surfaces(base: Path, min_age_seconds: float = 60.0) -> None:
     """Remove observation directories whose bridge died without cleanup.
 
-    A killed bridge (SIGKILL, a crashed terminal) leaves its RAM backend
-    pinned in tmpfs — a gigabyte per Linux guest — until /dev/shm fills
-    and every later QEMU launch fails. A directory is dead when its RAM
-    file exists but nothing answers on its QMP socket; young directories
-    are skipped so a bridge that is still starting is never swept.
+    Dead means a RAM file with nothing answering on its QMP socket; a directory younger than
+    `min_age_seconds` is skipped so a bridge still starting is never swept.
     """
     now = time.time()
     for directory in base.glob("nova-wb-*"):
@@ -102,18 +86,10 @@ def sweep_stale_surfaces(base: Path, min_age_seconds: float = 60.0) -> None:
 
 
 def make_surfaces(need_bytes: int = 0) -> Surfaces:
-    """Where one run's surfaces live.
+    """Where one run's surfaces live: tmpfs when it can hold `need_bytes`, else disk.
 
-    tmpfs first, because the RAM file's dirtied pages never reach a disk
-    there — but only where it can hold the whole aperture. A /dev/shm
-    too small does not fail at launch: QEMU allocates the backend
-    lazily, so the machine dies when the guest touches the page that
-    does not fit, with no output and no reason. Falling back to the disk
-    costs writeback and keeps the run.
-
-    Swept first, so room a dead bridge is still holding is room this run
-    can have. `need_bytes` is zero for a caller that does not yet know
-    which machine it will launch; the attach refuses what does not fit.
+    Sweeps dead bridges first. `need_bytes` is zero for a caller that does not yet know its
+    machine; the attach then refuses what does not fit.
     """
     base = Path("/dev/shm")
     if base.is_dir():

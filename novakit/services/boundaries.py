@@ -1,11 +1,7 @@
 """Reject board-specific references and facade bypasses from reusable trees.
 
-The same question is asked of the automation package itself: commands ->
-services -> core is only a rule if something checks it, and one fact
-about the tree (where the repository root is found, who reads the
-workflow environment, who models the board) belongs to one module.
-Which third-party packages a module may import is ruff's half of this,
-declared as banned-api in ruff.toml.
+Also checks novakit itself: import layering, single-owner facts and the workbench seam.
+Which third-party packages a module may import is ruff's banned-api half.
 """
 
 from __future__ import annotations

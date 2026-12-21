@@ -1,22 +1,7 @@
 """What the firmware costs, reported as two columns and never as one.
 
-The audit that asked for this wanted a cost, and cost is a product: how
-many instructions a path holds times how often that path runs. The two
-factors come from different places and stay in different columns.
-
-The static column is the built image: how large each routine is, how
-many calls leave through a register, how much of the image the rules can
-prove is entered. The dynamic column is a run: how often each event
-actually fired, re-derived from the records a recording holds.
-
-They are never multiplied. A shared prefix would be counted twice — one
-request emits a trap record and then an MMIO record — and the
-instructions a path executes depend on the branch it took. Side by side
-they answer "which of the paths that are big is also hot", which is the
-question, without either half pretending to be the whole.
-
-Two images cannot share a table, so a recording whose run was of a
-different build is refused rather than joined.
+Static: routine sizes, register calls and provable entry of the built image. Dynamic: how often
+each event fired in a recording. Never multiplied; a recording of another build is refused.
 """
 
 from __future__ import annotations
@@ -71,13 +56,9 @@ def _label(code: int, arg: int, timers: dict[int, str]) -> str:
 
 
 def _dynamic(runs: list[recording.Recording], timers: dict[int, str]) -> dict:
-    """How often each event fired, across every run that was measured.
+    """How often each event fired, as a spread across every run that was measured.
 
-    Reported with a spread rather than a single number: repeating a demo
-    is how the measurement says which counts are the workload and which
-    are the machine it ran on. A run whose trace was not whole is counted
-    and marked, never dropped — its counts are a floor, and a floor is
-    still evidence.
+    A run whose trace was not whole is counted and marked, never dropped: its counts are a floor.
     """
     totals = [run.totals() for run in runs]
     # Every key every run saw, sampled across all of them: a run that
@@ -104,13 +85,7 @@ def _dynamic(runs: list[recording.Recording], timers: dict[int, str]) -> dict:
 
 
 def _latency(runs: list[recording.Recording], key: tuple[int, int]) -> dict:
-    """The SLO's own aggregate for a span event: the worst p99.9 over runs.
-
-    Worst rather than pooled, with no outlier removal, because the
-    SLO judges a run set by its worst member. Runs that cannot claim a
-    quantile contribute nothing and are counted, so a table showing one
-    sample out of ten says so.
-    """
+    """The SLO's aggregate for a span event: the worst p99.9 over runs, and how many claimed one."""
     entry = events.BY_CODE.get(key[0])
     if entry is None or not entry.span:
         return {}
@@ -121,13 +96,7 @@ def _latency(runs: list[recording.Recording], key: tuple[int, int]) -> dict:
 
 
 def _joinable(runs: list[recording.Recording], elf: Path) -> None:
-    """Refuse a recording of another build before its counts reach a table.
-
-    By content, because a path cannot tell two builds apart: a rebuild
-    writes the same one. A run that never said which image it was of is
-    refused for the same reason a mismatched one is — the table would
-    claim a join it cannot support.
-    """
+    """Refuse, by image content, a recording of another build or one that names no image."""
     want = observe.image_id(elf)
     for run in runs:
         if not run.image:
@@ -284,10 +253,8 @@ def verify(
 ) -> None:
     """Refuse a measurement that did not measure what the table implies.
 
-    The table prints what it found; these are what a reader of it may
-    assume. The guest's own tally is the independent half — a record the
-    ring lost leaves two counts of one set of interrupts disagreeing,
-    which completeness alone can miss when the loss predates the region.
+    The guest's own count is the independent check: ring loss before the measured region makes the
+    two counts disagree where completeness alone would pass.
     """
     _require(bool(runs), "measurement", "no runs to verify")
     for run in runs:
@@ -317,11 +284,7 @@ def verify(
 def gate() -> int:
     """The lane's step: run the analyser's own suite against built images.
 
-    The suite is the single definition of what the analysis must answer —
-    the oracle comparison, the determinism check, the refusal of a
-    stripped image, and which presets ship. Named explicitly here because
-    the host lane has no cross toolchain and skips every case that needs
-    one; this lane builds the images, so the same module runs for real.
+    The host lane skips the cases that need the cross toolchain; this lane builds the images.
     """
     proc.run([sys.executable, "-m", "unittest", "-v", "tests.image.elfstruct_test"])
     return 0

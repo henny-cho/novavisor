@@ -90,13 +90,7 @@ def manifest_config(manifest: dict) -> str | None:
 
 
 def variant_preset(variant: dict) -> str:
-    """The composition one run is built on.
-
-    Which components a run carries is as much a property of the variant
-    as which guest table it boots — a demo that must pass on more than
-    one composition says so here, rather than in a list of demo names
-    kept beside a CI lane.
-    """
+    """The composition one run is built on; a demo verified on several says so per variant."""
     return variant.get("preset") or config.HV_PRESET
 
 

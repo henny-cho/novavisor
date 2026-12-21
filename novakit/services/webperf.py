@@ -1,16 +1,7 @@
 """What the workbench UI costs, and whether it keeps up.
 
-The measurement belongs to a browser and lives beside the page in
-`web/perf`; this decides what to run it with, what the numbers mean, and
-what to print. The split is the web gate's: node owns running
-JavaScript, and the pinned toolchain in `web/` is the one place that says
-which node and which browser.
-
-A frame is the line. The bridge flushes on a fixed window and the reader
-watches a screen, so what a scenario answers is not "how many
-milliseconds" but "can this arrive as often as it really does and still
-leave the frame". That is `core`: cost times the rate the bridge
-publishes at, as a fraction of one core.
+The browser measurement lives beside the page; this picks its toolchain and judges and prints the
+numbers. `core` is cost times the bridge's publish rate, as a fraction of one core.
 """
 
 from __future__ import annotations

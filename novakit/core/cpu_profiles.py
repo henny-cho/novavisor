@@ -1,21 +1,7 @@
 """Which instruction set a build may emit, and which one a run provides.
 
-Two facts that were three declarations. The compiler's `-mcpu`, the CPU
-QEMU is told to be, and the identity a guest reads out of its device
-tree all describe the same choice, and each used to be written down
-separately — so a build tuned for one core could be executed on another
-with nothing to notice.
-
-A build is runnable on a runtime when the runtime **provides** every
-capability the build **requires**. An inclusion, not an equality: a
-binary asking only for the baseline runs on a superset core, which is
-exactly the case a name comparison gets wrong. Capabilities are codegen
-contract tokens rather than CPU names for the same reason — CPU names
-have no order, and a generation number is not one either.
-
-The data is read from `cpu_profiles.json` beside the AArch64 HAL, which
-CMake reads with `string(JSON)` and this module with `json`. Neither
-side parses the other's syntax, and neither holds a second copy.
+A build runs on a runtime when the runtime provides every capability token the build requires:
+inclusion, not name equality. CMake reads the same profile JSON, so neither side holds a copy.
 """
 
 from __future__ import annotations

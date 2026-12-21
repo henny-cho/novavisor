@@ -1,13 +1,7 @@
-"""What a generator read, reported by the generator.
+"""What a generator read, reported by the generator as a depfile.
 
-The build reruns a generator when its inputs move, and its inputs are
-every file it opened: its own module, what it imported, the headers it
-read. Listed by hand in a build file that is a list to forget — which is
-why compilers emit depfiles instead of being told their includes.
-
-Modules come from what the import machinery loaded; headers from the
-readers in `abi`, the one door every header here is read through. A
-generator that grows a dependency has nothing to remember.
+Inputs are the package modules the import reached plus every file passed to `record` (headers through
+`abi`, configs and binaries through `dtb`), so a generator that grows a dependency lists nothing by hand.
 """
 
 from __future__ import annotations

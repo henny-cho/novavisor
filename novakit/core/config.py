@@ -47,10 +47,7 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 def tool_versions() -> dict[str, str]:
     """Every pinned version, read the way bash reads the same file.
 
-    The file is sourced by the bootstrap script before any Python exists,
-    so it must stay assignments of literal text and nothing else.
-    Anything the shell would expand or run, or a digest too short to
-    identify an archive, is refused here rather than trusted downstream.
+    Refuses anything but literal assignments, and any SHA256 entry that is not a full digest.
     """
     entries: dict[str, str] = {}
     for raw in VERSION_SOURCE.read_text().splitlines():

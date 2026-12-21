@@ -21,12 +21,9 @@ from . import expect
 
 
 def fatal_patterns(expects_panic: bool) -> tuple[str, ...]:
-    """Output that invalidates a run whatever else it was owed.
+    """Output that invalidates a run whatever else it was owed, spelled from the firmware headers.
 
-    Both strings come from the headers the firmware prints them from, so
-    a renamed report cannot leave a guard silently matching nothing. A
-    demo whose subject IS the panic path drops that line and keeps the
-    rest of the guard.
+    A run whose subject is the panic path drops the panic line and keeps the rest of the guard.
     """
     bad_exit = re.escape(abi.DEMO_EXIT_LOG) + "[1-9]"
     if expects_panic:
@@ -152,10 +149,8 @@ def observe(
 ) -> Run:
     """Run one scenario to its outcome, capturing everything the child prints.
 
-    The clock is read here rather than defaulted in the signature so a test
-    can substitute one. `on_spawn` hands the child out as soon as it
-    exists — the caller's only chance to terminate a run early, since
-    this function blocks its thread until the scenario resolves.
+    Blocks until the scenario resolves; `on_spawn` receives the child as soon as it exists, the
+    caller's only chance to end the run early.
     """
     pexpect = _require_pexpect()
     capture = OutputCapture(stream)

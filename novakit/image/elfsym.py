@@ -1,20 +1,7 @@
 """Symbol addresses and type layouts, read from the debug ELF.
 
-Here rather than beside the bridge because the ELF is a build input, in
-the tree that holds the layout check and the bundle generator. The type
-model and the decoder ship with it because whoever reads bytes at run
-time needs the model and not the walk.
-
-Resolution is two-staged on purpose (verified against the real image):
-addresses come from .symtab — never stripped, and reachable by
-self-mangling the C++ qualified name, so no demangler is needed —
-while DWARF supplies only member offsets, sizes, and enum values.
-Variables are matched to their DWARF DIE by address (DW_OP_addr), which
-sidesteps namespace walking; the definition DIE carries no type of its
-own, so DW_AT_specification is followed to the declaring DIE.
-
-The decoded view is strict about enums: a value outside the enumeration
-is a torn read, and the whole snapshot is discarded rather than shown.
+Addresses come from .symtab by self-mangled name; DWARF supplies only member offsets, sizes and
+enum values, matched to variables by address. Decoding an out-of-range enum raises TornRead.
 """
 
 from __future__ import annotations
@@ -74,13 +61,7 @@ def _symtab_of(elffile, path: Path) -> dict[str, tuple[int, int]]:
 
 
 class SymbolTable:
-    """An image's .symtab, and what can be answered from it alone.
-
-    Kept apart from the DWARF view because the questions are different
-    sizes. "Does this image carry X?" is a name lookup, and building
-    type layouts to answer it would make a capability query depend on
-    the very debug information it exists to report the absence of.
-    """
+    """An image's .symtab, and what can be answered from it alone, without DWARF."""
 
     def __init__(self, entries: dict[str, tuple[int, int]]):
         self.entries = entries
@@ -95,14 +76,9 @@ class SymbolTable:
         return any(name.startswith(prefix) for name in self.entries)
 
     def address_of(self, qualified: str) -> int:
-        """A function's entry address, by qualified name.
+        """A function's entry address, by qualified name; an overloaded name is refused.
 
-        A function's mangled name carries its parameter types, which
-        only the compiler can spell. The *variable* mangling of the same
-        name is exactly the prefix those types follow, and Itanium's
-        length-prefixed components mean no shorter name can be a prefix
-        of a longer one — so matching on it resolves the entry without
-        this reader having to encode C++ types.
+        Matches the name's variable mangling as a prefix, so parameter types need no encoding.
         """
         prefix = mangle(qualified)
         matches = sorted(name for name in self.entries if name.startswith(prefix))
@@ -114,13 +90,7 @@ class SymbolTable:
         return addresses.pop()
 
     def extent_of(self, qualified: str) -> tuple[int, int]:
-        """Where a variable lives and how much of it there is.
-
-        The DWARF view answers this too, and with a decoded layout — but
-        a caller that only needs somewhere to write does not need the
-        layout, and building one would make writing depend on debug
-        information the .symtab already covers.
-        """
+        """Where a variable lives and how many bytes it spans, from .symtab alone."""
         mangled = mangle(qualified)
         if mangled not in self.entries:
             raise KeyError(f"variable not in .symtab: {qualified} ({mangled})")
@@ -232,13 +202,7 @@ class ElfIndex:
         return ResolvedSymbol(qualified, address, size or info.size, info)
 
     def enum_labels(self, qualified: str) -> dict[int, str]:
-        """The enumerators of a firmware enum, by its qualified name.
-
-        The firmware's own enum is the vocabulary. A table of the same
-        names kept anywhere else drifts the first time a class is added,
-        and nothing notices — whereas a type that stops existing fails
-        here, and the resolve above records that as an absence.
-        """
+        """A firmware enum's enumerators, by its qualified name; KeyError if the image has none."""
         labels = self._enums().get(qualified)
         if labels is None:
             raise KeyError(f"enumeration not in DWARF: {qualified}")
@@ -247,10 +211,7 @@ class ElfIndex:
     def instances(self, qualified: str) -> dict[int, str]:
         """Every namespace-level object of one struct type, by address, as `variable[index]`.
 
-        A label is the name of the variable holding the object, so a
-        table of owners is not restated anywhere: an object that moves
-        to another owner is renamed by the move. Anonymous namespaces
-        drop out of the name, as they do from a reader's.
+        Anonymous namespaces drop out of the name.
         """
         wanted = {self._resolve_type(die) for die in self._structs().get(qualified, ())}
         found: dict[int, str] = {}
@@ -287,14 +248,7 @@ class ElfIndex:
         return self._struct_dies
 
     def _walk(self) -> None:
-        """One pass over the tree for every table it holds.
-
-        Both questions descend namespaces and class scopes and take what
-        is at each level, and the descent is nearly all of the cost.
-        Subprogram bodies are skipped for both: a local has no fixed
-        address and no scope a caller can name, and they are most of the
-        tree.
-        """
+        """Fill the variable, enum and struct tables in one pass, skipping subprogram bodies."""
         variables: dict[int, object] = {}
         enums: dict[str, tuple[tuple[int, str], ...]] = {}
         structs: dict[str, list[object]] = {}

@@ -1,16 +1,7 @@
 """Firmware constants, read from the headers that define them.
 
-The platform headers keep their constants as plain #defines so the
-assembler, the linker script, the C/C++ compilers and this reader all see
-one definition. Everything that accepts a guest specification — the demo
-manifest loader and the DTB generator — validates through here, so a
-configuration the hypervisor cannot honour is rejected the same way
-whichever entry point reads it first.
-
-Headers no assembler includes spell the same constants as C++ `inline
-constexpr`, often as expressions over the ones above them;
-`read_constexprs` reads those. Either way the header is the definition
-and this file is a reader.
+Reads `#define`s and C++ `inline constexpr`s; the header is the definition. Guest specs are
+validated here, so every entry point rejects an unsupported configuration the same way.
 """
 
 from __future__ import annotations
@@ -106,11 +97,7 @@ def read_define(path: Path, name: str) -> int:
 def read_define_family(path: Path, prefix: str) -> dict[str, int]:
     """Every integer #define whose name starts with `prefix`.
 
-    For a family that grows. Naming each member in a second list is a
-    list to forget: a trace event added to the header and not to that
-    list arrives on the wire as a number nothing can name, and the
-    record is skipped without a word. Read the family and there is one
-    place to add to.
+    A member added to the header is read without a second list to update.
     """
     return {name: value for name, value in _define_values(path)[0].items() if name.startswith(prefix)}
 
@@ -180,19 +167,10 @@ def _evaluate(expression: str, known: dict[str, int], where: str) -> int:
 def read_constexprs(
     path: Path, known: dict[str, int] | None = None, wanted: set[str] | None = None
 ) -> dict[str, int]:
-    """Every integer `inline constexpr` in a C++ header, in file order.
+    """Every integer `inline constexpr` in a C++ header, in file order, folded against those above.
 
-    Each expression is folded against the constants declared before it,
-    so a header is its own dictionary; `known` seeds names from
-    elsewhere. One this cannot fold — an unknown name, a call, an
-    operator outside the table — stops the tool, since the alternative
-    is a plausible number the firmware never had.
-
-    `wanted` narrows that to a few names, for a header that also holds
-    expressions with no Python spelling (a fixed-width complement is the
-    standing example — `~` means something else here). What is asked for
-    still has to fold, and a name that never appears is an error rather
-    than a missing key later.
+    `known` seeds names from elsewhere; `wanted` narrows the result to names that must all exist.
+    Exits on a requested constant that cannot fold rather than guess a number.
     """
     values = dict(known or {})
     read: dict[str, int] = {}

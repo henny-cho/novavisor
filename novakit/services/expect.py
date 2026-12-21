@@ -22,10 +22,7 @@ POLL_SECONDS = 0.2
 class Scenario:
     """One verifiable run: what to launch and what it must do.
 
-    `elf` is the image the command boots. Carried rather than read back
-    out of the command line: whoever built the command already had it,
-    and a reader deriving it again is a second answer to a question that
-    was asked once.
+    `elf` is the image the command boots, carried rather than parsed back out of the command.
     """
     label: str
     phase: object
@@ -75,11 +72,7 @@ def needs_observation(steps) -> bool:
 class StepOutcome:
     """Where a handled step stands: still waiting, carried out, or failed.
 
-    A pending outcome may carry a note — something the handler learned
-    while waiting that does not settle the step but explains it if the
-    wait runs out. A hole in a ring is the case this exists for: it does
-    not mean the event never happened, and a timeout that did not
-    mention it would report a defect the machine may not have.
+    A pending outcome may carry a note that the timeout reports if the wait runs out.
     """
     done: bool = False
     error: str = ""
@@ -248,10 +241,8 @@ def observe_output(
         def await_handled(handler, step, wait, wait_started, owed):
             """Poll a handled step, draining the console between looks.
 
-            Blocking on the handler would leave the pty unread, and a
-            talkative guest then stops on a write while this waits for
-            it. Reading through `expect` on the banned bands keeps the
-            forbidden-output guard live in the same breath.
+            The console is read through `expect` on the banned patterns, so the forbidden-output
+            guard stays live while the step waits.
             """
             poll = handler(step)
             watched = [*banned, eof_error]

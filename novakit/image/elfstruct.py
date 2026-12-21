@@ -1,14 +1,6 @@
 """Call-graph structure of a linked image, read from the ELF itself.
 
-Answers what `nova inspect` does not: routine size, who calls whom, how
-many calls leave through a register, and how much of the image is provably
-entered.
-
-Symbols come from pyelftools, because the analysed set is defined by
-symbol type and section flags and `nm` conflates them; instructions come
-from objdump, because nothing in the pinned environment disassembles A64.
-
-The rules, so a second implementation cannot disagree:
+Symbols come from pyelftools and instructions from objdump, under these rules:
 
   analysed set   FUNC symbols in executable sections, deduplicated by
                  address. A zero-size member is refused — an extent is
@@ -28,8 +20,7 @@ The rules, so a second implementation cannot disagree:
   unproven       everything else. Not dead code: the rules cannot follow a
                  stored address, so it names what to review by hand.
 
-Inlining is invisible here — an inlined function has no symbol, so its
-bytes and edges are the caller's.
+An inlined function has no symbol, so its bytes and edges are the caller's.
 """
 
 from __future__ import annotations

@@ -1,15 +1,7 @@
 """What the build asks the image, and the program that asks it.
 
-Answering costs a walk of the whole debug section and the answer cannot
-change while the image does not, so the question lives where the build
-can read it and the answer is written down once.
-
-Only what a walk must be aimed at is here: named globals with their
-layouts, the page-table storage, the enums the UI speaks. What the
-symbol table alone answers — a stop point's entry, a region's extent —
-stays with the consumer that asks it, since that table travels whole.
-
-Rates and shapes are the bridge's; the two halves meet at the topic.
+Only what a DWARF walk must be aimed at: named globals with their layouts, page-table storage
+and the enums the UI speaks. Symbol-table questions stay with their consumers.
 """
 
 from __future__ import annotations
@@ -127,12 +119,7 @@ ENUMS = (EC_ENUM, PHASE_ENUM)
 class View:
     """Every answer this image gives, as plain data holding nothing open.
 
-    Producing it is a walk of the whole debug section; reading it back
-    is four milliseconds, which is why the walk belongs to the build.
-
-    `walk` is keyed by symbol rather than topic: the page tables feed no
-    observation, and the memory map wants extents, not a reading. Each
-    mapping holds only what this image carries.
+    `walk` is keyed by symbol rather than topic; each mapping holds only what this image carries.
     """
 
     resolved: dict[str, elfsym.ResolvedSymbol]
@@ -140,7 +127,7 @@ class View:
     walk: dict[str, elfsym.ResolvedSymbol] = field(default_factory=dict)
     # Where each observed global lives, for matching against what the
     # firmware says it publishes. Keyed by symbol because that is what a
-    # slot names; `resolved` is keyed by topic and four topics share one.
+    # slot names; `resolved` is keyed by topic and several topics share one.
     addresses: dict[str, int] = field(default_factory=dict)
     # Enumerator names by the enum's qualified name, then by value.
     enums: dict[str, dict[int, str]] = field(default_factory=dict)
@@ -168,17 +155,9 @@ class View:
 
 @functools.lru_cache(maxsize=1)
 def _index(elf: Path, stamp: tuple[int, int]) -> elfsym.ElfIndex:
-    """The image's debug information, walked once per image.
+    """The image's debug information, walked once per image; a relinked ELF changes `stamp`.
 
-    The walk is the expensive half of every question below — seconds, for
-    an answer that cannot change while the file does not. `stamp` carries
-    the image's identity, so a relinked ELF is a different key and is
-    walked again; only one is remembered, because a process asks about the
-    image it is working on.
-
-    The cache owns the stream, so the index is not closed here: reading a
-    symbol from a closed one would fail, and holding one read-only
-    descriptor is the price of not walking the DWARF three times.
+    The cache owns the open stream, so the index is never closed here.
     """
     del stamp  # part of the key, not of the walk
     return elfsym.ElfIndex(elf)
@@ -200,16 +179,10 @@ def _carried(names, answer: Callable[..., object]) -> dict:
 
 
 def resolve(elf: Path) -> View:
-    """Answer every question above against one image.
+    """Answer every question above against one image, as plain data.
 
-    Reads the ELF and returns data — runnable anywhere, including a build
-    step, which calls it once.
-
-    A name this image does not carry is left out rather than raised — a
-    profile composing no SMMU has no stream table, and -O3 inlines away
-    the last variable of an enum's type. A name it does carry is proven
-    whole; `View.absent` is the difference, and the manifest check holds
-    the reference image to having none.
+    A name the image does not carry is left out and listed by `View.absent`; one it carries is
+    proven whole.
     """
     stat = elf.stat()
     index = _index(elf, (stat.st_mtime_ns, stat.st_size))

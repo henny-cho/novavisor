@@ -114,10 +114,7 @@ def test() -> int:
 def _web() -> None:
     """Lint the UI and run its modules, with its own pinned toolchain.
 
-    The dependency set is a lock file, so installing it is a decision
-    about a directory rather than about a run: once it is installed from
-    the current lock the gate stays offline, and `npm ci` rebuilds it
-    the moment the lock moves past what is there.
+    Stays offline once installed from the current lock; `npm ci` reruns only when the lock moves on.
     """
     # node --test is content to match no files and exit 0, so a renamed
     # directory would turn every check justified by it into silence.
