@@ -17,23 +17,9 @@ find_program(CMAKE_OBJDUMP aarch64-none-elf-objdump HINTS "${TOOLCHAIN_BIN_DIR}"
 find_program(CMAKE_READELF aarch64-none-elf-readelf HINTS "${TOOLCHAIN_BIN_DIR}" REQUIRED)
 find_program(CMAKE_NM aarch64-none-elf-nm HINTS "${TOOLCHAIN_BIN_DIR}" REQUIRED)
 
-# Bare-metal codegen flags common to C/C++/ASM.
-# Optimization level is omitted so CMAKE_BUILD_TYPE decides it. -g is
-# not here either: these seed the cache once, so an already-configured
-# tree would never see it — the root CMakeLists carries it.
-# -ffreestanding is NOT used here because cib transitively brings in fmt
-# (via cpp-std-extensions non-freestanding path), whose format.cc pulls
-# <locale>/<system_error> — headers that omit __throw_* declarations when
-# __STDC_HOSTED__=0. -nostdlib is a link-only flag; it lives in
-# target_link_options on the final ELF.
-# -f{function,data}-sections gives --gc-sections per-symbol granularity;
-# linker.ld keeps mandatory sections via KEEP(.text.boot/.text.vec) and
-# matches the split names with *(.text*)/*(.data*) wildcards.
-# -mcpu names a build profile's core, never a free string: a toolchain
-# default could silently compile a new board with the previous board's
-# ISA, and an arbitrary override could emit instructions the running CPU
-# lacks. The board manifest picks a profile and the profile owns the
-# flag — read here because the toolchain file runs before the project.
+# Codegen flags for C/C++/ASM. -O and -g come from the build type and the root CMakeLists; -ffreestanding is
+# left out because cib's fmt path needs hosted headers. -f*-sections feed --gc-sections, and -mcpu comes from
+# the selected CPU build profile (the board's unless a preset names one), never a free string.
 list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES NOVA_BOARD NOVA_CPU_BUILD_PROFILE)
 include("${CMAKE_CURRENT_LIST_DIR}/nova_cpu_profiles.cmake")
 if(NOT DEFINED NOVA_CPU_BUILD_PROFILE AND DEFINED NOVA_BOARD)

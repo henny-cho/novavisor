@@ -117,14 +117,9 @@ function(nova_add_guest_project)
         COMMENT "Generating flat binary novavisor.bin"
     )
 
-    # The observation view: the manifest resolved against this image, so
-    # whoever observes the machine reads an answer instead of walking the
-    # debug section for it. Every profile gets one; a name a composition
-    # does not carry is simply not in it.
-    #
-    # An OUTPUT rule and not a POST_BUILD step: this produces something,
-    # and POST_BUILD declares no inputs — the manifest is the second
-    # input and moves without relinking. The generator reports it.
+    # The observation view: the manifest resolved against this image, so an observer reads an answer instead of
+    # walking the debug section. An OUTPUT rule rather than POST_BUILD, because the manifest is a second input
+    # that changes without a relink.
     nova_python_module(nova_observe_command image.observe)
     set(observe_view ${CMAKE_BINARY_DIR}/novavisor.observe.json)
     add_custom_command(

@@ -1,15 +1,6 @@
-# Clang-Tidy support for cross-compiled bare-metal AArch64.
-#
-# clang-tidy replays GCC compile commands with Clang's driver, so it must be
-# retargeted to aarch64-none-elf and fed GCC's implicit include dirs — minus
-# GCC's builtin headers, which must come from Clang's own resource dir for
-# intrinsic declarations to resolve.
-#
-# Rather than wiring CMAKE_CXX_CLANG_TIDY into the build (which would force a
-# dedicated build tree and a full recompile per lint run), this writes the
-# computed arguments to <build>/clang_tidy_extra_args.txt at configure time.
-# `./nova lint` feeds them to run-clang-tidy against this build's
-# compile_commands.json.
+# clang-tidy for the cross build: GCC's compile commands replayed for aarch64-none-elf with GCC's implicit
+# include dirs, its builtin headers taken from Clang's resource dir instead. The arguments are written at
+# configure time, so ./nova lint reuses this build's compile commands instead of a tree of its own.
 
 if(NOT (CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "aarch64"))
     return()

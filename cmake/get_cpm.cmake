@@ -1,4 +1,4 @@
-# CMake Package Manager (CPM) bootstrap — v0.42.1
+# CMake Package Manager (CPM) bootstrap
 #
 # Including this file before any CPM-using dependency ensures that CIB's
 # bundled get_cpm.cmake (which pins v0.40.2) finds CPM already loaded via

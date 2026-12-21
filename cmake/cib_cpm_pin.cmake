@@ -1,15 +1,5 @@
-# Pre-register CIB transitive dependencies to suppress false-positive CPM
-# version-mismatch warnings.
-#
-# CIB pins cpp-baremetal-concurrency@536bdd7 and cpp-std-extensions@c932eba.
-# Its transitive dep cpp-baremetal-senders-and-receivers later requests them
-# at 63230eb and 2b7917f. CPM treats git hash prefixes as integers, so it
-# warns "63230 > 536" — even though 536bdd7 is the NEWER commit in git
-# history. Pre-registering with VERSION 99999 ensures all subsequent CPM
-# requests satisfy the "included >= requested" check silently.
-#
-# Must be invoked AFTER include(cmake/get_cpm.cmake) and BEFORE
-# FetchContent_MakeAvailable(cib).
+# Pre-register cib's transitive dependencies so CPM stays quiet: it compares git hash prefixes as integers and
+# warns about pins that are in fact newer. Invoke after get_cpm.cmake and before cib is made available.
 
 function(nova_pin_cib_transitive_packages)
     CPMAddPackage(

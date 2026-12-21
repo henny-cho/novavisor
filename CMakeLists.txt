@@ -43,11 +43,8 @@ if(CMAKE_CROSSCOMPILING)
     target_compile_definitions(nova_warnings INTERFACE
         $<$<COMPILE_LANGUAGE:CXX>:STDX_FREESTANDING>
     )
-    # EL2 must never touch FP/SIMD registers: CPTR_EL2.TFP would self-trap
-    # the hypervisor, and any use clobbers lazily-switched guest FP state.
-    # Directory-wide (not per-target) so every cross TU is covered; .S files
-    # are exempt — the FP bank save/restore itself is hand-written asm.
-    # Enforced post-link by novakit/image/fp_free.sh on novavisor.elf.
+    # EL2 never touches FP/SIMD: CPTR_EL2.TFP would self-trap and any use would clobber the lazily switched
+    # guest FP state. C/C++ TUs only: .S is exempt because the FP save/restore is hand-written asm.
     add_compile_options($<$<COMPILE_LANGUAGE:C,CXX>:-mgeneral-regs-only>)
     # Every image describes itself, whatever it is optimized for: the
     # observation manifest resolves against the linked ELF. Costs disk
@@ -63,11 +60,7 @@ include(cmake/clang_tidy.cmake)
 include(cmake/nova_helpers.cmake)
 include(cmake/nova_platform_contract.cmake)
 
-# CMake Package Manager (CPM) — v0.42.1. Must be included before any CPM
-# dependency so CIB's bundled get_cpm.cmake (pinned at v0.40.2) finds CPM
-# already loaded and skips its own download. All CPMAddPackage sources land
-# in CPM_SOURCE_CACHE (external/cache/cpm, exported by ./nova) and are
-# shared across build trees.
+# Before any CPMAddPackage, so cib reuses this CPM.
 include(cmake/get_cpm.cmake)
 include(cmake/cib_cpm_pin.cmake)
 
@@ -114,12 +107,8 @@ if(CMAKE_CROSSCOMPILING)
         GIT_TAG 488d892
     )
 
-    # cib transitively adds {fmt} as a CPM dependency. We never link it
-    # (STDX_FREESTANDING bypasses the stdx::cts_string → fmt path) but its
-    # format.cc still ends up in the default build graph, where bare-metal
-    # libstdc++ headers fail at -O0 because __throw_bad_cast/__throw_length_error
-    # are referenced from template bodies that only survive dead-code elimination
-    # at -O1+. Excluding fmt from the default build avoids this entirely.
+    # cib pulls {fmt} in through CPM. Nothing links it (STDX_FREESTANDING skips stdx's fmt path), but its
+    # format.cc would still build by default and fail at -O0 against bare-metal libstdc++, so it is excluded.
     if(TARGET fmt)
         set_target_properties(fmt PROPERTIES EXCLUDE_FROM_ALL TRUE)
     endif()

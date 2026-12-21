@@ -61,16 +61,9 @@ endfunction()
 
 # nova_add_test(<name> [PEERS <component>...])
 #
-# Defines a GTest executable from src/**/test/<name>.cpp — the host-side
-# twin of pure headers, wherever those headers live. Resolved by name
-# alone, the way a component is: a test lives beside what it tests, and
-# a registration should not repeat the path that already says so.
-#
-# What a test may include follows from where it sits: the source root
-# always, plus the include/ of the directory it is nested in when there
-# is one. Include dirs are added directly because the cib targets only
-# exist in the cross build, so a model spanning two components names the
-# other in PEERS — the one thing the location cannot state.
+# A GTest executable from src/**/test/<name>.cpp, found by name the way a component is. It includes the source
+# root and, when there is one, the include/ beside its test/ directory; cib targets exist only in the cross
+# build, so a model spanning two components names the other in PEERS.
 function(nova_add_test name)
     cmake_parse_arguments(ARG "" "" "PEERS" ${ARGN})
     file(GLOB_RECURSE matches "${CMAKE_SOURCE_DIR}/src/${name}.cpp")
