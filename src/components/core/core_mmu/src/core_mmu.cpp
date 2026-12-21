@@ -138,8 +138,8 @@ void validate_payloads(std::span<const GuestDescriptor> guests) noexcept {
   }
 }
 
-// Populate one guest's table set: its window (IPA → PA slot) plus, when it declares an IVC peer, the IVC
-// shared page (same IPA wherever mapped, RW non-executable).
+// Populate one guest's table set: its window (IPA → PA slot) plus, when the config places it on the IVC page,
+// that shared page (same IPA wherever mapped, RW non-executable).
 void build_guest_tables(std::size_t index, const GuestDescriptor& guest) noexcept {
   TableSet& set = g_stage2_sets[index];
 

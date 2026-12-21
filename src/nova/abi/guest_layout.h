@@ -26,7 +26,7 @@
  * guests[].load_addr must equal the packed PA novakit.image.dtb computes. */
 #define NOVA_GUEST_PA_ALIGN 0x00200000 /* 2 MiB */
 
-/* IVC shared page: one 4 KiB page mapped RW (XN) into every VM that declares an IVC peer.
+/* IVC shared page: one 4 KiB page mapped RW (XN) into every VM the config places on ivc_page.
  * Its physical location is selected by the active board. */
 #define NOVA_IVC_SHM_IPA  0x60000000
 #define NOVA_IVC_SHM_SIZE 0x00001000 /* 4 KiB */

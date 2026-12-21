@@ -1,5 +1,5 @@
 name: "20_containment"
-description: "Guest debug/PMU registers read as zero, the IVC page is unmapped without a declared peer, and a guest fault retires the guest instead of resuming it."
+description: "Guest debug/PMU registers read as zero, the IVC page is unmapped for a VM off ivc_page, and a guest fault retires the guest instead of resuming it."
 enabled: true
 timeout_seconds: 20
 

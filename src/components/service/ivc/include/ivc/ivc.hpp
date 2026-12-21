@@ -1,6 +1,6 @@
 #pragma once
 
-// Inter-VM doorbell. core_mmu maps one shared page RW into every VM that declares an IVC peer, and this
+// Inter-VM doorbell. core_mmu maps one shared page RW into every VM on the config's ivc_page, and this
 // component turns HVC_IVC_DOORBELL into a doorbell vIRQ (SGI 0) on the target's boot vCPU. The message
 // protocol inside the page is the guests' own.
 

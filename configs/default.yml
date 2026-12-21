@@ -6,8 +6,9 @@
 #   vcpus         1..2
 #   uart          none | vuart
 #   manages       VM indices this guest may start (HVC_VM_START); omitted = none
-#   ivc_peers     VM indices it may ring and share the IVC page with; mutual, or itself alone while no other
-#                 guest maps the page; omitted = none
+#   ivc_peers     other VM indices it may ring; mutual, and both on ivc_page; omitted = none
+# Top-level ivc_page lists the VMs that map the one IVC page; omitted = none.
+ivc_page: [0, 1, 2]
 guests:
   - { name: vm0, memory_size: 0x00100000, vcpus: 2, uart: vuart, manages: [1, 2, 3], ivc_peers: [1, 2] }
   - { name: vm1, memory_size: 0x00100000, vcpus: 1, uart: vuart, ivc_peers: [0] }

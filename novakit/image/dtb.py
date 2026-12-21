@@ -422,14 +422,14 @@ def load_inventory(path: Path, layout: dict[str, int]) -> dict:
             "by_id": {device["id"]: device for device in parsed}}
 
 
-def _vm_set(name: str, key: str, value: object, index: int, count: int, *, itself: bool) -> list[int]:
-    """The guests one guest holds authority over, by guest_table index; omitted grants none."""
+def _vm_set(name: str, key: str, value: object, count: int, *, exclude: int | None = None) -> list[int]:
+    """Guests by guest_table index; omitted names none. `exclude` is the one guest the set may not name."""
     if value is None:
         return []
     if (not isinstance(value, list) or
-            not all(type(vm) is int and 0 <= vm < count and (itself or vm != index) for vm in value) or
+            not all(type(vm) is int and 0 <= vm < count and vm != exclude for vm in value) or
             len(set(value)) != len(value)):
-        whom = "guests" if itself else "other guests"
+        whom = "guests" if exclude is None else "other guests"
         sys.exit(f"nova dtb: {name}: {key} must list distinct indices of {whom} in [0, {count})")
     return sorted(value)
 
@@ -460,8 +460,8 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
         bootargs = g.get("bootargs", "")
         cores = g.get("cores")
         autostart = bool(g.get("autostart", False))
-        manages = _vm_set(name, "manages", g.get("manages"), i, len(guests), itself=False)
-        ivc_peers = _vm_set(name, "ivc_peers", g.get("ivc_peers"), i, len(guests), itself=True)
+        manages = _vm_set(name, "manages", g.get("manages"), len(guests), exclude=i)
+        ivc_peers = _vm_set(name, "ivc_peers", g.get("ivc_peers"), len(guests), exclude=i)
         if not isinstance(bootargs, str):
             sys.exit(f"nova dtb: {name}: bootargs must be a string")
         if cores is not None:
@@ -485,16 +485,15 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
                        "manages": manages, "ivc_peers": ivc_peers})
         load_pa = (load_pa + size + align - 1) & ~(align - 1)
 
-    # One shared page, so a peer relation holds both ways. A guest may list only itself to keep the page
-    # alone, which holds only while no other guest maps it.
+    # One page for every guest on it; a doorbell is the narrower grant, mutual, between two guests on the page.
+    ivc_page = _vm_set(str(path), "ivc_page", doc.get("ivc_page"), len(guests))
     for i, guest in enumerate(parsed):
+        guest["ivc_page"] = i in ivc_page
         for peer in guest["ivc_peers"]:
             if i not in parsed[peer]["ivc_peers"]:
                 sys.exit(f"nova dtb: {guest['name']}: ivc peer {peer} does not list it back")
-        alone = i in guest["ivc_peers"]
-        if alone and (guest["ivc_peers"] != [i] or any(other["ivc_peers"] for other in parsed if other is not guest)):
-            sys.exit(f"nova dtb: {guest['name']}: ivc_peers may name itself only as its sole peer on a page "
-                     "no other guest maps")
+        if guest["ivc_peers"] and not guest["ivc_page"]:
+            sys.exit(f"nova dtb: {guest['name']}: ivc_peers needs the guest on ivc_page")
 
     pristine_size = sum(guest["memory_size"] for guest in parsed)
     physical_ranges = [
@@ -742,7 +741,7 @@ def emit_device_policy(inventory: dict, assigned: list[dict], guests: list[dict]
     ]
     authority = [
         f"nova::GuestAuthority{{.manages = {_mask(guest['manages'])}, "
-        f".ivc_peers = {_mask(guest['ivc_peers'])}}}"
+        f".ivc_peers = {_mask(guest['ivc_peers'])}, .ivc_page = {str(guest['ivc_page']).lower()}}}"
         for guest in guests
     ]
     lines = [

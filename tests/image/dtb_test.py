@@ -189,8 +189,8 @@ class AuthorityTest(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def load(self, guests: str):
-        self.config_path.write_text(f"guests:\n{guests}")
+    def load(self, guests: str, top: str = ""):
+        self.config_path.write_text(f"{top}guests:\n{guests}")
         inventory = dtb.load_inventory(self.inventory_path, self.layout)
         parsed, assigned = dtb.load_config(self.config_path, self.layout, inventory)
         return inventory, parsed, assigned
@@ -198,11 +198,12 @@ class AuthorityTest(unittest.TestCase):
     def test_grants_reach_the_policy_and_no_guest_dtb(self):
         inventory, guests, assigned = self.load(
             "  - {name: vm0, memory_size: 0x00100000, vcpus: 1, manages: [1], ivc_peers: [1]}\n"
-            "  - {name: vm1, memory_size: 0x00100000, vcpus: 1, ivc_peers: [0]}\n"
+            "  - {name: vm1, memory_size: 0x00100000, vcpus: 1, ivc_peers: [0]}\n",
+            top="ivc_page: [0, 1]\n",
         )
         policy = dtb.emit_device_policy(inventory, assigned, guests)
-        self.assertIn("nova::GuestAuthority{.manages = 0x2U, .ivc_peers = 0x2U}", policy)
-        self.assertIn("nova::GuestAuthority{.manages = 0x0U, .ivc_peers = 0x1U}", policy)
+        self.assertIn("nova::GuestAuthority{.manages = 0x2U, .ivc_peers = 0x2U, .ivc_page = true}", policy)
+        self.assertIn("nova::GuestAuthority{.manages = 0x0U, .ivc_peers = 0x1U, .ivc_page = true}", policy)
         for guest in guests:
             blob = dtb.build_guest_dtb(guest, self.layout, "arm,cortex-a57")
             self.assertNotIn(b"manages", blob)
@@ -211,44 +212,46 @@ class AuthorityTest(unittest.TestCase):
     def test_omitted_keys_grant_nothing(self):
         inventory, guests, assigned = self.load("  - {name: vm0, memory_size: 0x00100000, vcpus: 1}\n")
         self.assertIn(
-            "nova::GuestAuthority{.manages = 0x0U, .ivc_peers = 0x0U}",
+            "nova::GuestAuthority{.manages = 0x0U, .ivc_peers = 0x0U, .ivc_page = false}",
             dtb.emit_device_policy(inventory, assigned, guests),
         )
 
-    def test_a_guest_alone_may_take_the_page_for_itself(self):
+    def test_a_guest_may_hold_the_page_without_a_peer(self):
         inventory, guests, assigned = self.load(
-            "  - {name: vm0, memory_size: 0x00100000, vcpus: 1, ivc_peers: [0]}\n"
-            "  - {name: vm1, memory_size: 0x00100000, vcpus: 1}\n"
+            "  - {name: vm0, memory_size: 0x00100000, vcpus: 1}\n"
+            "  - {name: vm1, memory_size: 0x00100000, vcpus: 1}\n",
+            top="ivc_page: [0]\n",
         )
-        self.assertIn(
-            "nova::GuestAuthority{.manages = 0x0U, .ivc_peers = 0x1U}",
-            dtb.emit_device_policy(inventory, assigned, guests),
-        )
+        policy = dtb.emit_device_policy(inventory, assigned, guests)
+        self.assertIn("nova::GuestAuthority{.manages = 0x0U, .ivc_peers = 0x0U, .ivc_page = true}", policy)
+        self.assertIn("nova::GuestAuthority{.manages = 0x0U, .ivc_peers = 0x0U, .ivc_page = false}", policy)
 
-    def test_a_page_kept_alone_is_not_shared(self):
-        for guests in (
-            "  - {name: vm0, memory_size: 0x00100000, vcpus: 1, ivc_peers: [0, 1]}\n"
-            "  - {name: vm1, memory_size: 0x00100000, vcpus: 1, ivc_peers: [0]}\n",
-            "  - {name: vm0, memory_size: 0x00100000, vcpus: 1, ivc_peers: [0]}\n"
-            "  - {name: vm1, memory_size: 0x00100000, vcpus: 1, ivc_peers: [2]}\n"
-            "  - {name: vm2, memory_size: 0x00100000, vcpus: 1, ivc_peers: [1]}\n",
-        ):
-            with self.subTest(guests=guests), self.assertRaisesRegex(SystemExit, "sole peer"):
-                self.load(guests)
+    def test_a_peer_must_be_on_the_page(self):
+        with self.assertRaisesRegex(SystemExit, "needs the guest on ivc_page"):
+            self.load(
+                "  - {name: vm0, memory_size: 0x00100000, vcpus: 1, ivc_peers: [1]}\n"
+                "  - {name: vm1, memory_size: 0x00100000, vcpus: 1, ivc_peers: [0]}\n",
+                top="ivc_page: [0]\n",
+            )
 
     def test_malformed_sets_are_refused(self):
         two = "  - {{name: vm0, memory_size: 0x00100000, vcpus: 1, {key}}}\n" \
               "  - {{name: vm1, memory_size: 0x00100000, vcpus: 1}}\n"
         for key in ("manages: [2]", "manages: [0]", "manages: [1, 1]", "ivc_peers: [5]", "manages: 1",
-                    "manages: [{}]", "manages: [true]", "ivc_peers: [-1]"):
+                    "manages: [{}]", "manages: [true]", "ivc_peers: [-1]", "ivc_peers: [0]"):
             with self.subTest(key=key), self.assertRaisesRegex(SystemExit, "must list distinct indices"):
                 self.load(two.format(key=key))
+        one = "  - {name: vm0, memory_size: 0x00100000, vcpus: 1}\n  - {name: vm1, memory_size: 0x00100000, vcpus: 1}\n"
+        for top in ("ivc_page: [2]\n", "ivc_page: [0, 0]\n", "ivc_page: 0\n", "ivc_page: [true]\n"):
+            with self.subTest(top=top), self.assertRaisesRegex(SystemExit, "ivc_page must list distinct indices of guests"):
+                self.load(one, top=top)
 
     def test_a_peer_that_does_not_list_it_back_is_refused(self):
         with self.assertRaisesRegex(SystemExit, "does not list it back"):
             self.load(
                 "  - {name: vm0, memory_size: 0x00100000, vcpus: 1, ivc_peers: [1]}\n"
-                "  - {name: vm1, memory_size: 0x00100000, vcpus: 1}\n"
+                "  - {name: vm1, memory_size: 0x00100000, vcpus: 1}\n",
+                top="ivc_page: [0, 1]\n",
             )
 
 

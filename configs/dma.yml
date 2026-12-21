@@ -1,6 +1,7 @@
-# The guest lists itself as its only IVC peer: the page, which a warm reset does not restore, counts its boots.
+# The guest holds the IVC page alone: a warm reset does not restore it, so the page counts the guest's boots.
+ivc_page: [0]
 guests:
-  - { name: dma_isolation, memory_size: 0x00100000, vcpus: 1, uart: none, ivc_peers: [0] }
+  - { name: dma_isolation, memory_size: 0x00100000, vcpus: 1, uart: none }
 
 devices:
   - { id: edu0, owner: 0, guest_ipa: NOVA_EDU_BAR0_IPA, virtual_intid: NOVA_EDU_SPI }

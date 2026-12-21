@@ -48,8 +48,9 @@ static_assert(kMaxGuests <= 32, "a VM set is one bit per guest_table index in a 
 
 // Cross-VM authority, one bit per guest_table index; empty grants nothing.
 struct GuestAuthority {
-  std::uint32_t manages   = 0; // VMs this one may start (HVC_VM_START)
-  std::uint32_t ivc_peers = 0; // VMs it shares the IVC page with and may ring (mutual); only itself: the page alone
+  std::uint32_t manages   = 0;     // VMs this one may start (HVC_VM_START)
+  std::uint32_t ivc_peers = 0;     // other VMs it may ring, mutual; every peer is on the IVC page too
+  bool          ivc_page  = false; // maps the one IVC page, which every VM on it can read and write
 };
 
 // Declarative per-VM device policy: which UART (if any) the VM sees.
@@ -99,8 +100,7 @@ struct GuestDescriptor {
   [[nodiscard]] constexpr auto may_ring(VmId vm) const noexcept -> bool {
     return ((authority.ivc_peers >> vm.raw()) & 1U) != 0U;
   }
-  // The IVC page is mapped only into VMs that declare a peer to share it with.
-  [[nodiscard]] constexpr auto maps_ivc() const noexcept -> bool { return authority.ivc_peers != 0U; }
+  [[nodiscard]] constexpr auto maps_ivc() const noexcept -> bool { return authority.ivc_page; }
 
   // True when [ipa, ipa + len) lies fully inside the guest window. Any
   // len answers: one past the window is out of bounds however large the
@@ -144,13 +144,15 @@ static_assert(
 // Authority is exactly the bits declared: nothing is implied by holding another grant or by being VM 0.
 static_assert(
     [] {
-      const GuestDescriptor manager{.authority = {.manages = 0b0100U, .ivc_peers = 0b0010U}};
+      const GuestDescriptor manager{.authority = {.manages = 0b0100U, .ivc_peers = 0b0010U, .ivc_page = true}};
+      const GuestDescriptor alone{.authority = {.ivc_page = true}};
       const GuestDescriptor none{};
       return manager.may_start(VmId::at<2>()) && !manager.may_start(VmId::at<1>()) &&
              !manager.may_start(VmId::at<0>()) && manager.may_ring(VmId::at<1>()) && !manager.may_ring(VmId::at<2>()) &&
-             manager.maps_ivc() && !none.may_start(VmId::at<0>()) && !none.may_ring(VmId::at<0>()) && !none.maps_ivc();
+             manager.maps_ivc() && alone.maps_ivc() && !alone.may_ring(VmId::at<0>()) &&
+             !none.may_start(VmId::at<0>()) && !none.may_ring(VmId::at<0>()) && !none.maps_ivc();
     }(),
-    "a VM may start and ring exactly the VMs its config grants, and maps the IVC page only with a peer");
+    "a VM may start and ring exactly the VMs its config grants, and maps the IVC page only when placed on it");
 
 // A window ending at the last byte of the address space is ordinary:
 // the bound never computes an address past its own end.

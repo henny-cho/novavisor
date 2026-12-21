@@ -1,5 +1,5 @@
 // Debug and PMU state must read back as zero after the guest arms it; then a fault on the IVC page,
-// which a VM declaring no peer does not map, and which containment must never resume.
+// which a VM off the config's ivc_page does not map, and which containment must never resume.
 
 #include "demo_hvc.h"
 #include "nova/abi/guest_layout.h"
