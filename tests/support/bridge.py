@@ -1,16 +1,8 @@
 """A bridge as a run would have handed it over.
 
-Two shapes are wanted. `bridge()` is the plain one: a socket-side object
-with no machine behind it, which is what every test of an answer, a
-refusal or a replay needs. `running()` is a bridge mid-run — the state a
-launch leaves behind, which is five separate assignments nobody should
-have to rediscover to test the layer above them.
-
-Knobs rather than a base class: a test states the one thing it is about
-and inherits nothing it then has to read past. Counterparts stay with the
-tests that use them; what belongs here is assembly, not stand-ins. A
-provider or a symbol table faked here would be produced and consumed by
-the same code, and a round trip through one encoder proves nothing.
+`bridge()` has no machine behind it, for tests of an answer, a refusal or a replay; `running()`
+is the mid-run state a launch leaves. Knobs, not a base class, so a test inherits nothing to read
+past. Stand-ins stay with their tests: one faked here would round-trip through one encoder.
 """
 
 from __future__ import annotations
@@ -43,10 +35,8 @@ def running(directory: Path, *, run_id: int = 1, board: dict[str, int] | None = 
             ui_root: Path | None = None) -> Bridge:
     """A bridge whose session is mid-run, backed by `directory`.
 
-    `shm` places the RAM file the observation layers mmap; `view` stands
-    for the image the build resolved, which the S layer refuses to poll
-    without. `board` replaces the header numbers when a test puts its
-    region somewhere it can write to.
+    `shm` is the RAM file the observation layers mmap; `view` is the resolved image the S layer
+    refuses to poll without; `board` replaces the header numbers to put a region somewhere writable.
     """
     surfaces = Surfaces(directory)
     if shm is not None:

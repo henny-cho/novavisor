@@ -1,9 +1,7 @@
 """Answering for part of the history, at the resolution asked for.
 
-The ring's unique product is order, and the summary throws it away. A
-window request is how a reader gets it back — and the shape of the
-answer is decided by one number, the columns the caller can draw, so
-there is no second cap to pick and nothing to truncate.
+The summary throws away the ring's order and a window request gets it back, shaped by one number,
+the columns the caller can draw, so there is no second cap to pick and nothing to truncate.
 """
 
 from __future__ import annotations

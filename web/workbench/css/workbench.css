@@ -119,8 +119,8 @@ b{font-weight:700}
   padding:7px var(--wb-pad) 6px;border-bottom:1px solid var(--line);
   font-size:var(--fs-label);letter-spacing:.09em;text-transform:uppercase;
   color:var(--ink3);font-weight:650;background:var(--panel);
-  /* The controls beside it wrap; a two-character pane name that broke
-     to one letter per line did not read as a name at all. */
+  /* The controls beside it wrap; the pane name must not, or a short name
+     breaks to one letter per line and no longer reads as a name. */
   white-space:nowrap
 }
 .pane-h .spacer{margin-left:auto}

@@ -154,7 +154,7 @@ EVENTS: tuple[Event, ...] = (
     Event("sched.switch", "nova::vcpu::(anonymous)::switch_to", "", ("", "next"),
           "vCPU 전환", code=_CODES["NOVA_TRACE_EV_SCHED_SWITCH"],
           fields=("next", "since", "prev"), span="ts"),
-    # The moments that used to be read off console text or inferred from
+    # Moments EL2 records itself rather than ones read off console text or
     # a snapshot delta. Each sits on the normal path, not on an error
     # branch: an edge whose evidence only appears when something breaks
     # would claim certainty for the ordinary case it never watched.

@@ -1,11 +1,8 @@
 """Reading firmware constants out of the headers that define them.
 
-The reader has to agree with the compiler, not merely with itself: a
-number it guesses is a second copy of the encoding, right until the day
-the header moves. So the cases here are the ones where C++ and Python
-could plausibly part — a fixed-width complement, a negative division, a
-suffix, a name declared elsewhere — plus the real headers whose own
-static_asserts say what the folded value must be.
+The reader must agree with the compiler, or a number it guesses is a second copy of the
+encoding. Cases are where C++ and Python could part (fixed-width complement, negative division,
+suffix, a name declared elsewhere), plus real headers whose static_asserts pin the value.
 """
 
 from __future__ import annotations
@@ -63,11 +60,10 @@ class ConstexprReaderTest(unittest.TestCase):
         return path
 
     def test_it_folds_what_the_compiler_static_asserts(self):
-        """`stage1_tables.hpp` builds three register values out of its
-        own named fields and asserts each against the #define the
-        assembler uses. The compiler has proved those pairs equal, so a
-        reader landing on the same numbers folds shifts, masks and
-        cross-references the way the compiler does.
+        """Folded EL2 register values equal the #defines the header static_asserts them against.
+
+        The compiler proved each pair equal, so matching them shows shifts, masks and
+        cross-references fold the way the compiler folds them.
         """
         folded = abi.read_constexprs(translation.STAGE1_TABLES)
         regs = REPO / "src" / "nova" / "arch" / "vmsa" / "stage1_regs.h"

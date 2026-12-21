@@ -1,9 +1,7 @@
 """The T-layer reader against a region this test writes itself.
 
-The firmware side is proven beside the ring it writes, in
-src/nova/test/trace_ring_test.cpp, against a real concurrent writer. What is left to hold here is the reader's half
-of the same contract: that it finds the region without any debug info,
-refuses a layout it does not understand instead of decoding it, and
+The firmware half is proven in C++ against a real concurrent writer. Here the reader finds the
+region without debug info, refuses a layout it does not understand rather than decode it, and
 accounts for every record between its cursor and the writer's head.
 """
 
@@ -41,13 +39,9 @@ CAPACITY = 16  # small enough that lapping is easy to arrange
 class Region:
     """A trace region on disk, written the way the firmware writes one.
 
-    The header is laid out by the reader's own packer, so a fixture
-    cannot drift from the layout it is testing against. The geometry
-    fields are separately overridable because that is the only way to
-    write a header the firmware could not have written — which is what
-    the reader's vetting is for. Left alone they stay consistent with
-    each other, so a test about draining never trips a check about
-    layout.
+    The reader's own packer lays out the header, so the fixture cannot drift from it. Geometry
+    fields are overridable to write a header the firmware could not, which vetting is for; left
+    alone they stay consistent, so a draining test never trips a layout check.
     """
 
     def __init__(self, rings: int = 2, *, magic: int | None = None, version: int | None = None,
@@ -332,11 +326,10 @@ class GapTest(unittest.TestCase):
         self.assertEqual(gap.b, 10)  # opened where the stream last was
 
     def test_the_pre_placement_drops_become_a_gap_with_no_start(self):
-        """They predate the region, so no cursor arithmetic recovers
-        them and nothing precedes them to open the hole at. Published
-        beside the geometry *and* placed on the axis: a count on a
-        status line is not somewhere a reader looking at a boot will
-        find it."""
+        """Drops from before the region was placed drain once, as a gap with no start.
+
+        No cursor arithmetic recovers them and nothing precedes them; as a gap they sit on the axis
+        where a reader looking at a boot finds them, not only in a status-line count."""
         region = Region(early=17)
         self.addCleanup(region.cleanup)
         region.emit(0, ts=42, code=TRAP)
@@ -656,7 +649,7 @@ class DecodeTest(unittest.TestCase):
                  "esr": "0x700000021", "far": "0x700000080"},
         "mmio": {"event": "mmio", "cpu": 3, "ts": 30064771328, "size": 2, "write": True,
                  "ipa": "0x700000021", "value": "0x700000080"},
-        # Deliberate: `b` became the residency start, so this is a span now.
+        # Deliberate: `b` is the residency start, so this decodes as a span.
         "sched.switch": {"event": "sched.switch", "cpu": 3, "ts": 30064771328, "next": 258,
                          "prev": 30064771200, "ticks": 223},
         "gic.ack": {"event": "gic.ack", "cpu": 3, "ts": 30064771328, "intid": 258},
@@ -762,11 +755,10 @@ class CatalogueTest(unittest.TestCase):
         self.assertEqual(len(set(codes)), len(codes))
 
     def test_every_code_the_firmware_defines_is_catalogued(self):
-        """The other direction, and the one that fails quietly: a hook
-        added to the ABI header and not here writes records that arrive
-        as a number nothing can name, and summarise() skips them without
-        a word. The codes are read as a family, so the header is the
-        only list — this checks nobody added to it alone."""
+        """Every trace code the ABI header defines has a catalogue entry.
+
+        A code added to the header alone would arrive as a number nothing names, and summarise()
+        would skip its records without a word."""
         for name, code in events._CODES.items():
             with self.subTest(code=name):
                 self.assertIn(code, events.BY_CODE, f"{name} has no catalogue entry")

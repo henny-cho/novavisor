@@ -1,9 +1,7 @@
 """The bridge's memory of a run.
 
-The firmware's rings hold about a second, so by the time a reader
-notices something its cause is already overwritten there. This is where
-it is still findable: the same discipline one layer up, with one
-deliberate difference in what a wrap means.
+The firmware's rings hold about a second, so a cause stays findable only here: the ring's
+discipline one layer up, except that a wrap is published as a horizon, not a loss.
 """
 
 from __future__ import annotations

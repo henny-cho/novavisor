@@ -1,14 +1,8 @@
 """Whether a run's totals are all of it, and how the answer is reached.
 
-A frequency is only a measurement if nothing was missed, and a trace ring
-can miss in three ways: before the reader attached, when the writer laps
-it, and at the end, when the producer dies with counts still held. The
-first two already become gap records as soon as a surviving record can
-carry one. The third could not, because no record follows — which is what
-`flush_held` and `drain_to_head` are for.
-
-The fake region is `trace_test`'s, so a fixture here cannot describe a
-layout the reader does not read.
+A ring misses before the reader attaches and when the writer laps it (both become gap records),
+and at the end when the producer dies holding counts, with no record to follow; `flush_held` and
+`drain_to_head` close that last case. The region is `trace_test`'s, the layout the reader reads.
 """
 
 from __future__ import annotations

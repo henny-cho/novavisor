@@ -1,7 +1,7 @@
 """Run one scenario and leave the same evidence behind, whoever asked.
 
-The demo path and the firmware path used to own a copy of this epilogue each,
-and had already drifted apart on where the failure tail goes.
+The demo and firmware paths share this epilogue, so the failure tail goes to one
+place.
 """
 
 from __future__ import annotations

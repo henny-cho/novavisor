@@ -37,11 +37,11 @@ class Topic(StrEnum):
     # uplink
     UART = "uart"
     TARGET = "target"
-    # The counterpart of `target`: point the session at nothing. Without
-    # it the only way to end a run was to select another one.
+    # The counterpart of `target`: point the session at nothing, ending the
+    # run without selecting another.
     STOP = "stop"
-    # The machine's stop and its advance. Named for what it owns rather
-    # than the socket it once used: QMP no longer holds the stop.
+    # The machine's stop and its advance, named for what it owns: the halt
+    # controller holds the stop, not QMP.
     HALT = "halt"
     # Where in the run the reader is looking. Only a replay can answer
     # it: a live machine's "now" is the only point it has.

@@ -599,10 +599,8 @@ class InitialTopologyTest(unittest.TestCase):
 class GuestTableTest(unittest.TestCase):
     """The manifest asks and the machine answers; the answer wins.
 
-    A guest drawn at the address a configuration named, when the
-    firmware put it somewhere else, is a picture of a machine that was
-    intended. Everything placed against that address afterwards — a
-    walk, a region, a fault — is placed against a fiction.
+    A guest drawn at the configured address when the firmware put it elsewhere places every later
+    walk, region and fault against a fiction.
     """
 
     def session(self, guests):
@@ -958,11 +956,10 @@ class TraceAttachTest(unittest.TestCase):
             self.assertEqual(self.states(bridge), ["mismatch"])
 
     def test_a_new_run_starts_a_new_epoch(self):
-        """A restart begins the machine's clock again, so the last run's
-        records are all *newer* than everything the new run emits. Kept,
-        they win every window: the history lifts the whole buffer for each
-        arriving record and evicts it by its own reinstatement, and the
-        first stop of the new machine is compared against the old one's.
+        """A new run drops the last run's records and stop, since its clock starts again.
+
+        Kept, the old records are newer than everything the new run emits and win every window, and
+        the new machine's first stop is compared against the old one's.
         """
         with tempfile.TemporaryDirectory() as name:
             directory = Path(name)
@@ -1460,10 +1457,8 @@ class ServerSmokeTest(unittest.IsolatedAsyncioTestCase):
     async def until(self, connection, expected: dict, timeout: float = 2.0) -> None:
         """Read batches until one carries `expected`.
 
-        Which batch an answer lands in is the flush loop's business: a
-        flush falling between the send and the reply puts them in
-        different ones. Reading exactly one batch asserts a schedule
-        rather than a behaviour.
+        A flush between the send and the reply splits them across batches, so reading exactly one
+        batch would assert the flush loop's schedule rather than a behaviour.
         """
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout

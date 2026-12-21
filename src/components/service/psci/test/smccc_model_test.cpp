@@ -34,9 +34,9 @@ TEST(SmcccModel, ArchFeaturesMatchesTheWorkaroundItDescribes) {
   }
 }
 
-// The defect this binding closes: an undisclosed PE used to be told
-// "unaffected", which stops the guest from mitigating. NOT_REQUIRED is
-// a claim about the hardware, so no workaround may earn it here.
+// An undisclosed PE must not be told "unaffected", which stops the guest
+// from mitigating. NOT_REQUIRED is a claim about the hardware, so no
+// workaround may earn it here.
 TEST(SmcccModel, UndisclosedPeGetsNotSupportedNotNotRequired) {
   for (const nova::smccc::Entry& entry : nova::smccc::kTable) {
     if (entry.query == nullptr) {

@@ -1,10 +1,7 @@
 """The board map's contract with the headers it is generated from.
 
-The map exists so no address is ever typed into the UI twice. That only
-holds while every value it publishes still traces back to a define, so a
-renamed constant, an overlapping region, or a device inventory that has
-drifted from the guest ABI must fail here rather than draw a wrong
-picture in a browser.
+Every value it publishes traces back to a define, so a renamed constant, an overlapping region or
+a device inventory drifted from the guest ABI fails here rather than drawing a wrong picture.
 """
 
 from __future__ import annotations
@@ -52,9 +49,9 @@ class BoardMapTest(unittest.TestCase):
                 self.assertEqual(blocks[block]["base"], values[define])
 
     def test_a_device_block_is_labelled_by_its_compatible_and_keeps_its_streams(self):
-        """The compatible became the label; carried on past that it was a
-        second copy nobody read. The streams stay: they are what ties a
-        device to a row of the SMMU stream table."""
+        """A device block is labelled by its compatible and keeps no second
+        copy of it. The streams stay: they tie a device to a row of the SMMU
+        stream table."""
         devices = {entry["id"]: entry for entry in self.inventory()["devices"]}
         blocks = [block for block in self.map["blocks"] if block["id"] in devices]
         self.assertTrue(blocks)

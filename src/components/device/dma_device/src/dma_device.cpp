@@ -491,8 +491,7 @@ void dma_device_component::handle_virtual_eoi(VirtualEoiCall* call) noexcept {
 }
 
 // The DMA half of VM power. Claiming every request tells the caller a
-// device stack is present; the per-op answers are the same ones VM
-// lifecycle used to call directly.
+// device stack is present; each op maps to one dma_device call.
 void dma_device_component::handle_quiesce(DmaQuiesceCall* call) noexcept {
   call->handled = true;
   switch (call->op) {

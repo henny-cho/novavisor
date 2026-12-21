@@ -53,9 +53,9 @@ class PublicCommandContractTest(unittest.TestCase):
 
     def test_workbench_attachment_leaves_the_board_model_frozen(self):
         base = board.command(kernel=Path("novavisor.elf"), cpu_model="cortex-a57", guest_config=config.DEFAULT_CONFIG)
-        # The list handed over is the one checked afterwards. Passing a
-        # throwaway copy asked whether `command()` is deterministic, and
-        # a rewrite of the caller's argument went unnoticed.
+        # The list handed over is the one checked afterwards, so a rewrite
+        # of the caller's argument shows; a throwaway copy would only test
+        # that `command()` is deterministic.
         given = list(base)
         attached = board.attach_workbench(
             given,
@@ -80,11 +80,10 @@ class PublicCommandContractTest(unittest.TestCase):
         self.assertNotIn("memory-backend", " ".join(board.MACHINE_ARGS))
 
     def test_a_backend_that_cannot_fit_is_refused_rather_than_launched(self):
-        """QEMU allocates the backend lazily, so a filesystem too small
-        does not fail at launch: the machine dies when the guest touches
-        the page that does not fit, with no output and nothing saying
-        why. A container's default /dev/shm is 64 MiB, which holds a
-        small guest and not a Linux one."""
+        """A shm filesystem too small for the guest RAM backend refuses the launch.
+
+        QEMU allocates the backend lazily, so the machine would otherwise die silently when
+        the guest first touches a page that does not fit (a container's /dev/shm is 64 MiB)."""
         with tempfile.TemporaryDirectory() as directory:
             room = shutil._ntuple_diskusage(total=0, used=0, free=64 << 20)
             with mock.patch.object(board.shutil, "disk_usage", return_value=room):
@@ -122,16 +121,10 @@ class BuildPresetContractTest(unittest.TestCase):
 
 
 class GeneratedInputContractTest(unittest.TestCase):
-    """A build step that produces something has to declare its inputs.
+    """A guest-build step that produces something declares its inputs through a depfile.
 
-    Every other step beside the link is a check, and a check can be a
-    POST_BUILD command: it declares nothing, runs whenever the target
-    relinks, and leaves nothing behind to go stale. A generator cannot.
-    Its second input — the manifest, the configuration — moves without
-    relinking anything, and a POST_BUILD step would not notice.
-
-    Both generators in this build report their own inputs, so the check
-    is that neither is written the other way.
+    A generator's second input (manifest, configuration) moves without relinking, so as a
+    POST_BUILD step its output would go stale; only checks, which leave nothing, run POST_BUILD.
     """
 
     GUEST_PROJECT = (REPO / "cmake" / "nova_guest_project.cmake").read_text()

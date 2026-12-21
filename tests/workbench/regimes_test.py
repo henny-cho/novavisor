@@ -188,11 +188,9 @@ class CaptureTest(unittest.TestCase):
 class Published:
     """A copy standing in for live memory, with banks published over it.
 
-    A walk reads both from one reader now — the tables it follows and
-    the bank it is rooted in — so a stand-in has to offer both. Each
-    look takes the next bank listed and the last one repeats, which is
-    how a root that moves under a walk is put in front of one. Tears are
-    dealt out on demand, for the wait that a publisher's window needs.
+    A walk reads its tables and its root bank from one reader, so this offers both. Each look takes
+    the next listed bank and the last repeats, which moves a root under a walk; tears are dealt on
+    demand, for the wait a publisher's window needs.
     """
 
     period_us = round(1_000_000 / observations.PUBLISH_HZ)
@@ -232,13 +230,10 @@ class Published:
 
 
 class Walkable:
-    """One VM's two Stage 2 translations and one guest's own, as a
-    topology a walk can be asked about.
+    """One VM's two Stage 2 translations and one guest's own, as a walkable topology.
 
-    A mixin rather than a base test case: the same fixture answers what
-    the walk returns and what the bridge does with it, and two copies of
-    a page table geometry would be two chances to describe different
-    machines.
+    A mixin, so one page-table geometry serves both what the walk returns and what the bridge does
+    with it; two copies could describe different machines.
     """
 
     GIB = translation.STAGE2.span(0)
@@ -598,15 +593,9 @@ class TablesTest(unittest.TestCase):
 class BridgeProbeTest(Walkable, unittest.IsolatedAsyncioTestCase):
     """The walk, reached the way a client reaches it.
 
-    Everything under this seam is checked above. This is the seam
-    itself, and nothing ran it: the probe is the one uplink with no
-    precondition, and the dispatch test walks only the handlers that
-    have one.
-
-    Not restaged here: that a second reader does not starve the first,
-    and that a stamp stays with the reading it came from. Those are
-    facts about the published region, checked against a real one where a
-    stand-in could not fail them.
+    The probe uplink has no precondition, so the dispatch test, which walks only handlers that have
+    one, never reaches this seam. That a second reader does not starve the first, and a stamp stays
+    with its reading, are facts of the published region, checked against a real layout elsewhere.
     """
 
     def bridge(self, live=None, topology: dict | None = None):

@@ -1,10 +1,8 @@
 """What the manifest claims about the image, beyond resolving.
 
-That every observation, table symbol and stop point resolves — each to
-its own address — is `checks.verify_manifest`, which the static lane runs
-as its `manifest` step. Here are the claims that check does not make: the
-layouts the manifest reads by hand, and the shape rules that hold with no
-image at all.
+That every observation, table symbol and stop point resolves to its own address is
+`checks.verify_manifest`, the static lane's `manifest` step. Here: the layouts the manifest reads
+by hand, and the shape rules that hold with no image at all.
 """
 
 from __future__ import annotations
@@ -37,10 +35,8 @@ ELF = shared_image.ELF
 class ManifestJoinTest(unittest.TestCase):
     """The build's question and the bridge's policy meet at the topic.
 
-    Half a manifest is worse than a broken one: each half is separately
-    valid, so nothing raises — the panel is simply blank, or the value
-    arrives at a rate nobody chose. The join is the only place that can
-    see both.
+    Each half is valid alone, so half a manifest raises nothing: the panel is blank, or the value
+    arrives at a rate nobody chose. Only the join sees both halves.
     """
 
     def test_a_policy_for_a_topic_nobody_resolves_is_refused(self):
@@ -143,11 +139,9 @@ class StepFieldTest(unittest.TestCase):
 class ShadowAgeTest(unittest.TestCase):
     """A shadow of hardware must say when it was last true.
 
-    Which memory shadows registers is a declaration — no ELF can answer
-    it — so what the manifest enforces is that the declaration resolves
-    and keeps up. Both failures are silent otherwise: an age nothing
-    publishes draws nothing, and one that lags leaves a window where a
-    fresh value wears an old age.
+    Which memory shadows registers is a declaration no ELF can answer, so the manifest enforces
+    that it resolves and keeps up: an age nobody publishes draws nothing, and one slower than its
+    shadow lets a fresh value wear an old age.
     """
 
     def test_an_age_nobody_publishes_is_refused(self):
@@ -275,11 +269,9 @@ class StopPointTest(unittest.TestCase):
 class CompositionTest(unittest.TestCase):
     """What an absence means, and where it is allowed to mean it.
 
-    A profile composing no SMMU carries no stream table, so a subset
-    image records absences instead of failing to resolve. That is only
-    safe because this image composes every component: an absence here
-    cannot be a composition, so it is a rename — and the check that says
-    so is the one thing standing between the two readings.
+    A subset image (no SMMU, so no stream table) records absences instead of failing to resolve.
+    This image composes every component, so an absence here is a rename, and only the full-profile
+    check tells the two readings apart.
     """
 
     def test_the_full_profile_must_carry_every_name_the_manifest_asks(self):

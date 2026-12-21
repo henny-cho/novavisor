@@ -96,10 +96,8 @@ class PlatformBoundaryTests(unittest.TestCase):
 class AutomationLayerTests(unittest.TestCase):
     """The same question asked of the automation package itself.
 
-    Which third-party packages a module may import is ruff's half of
-    this, declared as banned-api in ruff.toml. What is left here is the
-    shape of the package: who may import whom, and which module owns a
-    fact the others are handed.
+    Third-party imports are ruff's half (banned-api); this checks who may import whom and which
+    module owns a fact the others are handed.
     """
 
     def _package(self, root: Path) -> Path:

@@ -146,8 +146,8 @@ class PollerTest(unittest.TestCase):
 
     def test_the_poller_brings_its_own_cursor(self):
         """The decode saving survives the cursor moving out of the
-        provider: the poller asks "since the sequence I took", which is
-        the question the provider used to answer for whoever read last.
+        provider: the poller asks "since the sequence I took", not since
+        whoever read last.
         """
         self.poller.tick()
         taken = dict(zip(self.provider.reads, self.provider.since))
@@ -329,13 +329,9 @@ class ElfRamProviderTest(unittest.TestCase):
 class Publisher:
     """As much of the firmware's publisher as a reader can tell apart.
 
-    A header the reader checks, one descriptor per observed global, and
-    payloads behind them. Turns are taken by hand, so a test can put one
-    read on each side of one — which is the only way to ask whether two
-    readers of one region interfere.
-
-    The layout comes from the same header the reader parses, so this
-    fixture cannot drift from the format it is standing in for.
+    A checked header, one descriptor per observed global and payloads behind them, laid out from the
+    header the reader parses. Turns are taken by hand, so a test can put a read on each side of one
+    to ask whether two readers of one region interfere.
     """
 
     def __init__(self, view, ram_path: Path):
@@ -415,11 +411,8 @@ class Publisher:
 class TelemetryProviderTest(unittest.TestCase):
     """A published region has more than one reader, and must.
 
-    The poller draws the panels, a walk asks where a guest is rooted,
-    a scenario's predicate checks a field. What each of them last saw,
-    and when the copy it saw was made, is a fact about that reader —
-    so neither can be kept beside the bytes without one reader
-    answering for another.
+    The poller, a walk and a scenario predicate all read it; what a reader last saw, and when that
+    copy was made, belongs to that reader, so neither is kept beside the bytes.
     """
 
     def setUp(self):
@@ -437,10 +430,9 @@ class TelemetryProviderTest(unittest.TestCase):
         self.obs = next(obs for obs in OBSERVATIONS if obs.topic == "sched.cpu")
 
     def test_a_reader_without_a_cursor_always_gets_the_value(self):
-        """The measured failure: a second reader asking about a topic
-        used to be told "unchanged" on the strength of the first one's
-        copy, which left the first one's panel frozen and nothing to
-        connect the two."""
+        """A second reader is never told "unchanged" on the strength of
+        the first one's copy, which would freeze the first one's panel
+        with nothing to connect the two."""
         first = self.provider.read(self.obs)
         second = self.provider.read(self.obs)
         self.assertEqual(first.value, second.value)
@@ -550,10 +542,8 @@ class ChangedMaskTest(unittest.TestCase):
 class ImageViewTest(unittest.TestCase):
     """Reading the image is separable from using it.
 
-    The point of the split is that the reading — three seconds of pure
-    Python, landing while the guest boots and the trace rings burst —
-    can happen in another process. That only holds if what comes back
-    is data, so the test is that it survives the trip.
+    The read (seconds of pure Python, landing while the guest boots) can run in another process
+    only if what comes back is data, so the test is that it survives the trip.
     """
 
     def test_a_resolved_image_survives_being_sent_between_processes(self):

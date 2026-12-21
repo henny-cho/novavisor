@@ -1,16 +1,11 @@
-"""The suite's one path fact.
+"""Repository root for the suite; `novakit` is imported from here, not installed.
 
-`novakit` is not installed; it is imported from the repository root, which
-is also the discovery top level, so the runner puts it on the path and no
-module here has to.
+Discovery must take the repository as its top level, so the runner puts it on the path:
 
-Discovery has to be given the repository as its top level so this runs:
+    python -m unittest discover -s tests -t . -p '*_test.py'   # `nova test`
+    python -m unittest tests.workbench.session_test            # one module
 
-    python -m unittest discover -s tests -t . -p '*_test.py'
-
-which is what `nova test` does. One module is `python -m unittest
-tests.workbench.session_test`; a subdirectory without an `__init__.py` is
-skipped silently, so every group has one.
+unittest skips a group directory without `__init__.py` silently, so every group has one.
 """
 
 from pathlib import Path

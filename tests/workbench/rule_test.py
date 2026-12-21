@@ -1,14 +1,8 @@
 """Console refinement rules held to the lines the firmware prints.
 
-`TagContractTest` already keeps every "[tag]" mapped. The rules that
-refine a tagged line into fields are not covered by that: they match the
-message body, and the body is prose. Reword one in the firmware and the
-rule stops matching — no test fails, no panel breaks, the event simply
-loses its fields and its severity forever.
-
-So the rules are checked against the source: every message the firmware
-composes is reconstructed from its console::line call, and every rule
-has to match at least one of them.
+`TagContractTest` keeps every "[tag]" mapped, but a rule refining a tagged line matches its prose
+body, so a firmware rewording would silently strip the event's fields and severity. Every rule
+must therefore match a line reconstructed from the firmware source.
 """
 
 from __future__ import annotations
@@ -136,11 +130,8 @@ def _cut(text: str, into: list[str]) -> None:
 def firmware_lines() -> list[str]:
     """Every line the firmware could print, reassembled from its source.
 
-    Two sources, because the firmware has two ways of printing. A
-    composed line is one call whose pieces are rendered in order. A line
-    printed whole is just a literal, wherever it sits: a banner constant,
-    a bare Uart::write, an .asciz in the boot assembler. Both become
-    candidates; a rule need only reach one.
+    A composed line is one console call whose pieces render in order; a line printed whole is any
+    literal (a banner constant, a bare Uart::write, an .asciz). Both are candidates for a rule.
     """
     lines: list[str] = []
     for path in sorted(SOURCE.rglob("*")):

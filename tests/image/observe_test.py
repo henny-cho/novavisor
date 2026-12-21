@@ -1,11 +1,8 @@
-"""The observation view as a written document: what it keeps, and what
-it refuses.
+"""The observation view as a written document: what it keeps, and what it refuses.
 
-The document exists so the walk happens once, in the build. That only
-holds if reading it back gives the same answers the walk gave, and if a
-document that answers some *other* question — an older manifest, another
-image, a shape this reader predates — is refused rather than believed.
-The three refusals are the whole safety of skipping the walk.
+The view lets the walk happen once, in the build. That is safe only if reading it back answers
+as the walk did and a document answering another question (an older manifest, another image, a
+shape this reader predates) is refused rather than believed.
 """
 
 from __future__ import annotations

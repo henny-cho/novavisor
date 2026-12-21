@@ -1,8 +1,7 @@
 """GitHub Actions: the one place that knows a run is inside a workflow.
 
-Three modules used to ask the environment this themselves and two of them
-owned a copy of the step-summary append. What "we are in CI" means, and where
-a summary block goes, is one fact.
+What "we are in CI" means, and where a step-summary block goes, is decided
+here once.
 """
 
 from __future__ import annotations

@@ -1,14 +1,8 @@
 """The image's answers, read once for the whole suite.
 
-The build resolved them and wrote them beside the ELF, so this reads a
-document rather than walking a debug section — milliseconds instead of
-seconds, and the same answers the bridge gets.
-
-Cached because `unittest discover` runs every module in one process and
-the file does not move while they run. Nothing here opens the image: a
-question this view cannot answer is a question the manifest never asked,
-and asking it here would put a second, slower reader beside the one the
-build already ran.
+This reads the document the build wrote beside the ELF (the bridge's answers, in milliseconds),
+cached because discovery runs every module in one process. Nothing here opens the image: asking
+what the view cannot answer would add a second, slower reader beside the build's.
 """
 
 from __future__ import annotations

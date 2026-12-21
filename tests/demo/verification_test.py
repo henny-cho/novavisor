@@ -84,22 +84,16 @@ class Ran(NamedTuple):
 class ScenarioHarness(unittest.TestCase):
     """Driving `verify.run_scenario` against a stand-in child.
 
-    Four tests want the same four things around it — a pexpect that
-    hands back their child, a scenario to run, somewhere to put the tail
-    log, and the diagnostics written beside it — and differ only in what
-    the child does and what they then assert. Kept together, the setup
-    is one thing to read and the tests are their own subject.
+    Holds the setup the scenario tests share (fake pexpect, scenario, tail log, diagnostics), so
+    each test states only what its child does and what it then asserts.
     """
 
     def observe(self, child=None, *, label, launch=None, steps=None,
                 interrupt=False, clock=False) -> Ran:
         """Run one scenario and hand back what it wrote.
 
-        `launch` replaces the spawn itself, for a test about a launch
-        that never produces a child; `interrupt` is for the children
-        whose failure escapes rather than being reported; and `clock` for
-        the one test that reads a duration out of the diagnostics and so
-        needs the module's clock to be the child's.
+        `launch` replaces the spawn, for a launch that never yields a child; `interrupt` expects a
+        KeyboardInterrupt to escape; `clock` makes the module's clock the child's, for durations.
         """
 
         def hand_over(*_args, **_kwargs):
@@ -920,12 +914,10 @@ class RunSurfacesTest(ScenarioHarness):
 
 
 class StepAnchorTest(unittest.TestCase):
-    """Where a scenario draws the line between what has happened and
-    what it is still waiting for.
+    """Where a scenario divides what has happened from what it still waits for.
 
-    Only records can settle that: console output and trace records reach
-    this process by different routes, so a console line cannot place a
-    record in time.
+    Only trace records can draw that line: console output reaches this process by another route,
+    so a console line cannot place a record in time.
     """
 
     class FakeMachine:

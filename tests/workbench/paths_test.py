@@ -1,9 +1,7 @@
 """The path table is only worth having if it cannot drift.
 
-Every edge names a topic the manifest publishes, a badge the taxonomy
-defines, and two endpoints the board actually draws. Each of those is a
-join between two files, and a join nobody checks is where an edge goes
-quietly dark: the line keeps being drawn, it just stops ever lighting.
+Every edge names a topic the manifest publishes, a badge the taxonomy defines and two endpoints
+the board draws; an unchecked join is where an edge keeps being drawn but never lights.
 """
 
 from __future__ import annotations
@@ -99,13 +97,10 @@ class PublishedEdgeTest(unittest.TestCase):
 
 
 class CapabilityGradeTest(unittest.TestCase):
-    """A grade describes what is watching, so it has to come from the
-    run and not from a table in the source.
+    """A grade describes what is watching, so it comes from the run, not a table in the source.
 
-    The catalogue names the same moments whatever was built. Grading
-    from it painted a stripped image exactly as certain as a debug one —
-    the overstatement the whole grade scheme exists to prevent, made by
-    the grade calculation itself.
+    The catalogue names the same moments whatever was built, so grading from it would paint a
+    stripped image as certain as a debug one: the overstatement grades exist to prevent.
     """
 
     def test_an_image_with_nothing_to_watch_with_claims_nothing(self):
@@ -125,10 +120,10 @@ class CapabilityGradeTest(unittest.TestCase):
         self.assertEqual(events.BY_ID["smmu.fault"].edge, "")
 
     def test_the_device_lanes_are_watched_from_the_normal_path(self):
-        """Both were grey because nothing pointed at them. What points
-        now is a transaction leaving the device and a stream's route to
-        memory being established — moments that happen when nothing is
-        wrong, which is what an edge's grade is a claim about."""
+        """Both device lanes are watched from the normal path: a transaction
+        leaving the device and a stream's route to memory being established,
+        moments that happen when nothing is wrong, which is what an edge's
+        grade is a claim about."""
         by_edge = {}
         for event in events.EVENTS:
             by_edge.setdefault(event.edge, set()).add(event.id)

@@ -121,10 +121,8 @@ class CliTests(unittest.TestCase):
     def completion(self, line: str):
         """What the shell would be handed for `line`, asked in-process.
 
-        Click reads the completion variables when the command runs, so the
-        answer is the same one a shell gets — and the process boundary is
-        not what any of this is about. The wrapper that puts the command on
-        a PATH is proven by the spawn below, once.
+        Click reads the completion variables when the command runs, so the answer is the one a
+        shell gets; the wrapper that puts the command on a PATH is proven once, by a spawn.
         """
         return RUNNER.invoke(
             cli.app,

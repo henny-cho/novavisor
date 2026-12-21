@@ -1,15 +1,8 @@
 """What an image has to carry when it is copied, and what waiting cannot fix.
 
-An image is not only its ELF: `observe` and `walk` steps read it through
-the observation view beside it. A copy that leaves the view behind is an
-image no such step can read — and because a stale view used to be polled
-like a surface that had not appeared yet, the run reported a timeout on
-the topic instead of the missing file.
-
-Three places copy an image: a soak snapshot and two evidence bundles.
-They share `artifacts.copy_image` so the answer cannot differ between
-them, and the tests below check the rule once and then check that each
-caller actually reaches it.
+`observe` and `walk` steps read an image through the view beside it, so a copy must carry it.
+The soak snapshot and both evidence bundles copy through `artifacts.copy_image`: the rule is
+checked once, then each caller is checked to reach it.
 """
 
 from __future__ import annotations

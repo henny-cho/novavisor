@@ -61,13 +61,10 @@ class EnvelopeTest(unittest.TestCase):
 
 class UplinkTest(unittest.TestCase):
     def test_accepts_every_uplink_topic(self):
-        """What the parser lets through and what the bridge answers are
-        one table, read from one end.
+        """Every uplink the parser accepts has its own two-argument Bridge handler.
 
-        The two used to be a set here and an if-chain there, and the
-        chain ended in the target branch — so a topic added to the set
-        and to no branch was accepted, dispatched to target, and refused
-        as a malformed launch.
+        Acceptance and dispatch are one table, so no accepted topic can fall through to another
+        topic's handler and be refused there as malformed.
         """
         from novakit.services.workbench.server import HANDLERS, UPLINK, Bridge
 

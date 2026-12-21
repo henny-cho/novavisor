@@ -1,14 +1,8 @@
-"""Which builds may run where, and why a name comparison cannot say.
+"""A build runs on a runtime that provides every token the build requires.
 
-A build is runnable on a runtime when the runtime provides everything
-the build requires. The interesting case is the one an equality test
-gets wrong: a baseline binary on a superset core, which must be allowed.
-
-Two readers share `cpu_profiles.json`, so the same pairing is decided
-the same way whether CMake or Python asks. Both are exercised here — the
-Python model directly, and the CMake side through a real configure,
-because a second implementation that agreed only in review is the thing
-a single source is meant to prevent.
+The case a name comparison gets wrong is a baseline build on a superset core, which must run.
+CMake and Python both read `cpu_profiles.json`; both are exercised, CMake through a real
+configure, so the two readers cannot agree only in review.
 """
 
 from __future__ import annotations
@@ -65,7 +59,7 @@ class ProfileDataTest(unittest.TestCase):
                     self.assertIn(effective[0], cpu_profiles.names(kind))
 
     def test_the_old_free_form_cpu_strings_are_gone(self):
-        """Three declarations were the defect; leaving one keeps it."""
+        """The profile is a board's only CPU declaration; a free-form string beside it could disagree."""
         for pattern in ("NOVA_BOARD_REQUIRED_CPU", "NOVA_BOARD_CPU"):
             found = [
                 path.relative_to(REPO).as_posix()

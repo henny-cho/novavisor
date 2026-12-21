@@ -455,7 +455,7 @@ class Session:
         self._store.publish(topic, Kind.SNAPSHOT, {"values": value}, src=Src.SNAP)
 
     def _publish_step(self, step: expect.StepResult, total: int) -> None:
-        # The step's kind travels rather than the pattern it used to be:
+        # The step's kind and subject travel, not a bare pattern:
         # a reader that assumes one kind cannot describe the others, and
         # the screen is the place that assumption becomes a blank label.
         self._store.publish(

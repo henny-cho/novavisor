@@ -1,9 +1,7 @@
 """Writing a run down, and getting the same run back.
 
-The claim a recording makes is that it holds what the wire held. These
-hold it to that: same envelopes, same order, same records — and more
-than a client saw, because the tee sits ahead of the window that drops
-frames when a batch overruns.
+A recording holds what the wire held: same envelopes, order and records, and more than a client
+saw, because the tee sits ahead of the window that drops frames when a batch overruns.
 """
 
 from __future__ import annotations
@@ -282,11 +280,9 @@ class RoundTripTest(Recorded):
         self.assertEqual(recording.load(self.directory).meta["run_id"], 2)
 
     def test_the_newest_run_is_the_one_the_writer_numbered_last(self):
-        """By the number the recorder handed out, not by the filesystem's
-        clock. A recording is a thing people copy to each other, and a
-        copy re-stamps every mtime in whatever order the directory was
-        walked in — which silently changed which run a replay showed.
-        Nor by name: run-10 follows run-9.
+        """The newest run is the one the recorder numbered last, not by mtime or by name.
+
+        A copied recording re-stamps every mtime in walk order, and a name sort puts run-9 last.
         """
         recorder = recording.Recorder(self.directory, {})
         for run_id in range(1, 11):
@@ -308,9 +304,8 @@ class RoundTripTest(Recorded):
 class KilledTest(Recorded):
     """A recording is readable from the moment it is opened.
 
-    Deferring that to a clean exit made every file's readability
-    conditional on how the process ended — and the run somebody most
-    wants back is the one that ended badly.
+    Readability must not depend on how the process ended: the run somebody
+    most wants back is the one that ended badly.
     """
 
     def killed(self) -> None:
@@ -352,11 +347,9 @@ class KilledTest(Recorded):
         self.assertEqual(recording.load(self.directory).meta["freq_hz"], 62_500_000)
 
     def test_a_killed_recording_is_not_opened_for_writing(self):
-        """The guard exists to protect somebody's evidence, and this is
-        the recording that cannot be reproduced. It read the meta to
-        decide, so a run that never wrote one was invisible to it — and
-        the next `--record` to the same path truncated the wire log to
-        nothing."""
+        """A recording whose run was killed is refused for writing, not truncated.
+
+        It is the one recording that cannot be reproduced, so the guard sees it before any close."""
         self.killed()
         with self.assertRaises(FileExistsError):
             recording.Recorder(self.directory, {})
@@ -473,11 +466,10 @@ class IdentityTest(Recorded):
         self.assertNotIn("reply_to", trace_frames[0])
 
     def test_opening_a_replay_does_not_report_the_bridge_falling_behind(self):
-        """It did. Handing a client the whole run went through the
-        broadcast window, which sheds frames when a batch overruns: 4905
-        of 9000 shed, 4097 re-sent on the next flush, and the shedding
-        published as `frames-dropped` — so the badge that means "the
-        bridge could not keep up" lit on merely opening a recording.
+        """Opening a replay sheds no frames and publishes no `frames-dropped`.
+
+        The whole run reaches a client without the broadcast window, which sheds on overrun and
+        would light the "bridge could not keep up" badge on merely opening a recording.
         """
         recorder = self.recorder({"freq_hz": 1})
         for index in range(9_000):
@@ -496,9 +488,9 @@ class IdentityTest(Recorded):
         self.assertEqual([f for f in again if f["data"].get("phase") == "frames-dropped"], [])
 
     def test_a_kind_or_src_this_build_never_heard_of_survives(self):
-        """A recording carries what the run that made it wrote. Coercing
-        an unfamiliar field into this build's enum raised, which killed
-        the connection over a value the reader never looked at."""
+        """A kind or src this build does not know is kept, not coerced:
+        failing on it would drop the connection over a value the reader
+        never looks at."""
         recorder = self.recorder({"freq_hz": 1})
         recorder.frame({"seq": 1, "topic": "console", "kind": "gossip", "ts": 3,
                         "src": "martian", "data": {"line": "from a later build"}})
@@ -511,12 +503,10 @@ class IdentityTest(Recorded):
         self.assertEqual((odd[0]["kind"], odd[0]["src"]), ("gossip", "martian"))
 
     def test_a_replay_shows_the_world_the_run_ended_up_describing(self):
-        """A run republishes its world when what it can witness changes:
-        EL2 places the trace rings well after the topology first goes
-        out, and an edge that was grey because nothing could watch it
-        becomes direct the moment something can. Taking the first
-        description threw every such upgrade away and drew the board as
-        it looked before the run had proved anything."""
+        """A replay draws the last topology the run published, not the first.
+
+        A run republishes its world as what it can witness changes (EL2 places the trace rings
+        after the first topology), so the first copy draws the board before anything was proved."""
         recorder = self.recorder({"freq_hz": 1})
         for seq, grade in enumerate(("none", "direct"), start=1):
             recorder.frame({"seq": seq, "topic": "topo", "kind": "snapshot", "ts": seq,
@@ -543,11 +533,10 @@ class IdentityTest(Recorded):
         self.assertEqual(bridge.store.topology, {"image": "abc"})
 
     def test_a_connect_topology_is_not_replayed_to_the_next_joiner(self):
-        """It describes the session as it stood for the one client that
-        caused it, and every connect after gets its own. Kept, a stale
-        phase and run identity arrive *after* the fresh copy that
-        replaced them — and each reconnect costs the backlog a real
-        frame of history."""
+        """A topology made for one connect is not replayed to the next joiner.
+
+        Every connect gets its own; kept, a stale phase and run identity would arrive after the
+        fresh copy, and each reconnect would cost the backlog a frame of history."""
         recorder = self.recorder({"freq_hz": 1})
         recorder.close()
         bridge = support.bridge(ui_root=self.ui)
@@ -568,12 +557,10 @@ class IdentityTest(Recorded):
         self.assertEqual(bridge._live_state()["phase"], "replay")
 
     def test_a_recording_cannot_be_driven(self):
-        """Refused with a reason, not accepted and ignored: a control
-        that silently does nothing is worse than one that says why.
+        """Every handler that drives a machine refuses a replay with a reason, not silence.
 
-        Walked off the dispatch table rather than named one by one, so a
-        handler added with a machine on its mind is covered the day it is
-        written instead of the day somebody remembers this test.
+        Walked off the dispatch table rather than named one by one, so a new driving handler is
+        covered the day it is written.
         """
         from novakit.services.workbench import server
 
@@ -654,10 +641,8 @@ RING = abi.read_defines(
 class DrainJoinTest(Recorded):
     """The index a seek moves on is read off the frames a drain publishes.
 
-    Both halves were only ever checked apart: everything below builds
-    the summary by hand and the recorded fixture is a frozen file, so a
-    drain that stopped stamping its span would leave all of them green —
-    and every cursor move landing at the end of the run.
+    The seek tests build the summary by hand, so only this join catches a drain that stops stamping
+    its span, which would land every cursor move at the end of the run.
     """
 
     def region(self, count: int) -> bytes:
@@ -703,11 +688,8 @@ class DrainJoinTest(Recorded):
 class SeekTest(unittest.TestCase):
     """Going back to a moment, from an index the stream produced.
 
-    The alternative was writing keyframes into the file: a summary that
-    can disagree with what it summarises, with the disagreement
-    invisible because the summary is what gets read. Folded at load
-    there is one description of the run and the other is a function of
-    it, so "stale" is not a state it has.
+    The index is folded from the frames at load, not stored as keyframes, so it is a function of
+    the one description of the run and cannot silently disagree with it.
     """
 
     def stream(self, count: int) -> list[dict]:

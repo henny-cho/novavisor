@@ -1,16 +1,8 @@
 """What the structure analyser reads, and what it refuses to guess.
 
-Two lanes, because the two questions need different things. The rules
-themselves — which mnemonic makes an edge, where an instruction belongs,
-what a root is — are decided on synthetic disassembly text and run
-anywhere. Whether those rules describe a real linked image is decided
-against `callgraph.elf`, a fixture whose call graph is written by hand in
-`tests/fixtures/elf/`, and needs the cross toolchain: those cases skip
-where it is absent, the same shape `observe_test` uses for the debug ELF.
-
-The oracle is never generated from the analyser. `callgraph.expect.json`
-is written beside the fixture source and read here, so a change in the
-analyser that also changes what it claims to have found fails.
+The rules (which mnemonic makes an edge, where an instruction belongs, what a root is) run on
+synthetic disassembly anywhere; `callgraph.elf`, cross-built from hand-written assembly, checks
+them on a linked image against a hand-written oracle, never one generated from the analyser.
 """
 
 from __future__ import annotations

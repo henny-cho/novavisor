@@ -33,7 +33,7 @@ variants:
       # The count is the guest's. These four are the passthrough contract
       # underneath it: EL2 taking the device's physical interrupt, the
       # binding that makes it arrive as the guest's own INTID, that arrival,
-      # and the guest finishing with it — where an INTID was once lost.
+      # and the guest finishing with it, the hand-off where an INTID can be lost.
       - event: "gic.ack"
         within_seconds: 5
       - event: "vgic.bind"

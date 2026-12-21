@@ -1,19 +1,8 @@
 """Structural contracts of the build-step-free workbench UI.
 
-Without a bundler, a broken import path or a token drift is invisible
-until a browser opens the page; these checks make both fail in CI.
-
-Two other tools hold what this file used to. What a module is forbidden
-to *say* is in `web/eslint.config.mjs`: a parser tells a literal from a
-comment and an operator from the same characters inside a string, which
-a regular expression over the source text cannot. What a module *does*
-is in `web/test/`, where node runs it against a small DOM — a cursor
-that steps, a table that refuses a cell with no provenance, a panel
-that declines to rebuild.
-
-What is left is the agreement between files that no single language's
-tools can see: markup to stylesheet to module, and the vocabulary the
-bridge publishes to the UI that has to name it.
+Without a bundler, a broken import path or a token drift is invisible until a browser opens the
+page. This holds what no single language's tools see (markup to stylesheet to module, and the
+vocabulary the bridge publishes); the UI's lint rules and node DOM tests hold the rest.
 """
 
 from __future__ import annotations
@@ -231,10 +220,9 @@ class BoardAnchorTest(unittest.TestCase):
         self.assertEqual(published - captioned, set())
 
     def test_the_physical_map_draws_the_trace_reservation(self):
-        """It did not, and at 640 KiB that cost nothing. Sized by the
-        stall it has to survive, the region is 16 to 32 MiB — and a map
-        showing that as "unused" is wrong about the largest reservation
-        on the board."""
+        """The trace reservation is drawn: sized by the stall it has to
+        survive it spans megabytes, and a map showing it as "unused"
+        misstates what is at those addresses."""
         from novakit.services.workbench import hardware
 
         regions = hardware.board_map()["regions"]["pa"]
@@ -328,13 +316,9 @@ KEYFRAMES = re.compile(r"@keyframes\s+([\w-]+)")
 class PulseRestartTest(unittest.TestCase):
     """A second piece of evidence has to show.
 
-    Re-adding a class an element already has does not restart a CSS
-    animation, so the board alternates between two. The catch is that an
-    animation is identified by its *name*: two classes resolving to one
-    set of keyframes leave the running animation untouched, and the
-    second pulse is invisible. Nothing throws — the board just quietly
-    stops reporting, which is why this is held here rather than left to
-    a browser nobody runs in CI.
+    Re-adding a class does not restart a CSS animation, so the board alternates pulse classes, and
+    an animation is identified by name: two classes sharing one silently hide the second pulse.
+    Held here because no browser runs in CI.
     """
 
     def rules(self) -> dict[str, str]:
@@ -424,10 +408,9 @@ class SideColumnLayoutTest(unittest.TestCase):
     """The right column stacks independent panes; each needs a size."""
 
     def test_every_pane_is_sized_explicitly(self):
-        # A pane that falls into an implicit grid row is sized by its own
-        # content, and the event log grows without bound — it squeezed the
-        # flexible track (the panel drawer) to nothing, so the panels
-        # blinked in and out and their tab strip lost its scroll offset.
+        # A pane in an implicit grid row is sized by its own content, and the
+        # event log grows without bound: it would squeeze the panel drawer to
+        # nothing, blinking the panels and losing their tab strip's scroll.
         side = SIDE_COLUMN.search((UI / "index.html").read_text())
         self.assertIsNotNone(side, "side column markup not found")
         panes = len(re.findall(r'<section class="pane"', side.group(1)))
@@ -491,16 +474,14 @@ class PanelStripTest(unittest.TestCase):
 class DriveViewTest(unittest.TestCase):
     """What the one panel that acts on the machine is joined to.
 
-    What it builds, what it sends and when it declines to rebuild are
-    in `web/test/drive.test.mjs`, which presses the controls. Left here
-    are the two joins node cannot see from inside the page: the
-    firmware's opcode vocabulary, and the stylesheet.
+    The node tests press its controls; left here are the joins they cannot see from inside the
+    page: the firmware's opcode vocabulary, and the verdict's routing and style.
     """
 
     def test_the_panel_holds_no_opcode_at_all(self):
         # The controls are built from the rows the machine published, so
         # an opcode spelled here would be a second list to go stale
-        # against — including in the prose, which now rides on the rows.
+        # against — including in the prose, which rides on the rows.
         source = (UI / "js" / "drive.mjs").read_text()
         self.assertEqual(set(re.findall(r'issue\("(\w+)"', source)), set())
         self.assertNotRegex(source, r"const (LABEL|ACTION)\s*=")

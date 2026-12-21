@@ -1,13 +1,7 @@
-"""Joining what a run did to what the image is, and refusing not to.
+"""Which run may sit beside which image, what repeats add up to, and every refusal.
 
-Two columns from two places. The static one is read off an ELF and is
-proven in `tests/image/elfstruct_test.py`; here the question is the
-join — which run may be put beside which image, what the counts add up
-to across repeats, and every way the command refuses to answer.
-
-Recordings are built in a temp directory rather than measured, so the
-rules hold without QEMU. What a real run produces is the runtime lane's
-to check.
+Recordings are written to a temp directory rather than measured, so the rules hold without
+QEMU; the static column read off the ELF is covered by the elfstruct tests.
 """
 
 from __future__ import annotations
@@ -309,10 +303,8 @@ if __name__ == "__main__":
 class VerifyTest(Recorded):
     """The measurement gate: what a run must show before its table counts.
 
-    Every refusal here is one a real run could produce, and each is the
-    only thing that catches it — completeness does not notice a guest
-    that stopped early, and a count does not notice a sample that ends
-    before it starts.
+    Each refusal is one a real run can produce and only this gate catches: completeness misses
+    a guest that stopped early, and a count misses a sample that ends before it starts.
     """
 
     LATENCY = events.BY_ID["irq.latency"].code
