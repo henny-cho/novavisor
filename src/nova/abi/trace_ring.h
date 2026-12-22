@@ -116,8 +116,7 @@
 #define NOVA_TRACE_LC_RESTARTED    1
 #define NOVA_TRACE_LC_LEFT_STOPPED 2
 #define NOVA_TRACE_LC_DMA_FAILED   3
-#define NOVA_TRACE_LC_ISOLATED     4
-#define NOVA_TRACE_LC_STARTED      5
+#define NOVA_TRACE_LC_STARTED      5 /* 4 stays unused: recordings of this version carry another meaning */
 
 /* A stream's STE set to abort: quarantined after a fault, or detached.
  * The counterpart of SMMU_ATTACH, and the other runtime writer of the

@@ -13,7 +13,7 @@ namespace nova::lifecycle {
 // kReserved   claimed; its coordinator has not begun
 // kQuiescing  the instance is leaving: vCPU ACKs and the DMA drain are outstanding
 // kBooting    every vCPU is off: the window is restored and the next instance attached
-// kIsolated   a lifecycle that could not finish; latched for good
+// kIsolated   a device would not stop, so the memory it may reach is never reused; off, latched for good
 enum class Phase : std::uint8_t { kIdle, kReserved, kQuiescing, kBooting, kIsolated };
 
 // What a VM is claimed for.
@@ -70,14 +70,9 @@ inline constexpr std::uint64_t kEpochMask  = kOnBit - 1U;
   return phase_of(w) == Phase::kIsolated || (phase_of(w) == Phase::kIdle && !on_of(w));
 }
 
-// The lifecycle `epoch` named is still quiescing: its ACKs count.
+// The lifecycle `epoch` named is still quiescing: its requests retire their targets and its ACKs count.
 [[nodiscard]] constexpr auto quiescing_in(std::uint64_t w, std::uint64_t epoch) noexcept -> bool {
   return phase_of(w) == Phase::kQuiescing && epoch_of(w) == epoch;
-}
-
-// A quiesce for `epoch` still concerns this lifecycle: an isolated one keeps retiring late targets.
-[[nodiscard]] constexpr auto carries(std::uint64_t w, std::uint64_t epoch) noexcept -> bool {
-  return quiescing_in(w, epoch) || (phase_of(w) == Phase::kIsolated && epoch_of(w) == epoch);
 }
 
 } // namespace nova::lifecycle

@@ -1,0 +1,65 @@
+name: "23_vm_restore"
+description: "Restoring a large VM leaves its core to the neighbours: one keeps running, another resets meanwhile."
+enabled: true
+timeout_seconds: 30
+
+guests:
+  - name: "big"
+    binary: "restore_big.bin"
+    load_addr:   0x50000000
+    ipa_base:    0x50000000
+    entry:       0x50000000
+    memory_size: 0x08000000
+    vcpus: 1
+  - name: "smp"
+    binary: "restore_smp.bin"
+    load_addr:   0x58000000
+    ipa_base:    0x50000000
+    entry:       0x50000000
+    memory_size: 0x02000000
+    vcpus: 2
+  - name: "steady"
+    binary: "restore_steady.bin"
+    load_addr:   0x5A000000
+    ipa_base:    0x50000000
+    entry:       0x50000000
+    memory_size: 0x00100000
+    vcpus: 1
+
+# Order is the check, not time: every reboot spends a budget of three, so a restore that held its core would put
+# a beat after one restore's end and run out of later ones.
+variants:
+  - name: "apart"
+    config: "configs/restore.yml"
+    steps:
+      - pattern: "VM 0 quiesced"
+        within_seconds: 10
+      - pattern: "VM 1 restarted"
+        within_seconds: 15
+      - pattern: "steady: beat"
+        within_seconds: 15
+      - pattern: "VM 0 restored"
+        within_seconds: 20
+      - pattern: "VM 0 quiesced"
+        within_seconds: 20
+      - pattern: "steady: beat"
+        within_seconds: 20
+      - pattern: "VM 0 restored"
+        within_seconds: 25
+
+  # Two restores on one core take turns there, and neither runs in the time the other leaves to the neighbours.
+  - name: "shared"
+    config: "configs/restore_shared.yml"
+    steps:
+      - pattern: "VM 0 quiesced"
+        within_seconds: 10
+      - pattern: "VM 1 quiesced"
+        within_seconds: 15
+      - pattern: "steady: beat"
+        within_seconds: 15
+      - pattern: "VM 1 restored"
+        within_seconds: 20
+      - pattern: "VM 1 restored"
+        within_seconds: 25
+      - pattern: "VM 1 restored"
+        within_seconds: 25

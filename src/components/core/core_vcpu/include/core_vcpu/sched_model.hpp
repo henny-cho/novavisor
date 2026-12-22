@@ -58,4 +58,15 @@ enum class SwitchIntent : std::uint8_t { kNone, kYield, kScheduleOut };
   return false;
 }
 
+// Some vCPU runs or is ready to: EL2 work that can wait owes it the core. The resident alone does not say so,
+// since a switch away from a retired one is still owed until the exit.
+[[nodiscard]] inline auto in_demand(std::span<const State> states) noexcept -> bool {
+  for (const State s : states) {
+    if (s == State::kReady || s == State::kRunning) {
+      return true;
+    }
+  }
+  return false;
+}
+
 } // namespace nova::sched

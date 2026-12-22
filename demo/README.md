@@ -190,6 +190,7 @@ The headers in `common/include/` are the contracts a guest speaks:
 | `guest_psci.h` | PSCI over the standard SMCCC range: reset, off, CPU_ON/OFF, AFFINITY_INFO, FEATURES |
 | `guest_smccc.h` | the SMCCC Arch service: version, discovery, the speculation workarounds |
 | `gic_el1.h` | GICD/GICR programming and the ICV CPU interface |
+| `timer_el1.h` | the virtual counter, and a busy-wait that holds the core |
 | `pl011_el1.h` | the emulated PL011 |
 | `fdt_el1.h` | reading the DTB the hypervisor passes in x0 |
 | `ivc_shm.h` | the mailbox protocol on the IVC shared page |

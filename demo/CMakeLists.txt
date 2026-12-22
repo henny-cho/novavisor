@@ -102,4 +102,5 @@ add_subdirectory(19_irq_latency) # measurement workload
 add_subdirectory(20_containment)
 add_subdirectory(21_unbound_service)
 add_subdirectory(22_vm_restart)
+add_subdirectory(23_vm_restore)
 # Real-OS demos (Zephyr/Linux) reference external images and need no cmake subdir.

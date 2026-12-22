@@ -90,7 +90,7 @@ TEST(ClaimModel, ALifeBetweenTwoReadsNeverReturnsToTheSameWord) {
   EXPECT_NE(died, kOff);
 }
 
-TEST(ClaimModel, OnlyTheCurrentEpochCarriesAndIsolationKeepsRetiringLateTargets) {
+TEST(ClaimModel, OnlyTheLifecycleStillQuiescingUnderItsEpochHearsAMessage) {
   const std::uint64_t reserved  = *claim_idle(kOn | 6U, Lifecycle::kReset);
   const std::uint64_t quiescing = enter(reserved, Phase::kQuiescing);
   EXPECT_TRUE(quiescing_in(quiescing, 7));
@@ -98,10 +98,7 @@ TEST(ClaimModel, OnlyTheCurrentEpochCarriesAndIsolationKeepsRetiringLateTargets)
   EXPECT_FALSE(quiescing_in(quiescing, 6));                         // a message from the lifecycle before
   EXPECT_FALSE(quiescing_in(reserved, 7));                          // not begun
   EXPECT_FALSE(quiescing_in(enter(quiescing, Phase::kBooting), 7)); // every ACK was in
-  EXPECT_FALSE(quiescing_in(enter(quiescing, Phase::kIsolated), 7));
-  EXPECT_TRUE(carries(enter(quiescing, Phase::kIsolated), 7));
-  EXPECT_FALSE(carries(quiescing, 6));
-  EXPECT_FALSE(carries(settle(quiescing, true), 7)); // settled: nothing left to quiesce
+  EXPECT_FALSE(quiescing_in(settle(quiescing, true), 7));
 }
 
 // A SYSTEM_OFF or EXIT racing a reset: the finish the coordinator computes is a stop, never a restore.

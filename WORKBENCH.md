@@ -332,7 +332,7 @@ console text and the ring cannot be ordered against each other, so this
 is what says which records the machine wrote before it died. `trace.gap`
 the reader writes itself, where records it could not recover would have
 been. Of the rest, `vm.lifecycle` names how a VM's lifecycle ended —
-`stopped`, `restarted`, `left_stopped`, `dma_failed`, `isolated`, `started` —
+`stopped`, `restarted`, `left_stopped`, `dma_failed`, `started` —
 whichever of the things that begin one did, and `smmu.abort` is a stream
 being shut into a blocking STE by a fault or a detach.
 

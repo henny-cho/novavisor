@@ -11,6 +11,7 @@
 namespace {
 
 using nova::VcpuSlot;
+using nova::sched::in_demand;
 using nova::sched::pick_next;
 using nova::sched::slice_needed;
 using nova::sched::State;
@@ -32,6 +33,12 @@ TEST(SchedModel, PickScansRingOrderFromCurrent) {
 TEST(SchedModel, PickSkipsOffAndBlocked) {
   const std::array s{kRunning, kOff, kBlocked, kReady};
   EXPECT_EQ(pick_next(s, kVcpu<0>), kVcpu<3>);
+}
+
+TEST(SchedModel, ACoreIsInDemandWhileAnyVcpuRunsOrWaitsToRun) {
+  EXPECT_TRUE(in_demand(std::array{kOff, kRunning}));
+  EXPECT_TRUE(in_demand(std::array{kOff, kReady})); // the resident just retired; its successor waits for the exit
+  EXPECT_FALSE(in_demand(std::array{kOff, kBlocked}));
 }
 
 TEST(SchedModel, PickConsidersCurrentLast) {

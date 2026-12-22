@@ -72,6 +72,9 @@ void wait_for_interrupt(VcpuSlot self) noexcept;
 // expires; cancels the soft-timer mirror either way.
 void wake(VcpuSlot index) noexcept;
 
+// A vCPU of this core runs or is ready to.
+[[nodiscard]] auto core_in_demand() noexcept -> bool;
+
 // Reserve an off slot for one start request. The atomic Off→OnPending
 // transition is safe from any core. cancel_start rolls back a request
 // rejected before its owner activates it.

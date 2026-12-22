@@ -1,0 +1,19 @@
+# A 128 MiB VM and two neighbours with a vCPU on its core; the two that reboot restore on different cores.
+guests:
+  - name: big
+    memory_size: 0x08000000
+    vcpus: 1
+    uart: none
+    cores: [0]
+  - name: smp
+    memory_size: 0x02000000
+    vcpus: 2
+    uart: none
+    cores: [1, 0]
+    autostart: true
+  - name: steady
+    memory_size: 0x00100000
+    vcpus: 1
+    uart: none
+    cores: [0]
+    autostart: true

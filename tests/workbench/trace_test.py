@@ -707,10 +707,10 @@ class DecodeTest(unittest.TestCase):
         it would arrive on the wire with nothing but a duration."""
         record = trace.Record(ts=self.TS, code=events.BY_ID["vm.lifecycle"].code, cpu=0,
                               a=1, b=self.B,
-                              c=LIFECYCLE["NOVA_TRACE_LC_ISOLATED"] | 3 << L["NOVA_TRACE_PAIR_SHIFT"])
+                              c=LIFECYCLE["NOVA_TRACE_LC_STARTED"] | 3 << L["NOVA_TRACE_PAIR_SHIFT"])
         self.assertEqual(trace.decode(record),
                          {"event": "vm.lifecycle", "cpu": 0, "ts": self.TS,
-                          "ticks": self.TS - self.B, "vm": 1, "outcome": "isolated",
+                          "ticks": self.TS - self.B, "vm": 1, "outcome": "started",
                           "generation": 3})
 
     def test_a_timer_is_named_by_the_image_that_holds_it(self):

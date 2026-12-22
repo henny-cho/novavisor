@@ -403,6 +403,10 @@ void wake(VcpuSlot index) noexcept {
   reschedule_slice(); // the resident VCPU just gained a competitor
 }
 
+auto core_in_demand() noexcept -> bool {
+  return sched::in_demand(states());
+}
+
 // Callable from any core: pending is VM-locked vGIC state and the wake rides the reevaluate fan-out.
 auto post_virq(VcpuSlot slot, std::uint32_t vintid) noexcept -> vgic::PostResult {
   if (vintid >= vgic::kNumPrivate) {

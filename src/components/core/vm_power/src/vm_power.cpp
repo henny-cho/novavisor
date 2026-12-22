@@ -11,6 +11,7 @@
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/panic.hpp"
+#include "hal/per_cpu.hpp"
 #include "hal/timer.hpp"
 #include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
@@ -32,10 +33,14 @@ namespace {
 
 using lifecycle::Lifecycle;
 
-// A delivered quiesce acks in microseconds; 400 ms leaves emulation and instrumented builds margin without
-// spuriously isolating a VM.
-inline constexpr std::uint64_t kQuiesceTimeoutMs = 400;
+// A delivered quiesce acks in microseconds, so one this late is worth a line.
+inline constexpr std::uint64_t kQuiesceOverdueMs = 400;
 inline constexpr std::uint64_t kDmaPollMs        = 1;
+// One restore step, and what the core gets before the next one: its vCPUs as much again, a core none of them wants
+// a fraction of it, since an expired timer would outrank every device interrupt pending there.
+inline constexpr std::uint64_t kRestoreStepMs    = 1;
+inline constexpr std::uint64_t kRestorePauseMs   = 1;
+inline constexpr std::uint64_t kIdlePauseDivisor = 16;
 
 // Any core changes the claim word, only through claim_model's transitions; the rest of the per-VM state
 // belongs to the VM boot vCPU's owner core.
@@ -44,7 +49,11 @@ DomainArray<VmId, lifecycle::QuiesceTracker<kMaxVcpusPerVm>> g_lifecycle;
 DomainArray<VmId, lifecycle::RestartBudget>                  g_budget;
 DomainArray<VmId, lifecycle::DmaGate>                        g_dma;
 DomainArray<VmId, soft_timer::Timer>                         g_quiesce_timer;
-DomainArray<VmId, soft_timer::Timer>                         g_dma_poll_timer;
+// The coordinator's own next step: a DMA drain poll, then the restore's steps.
+DomainArray<VmId, soft_timer::Timer> g_step_timer;
+// When this core may take its next restore step: one instant for every VM restoring here, or one VM's pause would
+// be another's step.
+PerCpu<std::uint64_t> g_restore_turn;
 // When each VM's current lifecycle began, on the trace ring's clock, so its terminal record is a span.
 DomainArray<VmId, std::uint64_t> g_lifecycle_since;
 
@@ -54,7 +63,6 @@ enum class LifecycleOutcome : std::uint8_t {
   kRestarted   = NOVA_TRACE_LC_RESTARTED,
   kLeftStopped = NOVA_TRACE_LC_LEFT_STOPPED,
   kDmaFailed   = NOVA_TRACE_LC_DMA_FAILED,
-  kIsolated    = NOVA_TRACE_LC_ISOLATED,
   kStarted     = NOVA_TRACE_LC_STARTED,
 };
 
@@ -65,7 +73,7 @@ void record_lifecycle_end(VmId vm, LifecycleOutcome outcome) noexcept {
 }
 
 void finish(VmId vm) noexcept;
-void on_lifecycle_timeout(VmId vm) noexcept;
+void on_quiesce_overdue(VmId vm) noexcept;
 void on_dma_drain(VmId vm) noexcept;
 
 // The DMA half of VM power, published to whichever device stack subscribes; unclaimed means no DMA.
@@ -113,12 +121,6 @@ void enter(VmId vm, lifecycle::Phase phase) noexcept {
   static_cast<void>(transition(vm, [phase](std::uint64_t word) { return lifecycle::enter(word, phase); }));
 }
 
-// Latched for good: memory a vCPU or a device may still reach is never restored, and starts stay denied.
-void isolate(VmId vm, LifecycleOutcome outcome) noexcept {
-  enter(vm, lifecycle::Phase::kIsolated);
-  record_lifecycle_end(vm, outcome);
-}
-
 // The previous instance is gone: reseed the boot vCPU, mint the next token, let every device model drop
 // the VM's state. 0 when core_vcpu refused the reseed.
 [[nodiscard]] auto next_instance(VmId vm) noexcept -> std::uint64_t {
@@ -130,18 +132,22 @@ void isolate(VmId vm, LifecycleOutcome outcome) noexcept {
   return generation;
 }
 
-void restore_image(VmId vm) noexcept {
-  const std::uint64_t                       started = hyp_timer::now();
-  std::optional<guest_image::RestoreTotals> restored;
-  while (!restored) {
-    restored = guest_image::restore_until(vm, arch::kNoDeadline);
+// One bounded step of the restore, if it is this core's turn for one. When to come back; nothing once the window
+// holds the boot image again.
+[[nodiscard]] auto restore_step(VmId vm) noexcept -> std::optional<std::uint64_t> {
+  std::uint64_t& turn = g_restore_turn.local();
+  if (hyp_timer::now() < turn) {
+    return turn;
   }
-  // The boot contract refuses a zero timebase; the guard keeps this report from being the one place that
-  // divides by it unchecked.
-  const std::uint64_t hz = hyp_timer::freq();
-  const std::uint64_t ms = hz != 0 ? (hyp_timer::now() - started) * 1000U / hz : 0;
+  const auto          restored = guest_image::restore_until(vm, hyp_timer::deadline_after_ms(kRestoreStepMs));
+  const std::uint64_t pause    = hyp_timer::ms_to_ticks(kRestorePauseMs);
+  turn                         = hyp_timer::deadline_after(vcpu::core_in_demand() ? pause : pause / kIdlePauseDivisor);
+  if (!restored) {
+    return arch::deadline_after(turn, 1); // behind a VM that was waiting for this turn
+  }
   console::line("[vm_power] VM ", console::Dec{vm.raw()}, " restored ", console::Dec{restored->written_bytes}, "/",
-                console::Dec{restored->examined_bytes}, " bytes in ", console::Dec{ms}, " ms\n");
+                console::Dec{restored->examined_bytes}, " bytes\n");
+  return std::nullopt;
 }
 
 // Owner core, every vCPU off: bring the next instance up with DMA attached to its generation before it runs.
@@ -157,19 +163,23 @@ void restore_image(VmId vm) noexcept {
   return false;
 }
 
-// The one way an instance boots, for a start as for a reset: a window an earlier instance ran in is restored
-// first, before the reseed, so the guest's virtual counter starts as it runs.
+// The one way an instance boots, for a start as for a reset, entered in kBooting. A window an earlier instance ran
+// in is restored first, a step per entry, so this core's other vCPUs, timers and cross-calls run in between.
 template <Lifecycle Cause>
   requires(Cause == Lifecycle::kStart || Cause == Lifecycle::kReset)
 void boot(VmId vm) noexcept {
-  enter(vm, lifecycle::Phase::kBooting);
   if (vcpu::generation(vm) != 0U) {
-    restore_image(vm);
+    if (const std::optional<std::uint64_t> next = restore_step(vm)) {
+      soft_timer::arm<&boot<Cause>>(g_step_timer[vm], *next, vm);
+      return;
+    }
   }
   const bool booted = boot_instance(vm);
   release(vm, booted); // held until here: nothing else can claim the VM while its memory moves
   if constexpr (Cause == Lifecycle::kReset) {
-    console::line("[vm_power] VM ", console::Dec{vm.raw()}, booted ? " reset state ready\n" : " reset left stopped\n");
+    const std::uint64_t outage = hyp_timer::now_relaxed() - g_lifecycle_since[vm];
+    console::line("[vm_power] VM ", console::Dec{vm.raw()}, booted ? " restarted after " : " left stopped after ",
+                  console::Dec{outage * 1000U / hyp_timer::freq()}, " ms\n");
     record_lifecycle_end(vm, booted ? LifecycleOutcome::kRestarted : LifecycleOutcome::kLeftStopped);
   } else {
     if (!booted) {
@@ -189,14 +199,15 @@ void finish(VmId vm) noexcept {
   }
   const bool stop = lifecycle::stop_of(word);
   soft_timer::cancel(g_quiesce_timer[vm]);
-  soft_timer::cancel(g_dma_poll_timer[vm]);
+  soft_timer::cancel(g_step_timer[vm]);
 
   switch (action) {
   case lifecycle::FinishAction::kWait:
     std::unreachable(); // returned above
   case lifecycle::FinishAction::kIsolate:
     console::line("[vm_power] VM ", console::Dec{vm.raw()}, " stopped after DMA isolation failure\n");
-    isolate(vm, LifecycleOutcome::kDmaFailed);
+    enter(vm, lifecycle::Phase::kIsolated);
+    record_lifecycle_end(vm, LifecycleOutcome::kDmaFailed);
     return;
   case lifecycle::FinishAction::kStop:
     release(vm, /*on=*/false);
@@ -210,24 +221,18 @@ void finish(VmId vm) noexcept {
   case lifecycle::FinishAction::kRestore:
     console::line("[vm_power] VM ", console::Dec{vm.raw()}, " quiesced — restoring\n");
     g_budget[vm].spend();
+    enter(vm, lifecycle::Phase::kBooting);
     boot<Lifecycle::kReset>(vm);
     return;
   }
 }
 
-void arm_lifecycle_timeout(VmId vm) noexcept {
-  soft_timer::arm<&on_lifecycle_timeout>(g_quiesce_timer[vm], hyp_timer::deadline_after_ms(kQuiesceTimeoutMs), vm);
-}
-
 void arm_dma_poll(VmId vm) noexcept {
-  soft_timer::arm<&on_dma_drain>(g_dma_poll_timer[vm], hyp_timer::deadline_after_ms(kDmaPollMs), vm);
+  soft_timer::arm<&on_dma_drain>(g_step_timer[vm], hyp_timer::deadline_after_ms(kDmaPollMs), vm);
 }
 
-// An isolated lifecycle keeps draining its devices; only a quiescing one can finish.
+// Armed only while the drain is pending, which nothing but this poll ends.
 void on_dma_drain(VmId vm) noexcept {
-  if (g_dma[vm] != lifecycle::DmaGate::kPending || lifecycle::phase_of(claim_word(vm)) == lifecycle::Phase::kIdle) {
-    return;
-  }
   switch (dma_quiesce(DmaQuiesceOp::kPoll, vm)) {
   case DmaQuiesceResult::kPending:
     arm_dma_poll(vm);
@@ -252,40 +257,31 @@ struct Quiesce {
 void acknowledge(const Quiesce& ack) noexcept {
   const VmId vm = vm_of(ack.slot);
   if (!lifecycle::quiescing_in(claim_word(vm), ack.epoch)) {
-    return; // late: its lifecycle settled or was isolated
+    return; // from a lifecycle that moved on
   }
   if (g_lifecycle[vm].acknowledge(vcpu_of(ack.slot)) == lifecycle::AckResult::kReady) {
     finish(vm);
   }
 }
 
-// Target's owner core: retire it while its lifecycle still concerns it (an isolated one keeps retiring late
-// targets), then acknowledge. A resident target leaves at this core's next guest exit.
+// Target's owner core: retire it while its lifecycle still waits for it, then acknowledge. A resident target
+// leaves at this core's next guest exit.
 void quiesce(const Quiesce& request) noexcept {
   const VmId vm = vm_of(request.slot);
-  if (!lifecycle::carries(claim_word(vm), request.epoch)) {
+  if (!lifecycle::quiescing_in(claim_word(vm), request.epoch)) {
     return; // stale: from a settled or superseded lifecycle
   }
   vcpu::retire_vcpu(request.slot);
   smp::run_on<&acknowledge>(vcpu::owner(boot_slot(vm)), request);
 }
 
-// Every quiesce was delivered, so a vCPU still pending after the deadline is stuck in EL2 or its core is.
-void on_lifecycle_timeout(VmId vm) noexcept {
-  if (lifecycle::phase_of(claim_word(vm)) != lifecycle::Phase::kQuiescing || g_lifecycle[vm].ready()) {
-    return;
+// Every quiesce was delivered, so a vCPU still pending is held up in EL2 or its core is stuck. Only a report: the
+// VM stays claimed and its memory untouched until the last ACK, however late, finishes the lifecycle.
+void on_quiesce_overdue(VmId vm) noexcept {
+  if (!g_lifecycle[vm].ready()) {
+    console::line("[vm_power] VM ", console::Dec{vm.raw()}, " still waiting for vCPU mask 0x",
+                  console::Hex{g_lifecycle[vm].pending_mask()}, " after ", console::Dec{kQuiesceOverdueMs}, " ms\n");
   }
-  // Memory must remain untouched: at least one vCPU may still be executing it. Isolation keeps starts
-  // denied, while late quiesce requests for this epoch may still retire their targets.
-  const std::uint32_t pending = g_lifecycle[vm].pending_mask();
-  console::line("[vm_power] VM ", console::Dec{vm.raw()}, " lifecycle timed out — isolated, pending mask 0x",
-                console::Hex{pending}, "\n");
-  for (std::size_t v = 0; const auto slot = vcpu_slot(vm, v); ++v) {
-    if ((pending & (std::uint32_t{1} << v)) != 0U) {
-      vcpu::cancel_start(*slot);
-    }
-  }
-  isolate(vm, LifecycleOutcome::kIsolated);
 }
 
 // Boot vCPU's owner core: start the lifecycle its caller claimed. Every live vCPU's core is online (a start
@@ -325,7 +321,7 @@ void begin(VmId vm) noexcept {
     break;
   }
 
-  arm_lifecycle_timeout(vm);
+  soft_timer::arm<&on_quiesce_overdue>(g_quiesce_timer[vm], hyp_timer::deadline_after_ms(kQuiesceOverdueMs), vm);
   for (std::size_t v = 0; const auto slot = vcpu_slot(vm, v); ++v) {
     if ((live_mask & (std::uint32_t{1} << v)) != 0U) {
       // A local target retires and acknowledges right here.
@@ -389,6 +385,7 @@ void recover_dma_fault(VmId vm, std::uint64_t stream_id, std::uint64_t generatio
 void begin_start(VmId vm) noexcept {
   g_lifecycle_since[vm] = hyp_timer::now_relaxed();
   g_budget[vm].refill();
+  enter(vm, lifecycle::Phase::kBooting);
   boot<Lifecycle::kStart>(vm);
 }
 
