@@ -39,11 +39,8 @@ MIB = 0x10_0000
 # Each guest's cores when its config names none: VMs 0/1 on core 0 and 2/3 on core 1, with VM 0's second vCPU
 # across, so the boot guest can run SMP.
 DEFAULT_CORES = ((0, 1), (0, 0), (1, 0), (1, 1))
-# The registry capacity and stream-table width are the runtime's, not this generator's: an inventory it
-# accepts must be one EL2 can hold.
-_DMA_LIMITS = abi.read_constexprs(abi.DMA, wanted={"kMaxDevices", "kStreamIdBits"})
-MAX_DEVICES = _DMA_LIMITS["kMaxDevices"]
-STREAM_ID_BITS = _DMA_LIMITS["kStreamIdBits"]
+# The stream-table width is the runtime's: an inventory this accepts must be one EL2 can hold.
+STREAM_ID_BITS = abi.read_constexprs(abi.DMA, wanted={"kStreamIdBits"})["kStreamIdBits"]
 # How many slots and functions a requester ID's fields hold, from the header EL2 builds the same IDs from.
 _RID = abi.read_defines(abi.PCI_REGS, ["NOVA_PCI_RID_BUS_SHIFT", "NOVA_PCI_RID_DEVICE_SHIFT"])
 _PCI_FIELDS = {
@@ -314,8 +311,6 @@ def load_inventory(path: Path, layout: dict[str, int]) -> dict:
     records = doc.get("devices")
     if not isinstance(records, list):
         config_error(path, "'devices' must be a list")
-    if len(records) > MAX_DEVICES:
-        config_error(path, f"device count exceeds registry capacity {MAX_DEVICES}")
 
     protected = [
         ("EL2 RAM", layout["NOVA_BOARD_RAM_BASE"], layout["NOVA_BOARD_RAM_SIZE"]),
@@ -522,8 +517,6 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
         config_error(path, "'devices' must be a list")
     assigned: list[dict] = []
     assigned_ids: set[str] = set()
-    guest_regions: list[tuple[int, int, int, str]] = []
-    guest_interrupts: set[tuple[int, int]] = set()
     for index, assignment in enumerate(project_devices):
         if not isinstance(assignment, dict):
             config_error(path, f"devices[{index}] must be a mapping")
@@ -539,6 +532,8 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
         guest_ipa = integer(assignment.get("guest_ipa"), path, f"{name}.guest_ipa", layout)
         virtual_intid = integer(assignment.get("virtual_intid"), path, f"{name}.virtual_intid", layout)
         device = inventory["by_id"][name]
+        if device["device_id"] != layout.get("NOVA_BOARD_DMA_DEVICE_ID"):
+            config_error(path, f"{name} is no device EL2 drives on this board")
         if not range_valid(guest_ipa, device["mmio_size"]) or guest_ipa % abi.PAGE_SIZE:
             config_error(path, f"{name}.guest_ipa must be a page-aligned valid range")
         if not abi.SPI_INTID_BASE <= virtual_intid < abi.SPECIAL_INTID_BASE:
@@ -555,13 +550,6 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
         for reserved_name, base, size in reserved_ipa:
             if ranges_overlap(guest_ipa, device["mmio_size"], base, size):
                 config_error(path, f"{name}.guest_ipa overlaps {reserved_name}")
-        for other_owner, base, size, other_name in guest_regions:
-            if owner == other_owner and ranges_overlap(guest_ipa, device["mmio_size"], base, size):
-                config_error(path, f"{name}.guest_ipa overlaps {other_name}.guest_ipa")
-        if (owner, virtual_intid) in guest_interrupts:
-            config_error(path, f"{name}.virtual_intid duplicates another owner IRQ")
-        guest_regions.append((owner, guest_ipa, device["mmio_size"], name))
-        guest_interrupts.add((owner, virtual_intid))
 
         merged = device | {
             "owner": owner, "guest_ipa": guest_ipa,

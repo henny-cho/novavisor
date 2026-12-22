@@ -112,12 +112,12 @@ class BoardMapTest(unittest.TestCase):
         values = abi.read_defines(abi.GUEST_LAYOUT, ["NOVA_EDU_BAR0_SIZE"])
         values |= abi.read_defines(
             self.header,
-            ["NOVA_BOARD_PCIE_MMIO_BASE", "NOVA_BOARD_EDU_DEVICE_ID", "NOVA_BOARD_EDU_STREAM_ID", "NOVA_BOARD_EDU_INTID"],
+            ["NOVA_BOARD_PCIE_MMIO_BASE", "NOVA_BOARD_DMA_DEVICE_ID", "NOVA_BOARD_EDU_STREAM_ID", "NOVA_BOARD_EDU_INTID"],
         )
         self.assertEqual(edu["mmio_base"], values["NOVA_BOARD_PCIE_MMIO_BASE"])
         self.assertEqual(edu["mmio_size"], values["NOVA_EDU_BAR0_SIZE"])
         self.assertEqual(edu["physical_intid"], values["NOVA_BOARD_EDU_INTID"])
-        self.assertEqual(edu["device_id"], values["NOVA_BOARD_EDU_DEVICE_ID"])
+        self.assertEqual(edu["device_id"], values["NOVA_BOARD_DMA_DEVICE_ID"])
         self.assertEqual(edu["streams"], [values["NOVA_BOARD_EDU_STREAM_ID"]])
 
     def test_the_map_survives_the_wire(self):

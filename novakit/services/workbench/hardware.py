@@ -163,7 +163,7 @@ def _blocks(values: dict, inventory: dict) -> list[dict]:
             "base": device["mmio_base"], "size": device["mmio_size"],
             "intid": device["physical_intid"],
             "streams": list(device["streams"]),
-            "device_id": device["device_id"],
+            "driven": device["device_id"] == values.get("NOVA_BOARD_DMA_DEVICE_ID"),
         })
     if "NOVA_BOARD_PCIE_ECAM_BASE" in values:
         blocks.append({

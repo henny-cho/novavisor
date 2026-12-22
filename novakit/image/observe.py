@@ -76,7 +76,7 @@ OBSERVED: tuple[Want, ...] = (
     Want("vgic.resident", "nova::vgic::(anonymous)::g_resident"),
     Want("vgic.capacity", "nova::vgic::(anonymous)::g_lr_count"),
     Want("dev.uart", "nova::vuart::(anonymous)::g_uart", ("head", "count", "imsc")),
-    Want("dev.dma", "nova::dma_device::(anonymous)::g_registry"),
+    Want("dev.dma", "nova::dma_device::(anonymous)::g_device"),
     # The table the SMMU walks, not the policy that built it: a
     # quarantined stream shows as the hardware has it.
     Want("smmu.stream", "nova::smmu::(anonymous)::g_stream_table"),

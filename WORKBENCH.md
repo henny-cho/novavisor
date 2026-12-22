@@ -141,7 +141,7 @@ The topology advertises **what this run's image can answer**, and the drawers
 follow it. A full profile publishes 30 observation topics, which with the halt
 layer's `sysreg` make the ten below; a profile composing no SMMU resolves
 neither `smmu.stream` nor `dev.dma`, so its runs offer no **smmu** drawer at
-all and **Devices** without the DMA registry.
+all and **Devices** without the DMA device.
 
 | Drawer | What it shows |
 |---|---|
@@ -150,7 +150,7 @@ all and **Devices** without the DMA registry.
 | **Context** | one vCPU slot at a time (picker `s0…s7`): the trap frame `x0–x30, sp, elr, spsr, esr, far` from the last EL2 entry, why it was taken as one line (`EC` and its name, `IL`, `ISS`, `FAR`, `ELR`), and the saved EL1 register bank |
 | **IVC** | both shared-memory rings at PA `0x6000_0000`: write/read indices and a 16-cell occupancy strip |
 | **PSCI·SMP** | per-VM lifecycle (claim phase, stop, on, epoch, pending core mask, restart budget) and per-core online/mailbox state |
-| **Devices** | vUART FIFO head/count/IMSC, DMA registry entries (owner, state, generation, deadline, bus-master block), watchdog update sequences |
+| **Devices** | vUART FIFO head/count/IMSC, the DMA device (owner, state, generation, deadline), watchdog update sequences |
 | **Sysreg** | H-layer ground truth captured by the pause button (see below) |
 | **smmu** | the stream table entries a run configured: translating through a VM's own Stage 2 root, or aborted so every transaction is refused |
 | **vgic** | list registers in flight with their EoI tokens, SPI tokens bound but not yet taken into one, the INTIDs the emulated distributor has set, the resident slot per core, the LR count |

@@ -109,7 +109,7 @@ POLICY: dict[str, Policy] = {
     "vgic.capacity": Policy(rate_hz=2),
     # Devices panel
     "dev.uart": Policy(rate_hz=5),
-    "dev.dma": Policy(rate_hz=5, shape=derive.none_if_unset, stamps=("deadline",)),
+    "dev.dma": Policy(rate_hz=5, stamps=("deadline",)),
     # Polled, since a fault quarantines a stream by rewriting this entry. At the
     # publish rate, as a stream's pass through `translate` is too brief for 5 Hz.
     "smmu.stream": Policy(rate_hz=PUBLISH_HZ, shape=derive.smmu_streams),

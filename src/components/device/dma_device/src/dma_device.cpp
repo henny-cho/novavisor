@@ -1,7 +1,7 @@
 #include "dma_device/dma_device.hpp"
 
 #include "core_vcpu/core_vcpu.hpp"
-#include "dma_device/lifecycle_model.hpp"
+#include "dma_device/device_model.hpp"
 #include "hal/console.hpp"
 #include "hal/dma_device.hpp"
 #include "hal/gic.hpp"
@@ -12,28 +12,24 @@
 #include "nova/sync.hpp"
 #include "smmu/smmu.hpp"
 
-#include <array>
-#include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <span>
 #include <string_view>
-#include <utility>
 
 namespace nova::dma_device {
 namespace {
 
-// The registry's capacity is the ABI's: the image generator refuses an
-// inventory above it, so a board cannot describe more devices than this
-// tracks.
-inline constexpr std::size_t   kMaxDevices = dma::kMaxDevices;
-inline constexpr std::uint64_t kTimeoutMs  = 2'000;
+inline constexpr std::uint64_t kTimeoutMs = 2'000;
 
 namespace device = hw::device;
 
-sync::SpinLock        g_lock;
-Registry<kMaxDevices> g_registry;
-bool                  g_registry_valid = false;
+sync::SpinLock g_lock; // the owner's core steps the state; EOIs, transfers and failures reach it from any other
+Device         g_device;
+
+[[nodiscard]] auto snapshot() noexcept -> Device {
+  sync::Guard guard{g_lock};
+  return g_device;
+}
 
 // dma::InterruptTrigger is the guest-shareable ABI spelling of the same
 // two GIC trigger modes as arch::gicv3::SpiTrigger; nova/abi must not
@@ -42,7 +38,7 @@ bool                  g_registry_valid = false;
   return trigger == dma::InterruptTrigger::kLevel ? gic::SpiTrigger::kLevel : gic::SpiTrigger::kEdge;
 }
 
-// The board's one DMA device has stopped its transfer, with what it wrote visible.
+// The device has stopped its transfer, with what it wrote visible.
 [[nodiscard]] auto drained() noexcept -> bool {
   device::acquire_memory();
   return !device::dma_running();
@@ -52,153 +48,101 @@ bool                  g_registry_valid = false;
 // device needs another cannot carry it.
 static_assert(device::kResetCapability == dma::ResetCapability::kQuiesce, "the board's DMA device resets by draining");
 
-[[nodiscard]] auto interrupt_for_device(dma::DeviceId device_id) noexcept -> const dma::DeviceInterrupt* {
-  for (const dma::DeviceInterrupt& interrupt : dma::device_interrupt_table()) {
-    if (interrupt.device_id == device_id) {
-      return &interrupt;
+// The device's interrupt as this run assigned it; null when no VM owns the device.
+[[nodiscard]] auto interrupt() noexcept -> const dma::DeviceInterrupt* {
+  for (const dma::DeviceInterrupt& candidate : dma::device_interrupt_table()) {
+    if (candidate.device_id == device::kDmaDeviceId) {
+      return &candidate;
     }
   }
   return nullptr;
 }
 
-[[nodiscard]] auto interrupt_for_physical(std::uint32_t intid) noexcept -> const dma::DeviceInterrupt* {
-  for (const dma::DeviceInterrupt& interrupt : dma::device_interrupt_table()) {
-    if (interrupt.physical_intid == intid) {
-      return &interrupt;
-    }
-  }
-  return nullptr;
-}
-
-void mask_interrupt(dma::DeviceId device_id) noexcept {
-  if (const dma::DeviceInterrupt* interrupt = interrupt_for_device(device_id); interrupt != nullptr) {
-    static_cast<void>(gic::mask_spi(interrupt->physical_intid));
-  }
-}
-
-void reset_interrupt(dma::DeviceId device_id) noexcept {
-  if (const dma::DeviceInterrupt* interrupt = interrupt_for_device(device_id); interrupt != nullptr) {
-    static_cast<void>(gic::mask_spi(interrupt->physical_intid));
+void reset_interrupt() noexcept {
+  if (const dma::DeviceInterrupt* const irq = interrupt()) {
+    static_cast<void>(gic::mask_spi(irq->physical_intid));
     device::clear_interrupts();
-    static_cast<void>(gic::clear_pending_spi(interrupt->physical_intid));
+    static_cast<void>(gic::clear_pending_spi(irq->physical_intid));
   }
 }
 
-[[nodiscard]] auto prepare_interrupt(dma::DeviceId device_id, VmId vm) noexcept -> bool {
-  const dma::DeviceInterrupt* interrupt = interrupt_for_device(device_id);
-  if (interrupt == nullptr) {
-    return true;
-  }
-  reset_interrupt(device_id);
-  return gic::configure_spi(interrupt->physical_intid, vcpu::owner(boot_slot(vm)), to_spi_trigger(interrupt->trigger));
+// Cleared, masked and routed to the owner's boot core.
+[[nodiscard]] auto prepare_interrupt(VmId vm) noexcept -> bool {
+  reset_interrupt();
+  const dma::DeviceInterrupt* const irq = interrupt();
+  return irq == nullptr ||
+         gic::configure_spi(irq->physical_intid, vcpu::owner(boot_slot(vm)), to_spi_trigger(irq->trigger));
 }
 
-void log_state(VmId vm, std::string_view state, std::uint64_t generation = 0) noexcept {
-  if (generation != 0U) {
-    console::line("[dma] VM ", console::Dec{vm.raw()}, " ", state, " generation ", console::Dec{generation}, "\n");
-  } else {
-    console::line("[dma] VM ", console::Dec{vm.raw()}, " ", state, "\n");
-  }
+[[nodiscard]] auto unmask_interrupt() noexcept -> bool {
+  const dma::DeviceInterrupt* const irq = interrupt();
+  return irq == nullptr || gic::unmask_spi(irq->physical_intid);
 }
 
-// What one walk over a VM's entries found: the devices it collected, and
-// the verdict that stopped it. kSkip means nothing stopped it, so the
-// collected devices are the whole set that walk is responsible for.
-struct ScanOutcome {
-  std::array<dma::DeviceId, kMaxDevices> device_ids{};
-  std::size_t                            count   = 0;
-  ScanAction                             verdict = ScanAction::kSkip;
-
-  [[nodiscard]] constexpr auto complete() const noexcept -> bool { return verdict == ScanAction::kSkip; }
-
-  [[nodiscard]] constexpr auto devices() const noexcept -> std::span<const dma::DeviceId> {
-    return {device_ids.data(), count};
-  }
-};
-
-// The one walk over the entries a VM owns: classify each, run `act` on
-// the collected ones, and stop at the first entry the walk cannot act
-// on. Runs under g_lock, so `act` must not touch hardware.
-template <typename Classify, typename Act>
-[[nodiscard]] auto scan_owned(VmId vm, Classify classify, Act act) noexcept -> ScanOutcome {
-  ScanOutcome outcome{};
-  for (Entry& entry : g_registry.entries()) {
-    if (entry.owner_vm != vm) {
-      continue;
-    }
-    const ScanAction action = classify(entry);
-    switch (action) {
-    case ScanAction::kSkip:
-      continue;
-    case ScanAction::kFail:
-    case ScanAction::kPending:
-      outcome.verdict = action;
-      return outcome;
-    case ScanAction::kCollect:
-      act(entry);
-      outcome.device_ids[outcome.count++] = entry.device_id;
-    }
-  }
-  return outcome;
-}
-
-// Both quiesce walks ask the same question of an entry.
-[[nodiscard]] auto quiescing_action(const Entry& entry) noexcept -> ScanAction {
-  return classify_quiescing(entry.state, entry.bus_master_blocked);
-}
-
-// A quiesce walk that stopped answers the caller with its verdict.
-[[nodiscard]] constexpr auto quiesce_result(ScanAction verdict) noexcept -> QuiesceResult {
-  return verdict == ScanAction::kFail ? QuiesceResult::kFailed : QuiesceResult::kPending;
-}
-
-void fail_vm(VmId vm, const char* reason) noexcept {
-  ScanOutcome scan{};
+void fail_vm(VmId vm, std::string_view reason) noexcept {
   {
     sync::Guard guard{g_lock};
-    // Isolation touches every device the VM still holds, whatever
-    // lifecycle state it is in.
-    scan = scan_owned(
-        vm,
-        [](const Entry& entry) noexcept {
-          return entry.state == State::kUnavailable ? ScanAction::kSkip : ScanAction::kCollect;
-        },
-        [](const Entry&) noexcept {});
-    g_registry.fail_owner(vm);
+    g_device.fail();
   }
-  for (const dma::DeviceId device_id : scan.devices()) {
-    reset_interrupt(device_id);
-    static_cast<void>(device::disable_bus_master()); // best effort: the VM is isolated either way
-  }
+  reset_interrupt();
+  static_cast<void>(device::disable_bus_master()); // best effort: the VM is isolated either way
   static_cast<void>(smmu::quarantine_vm(vm));
   console::line("[dma] VM ", console::Dec{vm.raw()}, " isolated: ", reason, "\n");
 }
 
-[[nodiscard]] auto complete_quiesce(VmId vm) noexcept -> QuiesceResult {
-  ScanOutcome scan{};
-  {
-    sync::Guard guard{g_lock};
-    scan = scan_owned(vm, quiescing_action, [](const Entry&) noexcept {});
+// Probes and configures the device behind its blocked streams.
+[[nodiscard]] auto bring_up(VmId owner) noexcept -> State {
+  if (!device::present()) {
+    return State::kUnavailable;
   }
-  if (!scan.complete()) {
-    return quiesce_result(scan.verdict);
+  if (!device::configure_bar()) {
+    console::line("[dma] device configuration failed\n");
+    return State::kFailed;
   }
+  if (!prepare_interrupt(owner)) {
+    console::line("[dma] interrupt configuration failed\n");
+    return State::kFailed;
+  }
+  return State::kQuiesced;
+}
 
-  // The registry holds only the board's device, and draining resets it.
-  if (scan.count != 0 && !drained()) {
-    return QuiesceResult::kPending;
-  }
+} // namespace
 
-  ScanOutcome detaching{};
-  {
+void init() noexcept {
+  if (const std::optional<VmId> owner = dma::owner_of(dma::assignment_table(), device::kDmaDeviceId)) {
+    const State state = bring_up(*owner);
     sync::Guard guard{g_lock};
-    detaching = scan_owned(vm, quiescing_action, [](Entry& entry) noexcept { entry.state = State::kDetaching; });
+    g_device = {.owner = owner, .state = state};
   }
-  if (!detaching.complete()) {
-    return quiesce_result(detaching.verdict);
-  }
-  if (detaching.count == 0) {
+}
+
+auto quiesce(VmId vm) noexcept -> QuiesceResult {
+  if (snapshot().owner != vm) {
     return QuiesceResult::kComplete;
+  }
+  bool started = false;
+  {
+    sync::Guard guard{g_lock};
+    started = g_device.drain(hyp_timer::deadline_after_ms(kTimeoutMs));
+  }
+  if (started) {
+    reset_interrupt();
+    if (!device::disable_bus_master()) {
+      fail_vm(vm, "bus-master disable");
+      return QuiesceResult::kFailed;
+    }
+  }
+
+  const Device now = snapshot();
+  if (now.state != State::kDraining) {
+    return now.state == State::kFailed ? QuiesceResult::kFailed : QuiesceResult::kComplete;
+  }
+  if (!drained()) {
+    if (hyp_timer::now() < now.deadline) {
+      return QuiesceResult::kPending;
+    }
+    fail_vm(vm, "device drain timeout");
+    return QuiesceResult::kFailed;
   }
   if (!smmu::detach_vm(vm)) {
     fail_vm(vm, "stream detach");
@@ -207,157 +151,21 @@ void fail_vm(VmId vm, const char* reason) noexcept {
   static_cast<void>(smmu::poll_events());
   {
     sync::Guard guard{g_lock};
-    for (Entry& entry : g_registry.entries()) {
-      if (entry.owner_vm == vm && entry.state == State::kDetaching) {
-        entry.state      = State::kQuiesced;
-        entry.generation = 0;
-      }
+    if (!g_device.settle()) {
+      return QuiesceResult::kFailed;
     }
   }
-  log_state(vm, "quiesced");
+  console::line("[dma] VM ", console::Dec{vm.raw()}, " quiesced\n");
   return QuiesceResult::kComplete;
 }
 
-} // namespace
-
-// Probe and configure one device. Runs unlocked at boot: init is
-// single-core, and prepare_interrupt programs the GIC — hardware MMIO
-// must not sit under the registry spinlock.
-[[nodiscard]] auto probe_device(dma::DeviceId device_id, VmId owner_vm) noexcept -> State {
-  if (!device::present()) {
-    return State::kUnavailable;
-  }
-  if (!device::configure_bar()) {
-    console::line("[dma] device configuration failed\n");
-    return State::kFailed;
-  }
-  if (!prepare_interrupt(device_id, owner_vm)) {
-    console::line("[dma] interrupt configuration failed\n");
-    return State::kFailed;
-  }
-  return State::kQuiesced;
-}
-
-void init() noexcept {
-  bool valid = false;
-  {
-    sync::Guard guard{g_lock}; // every registry mutation takes the lock, init included
-    valid            = g_registry.load(dma::assignment_table(), device::kDmaDeviceId);
-    g_registry_valid = valid;
-  }
-  if (!valid) {
-    console::line("[dma] device registry configuration failed\n");
-    return;
-  }
-
-  for (Entry& entry : g_registry.entries()) {
-    const State probed = probe_device(entry.device_id, entry.owner_vm);
-    sync::Guard guard{g_lock};
-    entry.state              = probed;
-    entry.bus_master_blocked = probed == State::kQuiesced;
-  }
-}
-
-auto begin_quiesce(VmId vm) noexcept -> QuiesceResult {
-  for (const dma::Assignment& assignment : dma::assignment_table()) {
-    if (assignment.vm == vm) {
-      mask_interrupt(assignment.device_id);
-    }
-  }
-
-  ScanOutcome scan{};
-  bool        pending = false;
-  {
-    sync::Guard guard{g_lock};
-    if (!g_registry_valid) {
-      return QuiesceResult::kFailed;
-    }
-    scan = scan_owned(
-        vm,
-        [&pending](const Entry& entry) noexcept {
-          const ScanAction action = classify_begin_quiesce(entry.state);
-          if (action != ScanAction::kPending) {
-            return action;
-          }
-          // Already mid-quiesce: not this walk's device, but the VM still
-          // has to converge through complete_quiesce.
-          pending = true;
-          return ScanAction::kSkip;
-        },
-        [](Entry& entry) noexcept {
-          entry.state              = State::kQuiescing;
-          entry.deadline           = hyp_timer::deadline_after_ms(kTimeoutMs);
-          entry.bus_master_blocked = false;
-        });
-  }
-  if (!scan.complete()) {
-    return QuiesceResult::kFailed; // the only verdict left that stops this walk
-  }
-
-  for (const dma::DeviceId device_id : scan.devices()) {
-    reset_interrupt(device_id);
-    if (!device::disable_bus_master()) {
-      fail_vm(vm, "bus-master disable");
-      return QuiesceResult::kFailed;
-    }
-    sync::Guard guard{g_lock};
-    if (Entry* entry = g_registry.find(device_id); entry != nullptr && entry->state == State::kQuiescing) {
-      entry->bus_master_blocked = true;
-    }
-  }
-  return pending || scan.count != 0 ? complete_quiesce(vm) : QuiesceResult::kComplete;
-}
-
-auto poll_quiesce(VmId vm) noexcept -> QuiesceResult {
-  ScanOutcome   scan{};
-  std::uint64_t deadline = UINT64_MAX;
-  {
-    sync::Guard guard{g_lock};
-    if (!g_registry_valid) {
-      return QuiesceResult::kFailed;
-    }
-    scan = scan_owned(vm, quiescing_action, [&deadline](const Entry& entry) noexcept {
-      if (entry.deadline < deadline) {
-        deadline = entry.deadline;
-      }
-    });
-  }
-  if (!scan.complete()) {
-    return quiesce_result(scan.verdict);
-  }
-  if (scan.count == 0) {
-    return QuiesceResult::kComplete;
-  }
-  if (!drained()) {
-    if (hyp_timer::now() < deadline) {
-      return QuiesceResult::kPending;
-    }
-    fail_vm(vm, "device drain timeout");
-    return QuiesceResult::kFailed;
-  }
-  return complete_quiesce(vm);
-}
-
 auto resume_vm(VmId vm, std::uint64_t generation) noexcept -> bool {
-  ScanOutcome scan{};
-  {
-    sync::Guard guard{g_lock};
-    if (!g_registry_valid || generation == 0U || g_registry.owner_failed(vm)) {
-      return false;
-    }
-    if (g_registry.owner_active(vm, generation)) {
-      return true;
-    }
-    scan = scan_owned(
-        vm, [](const Entry& entry) noexcept { return classify_resume(entry.state); },
-        [](Entry& entry) noexcept { entry.state = State::kResuming; });
-  }
-  // Resume never defers: a stopped walk means some entry is not quiesced.
-  if (!scan.complete()) {
-    return false;
-  }
-  if (scan.count == 0) {
+  const Device now = snapshot();
+  if (now.owner != vm || now.state == State::kUnavailable) {
     return true;
+  }
+  if (now.state != State::kQuiesced) {
+    return false;
   }
 
   static_cast<void>(smmu::poll_events());
@@ -365,49 +173,36 @@ auto resume_vm(VmId vm, std::uint64_t generation) noexcept -> bool {
     fail_vm(vm, "stream attach");
     return false;
   }
-  for (const dma::DeviceId device_id : scan.devices()) {
-    if (!prepare_interrupt(device_id, vm)) {
-      fail_vm(vm, "interrupt prepare");
-      return false;
-    }
-    if (!device::enable_bus_master()) {
-      fail_vm(vm, "bus-master enable");
-      return false;
-    }
+  if (!prepare_interrupt(vm)) {
+    fail_vm(vm, "interrupt prepare");
+    return false;
   }
+  if (!device::enable_bus_master()) {
+    fail_vm(vm, "bus-master enable");
+    return false;
+  }
+  bool active = false;
   {
     sync::Guard guard{g_lock};
-    for (Entry& entry : g_registry.entries()) {
-      if (entry.owner_vm == vm && entry.state == State::kResuming) {
-        entry.generation         = generation;
-        entry.state              = State::kActive;
-        entry.bus_master_blocked = false;
-      }
-    }
+    active = g_device.activate(generation);
   }
-  for (const dma::DeviceId device_id : scan.devices()) {
-    if (const dma::DeviceInterrupt* interrupt = interrupt_for_device(device_id);
-        interrupt != nullptr && !gic::unmask_spi(interrupt->physical_intid)) {
-      fail_vm(vm, "interrupt unmask");
-      return false;
-    }
+  if (!active || !unmask_interrupt()) {
+    fail_vm(vm, "activation");
+    return false;
   }
-  log_state(vm, "resumed", generation);
+  console::line("[dma] VM ", console::Dec{vm.raw()}, " resumed generation ", console::Dec{generation}, "\n");
   return true;
 }
 
 auto can_start(VmId vm) noexcept -> bool {
-  sync::Guard guard{g_lock};
-  return g_registry_valid && !g_registry.owner_failed(vm);
+  const Device now = snapshot();
+  return now.owner != vm || now.state != State::kFailed;
 }
 
-auto start_dma(dma::DeviceId device_id, VmId vm, std::uint64_t generation, std::uint64_t source,
-               std::uint64_t destination, std::uint64_t count, bool to_ram) noexcept -> bool {
-  sync::Guard  guard{g_lock};
-  const Entry* entry = g_registry.find(device_id);
-  const bool   ok = g_registry_valid && entry != nullptr && entry->owner_vm == vm && entry->state == State::kActive &&
-                  generation != 0U && entry->generation == generation &&
-                  device::start_dma(source, destination, count, to_ram);
+auto start_dma(VmId vm, std::uint64_t generation, std::uint64_t source, std::uint64_t destination, std::uint64_t count,
+               bool to_ram) noexcept -> bool {
+  sync::Guard guard{g_lock};
+  const bool  ok = g_device.serves(vm, generation) && device::start_dma(source, destination, count, to_ram);
   // A transaction leaving the device for the SMMU. The address is the
   // one the device is given, which is the IPA the SMMU translates.
   if (ok) {
@@ -420,73 +215,47 @@ auto start_dma(dma::DeviceId device_id, VmId vm, std::uint64_t generation, std::
 
 namespace nova {
 
-// Which device belongs to which VM, and where each one is in its
-// lifecycle.
+// Which VM owns the device and where it is in its lifecycle.
 void dma_device_component::telemetry(TelemetryCall* call) noexcept {
-  call->declare(&dma_device::g_registry, sizeof dma_device::g_registry);
+  call->declare(&dma_device::g_device, sizeof dma_device::g_device);
 }
 
-// One route per physical INTID of the link-time device table, which the image generator keeps distinct.
 void dma_device_component::irq_routes(RouteCall<IrqRoutes>* call) noexcept {
-  for (const dma::DeviceInterrupt& interrupt : dma::device_interrupt_table()) {
-    call->declare(interrupt.physical_intid, &dma_device_component::handle_irq);
+  if (const dma::DeviceInterrupt* const irq = dma_device::interrupt()) {
+    call->declare(irq->physical_intid, &dma_device_component::handle_irq);
   }
 }
 
 void dma_device_component::handle_irq(const IrqCall& call) noexcept {
-  const dma::DeviceInterrupt* interrupt = dma_device::interrupt_for_physical(call.intid);
-  if (interrupt == nullptr) {
-    std::unreachable(); // routed only for INTIDs declared from the same table
-  }
-  static_cast<void>(gic::mask_spi(interrupt->physical_intid));
-
-  std::optional<VmId> vm;
-  std::uint64_t       generation = 0;
-  {
-    sync::Guard              guard{dma_device::g_lock};
-    const dma_device::Entry* entry = dma_device::g_registry.find(interrupt->device_id);
-    if (dma_device::g_registry_valid && entry != nullptr && entry->state == dma_device::State::kActive) {
-      vm         = entry->owner_vm;
-      generation = entry->generation;
-    }
-  }
-  if (!vm) {
+  static_cast<void>(gic::mask_spi(call.intid));
+  const dma::DeviceInterrupt* const irq = dma_device::interrupt();
+  const dma_device::Device          now = dma_device::snapshot();
+  if (irq == nullptr || !now.owner || now.state != dma_device::State::kActive) {
     return;
   }
-  switch (vgic::post_spi_tracked(*vm, interrupt->virtual_intid, interrupt->physical_intid, generation)) {
+  switch (vgic::post_spi_tracked(*now.owner, irq->virtual_intid, irq->physical_intid, now.generation)) {
   case vgic::PostResult::kPosted:
   case vgic::PostResult::kTargetOff: // an SPI is VM-global: never reported for one
     return;
   case vgic::PostResult::kConflict:
-    dma_device::fail_vm(*vm, "virtual interrupt held by another source");
+    dma_device::fail_vm(*now.owner, "virtual interrupt held by another source");
     return;
   case vgic::PostResult::kInvalid:
-    dma_device::fail_vm(*vm, "virtual interrupt binding invalid");
+    dma_device::fail_vm(*now.owner, "virtual interrupt binding invalid");
     return;
   }
 }
 
-void dma_device_component::handle_virtual_eoi(VirtualEoiCall* call) noexcept {
-  const VmId vm = vm_of(call->slot);
-  for (const dma::DeviceInterrupt& interrupt : dma::device_interrupt_table()) {
-    if (interrupt.physical_intid != call->token.physical_intid || interrupt.virtual_intid != call->virtual_intid) {
-      continue;
-    }
-    call->handled = true;
-    bool current  = false;
-    {
-      sync::Guard              guard{dma_device::g_lock};
-      const dma_device::Entry* entry = dma_device::g_registry.find(interrupt.device_id);
-      current                        = dma_device::g_registry_valid && entry != nullptr && entry->owner_vm == vm &&
-                entry->state == dma_device::State::kActive && entry->generation == call->token.generation;
-    }
-    if (current) {
-      static_cast<void>(gic::clear_pending_spi(interrupt.physical_intid));
-      if (!gic::unmask_spi(interrupt.physical_intid)) {
-        dma_device::fail_vm(vm, "interrupt rearm");
-      }
-    }
+void dma_device_component::handle_virtual_eoi(const VirtualEoiCall* call) noexcept {
+  const VmId                        vm  = vm_of(call->slot);
+  const dma::DeviceInterrupt* const irq = dma_device::interrupt();
+  if (irq == nullptr || irq->physical_intid != call->token.physical_intid ||
+      irq->virtual_intid != call->virtual_intid || !dma_device::snapshot().serves(vm, call->token.generation)) {
     return;
+  }
+  static_cast<void>(gic::clear_pending_spi(irq->physical_intid));
+  if (!dma_device::unmask_interrupt()) {
+    dma_device::fail_vm(vm, "interrupt rearm");
   }
 }
 
@@ -495,11 +264,8 @@ void dma_device_component::handle_virtual_eoi(VirtualEoiCall* call) noexcept {
 void dma_device_component::handle_quiesce(DmaQuiesceCall* call) noexcept {
   call->handled = true;
   switch (call->op) {
-  case DmaQuiesceOp::kBegin:
-    call->result = dma_device::begin_quiesce(call->vm);
-    return;
-  case DmaQuiesceOp::kPoll:
-    call->result = dma_device::poll_quiesce(call->vm);
+  case DmaQuiesceOp::kQuiesce:
+    call->result = dma_device::quiesce(call->vm);
     return;
   case DmaQuiesceOp::kResume:
     call->result =

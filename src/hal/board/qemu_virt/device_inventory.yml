@@ -2,7 +2,7 @@
 
 devices:
   - id: edu0
-    device_id: NOVA_BOARD_EDU_DEVICE_ID
+    device_id: NOVA_BOARD_DMA_DEVICE_ID
     compatible: "qemu,edu"
     streams: [NOVA_BOARD_EDU_STREAM_ID]
     pci: { slot: NOVA_BOARD_EDU_SLOT, function: NOVA_BOARD_EDU_FUNCTION }

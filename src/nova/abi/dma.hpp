@@ -4,7 +4,6 @@
 
 #include "nova/abi/guest.hpp"
 
-#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -15,12 +14,6 @@ namespace nova::dma {
 using DeviceId = std::uint16_t;
 
 inline constexpr DeviceId kNoDevice = std::numeric_limits<DeviceId>::max();
-
-// How many devices the runtime registry holds. The device component
-// sizes its tables from this and the image generator rejects a board
-// inventory above it, so a board cannot describe more devices than EL2
-// has room to track.
-inline constexpr std::size_t kMaxDevices = 8;
 
 // StreamIDs the SMMU stream table covers, as 2^kStreamIdBits linear entries. The image generator refuses an
 // inventory stream outside it, so a board cannot assign one EL2 has no entry for.

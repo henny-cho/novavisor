@@ -7,14 +7,13 @@
 namespace nova {
 
 enum class DmaQuiesceOp : std::uint8_t {
-  kBegin,    // stop new requests and start draining this VM's device
-  kPoll,     // has the drain finished?
+  kQuiesce,  // stop new requests and drain this VM's device; again while kPending
   kResume,   // attach `generation`'s Stage-2 context before requests resume
   kCanStart, // is the device stack ready for this VM to boot?
 };
 
 // kComplete: nothing outstanding, or the action is permitted.
-// kPending:  the drain needs more time (kBegin/kPoll only).
+// kPending:  the drain needs more time (kQuiesce only).
 // kFailed:   the device could not be quiesced, resumed, or is unsafe.
 enum class DmaQuiesceResult : std::uint8_t {
   kComplete,

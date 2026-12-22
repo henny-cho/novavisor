@@ -15,16 +15,6 @@ STE = translation.STE
 U8 = elfsym.TypeInfo("uint", 1)
 U64 = elfsym.TypeInfo("uint", 8)
 BOOL = elfsym.TypeInfo("bool", 1)
-CPU = elfsym.TypeInfo(
-    "struct",
-    24,
-    name="CpuSched",
-    fields=(
-        elfsym.Field("current", 0, U64),
-        elfsym.Field("fp", 8, U64),
-        elfsym.Field("idling", 16, BOOL),
-    ),
-)
 
 
 class NoneIfUnsetTest(unittest.TestCase):
@@ -40,27 +30,10 @@ class NoneIfUnsetTest(unittest.TestCase):
         # 0xFF is "none" for a byte and an ordinary number for a word.
         self.assertEqual(derive.none_if_unset(0xFF, U64), 0xFF)
 
-    def test_it_walks_the_filled_entries_of_a_bounded_vec(self):
-        items = elfsym.TypeInfo("array", 16, element=U64, count=2)
-        bounded = elfsym.TypeInfo("bounded", 24, fields=(elfsym.Field("items", 0, items), elfsym.Field("count", 16, U64)))
-        self.assertEqual(
-            derive.none_if_unset({"count": 1, "items": [(1 << 64) - 1]}, bounded),
-            {"count": 1, "items": [None]},
-        )
-
-    def test_it_walks_arrays_and_structs_and_leaves_other_kinds_alone(self):
-        array = elfsym.TypeInfo("array", CPU.size * 2, element=CPU, count=2)
-        decoded = [
-            {"current": 1, "fp": (1 << 64) - 1, "idling": False},
-            {"current": (1 << 64) - 1, "fp": 0, "idling": True},
-        ]
-        self.assertEqual(
-            derive.none_if_unset(decoded, array),
-            [
-                {"current": 1, "fp": None, "idling": False},
-                {"current": None, "fp": 0, "idling": True},
-            ],
-        )
+    def test_it_walks_arrays_and_leaves_other_kinds_alone(self):
+        array = elfsym.TypeInfo("array", 16, element=U64, count=2)
+        self.assertEqual(derive.none_if_unset([(1 << 64) - 1, 0], array), [None, 0])
+        self.assertIs(derive.none_if_unset(True, BOOL), True)
 
     def test_it_is_opt_in_per_observation(self):
         # A bitmap with every bit set means "all", not "none". Only the

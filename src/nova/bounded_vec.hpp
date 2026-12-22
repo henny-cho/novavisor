@@ -28,10 +28,8 @@ public:
     return true;
   }
 
-  [[nodiscard]] auto span() noexcept -> std::span<T> { return {items(), count_}; }
   [[nodiscard]] auto span() const noexcept -> std::span<const T> { return {items(), count_}; }
   [[nodiscard]] auto size() const noexcept -> std::size_t { return count_; }
-  void               clear() noexcept { count_ = 0; }
 
   // Remove and return the oldest value, nullopt when empty; the rest move down, so it costs the values left.
   [[nodiscard]] auto take_front() noexcept -> std::optional<T> {
@@ -45,7 +43,6 @@ public:
   }
 
 private:
-  [[nodiscard]] auto items() noexcept -> T* { return std::launder(reinterpret_cast<T*>(bytes_.data())); }
   [[nodiscard]] auto items() const noexcept -> const T* {
     return std::launder(reinterpret_cast<const T*>(bytes_.data()));
   }

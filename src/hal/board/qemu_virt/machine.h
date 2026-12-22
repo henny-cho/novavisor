@@ -38,7 +38,7 @@
 #define NOVA_BOARD_EDU_FUNCTION  0
 #define NOVA_BOARD_EDU_STREAM_ID ((NOVA_BOARD_EDU_SLOT << NOVA_PCI_RID_DEVICE_SHIFT) | NOVA_BOARD_EDU_FUNCTION)
 #define NOVA_BOARD_EDU_INTID     (NOVA_BOARD_PCIE_INTX_INTID + (NOVA_BOARD_EDU_SLOT & 3))
-#define NOVA_BOARD_EDU_DEVICE_ID 0 /* DMA registry index of the EDU device */
+#define NOVA_BOARD_DMA_DEVICE_ID 0 /* the one device EL2 drives for a guest: the EDU */
 
 // NOLINTEND(cppcoreguidelines-macro-usage, cppcoreguidelines-macro-to-enum, modernize-macro-to-enum)
 

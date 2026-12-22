@@ -182,7 +182,7 @@ EVENTS: tuple[Event, ...] = (
     # The DMA and SMMU-walk edges. The walk runs in SMMU hardware with nothing to
     # break on, so its witness is the moment the route is established.
     Event("dma.start", "nova::dma_device::start_dma", paths.EDGE_DMA,
-          ("", "vm", "generation", "source"),
+          ("vm", "generation", "source"),
           "장치가 전송을 시작", code=_CODES["NOVA_TRACE_EV_DMA_START"],
           fields=("vm", "address", "bytes"), hex=("address",)),
     Event("smmu.attach", "nova::smmu::(anonymous)::install_stream", paths.EDGE_WALK,

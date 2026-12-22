@@ -43,21 +43,12 @@ _SPI_BASE = abi.SPI_INTID_BASE
 
 
 def none_if_unset(value: object, info: elfsym.TypeInfo) -> object:
-    """Turn the firmware's all-bits-set "none" sentinel into null, recursively.
+    """Turn the firmware's all-bits-set "none" sentinel into null, in a scalar or each entry of an array.
 
     The sentinel's width comes from the DWARF type, so no constant is read twice.
     """
     if info.kind == "array":
         return [none_if_unset(item, info.element) for item in value]
-    if info.kind == "bounded":
-        element = info.fields[0].type.element
-        return {**value, "items": [none_if_unset(item, element) for item in value["items"]]}
-    if info.kind == "struct":
-        members = {member.name: member.type for member in info.fields}
-        return {
-            name: none_if_unset(item, members[name]) if name in members else item
-            for name, item in value.items()
-        }
     if info.kind in ("uint", "pointer") and value == (1 << (info.size * 8)) - 1:
         return None
     return value

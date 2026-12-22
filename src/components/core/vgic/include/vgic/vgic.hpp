@@ -79,10 +79,9 @@ struct VirtualEoiCall {
   VcpuSlot       slot;
   std::uint32_t  virtual_intid = 0;
   vgic::EoiToken token{};
-  bool           handled = false;
 };
 
-struct VirtualEoiService : public callback::service<VirtualEoiCall*> {};
+struct VirtualEoiService : public callback::service<const VirtualEoiCall*> {};
 
 // A vCPU's deliverable set may have changed and its LRs need refilling. Wired at compile time, so a
 // post is never dropped in a pre-installation window: core_vcpu refills a target on this core, smp

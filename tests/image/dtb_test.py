@@ -160,22 +160,9 @@ class DevicePolicyTest(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "guest_ipa overlaps IVC"):
             self.load()
 
-    def test_rejects_inventory_beyond_runtime_capacity(self):
-        records = []
-        for index in range(dtb.MAX_DEVICES + 1):
-            records.append(f"""\
-  - id: edu{index}
-    device_id: {index}
-    compatible: qemu,edu
-    streams: [{0x10 + index}]
-    mmio: {{base: {0x10000000 + index * 0x100000:#x}, size: 0x00100000}}
-    interrupt: {{intid: {40 + index}, trigger: level}}
-    coherent: true
-""")
-        self.inventory_path.write_text("devices:\n" + "".join(records))
-        with self.assertRaisesRegex(
-            SystemExit, f"exceeds registry capacity {dtb.MAX_DEVICES}"
-        ):
+    def test_only_the_device_el2_drives_may_be_assigned(self):
+        self.inventory_path.write_text(INVENTORY.replace("device_id: 0", "device_id: 1"))
+        with self.assertRaisesRegex(SystemExit, "no device EL2 drives"):
             self.load()
 
 

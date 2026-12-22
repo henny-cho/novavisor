@@ -876,9 +876,9 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
       if (block.streams?.length) meta.textContent += ` · S${block.streams.join("/")}`;
       if (block.owner === "el2") {
         body.textContent = "호스트 콘솔 — EL2 소유";
-      } else if (block.device_id !== undefined) {
-        /* Assignment is per run, not per board: the DMA registry says
-           whether this demo took the device, so the block waits for it. */
+      } else if (block.driven) {
+        /* Assignment is per run, not per board: the block waits for EL2 to
+           say whether this demo took the device. */
         live.devices.push({ block, node, body });
         node.classList.add("unused");
         body.textContent = "미할당";
@@ -1287,20 +1287,17 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
   }
 
   function renderDevices() {
-    const registry = value("dev.dma");
-    const entries = registry?.items || [];
+    const state = value("dev.dma");
+    const owned = present(state?.owner);
     for (const device of live.devices || []) {
-      const found = entries.find(
-        (entry) => Number(entry?.device_id) === Number(device.block.device_id),
-      );
-      device.node.classList.toggle("unused", !found);
-      if (!found) {
+      device.node.classList.toggle("unused", !owned);
+      if (!owned) {
         put(device.body, "미할당 — 이 데모에 없음");
         continue;
       }
       put(
         device.body,
-        `owner vm${found.owner_vm} · ${String(found.state).replace(/^k/, "")} · gen ${found.generation}`,
+        `owner vm${state.owner} · ${String(state.state).replace(/^k/, "")} · gen ${state.generation}`,
       );
     }
   }

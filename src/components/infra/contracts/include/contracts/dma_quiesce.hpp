@@ -13,7 +13,7 @@
 namespace nova {
 
 struct DmaQuiesceCall {
-  DmaQuiesceOp     op = DmaQuiesceOp::kBegin;
+  DmaQuiesceOp     op = DmaQuiesceOp::kQuiesce;
   VmId             vm;
   std::uint64_t    generation = 0; // kResume only
   DmaQuiesceResult result     = DmaQuiesceResult::kComplete;

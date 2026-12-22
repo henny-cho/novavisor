@@ -32,20 +32,11 @@ TEST(BoundedVec, KeepsPushOrderUpToCapacity) {
   EXPECT_EQ(items.span()[1].word, 50U);
 }
 
-TEST(BoundedVec, ClearForgetsEveryEntry) {
-  BoundedVec<Entry, 2> items;
-  ASSERT_TRUE(items.push({.slot = Small::at<1>()}));
-  items.clear();
-  EXPECT_TRUE(items.span().empty());
-  ASSERT_TRUE(items.push({.slot = Small::at<2>(), .word = 9}));
-  EXPECT_EQ(items.span()[0].word, 9U);
-}
-
 TEST(BoundedVec, CopiesTheFilledEntries) {
   BoundedVec<Entry, 3> items;
   ASSERT_TRUE(items.push({.slot = Small::at<4>(), .word = 1}));
   BoundedVec<Entry, 3> copy = items;
-  items.clear();
+  ASSERT_TRUE(items.take_front().has_value());
   ASSERT_EQ(copy.size(), 1U);
   EXPECT_EQ(copy.span()[0].slot, Small::at<4>());
 }

@@ -354,22 +354,13 @@ export function createPanels({ tabs, host }) {
               ]),
           ),
         );
-        const registry = at("dev.dma");
-        if (registry.shown) {
-          /* Only the registered entries travel: the registry's count is their one record. */
-          const known = registry.get("items").rows();
-          body.append(section(`DMA 레지스트리 — ${known.length} 등록`));
+        const device = at("dev.dma");
+        if (device.shown) {
+          body.append(section("DMA 장치"));
           body.append(
             table(
-              ["dev", "owner", "state", "gen", "deadline", "blocked"],
-              known.map((entry) => [
-                entry.get("device_id"),
-                entry.get("owner_vm"),
-                entry.get("state"),
-                entry.get("generation"),
-                entry.get("deadline"),
-                entry.get("bus_master_blocked"),
-              ]),
+              ["owner", "state", "gen", "deadline"],
+              [["owner", "state", "generation", "deadline"].map((name) => device.get(name))],
             ),
           );
         }

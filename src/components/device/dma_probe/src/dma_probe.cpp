@@ -60,8 +60,7 @@ namespace device = dma_device::hw::device;
 
 [[nodiscard]] auto transfer(VmId vm, std::uint64_t generation, std::uint64_t source, std::uint64_t destination,
                             bool to_ram) noexcept -> bool {
-  return dma_device::start_dma(device::kDmaDeviceId, vm, generation, source, destination, kTransferBytes, to_ram) &&
-         wait_idle();
+  return dma_device::start_dma(vm, generation, source, destination, kTransferBytes, to_ram) && wait_idle();
 }
 
 struct ProbeResources {
@@ -73,9 +72,9 @@ struct ProbeResources {
 [[nodiscard]] auto release(ProbeResources& resources) noexcept -> bool {
   bool quiesced = true;
   if (resources.owner_vm) {
-    auto result = dma_device::begin_quiesce(*resources.owner_vm);
+    auto result = dma_device::QuiesceResult::kPending;
     while (result == dma_device::QuiesceResult::kPending) {
-      result = dma_device::poll_quiesce(*resources.owner_vm);
+      result = dma_device::quiesce(*resources.owner_vm);
     }
     quiesced = result == dma_device::QuiesceResult::kComplete;
   }
@@ -163,8 +162,8 @@ auto inject_runtime_fault(VmId vm, std::uint64_t generation) noexcept -> bool {
     return false;
   }
   const GuestDescriptor& guest = guest_of(vm);
-  if (!dma_device::start_dma(device::kDmaDeviceId, vm, generation, device::kInternalBuffer,
-                             guest.ipa_base + guest.ipa_size, kTransferBytes, true)) {
+  if (!dma_device::start_dma(vm, generation, device::kInternalBuffer, guest.ipa_base + guest.ipa_size, kTransferBytes,
+                             true)) {
     return false;
   }
   console::line("[dma] runtime fault requested\n");

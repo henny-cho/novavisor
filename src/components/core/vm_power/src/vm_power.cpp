@@ -159,7 +159,7 @@ void enter(VmId vm, lifecycle::Phase phase) noexcept {
   if (vcpu::publish_boot(vm)) {
     return true;
   }
-  static_cast<void>(dma_quiesce(DmaQuiesceOp::kBegin, vm)); // detach again; the VM stays off either way
+  static_cast<void>(dma_quiesce(DmaQuiesceOp::kQuiesce, vm)); // detach again; the VM stays off either way
   return false;
 }
 
@@ -227,23 +227,24 @@ void finish(VmId vm) noexcept {
   }
 }
 
-void arm_dma_poll(VmId vm) noexcept {
-  soft_timer::arm<&on_dma_drain>(g_step_timer[vm], hyp_timer::deadline_after_ms(kDmaPollMs), vm);
-}
-
-// Armed only while the drain is pending, which nothing but this poll ends.
-void on_dma_drain(VmId vm) noexcept {
-  switch (dma_quiesce(DmaQuiesceOp::kPoll, vm)) {
+// One step of the VM's DMA quiesce, repeating itself by timer until the drain ends.
+void drain_dma(VmId vm) noexcept {
+  switch (dma_quiesce(DmaQuiesceOp::kQuiesce, vm)) {
   case DmaQuiesceResult::kPending:
-    arm_dma_poll(vm);
+    g_dma[vm] = lifecycle::DmaGate::kPending;
+    soft_timer::arm<&on_dma_drain>(g_step_timer[vm], hyp_timer::deadline_after_ms(kDmaPollMs), vm);
     return;
   case DmaQuiesceResult::kComplete:
     g_dma[vm] = lifecycle::DmaGate::kNone;
-    break;
+    return;
   case DmaQuiesceResult::kFailed:
     g_dma[vm] = lifecycle::DmaGate::kFailed;
-    break;
+    return;
   }
+}
+
+void on_dma_drain(VmId vm) noexcept {
+  drain_dma(vm);
   finish(vm);
 }
 
@@ -308,19 +309,7 @@ void begin(VmId vm) noexcept {
                 lifecycle::stop_of(claimed) ? " stop epoch " : " reset epoch ", console::Dec{epoch}, " pending mask 0x",
                 console::Hex{live_mask}, "\n");
 
-  switch (dma_quiesce(DmaQuiesceOp::kBegin, vm)) {
-  case DmaQuiesceResult::kComplete:
-    g_dma[vm] = lifecycle::DmaGate::kNone;
-    break;
-  case DmaQuiesceResult::kPending:
-    g_dma[vm] = lifecycle::DmaGate::kPending;
-    arm_dma_poll(vm);
-    break;
-  case DmaQuiesceResult::kFailed:
-    g_dma[vm] = lifecycle::DmaGate::kFailed;
-    break;
-  }
-
+  drain_dma(vm);
   soft_timer::arm<&on_quiesce_overdue>(g_quiesce_timer[vm], hyp_timer::deadline_after_ms(kQuiesceOverdueMs), vm);
   for (std::size_t v = 0; const auto slot = vcpu_slot(vm, v); ++v) {
     if ((live_mask & (std::uint32_t{1} << v)) != 0U) {
