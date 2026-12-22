@@ -6,8 +6,8 @@
 
 #include "contracts/dma_quiesce.hpp"
 #include "contracts/vm_reset.hpp"
-#include "core_mmu/core_mmu.hpp"
 #include "core_vcpu/core_vcpu.hpp"
+#include "guest_image/guest_image.hpp"
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/panic.hpp"
@@ -127,14 +127,17 @@ void isolate(VmId vm, LifecycleOutcome outcome) noexcept {
 }
 
 void restore_image(VmId vm) noexcept {
-  const std::uint64_t started  = hyp_timer::now();
-  const auto          restored = mmu::reload_guest_image(vm.raw());
+  const std::uint64_t                       started = hyp_timer::now();
+  std::optional<guest_image::RestoreTotals> restored;
+  while (!restored) {
+    restored = guest_image::restore_until(vm, arch::kNoDeadline);
+  }
   // The boot contract refuses a zero timebase; the guard keeps this report from being the one place that
   // divides by it unchecked.
   const std::uint64_t hz = hyp_timer::freq();
   const std::uint64_t ms = hz != 0 ? (hyp_timer::now() - started) * 1000U / hz : 0;
-  console::line("[vm_power] VM ", console::Dec{vm.raw()}, " restored ", console::Dec{restored.written_bytes}, "/",
-                console::Dec{restored.examined_bytes}, " bytes in ", console::Dec{ms}, " ms\n");
+  console::line("[vm_power] VM ", console::Dec{vm.raw()}, " restored ", console::Dec{restored->written_bytes}, "/",
+                console::Dec{restored->examined_bytes}, " bytes in ", console::Dec{ms}, " ms\n");
 }
 
 // Owner core, every vCPU off: bring the next instance up with DMA attached to its generation before it runs.

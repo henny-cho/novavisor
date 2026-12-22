@@ -145,7 +145,7 @@ CommandRing<HalHw> g_commands{
   }
 
   // The project owns which physical ranges are off-limits to DMA; it builds them with the guest table, from
-  // the same board reservations and snapshot packing rule core_mmu bounds-checks.
+  // the same board reservations and snapshot packing rule guest_image bounds-checks.
   const auto protected_pa = dma::protected_pa_table();
   if (!dma::validate_policy(assignments, devices, guests,
                             {.sid_bits = dma::kStreamIdBits, .protected_pa = protected_pa})

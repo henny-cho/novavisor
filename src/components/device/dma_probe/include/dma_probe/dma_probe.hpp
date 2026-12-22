@@ -1,7 +1,7 @@
 #pragma once
 
-#include "core_mmu/core_mmu.hpp"
 #include "dma_device/dma_device.hpp"
+#include "guest_image/guest_image.hpp"
 #include "nova/abi/guest.hpp"
 #include "trap_handler/hvc.hpp"
 
@@ -25,9 +25,9 @@ struct dma_probe_component {
   static void handle_hvc(const HvcCall& call) noexcept;
   static void hvc_routes(RouteCall<HvcRoutes>* call) noexcept;
 
-  // Drives the configured device against its owner VM's image, which core_mmu loads.
+  // Drives the configured device against its owner VM's image, which guest_image loads.
   constexpr static auto config =
-      cib::config(cib::extend<cib::RuntimeInit>((dma_device_component::INIT && core_mmu_component::INIT) >> *INIT),
+      cib::config(cib::extend<cib::RuntimeInit>((dma_device_component::INIT && guest_image_component::INIT) >> *INIT),
                   cib::extend<HvcRouteService>(&dma_probe_component::hvc_routes));
 };
 

@@ -197,6 +197,7 @@ else()
     nova_add_test(smccc_model_test)     # SMCCC arch service + FEATURES gate
     nova_add_test(device_lifecycle_model_test) # per-device lifecycle registry
     nova_add_test(lifecycle_model_test) # VM quiesce tracker, restart budget, finish decision
+    nova_add_test(restore_model_test)   # window restore progress, one bounded block at a time
     nova_add_test(claim_model_test)     # VM lifecycle claim word: owner, stop, epoch
     nova_add_test(guest_ring_test)      # the guests' SPSC ring (threads)
     target_include_directories(guest_ring_test PRIVATE ${CMAKE_SOURCE_DIR}/demo/common/include)

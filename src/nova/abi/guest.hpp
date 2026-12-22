@@ -17,7 +17,7 @@ namespace nova {
 
 // Guest PA windows pack at NOVA_GUEST_PA_ALIGN: window i+1 starts at
 // the aligned end of window i. The live PA packing (projects/common)
-// and the pristine snapshot layout (core_mmu) share this single rule.
+// and the pristine snapshot layout (guest_image) share this single rule.
 [[nodiscard]] constexpr auto align_up_pa(std::uint64_t addr) noexcept -> std::uint64_t {
   return (addr + NOVA_GUEST_PA_ALIGN - 1) & ~static_cast<std::uint64_t>(NOVA_GUEST_PA_ALIGN - 1);
 }
@@ -166,7 +166,7 @@ static_assert(
 
 // Total bytes the pristine snapshot area spans for `guests`, packed
 // with the same align_up_pa rule as the live windows. Consumers: the
-// core_mmu reservation check and the SMMU's DMA-protected range —
+// guest_image reservation check and the SMMU's DMA-protected range —
 // both must see the exact layout the snapshot copies use.
 [[nodiscard]] constexpr auto pristine_span(std::span<const GuestDescriptor> guests) noexcept -> std::uint64_t {
   std::uint64_t end = 0;

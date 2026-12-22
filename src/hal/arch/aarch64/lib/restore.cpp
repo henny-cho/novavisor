@@ -9,11 +9,10 @@
 
 namespace nova::memory {
 
-auto restore_changed(void* destination, const void* pristine, std::size_t size) noexcept -> RestoreStats {
-  auto*       dst      = static_cast<unsigned char*>(destination);
-  const auto* src      = static_cast<const unsigned char*>(pristine);
-  const auto  examined = size;
-  std::size_t written  = 0;
+auto restore_changed(void* destination, const void* pristine, std::size_t size) noexcept -> std::size_t {
+  auto*       dst     = static_cast<unsigned char*>(destination);
+  const auto* src     = static_cast<const unsigned char*>(pristine);
+  std::size_t written = 0;
 
   if (arch::word::misalign(dst) == arch::word::misalign(src)) {
     while (size != 0 && arch::word::misalign(dst) != 0) {
@@ -94,7 +93,7 @@ auto restore_changed(void* destination, const void* pristine, std::size_t size) 
     ++src;
     --size;
   }
-  return {.examined_bytes = examined, .written_bytes = written};
+  return written;
 }
 
 } // namespace nova::memory

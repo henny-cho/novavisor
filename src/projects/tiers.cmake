@@ -9,7 +9,7 @@
 # never probes an interface nobody serves.
 set(NOVA_TIER_minimal
     console_mux contracts boot_msg
-    trap_handler core_mmu core_gic vgic soft_timer core_timer core_vcpu telemetry)
+    trap_handler core_mmu guest_image core_gic vgic soft_timer core_timer core_vcpu telemetry)
 
 # VM power reaches device isolation only through DmaQuiesceService, so a board closes this tier before its SMMU.
 set(NOVA_TIER_standard ${NOVA_TIER_minimal}

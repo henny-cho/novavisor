@@ -5,7 +5,6 @@
 
 #include "core_mmu/stage2_builder.hpp"
 #include "core_mmu/stage2_descriptor.hpp"
-#include "hal/cache.hpp"
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/mem.hpp"
@@ -14,16 +13,13 @@
 #include "nova/abi/dma.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/guest_layout.h"
-#include "nova/abi/payload.hpp"
 #include "nova/arch/cpu_contract.hpp"
 #include "nova/arch/el2_regs.hpp"
 #include "nova/arch/granule.hpp"
-#include "nova/range.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 
 namespace nova {
 namespace {
@@ -49,32 +45,8 @@ std::array<std::uint64_t, kMaxGuests> g_vttbr{};
 inline constexpr std::uint64_t kVtcrEl2 =
     arch::vtcr::encode(mmu::kStage2T0sz, mmu::kStage2Sl0, mmu::kStage2Granule4k, mmu::kStage2PaSize);
 
-// Pristine slot backing guest `index` — EL2's flat view of the PAs
-// reserved by the board layout. Slots pack with the same alignment
-// rule as the live guest windows (align_up_pa), so both layouts stay
-// one algorithm.
-auto pristine_offset(std::span<const GuestDescriptor> guests, std::size_t index) noexcept -> std::uint64_t {
-  std::uint64_t offset = 0;
-  for (std::size_t i = 0; i < index; ++i) {
-    offset = align_up_pa(offset + guests[i].ipa_size);
-  }
-  return offset;
-}
-
-auto pristine_slot(std::size_t index) noexcept -> void* {
-  return reinterpret_cast<void*>(memory::kGuestPristinePa + pristine_offset(guest_table(), index));
-}
-
 [[noreturn]] void panic_stage2(std::size_t guest_index) noexcept {
   panic::fail("Stage 2 map failed for guest ", console::Dec{guest_index}, " (range/pool constraints)");
-}
-
-[[noreturn]] void panic_payload(std::size_t guest_index) noexcept {
-  panic::fail("embedded payload invalid for guest ", console::Dec{guest_index});
-}
-
-[[noreturn]] void panic_reservation(std::size_t guest_index) noexcept {
-  panic::fail("guest window exceeds board reservation at guest ", console::Dec{guest_index});
 }
 
 [[noreturn]] void panic_vmid(std::size_t guest_index) noexcept {
@@ -88,53 +60,6 @@ void enforce_cpu_contract() noexcept {
   const arch::CpuContractError error = arch::validate_cpu_contract(cpu::id_aa64mmfr0(), mmu::kStage2PaSize);
   if (error != arch::CpuContractError::kNone) {
     panic::fail("CPU contract: ", arch::to_string(error));
-  }
-}
-
-void validate_payloads(std::span<const GuestDescriptor> guests) noexcept {
-  // Fail early when the packed windows or their pristine snapshots
-  // outgrow the board's reserved regions — the copies below would
-  // otherwise silently clobber whatever lies beyond.
-  const std::uint64_t window_limit = memory::kGuestPaBase + memory::kGuestPaSize;
-  for (std::size_t i = 0; i < guests.size(); ++i) {
-    if (!range_well_formed(guests[i].load_pa, guests[i].ipa_size) || guests[i].load_pa < memory::kGuestPaBase ||
-        guests[i].load_pa + guests[i].ipa_size > window_limit) {
-      panic_reservation(i);
-    }
-    if (guests[i].vmid > 0xFFU) {
-      panic_vmid(i); // bits above VTTBR[55:48] are RES0 — two VMs would alias one VMID
-    }
-  }
-  if (pristine_span(guests) > memory::kPristineSize) {
-    panic_reservation(guests.size() - 1);
-  }
-
-  for (std::size_t i = 0; i < guests.size(); ++i) {
-    const GuestDescriptor& guest = guests[i];
-    const payload::Layout  layout{
-         .source     = reinterpret_cast<std::uintptr_t>(guest.payload),
-         .image_size = guest.payload_size,
-         .load_pa    = guest.load_pa,
-         .ipa_base   = guest.ipa_base,
-         .ipa_size   = guest.ipa_size,
-         .entry      = guest.entry_pc,
-         .dtb_ipa    = guest.dtb_ipa,
-         .checksum   = guest.payload_checksum,
-    };
-    if (!payload::layout_valid(layout)) {
-      panic_payload(i);
-    }
-    if (guest.payload_size != 0) {
-      const std::span<const std::uint8_t> image{guest.payload, static_cast<std::size_t>(guest.payload_size)};
-      if (!payload::contents_valid(layout, image)) {
-        panic_payload(i);
-      }
-    }
-    for (std::size_t other = 0; other < i; ++other) {
-      if (ranges_overlap(guest.load_pa, guest.ipa_size, guests[other].load_pa, guests[other].ipa_size)) {
-        panic_payload(i);
-      }
-    }
   }
 }
 
@@ -182,42 +107,11 @@ void build() noexcept {
   if (guests.empty() || guests.size() > kMaxGuests) {
     panic::fail("guest_table size out of range");
   }
-  validate_payloads(guests);
-
   for (std::size_t i = 0; i < guests.size(); ++i) {
+    if (guests[i].vmid > 0xFFU) {
+      panic_vmid(i); // bits above VTTBR[55:48] are RES0 — two VMs would alias one VMID
+    }
     build_guest_tables(i, guests[i]);
-  }
-
-  // Copy embedded binaries before the DTB and pristine snapshot.
-  for (std::size_t i = 0; i < guests.size(); ++i) {
-    const GuestDescriptor& guest = guests[i];
-    if (guest.payload_size != 0) {
-      void* destination = reinterpret_cast<void*>(guest.load_pa);
-      std::memcpy(destination, guest.payload, static_cast<std::size_t>(guest.payload_size));
-      const std::span<const std::uint8_t> copied{static_cast<const std::uint8_t*>(destination),
-                                                 static_cast<std::size_t>(guest.payload_size)};
-      if (payload::checksum32(copied) != guest.payload_checksum) {
-        panic_payload(i);
-      }
-      // The guest executes what was just written: clean to PoU and
-      // invalidate I-caches, the loader's half of the boot contract.
-      cache::sync_guest_code(guest.load_pa, static_cast<std::size_t>(guest.payload_size));
-    }
-    if (guest.dtb_size != 0) {
-      std::memcpy(reinterpret_cast<void*>(guest.to_pa(guest.dtb_ipa)), guest.dtb, guest.dtb_size);
-      // The MMU-off guest parses this at the PoC on its first
-      // instructions — the payload sync above does not cover it.
-      cache::clean_guest_data(guest.to_pa(guest.dtb_ipa), static_cast<std::size_t>(guest.dtb_size));
-    }
-  }
-
-  // Preserve every guest window for warm reset. The whole window is
-  // copied (the hypervisor does not know the binary's size); at this
-  // point it holds the loader's image plus zeroed RAM — exactly the
-  // state a reboot must restore.
-  for (std::size_t i = 0; i < guests.size(); ++i) {
-    std::memcpy(pristine_slot(i), reinterpret_cast<const void*>(guests[i].load_pa),
-                static_cast<std::size_t>(guests[i].ipa_size));
   }
 
   // Rendered from the descriptors, so the status line cannot drift from the installed mappings.
@@ -235,18 +129,6 @@ void activate_cpu() noexcept {
 
 void switch_vm(std::size_t guest_index) noexcept {
   stage2::switch_to(g_vttbr[guest_index]);
-}
-
-auto reload_guest_image(std::size_t guest_index) noexcept -> memory::RestoreStats {
-  const GuestDescriptor& guest = guest_table()[guest_index];
-  const auto stats = memory::restore_changed(reinterpret_cast<void*>(guest.load_pa), pristine_slot(guest_index),
-                                             static_cast<std::size_t>(guest.ipa_size));
-  // The restored window contains the code the rebooted guest will
-  // execute. The whole window is synced — the sparse restore does not
-  // report which blocks it rewrote; narrow this only if warm-reset
-  // budgets ever demand it.
-  cache::sync_guest_code(guest.load_pa, static_cast<std::size_t>(guest.ipa_size));
-  return stats;
 }
 
 } // namespace mmu

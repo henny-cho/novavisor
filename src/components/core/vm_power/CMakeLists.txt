@@ -2,4 +2,4 @@
 # the cross-core transport in smp.
 nova_add_component(vm_power SOURCES src/vm_power.cpp
     PUBLIC_DEPS contracts trap_handler
-    DEPS core_mmu core_vcpu smp soft_timer)
+    DEPS core_vcpu guest_image smp soft_timer)
