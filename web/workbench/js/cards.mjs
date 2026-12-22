@@ -89,7 +89,7 @@ export function createCards(root) {
   }
 
   /* Run boundary: the cards stay, their accumulation starts over. */
-  function reset() {
+  function newRun() {
     touched.clear();
     for (const card of cards.values()) {
       clearTimeout(card.timer);
@@ -102,7 +102,7 @@ export function createCards(root) {
     }
   }
 
-  function clearAll() {
+  function newSession() {
     for (const card of cards.values()) clearTimeout(card.timer);
     cards.clear();
     touched.clear();
@@ -112,5 +112,5 @@ export function createCards(root) {
   }
 
   emptyState();
-  return { setGuests, touch, settle, reset, clearAll };
+  return { setGuests, touch, settle, newRun, newSession };
 }

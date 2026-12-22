@@ -84,7 +84,7 @@ describe("vm cards", () => {
     view.touch(0, "and a second line");
     view.settle();
 
-    view.reset();
+    view.newRun();
     const minted = cards(root);
     assert.equal(minted.length, 2);
     assert.deepEqual(minted.map((card) => partOf(card, "cc")), ["0줄", "0줄"]);

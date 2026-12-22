@@ -211,7 +211,7 @@ export function createTopology({
      wire to answer the request in flight, so a click storm is one. */
   function setState(state) {
     const phase = String(state.phase);
-    replaying = Boolean(state.replaying) || phase === "replay";
+    replaying = phase === "replay";
     active = ACTIVE.has(phase);
     building = phase === "building";
     paused = Boolean(state.paused);

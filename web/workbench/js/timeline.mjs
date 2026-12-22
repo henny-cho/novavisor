@@ -115,7 +115,7 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
     indexLanes();
   }
 
-  function reset() {
+  function newRun() {
     head = 0;
     seen.clear();
     lanes.length = 0;
@@ -182,7 +182,6 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
   function note(data) {
     if (!data || !data.span) return;
     const next = data.span;
-    if (span && next.to < span.to) reset(); /* a new machine, a new epoch */
     span = next;
     /* The clock those timestamps are in travels with them: a range of
        counter values is not a duration without it, and the live window
@@ -868,7 +867,7 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
     setBoard,
     note,
     apply,
-    reset,
+    newRun,
     setFollow,
     draw,
     freqHz: () => freq,

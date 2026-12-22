@@ -159,9 +159,13 @@ export function createConsole({ tabs, logs, banner, form, input, focusButton, se
     banner.append(el("span", "bt", text));
   }
 
-  function clearAll() {
+  /* The log stays: a divider separates the runs in it. */
+  function newRun() {
     setBanner(null);
     setFocus(null);
+  }
+
+  function newSession() {
     signature = null;
     for (const [key, view] of views) {
       if (key === MERGED) {
@@ -180,7 +184,7 @@ export function createConsole({ tabs, logs, banner, form, input, focusButton, se
      paused one would buffer them into the guest on resume. */
   let live = false;
   function setState(state) {
-    live = String(state.phase) === "running" && !state.replaying && !state.paused;
+    live = String(state.phase) === "running" && !state.paused;
     input.disabled = !live;
     focusButton.disabled = !live;
   }
@@ -213,6 +217,6 @@ export function createConsole({ tabs, logs, banner, form, input, focusButton, se
 
   merged();
   activate(MERGED);
-  setState({ phase: "", paused: false, replaying: false, pending: null, halt: null });
-  return { setState, setGuests, append, note, mark, setBanner, settle, clearAll, cutAt };
+  setState({ phase: "", paused: false, pending: null, halt: null });
+  return { setState, setGuests, append, note, mark, setBanner, settle, newRun, newSession, cutAt };
 }

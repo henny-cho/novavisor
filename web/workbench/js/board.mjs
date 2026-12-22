@@ -1484,7 +1484,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
         for (const section of dirtiedBy.get(topic) || []) dirty.add(section);
       }
     },
-    clearAll() {
+    newRun() {
       latest.clear();
       dirty.clear();
       lit.clear();

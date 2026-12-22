@@ -44,9 +44,9 @@ const again = (over = {}) => ({
   command: { ...structuredClone(RUN.command), ...over },
 });
 
-/* The control state main.mjs hands every control module; a machine is
+/* The control state session.mjs hands every control module; a machine is
    running unless a test is about the states where none is. */
-const RUNNING = { phase: "running", paused: false, replaying: false, pending: null, halt: null };
+const RUNNING = { phase: "running", paused: false, pending: null, halt: null };
 
 function harness({ live = true } = {}) {
   installDom();
@@ -83,7 +83,7 @@ describe("drive panel", () => {
     drive.setWorld(RUN);
     assert.ok(issuers(root).every((control) => !control.disabled));
 
-    drive.setState({ ...RUNNING, phase: "replay", replaying: true });
+    drive.setState({ ...RUNNING, phase: "replay" });
     assert.ok(issuers(root).every((control) => control.disabled));
     press(root, "주입");
     /* A world rebuilt meanwhile draws its controls in the same standing. */

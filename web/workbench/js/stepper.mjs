@@ -57,7 +57,7 @@ export function createStepper({
      screen exactly while there is one; a pressed 자동 is the one request
      the hold does not stand down, since pressing it again is 중지. */
   function setState(state) {
-    const live = String(state.phase) === "running" && !state.replaying;
+    const live = String(state.phase) === "running";
     const held = Boolean(state.halt);
     if (!held) lastArmed = null;
     /* 자동 ends with the hold it asked for — or with a machine that is
@@ -151,9 +151,8 @@ export function createStepper({
     return true;
   }
 
-  /* A new machine, or one released from a stop: whatever the note and the
-     자동 toggle described, it has moved past. */
-  function reset() {
+  /* The machine moved past whatever the note and the 자동 toggle described. */
+  function released() {
     setAuto(false);
     say("");
   }
@@ -202,8 +201,8 @@ export function createStepper({
   /* Before the wire says anything: no machine to drive, no 자동 running,
      and nothing to say about either. The count a reader last chose is a
      reading habit, so it opens where they left it. */
-  reset();
-  setState({ phase: "", paused: false, replaying: false, pending: null, halt: null });
+  released();
+  setState({ phase: "", paused: false, pending: null, halt: null });
   try {
     countInput.value = localStorage.getItem(STEP_KEY) || "";
   } catch {
@@ -211,5 +210,5 @@ export function createStepper({
   }
   count();
 
-  return { setState, setStops, setLimits, chosen, say, stopAt, reset, armed };
+  return { setState, setStops, setLimits, chosen, say, stopAt, released, newRun: released, armed };
 }

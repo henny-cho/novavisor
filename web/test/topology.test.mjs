@@ -31,9 +31,9 @@ function harness({ stops = () => [], storage = null } = {}) {
   const pane = element("div");
   const sent = [];
   const notices = [];
-  /* The control state main.mjs owns, driven here the way the wire drives
+  /* The control state session.mjs owns, driven here the way the wire drives
      it: a request stands until the next thing the bridge reports. */
-  const state = { phase: "idle", paused: false, replaying: false, pending: null, halt: null };
+  const state = { phase: "idle", paused: false, pending: null, halt: null };
 
   const view = createTopology({
     select,
@@ -287,7 +287,7 @@ describe("target picker", () => {
     assert.deepEqual(sent, [["stop", {}]]);
     /* The launch beat the stop to it. A phase that re-armed the button
        here would let a second stop go out. */
-    view.setState({ phase: "running", paused: false, replaying: false, pending: "stop" });
+    view.setState({ phase: "running", paused: false, pending: "stop" });
     assert.equal(runButton.disabled, true);
     fire(runButton, "click");
     assert.equal(sent.length, 1);
@@ -297,7 +297,7 @@ describe("target picker", () => {
     const kit = harness();
     kit.view.render(topo());
 
-    kit.at({ phase: "replay", replaying: true });
+    kit.at({ phase: "replay" });
     /* A knob left live in a replay reads as a choice the reader can
        make, and there is no machine for any of them to reach. */
     for (const name of OWNED) assert.equal(kit[name].disabled, true, name);

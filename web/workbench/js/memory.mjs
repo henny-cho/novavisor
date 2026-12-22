@@ -312,6 +312,18 @@ export function createMemory({ pick, form, input, note, body, request }) {
   });
 
   return {
+    newRun() {
+      regimes = [];
+      chosen = null;
+      shown = null;
+      streams = [];
+      told = false;
+      readings.clear();
+      touched = false;
+      clear(body);
+      renderPick();
+      note.textContent = "";
+    },
     /* The regimes a run has, from the topology. A run that published
        none leaves the view saying so rather than empty. */
     setWorld(memory) {

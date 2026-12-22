@@ -17,9 +17,9 @@ const FOCUS_CYCLE = "\u0014"; /* the byte Ctrl-T stands for */
 const lines = (pane) => findAll(pane, "cline");
 const showing = (row) => !row.hidden && !row.parentNode.hidden;
 
-/* The control state main.mjs hands every control module; a machine is
+/* The control state session.mjs hands every control module; a machine is
    running unless a test is about the states where none is. */
-const RUNNING = { phase: "running", paused: false, replaying: false, pending: null, halt: null };
+const RUNNING = { phase: "running", paused: false, pending: null, halt: null };
 
 function harness({ live = true } = {}) {
   installDom();
@@ -94,7 +94,7 @@ describe("console multiplexer", () => {
     submit(form);
     assert.deepEqual(sent, []);
 
-    consoleView.setState({ ...RUNNING, phase: "replay", replaying: true });
+    consoleView.setState({ ...RUNNING, phase: "replay" });
     assert.equal(input.disabled, true);
 
     /* The machine runs again: the line is back, and what was typed with it. */

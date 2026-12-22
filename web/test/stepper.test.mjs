@@ -34,7 +34,7 @@ function harness({ sends = true, fresh = true } = {}) {
   };
   const sent = [];
   const notices = [];
-  const state = { phase: "idle", paused: false, replaying: false, pending: null, halt: null };
+  const state = { phase: "idle", paused: false, pending: null, halt: null };
 
   const view = createStepper({
     ...nodes,
@@ -49,7 +49,7 @@ function harness({ sends = true, fresh = true } = {}) {
     onNotice: (message) => notices.push(message),
   });
 
-  /* main.mjs's rule: anything the wire reports answers the request in
+  /* session.mjs's rule: anything the wire reports answers the request in
      flight, so this is also what re-arms a control. */
   const at = (patch) => {
     Object.assign(state, patch, { pending: null });
@@ -100,18 +100,16 @@ describe("stepper", () => {
 
     for (const phase of PHASES) {
       for (const paused of [false, true]) {
-        for (const replaying of [false, true]) {
-          for (const pending of [null, "advance"]) {
-            for (const halt of [null, { cmd: "run" }]) {
-              kit.view.setState({ phase, paused, replaying, pending, halt });
-              /* A paused machine is a running one stopped where the reader
-                 asked, which is exactly when stepping is wanted; one the
-                 bridge holds for a command is refused a second. */
-              const live = phase === "running" && !replaying && !pending && !halt;
-              const where = `${phase} paused=${paused} replay=${replaying} pending=${pending} halt=${Boolean(halt)}`;
-              for (const name of DRIVERS) assert.equal(kit[name].disabled, !live, `${name} ${where}`);
-              assert.equal(kit.abortButton.hidden, !halt, `abort ${where}`);
-            }
+        for (const pending of [null, "advance"]) {
+          for (const halt of [null, { cmd: "run" }]) {
+            kit.view.setState({ phase, paused, pending, halt });
+            /* A paused machine is a running one stopped where the reader
+               asked, which is exactly when stepping is wanted; one the
+               bridge holds for a command is refused a second. */
+            const live = phase === "running" && !pending && !halt;
+            const where = `${phase} paused=${paused} pending=${pending} halt=${Boolean(halt)}`;
+            for (const name of DRIVERS) assert.equal(kit[name].disabled, !live, `${name} ${where}`);
+            assert.equal(kit.abortButton.hidden, !halt, `abort ${where}`);
           }
         }
       }
@@ -134,7 +132,7 @@ describe("stepper", () => {
     kit.view.setStops(CATALOGUE);
     kit.pick.value = "bind";
 
-    kit.at({ phase: "replay", replaying: true });
+    kit.at({ phase: "replay" });
     for (const name of DRIVERS) fire(kit[name], "click");
     assert.deepEqual(kit.sent, []);
   });
@@ -412,7 +410,7 @@ describe("stepper", () => {
     fire(kit.autoButton, "click");
     kit.view.say("정지 · bind");
 
-    kit.view.reset();
+    kit.view.newRun();
     assert.equal(kit.note.textContent, "");
     assert.equal(kit.note.hidden, true);
     assert.equal(kit.autoButton.getAttribute("aria-pressed"), "false");

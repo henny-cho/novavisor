@@ -104,17 +104,6 @@ const STOP_NAMES = [
   },
 ];
 
-/* The other half of the same contract, and it belongs where the snapshot
-   is routed rather than where the picker is built. */
-const STOP_ROUTING = [
-  {
-    selector:
-      "Program:not(:has(CallExpression[callee.property.name='setStops'][arguments.0.object.name='topo'][arguments.0.property.name='stops']))",
-    message:
-      "the stop choices come from the bridge: the client has to hand topo.stops to the stepper, or the controls stop following what the run actually accepts.",
-  },
-];
-
 const restricted = (...rules) => ({
   "no-restricted-syntax": ["error", ...rules],
 });
@@ -210,7 +199,7 @@ export default [
   },
   {
     name: "workbench/stop-routing",
-    files: ["workbench/js/main.mjs"],
-    rules: restricted(...EVERY_MODULE, ...STOP_NAMES, ...STOP_ROUTING),
+    files: ["workbench/js/main.mjs", "workbench/js/session.mjs"],
+    rules: restricted(...EVERY_MODULE, ...STOP_NAMES),
   },
 ];

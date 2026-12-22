@@ -170,6 +170,11 @@ class Element {
     return kin[kin.indexOf(this) + step] ?? null;
   }
 
+  /* A picker's choices; no other element has them. */
+  get options() {
+    return this.tagName === "SELECT" ? this.elementChildren : undefined;
+  }
+
   append(...nodes) {
     for (const node of nodes) {
       node.parentNode = this;
@@ -179,6 +184,10 @@ class Element {
         this.value = node.value;
       }
     }
+  }
+
+  remove() {
+    this.parentNode?.removeChild(this);
   }
 
   removeChild(node) {
@@ -248,6 +257,7 @@ class Canvas extends Element {
 
 class Document {
   constructor() {
+    this.documentElement = new Element("html");
     this.body = new Element("body");
     this.pending = null;
   }
@@ -258,6 +268,19 @@ class Document {
      when one does. */
   failOn(tag, error) {
     this.pending = { tag, error };
+  }
+
+  getElementById(id) {
+    return walk(this.documentElement).find((node) => node.id === id) ?? null;
+  }
+
+  /* `.class[data-name]`, the one shape a module asks the page for. */
+  querySelectorAll(selector) {
+    const [, className, field] = /^\.([\w-]+)\[data-([a-z]+)\]$/u.exec(selector) ?? [];
+    if (!className) throw new Error(`unsupported selector: ${selector}`);
+    return walk(this.documentElement).filter(
+      (node) => node.classes.has(className) && field in node.dataset,
+    );
   }
 
   createTextNode(data) {
@@ -317,6 +340,35 @@ export function installDom() {
   return document;
 }
 
+const TAG = /<(\/?)([a-z][a-z0-9]*)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*>([^<]*)/gu;
+const ATTRIBUTE = /([\w-]+)(?:="([^"]*)")?/gu;
+const CHILDLESS = new Set(["input", "link", "meta"]);
+
+/* The document as it ships, so a module reaching for an element finds the
+   one the page has, or none. */
+export function installPage(html) {
+  const document = installDom();
+  let at = document.documentElement;
+  for (const [, closing, tag, attributes, text] of html.replace(/<!--[^]*?-->/gu, "").matchAll(TAG)) {
+    if (closing) {
+      at = at.parentNode ?? at;
+      continue;
+    }
+    const node = tag === "html" ? at : document.createElement(tag);
+    for (const [, name, value = ""] of attributes.matchAll(ATTRIBUTE)) {
+      if (name === "class") node.className = value;
+      else if (name === "id" || name === "hidden") node[name] = value || true;
+      else if (name.startsWith("data-")) node.dataset[name.slice(5).replace(/-(.)/gu, (_, c) => c.toUpperCase())] = value;
+      else node.setAttribute(name, value);
+    }
+    node.own = text.trim();
+    if (node === at) continue;
+    at.append(node);
+    if (!CHILDLESS.has(tag)) at = node;
+  }
+  return document;
+}
+
 export const element = (tag) => globalThis.document.createElement(tag);
 
 /* What a listener the module registered would receive. */
@@ -341,7 +393,7 @@ export function gesture(fields = {}) {
 
 export function walk(node, seen = []) {
   seen.push(node);
-  for (const child of node.children) walk(child, seen);
+  for (const child of node.elementChildren) walk(child, seen);
   return seen;
 }
 

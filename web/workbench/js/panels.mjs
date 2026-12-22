@@ -691,9 +691,10 @@ export function createPanels({ tabs, host }) {
       sync(); /* a rebuilt strip starts with every body hidden */
       renderAll(); /* owner labels may resolve without a new frame */
     },
-    clearAll() {
+    newRun() {
       latest.clear();
       moved.clear();
+      unread = new Set();
       reference = null; /* it named a mark in a run that is over */
       ctxSlot = 0; /* the new run may not have the old slot */
       renderAll();

@@ -143,7 +143,7 @@ export function createEvents({ list, filters, resetButton, clearButton }) {
     });
   }
 
-  function clearAll() {
+  function newSession() {
     stream.clear();
     placeholder();
   }
@@ -153,8 +153,8 @@ export function createEvents({ list, filters, resetButton, clearButton }) {
     for (const chip of chips.values()) chip.setAttribute("aria-pressed", "true");
     refresh();
   });
-  clearButton.addEventListener("click", clearAll);
+  clearButton.addEventListener("click", newSession);
 
   placeholder();
-  return { setBadges, addEvent, addNotice, settle, clearAll, narrow, cutAt };
+  return { setBadges, addEvent, addNotice, settle, newSession, narrow, cutAt };
 }

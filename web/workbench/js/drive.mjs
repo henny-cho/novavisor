@@ -97,11 +97,16 @@ export function createDrive({ root, note, send }) {
     for (const op of world.ops) renderOp(root, op, world.guests);
   }
 
+  function sayContract() {
+    note.classList.remove("bad");
+    note.textContent = contract || "이 실행은 명령을 받지 않는다";
+  }
+
   return {
     /* The shared control state: the rows stay readable in a replay, the
        buttons that would ask the machine for something do not. */
     setState(state) {
-      live = String(state.phase) === "running" && !state.replaying;
+      live = String(state.phase) === "running";
       for (const control of buttons) control.disabled = !live;
     },
 
@@ -128,11 +133,12 @@ export function createDrive({ root, note, send }) {
       world = next;
       contract = world ? `≤${usText(world.period)} · ${world.slots}칸` : "";
       root.hidden = !world;
-      note.classList.remove("bad");
-      note.textContent = contract || "이 실행은 명령을 받지 않는다";
+      sayContract();
       render();
     },
 
+    /* The verdict beside the contract was the last run's. */
+    newRun: sayContract,
 
     /* EL2's own verdict, shown beside the wait. Trailing zero arguments are
        dropped and interior ones kept: `spi 0 33` names VM 0. */

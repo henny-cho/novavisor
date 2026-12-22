@@ -221,7 +221,7 @@ describe("timeline cursor", () => {
     timeline.select(1);
     timeline.play();
 
-    timeline.reset();
+    timeline.newRun();
     assert.equal(timeline.isPlaying(), false);
 
     /* The same timestamps arrive again. A kept cursor would recognise

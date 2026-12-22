@@ -452,7 +452,9 @@ Reading the ELF is not one of them: symbol addresses and DWARF layouts are a
 build input, read by `novakit/image/elfsym.py`.
 
 UI modules (`web/workbench/js/`): `main.mjs` (wiring), `net.mjs`
-(reconnect + seq dedup), `topology.mjs` (the launch group and the guest
+(reconnect + seq dedup), `session.mjs` (what a frame means to the page, and
+when the views start over), `header.mjs` (the top bar), `readout.mjs` (the
+line under the time axis), `topology.mjs` (the launch group and the guest
 rail), `stepper.mjs` (the stop picker and the three ways to reach one),
 `console.mjs`, `cards.mjs`, `events.mjs`, `panels.mjs` (the panel
 drawers), `board.mjs` (the machine drawn as layers), `memory.mjs` (what

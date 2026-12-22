@@ -34,61 +34,6 @@ class ProtocolVersionTest(unittest.TestCase):
         self.assertEqual(int(client.group(1)), protocol.PROTOCOL_VERSION)
 
 
-class FailureVisibilityTest(unittest.TestCase):
-    def setUp(self):
-        self.main = (UI / "js" / "main.mjs").read_text()
-        found = re.search(r"function onEvent\(.*?\n}\n\nfunction onFrame", self.main, re.S)
-        self.assertIsNotNone(found, "life handler not found")
-        self.life = found.group(0)
-
-    def life_case(self, phase: str) -> str:
-        found = re.search(
-            rf'case "{re.escape(phase)}":(.*?)(?=\n    case |\n    default:)',
-            self.life,
-            re.S,
-        )
-        self.assertIsNotNone(found, f"life phase is not visible: {phase}")
-        return found.group(1)
-
-    def test_critical_failures_keep_their_error(self):
-        for phase in ("task-failed", "recording-failed", "snapshot-unavailable"):
-            with self.subTest(phase=phase):
-                block = self.life_case(phase)
-                self.assertIn("data.error", block)
-                self.assertIn('severity: "CRIT"', block)
-
-    def test_warnings_name_their_target(self):
-        expected = {"stop-failed": "data.target"}
-        for phase, field in expected.items():
-            with self.subTest(phase=phase):
-                block = self.life_case(phase)
-                self.assertIn(field, block)
-                self.assertIn('severity: "WARN"', block)
-
-    def test_unknown_lifecycle_details_are_not_dimmed_away(self):
-        fallback = re.search(r"\n    default:(.*?)\n  }\n}", self.life, re.S)
-        self.assertIsNotNone(fallback, "life fallback not found")
-        self.assertIn("lifeDetail(data)", fallback.group(1))
-        self.assertNotIn("dim: true", fallback.group(1))
-
-    def test_a_failed_verify_says_how_far_it_got(self):
-        """The pass badge carries the pair already; without it a failure
-        says something broke and not how much of the scenario ran."""
-        block = self.life_case("verify-fail")
-        self.assertIn("data.carried", block)
-        self.assertIn("data.total", block)
-
-    def test_a_stop_names_the_core_it_was_taken_on(self):
-        """The other cores were somewhere else, so a stop on an SMP
-        machine is evidence about one of them."""
-        self.assertIn("stop.thread", self.life_case("stopped"))
-
-    def test_every_view_tab_is_live(self):
-        tabs = re.findall(r'<button class="vtab".*?</button>', (UI / "index.html").read_text(), re.S)
-        self.assertTrue(tabs)
-        self.assertTrue(all("disabled" not in tab for tab in tabs))
-
-
 class UiStructureTest(unittest.TestCase):
     def test_every_referenced_asset_exists(self):
         index = UI / "index.html"
@@ -112,16 +57,7 @@ VIEW_HEADER = re.compile(r'<div class="view-h">(.*?)</div>\s*<div class="board"'
 
 
 class MemoryViewTest(unittest.TestCase):
-    """What the map is joined to: the tab that switches to it, and the
-    manifest it reads."""
-
-    def test_every_view_a_tab_names_is_built(self):
-        # A tab pointing at nothing hides the current view and shows no
-        # other; the switch is the one place both names have to agree.
-        named = set(re.findall(r'data-view="(\w+)"', (UI / "index.html").read_text()))
-        table = re.search(r"const VIEWS = \{(.*?)\n\};", (UI / "js" / "main.mjs").read_text(), re.S)
-        self.assertIsNotNone(table, "view table not found")
-        self.assertEqual(named, set(re.findall(r"^  (\w+):", table.group(1), re.M)))
+    """What the map is joined to: the manifest it reads."""
 
     def test_the_map_reads_only_published_topics(self):
         # The map is static under a run; what a stream is allowed to do
@@ -239,16 +175,7 @@ class StepperTest(unittest.TestCase):
 
     def setUp(self):
         self.html = (UI / "index.html").read_text()
-        self.main = (UI / "js" / "main.mjs").read_text()
         self.css = (UI / "css" / "workbench.css").read_text()
-
-    def test_every_element_the_script_reaches_for_exists(self):
-        """A `ref()` that finds nothing throws on the first click, and
-        the header looks fine until then."""
-        ids = set(re.findall(r'\bid="([\w-]+)"', self.html))
-        for name in re.findall(r'\bref\("([\w-]+)"\)', self.main):
-            with self.subTest(id=name):
-                self.assertIn(name, ids)
 
     def grades(self) -> set[str]:
         """Every grade the bridge can put on an edge, asked of the bridge.
@@ -285,29 +212,6 @@ class StepperTest(unittest.TestCase):
                 # A swatch with no rule of its own is the base stroke,
                 # which is another grade's swatch.
                 self.assertIn(f".lg i.{grade}", self.css)
-
-    def test_a_stop_reaches_the_board_as_measurement(self):
-        """The stop carries the event's own argument registers, so the
-        board states them rather than describing how closely it looked."""
-        self.assertIn("boardView.stopped(ts, stop)", self.main)
-        board = (UI / "js" / "board.mjs").read_text()
-        self.assertRegex(board, r"function stopped\(ts, data\)")
-        self.assertIn("stopped,", board)
-
-
-class ConsoleReachTest(unittest.TestCase):
-    """One event, two readers, one parser."""
-
-    def test_a_classified_event_reaches_the_board_as_well_as_the_log(self):
-        # A path whose only evidence is a console line stays dark unless
-        # the board is handed the event, and nothing about the screen
-        # says why.
-        main = (UI / "js" / "main.mjs").read_text()
-        block = re.search(r'case "ev":(.*?)break;', main, re.S)
-        self.assertIsNotNone(block, "no console-event case in the frame dispatch")
-        self.assertIn("events.addEvent", block.group(1))
-        self.assertIn("boardView.note", block.group(1))
-
 
 PULSE_RULE = re.compile(r"\.edge\.([\w-]+)\s*\{\s*animation:\s*([\w-]+)")
 KEYFRAMES = re.compile(r"@keyframes\s+([\w-]+)")
@@ -475,7 +379,7 @@ class DriveViewTest(unittest.TestCase):
     """What the one panel that acts on the machine is joined to.
 
     The node tests press its controls; left here are the joins they cannot see from inside the
-    page: the firmware's opcode vocabulary, and the verdict's routing and style.
+    page: the firmware's opcode vocabulary, and the verdict's style.
     """
 
     def test_the_panel_holds_no_opcode_at_all(self):
@@ -486,9 +390,5 @@ class DriveViewTest(unittest.TestCase):
         self.assertEqual(set(re.findall(r'issue\("(\w+)"', source)), set())
         self.assertNotRegex(source, r"const (LABEL|ACTION)\s*=")
 
-    def test_the_verdict_reaches_the_panel_and_can_be_read_as_one(self):
-        # EL2 answers with a trace record like everything else it says;
-        # unrouted it never arrives at all, and a refusal drawn like an
-        # acceptance is a verdict nobody can read.
-        self.assertRegex((UI / "js" / "main.mjs").read_text(), r"drive\.answered\(data\.command\)")
+    def test_a_refusal_has_a_style_of_its_own(self):
         self.assertRegex((UI / "css" / "workbench.css").read_text(), r"\.dnote\.bad")
