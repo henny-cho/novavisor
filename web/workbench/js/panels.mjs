@@ -3,6 +3,7 @@
    and drawers toggle independently; only visible ones a change feeds render. */
 
 import { clear, el, elapsed, enumName, micros, signed, stamp } from "./format.mjs";
+import { loadJson, save } from "./primitives/stored.mjs";
 import {
   BareCell,
   Cell,
@@ -32,9 +33,6 @@ export function createPanels({ tabs, host }) {
      it came from. Beside `latest` because the two are read together and
      never apart — that pairing is the whole design here. */
   const moved = new Map();
-  /* Topics the run had not read yet at the point the reader is looking
-     at. Empty live, where the only point is now. */
-  let unread = new Set();
   const visible = new Set(); // drawers switched on; screen order is drawer order
   const dirty = new Set(); // drawers whose topics changed since the last settle
   let timers = {};
@@ -49,34 +47,19 @@ export function createPanels({ tabs, host }) {
      arrives, so a choice filtered out before then would not survive a
      reload. Nothing stored is a reader who has never chosen. */
   function restore() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(OPEN_KEY) || "null");
-      if (!Array.isArray(saved)) return ["sched"];
-      return saved.filter((id) => bodies.has(id));
-    } catch (error) {
-      return ["sched"];
-    }
+    const saved = loadJson(OPEN_KEY);
+    return Array.isArray(saved) ? saved.filter((id) => bodies.has(id)) : ["sched"];
   }
 
   function remember() {
-    try {
-      localStorage.setItem(OPEN_KEY, JSON.stringify([...visible]));
-    } catch {
-      /* private mode: the choice simply lasts this session */
-    }
+    save(OPEN_KEY, JSON.stringify([...visible]));
   }
 
   /* The only way into a reading. There is deliberately no accessor
      that hands back a bare value: one existed, every renderer used it,
      and the mask arrived at the panel with nowhere to be applied. */
   const at = (topic) =>
-    unread.has(topic)
-      ? /* The run had not read this yet at the point the reader is
-           looking at. `latest` still holds the later value, so moving
-           the cursor forward costs nothing — but that value must not be
-           what the panel draws here. */
-        new Cursor(undefined, undefined)
-      : new Cursor(latest.get(topic)?.value, moved.get(topic), counterWords(topic));
+    new Cursor(latest.get(topic)?.value, moved.get(topic), counterWords(topic));
 
   /* How a topic's counter values read, in the manifest's own words: a
      stamp is an instant against the header's reference, a duration is the
@@ -669,17 +652,22 @@ export function createPanels({ tabs, host }) {
       reference = next;
       renderAll();
     },
-    /* Topics with no reading at the cursor: held rather than cleared, so the
-       cursor moves for free, and drawn as unread so no later value shows. */
+    /* Topics the run had not read yet at the cursor, dropped so no later value
+       shows at that moment. A seek forward republishes what it has. */
     setUnread(topics) {
-      unread = new Set(Array.isArray(topics) ? topics : []);
-      for (const id of visible) dirty.add(id);
+      for (const topic of topics) {
+        if (!latest.delete(topic)) continue;
+        moved.delete(topic);
+        for (const id of interest.get(topic) ?? []) if (visible.has(id)) dirty.add(id);
+      }
     },
     /* A delta belongs to the pair of stops it was measured across, so
        resuming retires it rather than leaving a stale count on a tab. */
     clearMoved() {
+      if (!moved.size) return;
       moved.clear();
       markMoved();
+      renderAll();
     },
     setTopology(topo) {
       timers = topo.timers && typeof topo.timers === "object" ? topo.timers : {};
@@ -694,7 +682,6 @@ export function createPanels({ tabs, host }) {
     newRun() {
       latest.clear();
       moved.clear();
-      unread = new Set();
       reference = null; /* it named a mark in a run that is over */
       ctxSlot = 0; /* the new run may not have the old slot */
       renderAll();

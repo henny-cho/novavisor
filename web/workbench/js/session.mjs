@@ -423,8 +423,7 @@ export function createSession({ views, ask }) {
       case "cursor":
         terminal.cutAt(data.wire ?? null);
         events.cutAt(data.wire ?? null);
-        panels.setUnread(data.unread);
-        board.setUnread(data.unread);
+        for (const view of readers) view.setUnread(data.unread || []);
         break;
       /* One carried step of a --verify run; index is 1-based. The kind
          travels with it, so a step this build does not know still reads as
@@ -471,21 +470,17 @@ export function createSession({ views, ask }) {
   }
 
   /* Walk what actually went down a path: the board names it, the catalogue
-     says which recorded moments light it, the strip walks the answer.
-     Whether there was anything to walk. */
+     says which recorded moments light it, the strip walks the answer. */
   function tour(edge) {
     const ids = stopsOf().filter((stop) => stop.edge === edge).map((stop) => stop.id);
     if (!ids.length) {
       readout.say(`${edge} — 이 경로를 기록하는 훅이 없습니다`);
-      return false;
-    }
-    if (!timeline.tour(ids, edge)) {
+    } else if (!timeline.tour(ids)) {
       readout.say(`${edge} — 아직 기록된 통과가 없습니다`);
-      return false;
+    } else {
+      readout.say(`투어 · ${edge} — 녹화된 순서 재생 중`);
+      events.addNotice(latestTs, `경로 투어 — ${edge}`);
     }
-    readout.say(`투어 · ${edge} — 녹화된 순서 재생 중`);
-    events.addNotice(latestTs, `경로 투어 — ${edge}`);
-    return true;
   }
 
   /* A mark and a stop point are one fact, so this goes the way the picker

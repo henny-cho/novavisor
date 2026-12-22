@@ -116,7 +116,7 @@ describe("panel drawer", () => {
   });
 
   it("counts the moved leaves on the tab, so a shut drawer says to open", () => {
-    const { panels, tabs } = harness();
+    const { panels, tabs, host } = harness();
     panels.apply(SCHED);
     panels.settle();
 
@@ -128,6 +128,7 @@ describe("panel drawer", () => {
     panels.clearMoved();
     assert.equal(find(chip, "tmoved").textContent, "");
     assert.equal(chip.classes.has("moved"), false);
+    assert.deepEqual(findAll(host, "moved"), [], "the cells still carried the mark");
   });
 
   it("draws nothing for a topic the run had not read yet", () => {
@@ -137,10 +138,10 @@ describe("panel drawer", () => {
 
     panels.setUnread(["sched.cpu"]);
     panels.settle();
-    assert.deepEqual(rowsOf(findAll(host, "ptable")[0]), []);
+    assert.deepEqual(findAll(host, "ptable").flatMap(rowsOf), []);
 
-    /* Held rather than dropped: moving the cursor back costs nothing. */
-    panels.setUnread([]);
+    /* A cursor moved back is answered with what the run had read by then. */
+    panels.apply(SCHED);
     panels.settle();
     assert.equal(rowsOf(findAll(host, "ptable")[0]).length, 2);
   });

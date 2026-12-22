@@ -157,7 +157,8 @@ export function traceDrain(records, from = 1000) {
   };
 }
 
-export const cursor = (wire) => frame("cursor", { wire, unread: [] });
+/* `back` counts frames before this one; the harness knows the clock and turns it into a moment. */
+export const cursor = (back) => frame("cursor", { back, unread: [] });
 
 /* ---------- the memory view ----------
    The walk the bridge answers a probe with: one L0 table, eight L1,

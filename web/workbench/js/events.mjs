@@ -54,7 +54,6 @@ export function createEvents({ list, filters, resetButton, clearButton }) {
     stream.cutTo(ts, (row) => {
       row.hidden = !shows(row);
     });
-    stream.dirty = true;
   }
 
   function makeChip(name) {

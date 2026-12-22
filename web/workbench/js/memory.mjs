@@ -34,9 +34,8 @@ export function createMemory({ pick, form, input, note, body, request }) {
   let regimes = [];
   let chosen = null;
   let shown = null; /* the last answer, for the regime it was asked about */
-  let streams = []; /* the stream table as last polled */
   let told = false; /* whether this run has said anything about its regimes */
-  const readings = new Map(); /* topic -> values, for the topic a walk is dated by */
+  const readings = new Map(); /* topic -> values, as last polled */
   let counterHz = 0;
   /* The two pieces a live frame can move, as slots the answer left
      behind. Written at answer time; a batch only ever touches these two,
@@ -121,6 +120,7 @@ export function createMemory({ pick, form, input, note, body, request }) {
      tables has one answer. */
   function renderStreams(regime, into) {
     const root = regime?.root;
+    const streams = readings.get("smmu.stream") ?? [];
     const mine = streams.filter((entry) => entry.root === root);
     const shut = streams.filter((entry) => entry.state === "abort");
     if (!mine.length && !shut.length) return;
@@ -316,7 +316,6 @@ export function createMemory({ pick, form, input, note, body, request }) {
       regimes = [];
       chosen = null;
       shown = null;
-      streams = [];
       told = false;
       readings.clear();
       touched = false;
@@ -366,8 +365,12 @@ export function createMemory({ pick, form, input, note, body, request }) {
       const values = frame.data?.values;
       if (!Array.isArray(values)) return;
       readings.set(frame.topic, values);
-      if (frame.topic === "smmu.stream") streams = values;
       touched = true;
+    },
+
+    /* As every view of a moment: nothing read later than the cursor stays. */
+    setUnread(topics) {
+      for (const topic of topics) if (readings.delete(topic)) touched = true;
     },
 
     /* End of a flush window: only the live sections move, inside the

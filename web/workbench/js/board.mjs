@@ -3,6 +3,7 @@
    `topo.board`, and what is not observed says so rather than being guessed. */
 
 import { accentOf, clear, el, enumName, stamp, vmAccent } from "./format.mjs";
+import { load, save } from "./primitives/stored.mjs";
 import { observationOf } from "./world.mjs";
 
 const SIZE_KEY = "nv-wb-view-h";
@@ -93,7 +94,6 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
   let userSized = false;
   let fitting = false;
 
-  const value = (topic) => latest.get(topic);
   const folded = () => view.classList.contains("folded");
   /* How coarse a sample is, and whether anything holds a run to it,
      both belong to the manifests that know. A value on screen with no
@@ -116,11 +116,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     const next = Math.round(Math.min(max, Math.max(MIN_HEIGHT, px)));
     view.style.setProperty("--wb-view", `${next}px`);
     if (persist) {
-      try {
-        localStorage.setItem(SIZE_KEY, String(next));
-      } catch {
-        /* private mode: the size simply does not persist */
-      }
+      save(SIZE_KEY, String(next));
     }
     drawOverlay();
   }
@@ -151,11 +147,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     foldButton.textContent = on ? "펼치기" : "접기";
     foldButton.setAttribute("aria-expanded", String(!on));
     if (persist) {
-      try {
-        localStorage.setItem(FOLD_KEY, on ? "1" : "");
-      } catch {
-        /* private mode */
-      }
+      save(FOLD_KEY, on ? "1" : "");
     }
     if (!on) {
       /* Everything was measured at zero while the body was hidden. */
@@ -623,7 +615,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
      rows, because eight lines saying the same thing hide the one thing
      they have in common. */
   function layer(title, caption, className) {
-    const label = el("div", `layer-label${className === "live" ? " live" : ""}`, title);
+    const label = el("div", "layer-label", title);
     label.append(el("small", "", caption));
     const band = el("div", `band${className ? ` ${className}` : ""}`);
     bands.append(label, band);
@@ -981,11 +973,10 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
   /* Rebuild only when the machine or the guest set changed; every tick
      after that writes text into the nodes this left behind. */
   function build() {
+    if (focused) setFocus(null); /* the log was narrowed for a block about to go */
     clear(bands);
     bands.append(wires);
     live = { anchors: [] };
-    focused = null;
-    bands.classList.remove("focusing");
     if (!topology?.board) {
       bands.append(el("div", "empty", "보드 정보를 기다리는 중입니다."));
       return;
@@ -1022,8 +1013,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
      which core each wire lands on. Refreshing it here lets a paint tell
      whether the wires need touching at all, so twenty identical
      scheduler samples a second redraw nothing. */
-  function residency() {
-    const resident = value("vgic.resident") || [];
+  function residency(resident = []) {
     const next = new Map(); // vcpu slot -> cpu index
     const parts = [];
     resident.forEach((slot, index) => {
@@ -1049,27 +1039,23 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     }
   }
 
-  function renderRoutes() {
-    const cpus = value("sched.cpu") || [];
-    const resident = value("vgic.resident") || [];
+  function renderRoutes(cpus = [], resident = [], online = []) {
     (live.routes || []).forEach((entry, index) => {
       const cpu = cpus[index];
       const current = present(resident[index]) ? Number(resident[index]) : null;
-      const online = (value("smp.online") || [])[index];
       entry.route.classList.toggle("idle", current === null);
       put(entry.who, current === null ? "—" : `vm${vmOfSlot(current)}.s${current}`);
       put(
         entry.state,
         /* A core holding no vCPU waits in its idle loop; nothing else empties it. */
-        current === null ? (online === false ? "offline" : "idle — 대기 중") : "RUN",
+        current === null ? (online[index] === false ? "offline" : "idle — 대기 중") : "RUN",
       );
       const fp = cpu && present(cpu.fp) ? `FP s${cpu.fp}` : "FP —";
       put(entry.detail, `${fp}${cpu?.fp_trap ? " · trap" : ""}`);
     });
   }
 
-  function renderGuestMeta() {
-    const generation = value("vm.generation") || [];
+  function renderGuestMeta(generation = []) {
     for (const entry of live.guests || []) {
       const { guest } = entry;
       const bits = [`vm${guest.slot}`];
@@ -1083,9 +1069,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
      Falling back to the published power state would substitute a
      different fact under the same word — the Scheduler panel keeps the
      two in separate columns, which is where the comparison belongs. */
-  function renderVcpus() {
-    const run = value("sched.run") || [];
-    const affinity = value("sched.affinity") || [];
+  function renderVcpus(run = [], affinity = []) {
     for (const entry of live.guests || []) {
       for (const vcpu of entry.vcpus) {
         const cpu = where.get(vcpu.slot);
@@ -1106,11 +1090,11 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
   }
 
   /* One line per vCPU, at most two — see the chip's two prebuilt rows. */
-  function trapText() {
+  function trapText(syndromes) {
     /* The bridge splits the class out of the syndrome, so no bit
        position is written here and no name is invented. */
     const seen = [];
-    (value("ctx.syndrome") || []).forEach((entry, slot) => {
+    syndromes.forEach((entry, slot) => {
       if (entry) seen.push({ slot, ec: entry.ec, far: entry.far });
     });
     if (!seen.length) return { lines: ["트랩 관측 없음"], title: "" };
@@ -1144,10 +1128,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     invalidate();
   }
 
-  function renderLrs() {
-    const inflight = value("vgic.lr") || [];
-    const capacity = Number(value("vgic.capacity")) || 0;
-    const resident = value("vgic.resident") || [];
+  function renderLrs(inflight = [], capacity = 0, resident = []) {
     for (const entry of live.guests || []) {
       for (const vcpu of entry.vcpus) {
         fitCells(vcpu, capacity);
@@ -1179,12 +1160,10 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     }
   }
 
-  function renderVgic() {
-    const capacity = Number(value("vgic.capacity")) || 0;
-    const carried = (value("vgic.lr") || []).reduce((sum, list) => sum + list.length, 0);
+  function renderVgic(token = [], capacity = 0, dist = [], inflight = []) {
+    const carried = inflight.reduce((sum, list) => sum + list.length, 0);
     /* The distributor arrives as the interrupts its bitmaps name, so a
        VM with something pending reads as those INTIDs. */
-    const dist = value("vgic.dist") || [];
     const pending = dist
       .map((vm, index) => ({ index, intids: vm?.pending || [] }))
       .filter((vm) => vm.intids.length)
@@ -1193,7 +1172,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
        refill() moves the token out, so this and the in-flight count
        never double-count the same interrupt: together they read as one
        journey, distributor then register. */
-    const posted = (value("vgic.token") || []).reduce((sum, list) => sum + list.length, 0);
+    const posted = token.reduce((sum, list) => sum + list.length, 0);
     put(
       live.chips.vgic,
       capacity
@@ -1206,8 +1185,8 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     );
   }
 
-  function renderTrap() {
-    const { lines, title } = trapText();
+  function renderTrap(syndromes = []) {
+    const { lines, title } = trapText(syndromes);
     const [first, brk, second] = live.trapLines;
     const more = lines.length > 1;
     put(first, lines[0] || "");
@@ -1221,13 +1200,11 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     if (chip.title !== tip) chip.title = tip;
   }
 
-  function renderSched() {
-    const slice = value("sched.slice");
+  function renderSched(slice) {
     put(live.chips.sched, present(slice) ? `RR · slice ${slice} ticks` : "RR");
   }
 
-  function renderTimer() {
-    const heads = value("timer.queue") || [];
+  function renderTimer(heads = []) {
     const timers = topology?.timers || {};
     /* Per core, the timer it fires next as the image names it, without the namespaces a chip has no room for. */
     const next = heads.map(
@@ -1236,8 +1213,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     put(live.chips.timer, next.length ? next.join(" · ") : "타이머 관측 없음");
   }
 
-  function renderVuart() {
-    const uarts = value("dev.uart") || [];
+  function renderVuart(uarts = []) {
     const busy = uarts
       .map((uart, vm) => ({ vm, count: Number(uart?.count) || 0 }))
       .filter((entry) => entry.count > 0);
@@ -1247,8 +1223,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     );
   }
 
-  function renderIvc() {
-    const page = value("ivc.page");
+  function renderIvc(page) {
     if (!page) {
       put(live.chips.ivc, "IVC 관측 없음");
       return;
@@ -1261,10 +1236,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     put(live.chips.ivc, rings.join(" · "));
   }
 
-  function renderCores() {
-    const cpus = value("sched.cpu") || [];
-    const online = value("smp.online") || [];
-    const programmed = value("timer.programmed") || [];
+  function renderCores(cpus = [], programmed = [], online = []) {
     (live.cores || []).forEach((entry, index) => {
       const cpu = cpus[index] || {};
       const resident = [...where.entries()].find(([, at]) => at === index);
@@ -1283,8 +1255,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     });
   }
 
-  function renderDevices() {
-    const state = value("dev.dma");
+  function renderDevices(state) {
     const owned = present(state?.owner);
     for (const device of live.devices || []) {
       device.node.classList.toggle("unused", !owned);
@@ -1299,22 +1270,23 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     }
   }
 
-  /* Every section a snapshot can repaint: what redraws it, and the
-     S-layer topics whose arrival dirties it. Twenty scheduler samples a
-     second must not rewrite the address strip, so a new value means a
-     new entry here — never widening an existing one. */
+  const RESIDENCY = "vgic.resident"; /* drawn as `where`: named by those two for the repaint alone */
+
+  /* Every section a snapshot can repaint, and the topics whose arrival
+     dirties it, handed to its painter in the order named here. A section
+     drawing something new names it; one naming more repaints for nothing. */
   const painters = {
     routes: { render: renderRoutes, topics: ["sched.cpu", "vgic.resident", "smp.online"] },
     guests: { render: renderGuestMeta, topics: ["vm.generation"] },
-    vcpus: { render: renderVcpus, topics: ["vgic.resident", "sched.run", "sched.affinity"] },
+    vcpus: { render: renderVcpus, topics: ["sched.run", "sched.affinity", RESIDENCY] },
     trap: { render: renderTrap, topics: ["ctx.syndrome"] },
     sched: { render: renderSched, topics: ["sched.slice"] },
     timer: { render: renderTimer, topics: ["timer.queue"] },
     vuart: { render: renderVuart, topics: ["dev.uart"] },
     ivc: { render: renderIvc, topics: ["ivc.page"] },
-    cores: { render: renderCores, topics: ["sched.cpu", "vgic.resident", "timer.programmed", "smp.online"] },
+    cores: { render: renderCores, topics: ["sched.cpu", "timer.programmed", "smp.online", RESIDENCY] },
     lrs: { render: renderLrs, topics: ["vgic.lr", "vgic.capacity", "vgic.resident"] },
-    vgic: { render: renderVgic, topics: ["vgic.token", "vgic.capacity", "vgic.dist"] },
+    vgic: { render: renderVgic, topics: ["vgic.token", "vgic.capacity", "vgic.dist", "vgic.lr"] },
     devices: { render: renderDevices, topics: ["dev.dma"] },
   };
 
@@ -1330,8 +1302,12 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
 
   function paint(sections) {
     if (folded() || !live.routes) return;
-    const moved = residency();
-    for (const name of sections) painters[name].render();
+    const moved = residency(latest.get(RESIDENCY) ?? undefined);
+    for (const name of sections) {
+      const { render, topics } = painters[name];
+      /* None read and read as none draw alike: the painter's own default. */
+      render(...topics.map((topic) => latest.get(topic) ?? undefined));
+    }
     /* A vCPU that is nowhere loses its wire until the next switch-in. */
     if (moved) {
       relink();
@@ -1343,16 +1319,12 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     paint(Object.keys(painters));
   }
 
-  try {
-    const saved = Number(localStorage.getItem(SIZE_KEY));
-    if (saved > 0) {
-      userSized = true;
-      setHeight(saved, false);
-    }
-    if (localStorage.getItem(FOLD_KEY)) setFolded(true, false);
-  } catch {
-    /* private mode: the board opens at its default size */
+  const saved = Number(load(SIZE_KEY));
+  if (saved > 0) {
+    userSized = true;
+    setHeight(saved, false);
   }
+  if (load(FOLD_KEY)) setFolded(true, false);
   if (!folded() && window.innerHeight < SHORT_WINDOW) setFolded(true, false);
 
   /* One listener for the whole overlay rather than one per path: a pulse
@@ -1363,25 +1335,22 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     if (event.target.classList.contains("edge")) event.target.classList.remove(...PULSE);
   });
 
-  /* Click a block to see only what touches it; click the background or
-     press Escape to put everything back. Delegated, so blocks built and
-     rebuilt with the skeleton need no listeners of their own. */
-  bands.addEventListener("click", (event) => {
-    const hit = event.target.closest?.("[data-anchor]");
+  /* Click a block to see only what touches it, a path to walk what went
+     down it, the background or Escape to put everything back. One listener
+     on the skeleton: the wires lie inside it, and a second one would answer
+     the same click again. */
+  bands.tabIndex = -1; /* a click lands the keyboard here, which is where Escape is heard */
+  bands.addEventListener("click", ({ target }) => {
+    const edge = byId.get(target.dataset?.edge);
+    if (edge) {
+      setFocus(edge.from);
+      /* The board knows which path, and nothing of what the trace holds. */
+      onTour?.(edge.id);
+      return;
+    }
+    const hit = target.closest?.("[data-anchor]");
     const id = hit && !hit.classList.contains("band") ? hit.dataset.anchor : null;
     setFocus(id === focused ? null : id);
-  });
-
-  /* Click a path to walk what actually went down it. The board knows
-     which path was clicked and nothing about the trace, so it says so
-     and lets the strip answer — the recorded order lives there, and a
-     second way of reading it here would be a second answer. */
-  wires.addEventListener("click", (event) => {
-    const id = event.target.dataset?.edge;
-    if (!id) return;
-    const edge = byId.get(id);
-    if (edge) setFocus(edge.from);
-    if (onTour) onTour(id);
   });
   view.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && focused) {
@@ -1479,7 +1448,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
        shows at that moment. Absent is every session's starting state, and a
        seek forward republishes what it has. */
     setUnread(topics) {
-      for (const topic of topics || []) {
+      for (const topic of topics) {
         if (!latest.delete(topic)) continue;
         for (const section of dirtiedBy.get(topic) || []) dirty.add(section);
       }

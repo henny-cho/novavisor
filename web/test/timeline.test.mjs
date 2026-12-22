@@ -28,6 +28,7 @@ function harness() {
   const canvas = element("canvas");
   canvas.rect = BOX;
   const followButton = element("button");
+  const playButton = element("button");
   const asked = [];
   const chosen = [];
   const timeline = createTimeline({
@@ -35,11 +36,25 @@ function harness() {
     canvas,
     foldButton: element("button"),
     followButton,
+    playButton,
+    prevButton: element("button"),
+    nextButton: element("button"),
     request: (data) => asked.push(data),
     onSelect: (choice) => chosen.push(choice),
   });
   timeline.setCatalogue(CATALOGUE);
-  return { timeline, asked, chosen, canvas, strip, followButton };
+  const key = (name) => fire(canvas, "keydown", gesture({ key: name }));
+  return {
+    timeline, asked, chosen, canvas, strip, followButton, key,
+    playing: () => playButton.getAttribute("aria-pressed") === "true",
+    press: () => fire(playButton, "click"),
+    /* On the mark at `index`, the walk there forgotten. */
+    pick: (index) => {
+      key("Home");
+      for (let at = 0; at < index; at += 1) key("ArrowRight");
+      chosen.splice(0, chosen.length - 1);
+    },
+  };
 }
 
 const columns = (records) => ({
@@ -75,10 +90,10 @@ const xOf = (ts, window_) => 96 + ((ts - window_.from) / (window_.to - window_.f
 describe("timeline cursor", () => {
   it("announces the chain a selection sits in, not just the mark", (t) => {
     fake(t);
-    const { timeline, chosen } = harness();
+    const { timeline, chosen, pick } = harness();
     timeline.apply(answer(1000, FOUR));
 
-    assert.equal(timeline.select(2), true);
+    pick(2);
     const choice = chosen.at(-1);
     assert.equal(choice.kind, "mark");
     assert.equal(choice.record.id, "bind");
@@ -86,7 +101,6 @@ describe("timeline cursor", () => {
     assert.deepEqual(choice.record.fields, ["lr"]);
     assert.equal(choice.index, 2);
     assert.equal(choice.total, 4);
-    assert.equal(choice.prev.id, "eoi");
     assert.equal(choice.next.id, "eoi");
     /* The gap from the previous mark, in real microseconds. */
     assert.equal(choice.dt, 200);
@@ -94,32 +108,31 @@ describe("timeline cursor", () => {
 
   it("carries what the catalogue says about the mark, halting included", (t) => {
     fake(t);
-    const { timeline, chosen } = harness();
+    const { timeline, chosen, pick } = harness();
     timeline.apply(answer(1000, [{ ts: 0, code: 1 }, { ts: 100, code: 3 }]));
 
     /* A lane with no firmware symbol cannot be a stop, since arming one clears
        every breakpoint; the catalogue says which, and the mark carries it. */
-    timeline.select(0);
+    pick(0);
     assert.equal(chosen.at(-1).record.stop, true);
-    timeline.select(1);
+    pick(1);
     assert.equal(chosen.at(-1).record.stop, false);
   });
 
   it("has no gap to report at the first mark", (t) => {
     fake(t);
-    const { timeline, chosen } = harness();
+    const { timeline, chosen, pick } = harness();
     timeline.apply(answer(1000, FOUR));
 
-    timeline.select(0);
+    pick(0);
     assert.equal(chosen.at(-1).dt, null);
-    assert.equal(chosen.at(-1).prev, null);
   });
 
   it("steps from the record it is on, not from where that record was", (t) => {
     fake(t);
-    const { timeline, chosen } = harness();
+    const { timeline, chosen, key, pick } = harness();
     timeline.apply(answer(1000, FOUR));
-    timeline.select(1); /* the record at 1100 */
+    pick(1); /* the record at 1100 */
     assert.equal(chosen.at(-1).index, 1);
 
     /* A record five seconds on slides the live window past the oldest
@@ -127,7 +140,7 @@ describe("timeline cursor", () => {
        index kept across that would name the record after the wrong one. */
     timeline.apply(answer(5_001_100, [{ ts: 0, code: 1 }]));
 
-    timeline.step(+1);
+    key("ArrowRight");
     const choice = chosen.at(-1);
     assert.equal(choice.record.id, "bind", "stepped from a stale index");
     assert.equal(choice.record.ts, 1300);
@@ -137,28 +150,28 @@ describe("timeline cursor", () => {
 
   it("walks back and forth through the same announcement", (t) => {
     fake(t);
-    const { timeline, chosen } = harness();
+    const { timeline, chosen, key } = harness();
     timeline.apply(answer(1000, FOUR));
 
-    timeline.step(+1); /* nothing picked yet: start at the front */
+    key("ArrowRight"); /* nothing picked yet: start at the front */
     assert.equal(chosen.at(-1).index, 0);
-    timeline.step(+1);
+    key("ArrowRight");
     assert.equal(chosen.at(-1).index, 1);
-    timeline.step(-1);
+    key("ArrowLeft");
     assert.equal(chosen.at(-1).index, 0);
     /* And it does not walk off either end. */
-    timeline.step(-1);
+    key("ArrowLeft");
     assert.equal(chosen.at(-1).index, 0);
   });
 
   it("prints the real gap however fast it is being replayed", (t) => {
     fake(t);
-    const { timeline, chosen } = harness();
+    const { timeline, chosen, playing, press, pick } = harness();
     timeline.apply(answer(1000, FOUR));
-    timeline.select(0);
+    pick(0);
 
-    timeline.play();
-    assert.equal(timeline.isPlaying(), true);
+    press();
+    assert.equal(playing(), true);
     t.mock.timers.tick(89);
     assert.equal(chosen.length, 1, "playback moved before its own floor");
     t.mock.timers.tick(1);
@@ -173,12 +186,12 @@ describe("timeline cursor", () => {
       [null, 100, 200, 400],
     );
     /* The last record is the end of it. */
-    assert.equal(timeline.isPlaying(), false);
+    assert.equal(playing(), false);
   });
 
   it("compresses an idle stretch without compressing what it says", (t) => {
     fake(t);
-    const { timeline, chosen } = harness();
+    const { timeline, chosen, press, pick } = harness();
     /* Two seconds of nothing between the second and third records. */
     timeline.apply(
       answer(1000, [
@@ -187,8 +200,8 @@ describe("timeline cursor", () => {
         { ts: 2_000_100, code: 1 },
       ]),
     );
-    timeline.select(0);
-    timeline.play();
+    pick(0);
+    press();
     t.mock.timers.tick(90);
     assert.equal(chosen.at(-1).record.ts, 1100);
 
@@ -202,13 +215,13 @@ describe("timeline cursor", () => {
 
   it("stops playing where it is asked to", (t) => {
     fake(t);
-    const { timeline, chosen } = harness();
+    const { timeline, chosen, playing, press, pick } = harness();
     timeline.apply(answer(1000, FOUR));
-    timeline.select(0);
-    timeline.play();
+    pick(0);
+    press();
 
-    timeline.stop();
-    assert.equal(timeline.isPlaying(), false);
+    press();
+    assert.equal(playing(), false);
     const settled = chosen.length;
     t.mock.timers.tick(1000);
     assert.equal(chosen.length, settled);
@@ -216,18 +229,18 @@ describe("timeline cursor", () => {
 
   it("drops a selection that a new machine's records cannot mean", (t) => {
     fake(t);
-    const { timeline, chosen } = harness();
+    const { timeline, chosen, key, playing, press, pick } = harness();
     timeline.apply(answer(1000, FOUR));
-    timeline.select(1);
-    timeline.play();
+    pick(1);
+    press();
 
     timeline.newRun();
-    assert.equal(timeline.isPlaying(), false);
+    assert.equal(playing(), false);
 
     /* The same timestamps arrive again. A kept cursor would recognise
        one of them and step to the third; a dropped one starts over. */
     timeline.apply(answer(1000, FOUR));
-    timeline.step(+1);
+    key("ArrowRight");
     assert.equal(chosen.at(-1).index, 0);
   });
 });
@@ -254,11 +267,11 @@ describe("timeline following", () => {
     fake(t);
     const { timeline, strip, followButton } = harness();
 
-    timeline.setFollow(false);
+    fire(followButton, "click");
     assert.equal(strip.dataset.follow, "off");
     assert.equal(followButton.getAttribute("aria-pressed"), "false");
 
-    timeline.setFollow(true);
+    fire(followButton, "click");
     assert.equal(strip.dataset.follow, "on");
     assert.equal(followButton.getAttribute("aria-pressed"), "true");
   });
@@ -267,11 +280,10 @@ describe("timeline following", () => {
 describe("timeline tour", () => {
   it("is a filtered window walked by the one cursor", (t) => {
     fake(t);
-    const { timeline, asked, chosen, strip } = harness();
+    const { timeline, asked, chosen, strip, playing } = harness();
     timeline.note({ span: { from: 1000, to: 9000, n: 40, freq_hz: FREQ } });
 
-    assert.equal(timeline.tour(["bind"], "인젝션"), true);
-    assert.equal(timeline.touringLabel(), "인젝션");
+    assert.equal(timeline.tour(["bind"]), true);
     assert.equal(strip.dataset.follow, "off", "a tour is not the present");
     assert.deepEqual(asked.at(-1), {
       op: "window",
@@ -286,14 +298,40 @@ describe("timeline tour", () => {
     timeline.apply(answer(1000, FOUR, 9000));
     assert.equal(chosen.at(-1).kind, "mark");
     assert.equal(chosen.at(-1).index, 0);
-    assert.equal(timeline.isPlaying(), true);
-    assert.equal(timeline.touringLabel(), null);
+    assert.equal(playing(), true);
+  });
+
+  it("does not start once the reader has moved on from it", (t) => {
+    fake(t);
+    const moves = {
+      "a drag": () => {},
+      "the present": ({ followButton }) => fire(followButton, "click"),
+      "a new run": ({ timeline }) => {
+        timeline.newRun();
+        timeline.note({ span: { from: 1000, to: 9000, n: 40, freq_hz: FREQ } });
+        timeline.apply(answer(1000, FOUR, 9000));
+      },
+    };
+    for (const [how, move] of Object.entries(moves)) {
+      const kit = harness();
+      const { timeline, asked, canvas, playing } = kit;
+      timeline.note({ span: { from: 1000, to: 9000, n: 40, freq_hz: FREQ } });
+      timeline.apply(answer(1000, FOUR, 9000));
+      timeline.tour(["bind"]);
+      move(kit);
+      fire(canvas, "pointerdown", { clientX: 200, clientY: 10, pointerId: 1 });
+      fire(canvas, "pointerup", { clientX: 600, clientY: 10, pointerId: 1 });
+      const { from, to } = asked.at(-1);
+      assert.equal(asked.at(-1).events, undefined, `${how}: the drag asked for nothing`);
+      timeline.apply(answer(from, FOUR, to));
+      assert.equal(playing(), false, how);
+    }
   });
 
   it("refuses a tour of a run the bridge no longer holds", (t) => {
     fake(t);
     const { timeline, asked } = harness();
-    assert.equal(timeline.tour(["bind"], "인젝션"), false);
+    assert.equal(timeline.tour(["bind"]), false);
     assert.equal(asked.length, 0);
   });
 });
@@ -361,10 +399,9 @@ describe("timeline pointer and keys", () => {
 
   it("steps on an arrow key, and stepping is not following", (t) => {
     fake(t);
-    const { timeline, chosen, canvas, strip } = harness();
+    const { timeline, chosen, strip, key, playing } = harness();
     timeline.apply(answer(1000, FOUR));
 
-    const key = (name) => fire(canvas, "keydown", gesture({ key: name }));
     key("ArrowRight");
     assert.equal(strip.dataset.follow, "off");
     assert.equal(chosen.at(-1).index, 0);
@@ -376,8 +413,8 @@ describe("timeline pointer and keys", () => {
     assert.equal(chosen.at(-1).index, 0);
 
     key(" ");
-    assert.equal(timeline.isPlaying(), true);
+    assert.equal(playing(), true);
     key(" ");
-    assert.equal(timeline.isPlaying(), false);
+    assert.equal(playing(), false);
   });
 });

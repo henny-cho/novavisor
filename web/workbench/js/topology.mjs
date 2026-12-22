@@ -4,6 +4,7 @@
    Every control the group owns follows the shared control state. */
 
 import { clear, el, vmAccent } from "./format.mjs";
+import { loadJson, save } from "./primitives/stored.mjs";
 
 const TARGET_KEY = "nv-wb-target";
 
@@ -15,20 +16,12 @@ const ACTIVE = new Set(["building", "running", "verifying"]);
    whether to verify are as much a part of what to run as its name. An
    older stored value (a bare demo name) does not parse and reads as none. */
 function stored() {
-  try {
-    const held = JSON.parse(localStorage.getItem(TARGET_KEY));
-    return held && typeof held === "object" ? held : {};
-  } catch {
-    return {};
-  }
+  const held = loadJson(TARGET_KEY);
+  return held && typeof held === "object" ? held : {};
 }
 
 function store(choice) {
-  try {
-    localStorage.setItem(TARGET_KEY, JSON.stringify(choice));
-  } catch {
-    /* private mode: the picker still works for this session */
-  }
+  save(TARGET_KEY, JSON.stringify(choice));
 }
 
 export function createTopology({

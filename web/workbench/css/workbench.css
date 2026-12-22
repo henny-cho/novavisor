@@ -194,7 +194,6 @@ b{font-weight:700}
 .vtab[aria-selected="true"]{
   color:var(--hyp);border-color:var(--line2);background:var(--panel);font-weight:700
 }
-.vtab:disabled{opacity:.34}
 .legend{display:flex;align-items:center;gap:5px;margin-left:auto}
 .legend-label{
   margin-right:3px;font-size:var(--fs-label);letter-spacing:.1em;color:var(--ink3);font-weight:700
@@ -287,7 +286,6 @@ b{font-weight:700}
   font-family:var(--sans);font-size:var(--fs-label);font-weight:700;
   letter-spacing:.06em;color:var(--ink3);margin-top:2px
 }
-.layer-label.live{color:var(--good)}
 /* Every band on the same 12 columns. Sized blocks (2, 3, 4, 6) never
    reflow, so the board's height barely moves with the window width —
    and GICR·n lands under pCPUn without a placement rule. */

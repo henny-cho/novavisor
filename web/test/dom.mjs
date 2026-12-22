@@ -33,6 +33,10 @@ class Text {
   }
 }
 
+/* Every node asked for its geometry since a test last cleared the list. In a
+   browser each is a layout forced on the spot. */
+export const layoutReads = [];
+
 class Element {
   constructor(tagName) {
     this.tagName = String(tagName).toUpperCase();
@@ -46,7 +50,6 @@ class Element {
     this.own = ""; /* text set directly on this node */
     this.hidden = false;
     this.focused = false;
-    this.scrollLeft = 0;
     this._scrollHeight = 0;
     this._clientHeight = 0;
     this._scrollTop = 0;
@@ -74,6 +77,7 @@ class Element {
      the bottom, it stops at scrollHeight − clientHeight — and when the
      bottom moves above it, it is moved there and says so with a scroll. */
   get scrollTop() {
+    layoutReads.push(this);
     return this._scrollTop;
   }
 
@@ -83,6 +87,7 @@ class Element {
   }
 
   get scrollHeight() {
+    layoutReads.push(this);
     return this._scrollHeight;
   }
 
@@ -92,6 +97,7 @@ class Element {
   }
 
   get clientHeight() {
+    layoutReads.push(this);
     return this._clientHeight;
   }
 
@@ -216,8 +222,17 @@ class Element {
   }
 
   getBoundingClientRect() {
+    layoutReads.push(this);
     const { left, top, width, height } = this.rect;
     return { left, top, width, height, right: left + width, bottom: top + height };
+  }
+
+  closest(selector) {
+    const field = /^\[data-([a-z]+)\]$/u.exec(selector)?.[1];
+    if (!field) throw new Error(`unsupported selector: ${selector}`);
+    let node = this;
+    while (node && !(field in node.dataset)) node = node.parentElement;
+    return node;
   }
 
   /* One class selector, which is all any view asks for. Anything else
@@ -227,6 +242,19 @@ class Element {
     if (!selector.startsWith(".")) throw new Error(`unsupported selector: ${selector}`);
     return find(this, selector.slice(1));
   }
+}
+
+/* The measurements no view takes today: they answer zero, and count all the same. */
+for (const name of [
+  "offsetWidth", "offsetHeight", "offsetTop", "offsetLeft",
+  "clientWidth", "clientTop", "clientLeft", "scrollWidth", "scrollLeft",
+]) {
+  Object.defineProperty(Element.prototype, name, {
+    get() {
+      layoutReads.push(this);
+      return 0;
+    },
+  });
 }
 
 /* A canvas is measured and drawn on; nothing reads back what was
@@ -326,8 +354,10 @@ export function installDom() {
   globalThis.window = globalThis;
   globalThis.devicePixelRatio = 1;
   globalThis.localStorage = new Storage();
-  globalThis.matchMedia = () => ({ matches: false, addEventListener() {} });
-  globalThis.getComputedStyle = () => new Style();
+  globalThis.getComputedStyle = (node) => {
+    layoutReads.push(node);
+    return new Style();
+  };
   globalThis.requestAnimationFrame = (frame) => {
     frame();
     return 0;
@@ -378,6 +408,14 @@ export function fire(node, type, event = {}) {
      and pass over a control left live by mistake. */
   if (node.disabled) return;
   for (const handler of node.handlers.get(type) ?? []) handler(event);
+}
+
+/* The same gesture as the page delivers it: at the node, then at everything
+   around it, all of them told where it landed. */
+export function bubble(node, type, event = {}) {
+  const travelling = { ...gesture(event), target: node, stopPropagation: () => (stopped = true) };
+  let stopped = false;
+  for (let at = node; at && !stopped; at = at.parentElement) fire(at, type, travelling);
 }
 
 /* A gesture that remembers whether the handler stopped the page from

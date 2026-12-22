@@ -742,8 +742,8 @@ moved count and topic routing are generic.
 | `tests/workbench/recording_test.py` | a recording holds what the wire held — same envelopes, same order, same records |
 | `tests/automation/contract_test.py` | public CLI leaves (`workbench serve`, `inspect symbols`, …), `attach_workbench` leaves the board model frozen |
 | `tests/automation/platform_test.py` | the package's own layering — which module may import what, and the facts that have a single owner |
-| `web/test/*.test.mjs` | what a UI module *does*, against a small DOM: the launch button's two meanings, drawers projected from the manifest, a cell that refuses to lose its provenance, the cursor's walk over the strip, reconnect |
-| `web/eslint.config.mjs` | what a UI module may *say*: no taxonomy string, no hard-coded address or rate, no layout read on a draw path |
+| `web/test/*.test.mjs` | what a UI module *does*, against a small DOM: the launch button's two meanings, drawers projected from the manifest, a cell that refuses to lose its provenance, the cursor's walk over the strip, reconnect; and what the shipped page does as a whole, down to a snapshot being drawn without one layout read |
+| `web/eslint.config.mjs` | what a UI module may *say*: no taxonomy string, no hard-coded address or rate |
 
 Run the Python suites with `./nova test`; the same ones run in the CI
 `host` lane. The UI's own module tests and its lint run in the `static`
@@ -771,9 +771,9 @@ import itself.
   declares the height of the rows it still shows, and one showing none hides
   itself — a replay cursor moved into the past would otherwise leave every
   future group's estimate standing as empty space. Nothing on a draw path
-  may read layout (`no-layout-read-on-draw-path` holds the board and the
-  panel drawers to it); the log's own scroll pin measures in the animation
-  frame, where the layout happens anyway.
+  may read layout (the page test delivers a snapshot of everything and counts
+  the reads); the log's own scroll pin measures in the animation frame, where
+  the layout happens anyway.
 - The served UI lives in `web/workbench/`; the design mock it came from
   (`web_sim/novavisor-sim.html`) is local-only and never tracked, so
   `tokens.css` is the authoritative palette.

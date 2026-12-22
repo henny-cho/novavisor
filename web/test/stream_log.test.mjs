@@ -47,9 +47,28 @@ describe("stream log pin", () => {
        left pending; nothing has moved until the frame. */
     assert.equal(container.scrollTop, 400);
     assert.equal(frames.length, 1);
+    /* The rows now in view take their rendered heights, and the bottom
+       moves once more. */
     frame();
     assert.equal(container.scrollTop, 600);
+    container.scrollHeight = 740;
+    frame();
+    assert.equal(container.scrollTop, 640);
     assert.equal(frames.length, 0);
+  });
+
+  it("follows the bottom a moved cut leaves", () => {
+    const { log, container, frame, batch } = harness();
+    batch(1, 600);
+    frame();
+    frame();
+    log.cutTo(0, (row, past) => {
+      row.hidden = past;
+    });
+    container.scrollHeight = 900;
+    log.settle();
+    frame();
+    assert.equal(container.scrollTop, 800);
   });
 
   it("asks for a frame again once the last one has run", () => {

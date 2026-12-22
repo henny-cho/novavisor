@@ -72,6 +72,7 @@ function harness() {
     for (const frame of frames) {
       if ("seq" in frame) frame.seq = window.__wire.seq += 1;
       frame.ts = window.__wire.ts += 1_000_000;
+      if (frame.topic === "cursor") frame.data.wire = frame.ts - frame.data.back * 1_000_000;
     }
     const text = JSON.stringify(frames);
     for (const fn of window.__socket.listeners.message) fn({ data: text });
@@ -113,6 +114,12 @@ function harness() {
 function scenarios() {
   const rated = (hz) => wire.topics().filter((topic) => wire.rate(topic) === hz);
   const drain = wire.traceDrain(2048);
+  const flush = [
+    ...wire.consoleLines(40),
+    ...wire.events(10),
+    ...wire.tick([...rated(20), ...rated(10)]),
+    drain.summary,
+  ];
   return [
     { name: "console-burst", rate: 20,
       what: "a boot burst: 200 console lines in one flush window",
@@ -131,17 +138,11 @@ function scenarios() {
       batches: [[drain.summary, drain.window]] },
     { name: "busy-window", rate: 20,
       what: "one flush of a running machine: output, events, readings and a drain together",
-      batches: [[
-        ...wire.consoleLines(40),
-        ...wire.events(10),
-        ...wire.tick([...rated(20), ...rated(10)]),
-        drain.summary,
-      ]] },
+      batches: [flush] },
     { name: "cursor-step", rate: 20,
       what: "the replay cursor moving one mark: both logs re-cut",
-      /* Eight distinct moments, so the cut really moves rather than being
-         handed the threshold it already holds. */
-      batches: Array.from({ length: 8 }, (_, i) => [wire.cursor(3_000_000 + i * 40_000)]) },
+      /* Back and forth over the busy window's flushes, whose rows are the newest in both logs. */
+      batches: [1, 2, 3, 4, 3, 2].map((flushes) => [wire.cursor(flushes * flush.length)]) },
   ];
 }
 

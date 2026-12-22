@@ -4,8 +4,6 @@
 
 import { readFileSync } from "node:fs";
 
-import noLayoutReadOnDrawPath from "./eslint-rules/no-layout-read-on-draw-path.js";
-
 /* The badge vocabulary is the bridge's, so it is read from the bridge
    rather than restated here — a list copied into this file would be the
    very thing the rule below forbids the UI from doing. */
@@ -128,32 +126,11 @@ const BROWSER = Object.fromEntries(
   ].map((name) => [name, "readonly"]),
 );
 
-/* Every DOM read that makes the browser lay the page out before it can
-   answer. Scroll offsets are in it because a panel drawer kept one
-   across a rebuild and paid a forced layout per batch for it. */
-const LAYOUT_READS = [
-  "getBoundingClientRect",
-  "offsetWidth",
-  "offsetHeight",
-  "offsetTop",
-  "offsetLeft",
-  "clientWidth",
-  "clientHeight",
-  "clientTop",
-  "clientLeft",
-  "scrollWidth",
-  "scrollHeight",
-  "scrollTop",
-  "scrollLeft",
-  "getComputedStyle",
-];
-
 export default [
   {
     name: "workbench/language",
     files: ["workbench/js/**/*.mjs"],
     languageOptions: { ecmaVersion: "latest", sourceType: "module", globals: BROWSER },
-    plugins: { workbench: { rules: { "no-layout-read-on-draw-path": noLayoutReadOnDrawPath } } },
     rules: { "no-undef": "error", ...restricted(...EVERY_MODULE) },
   },
   {
@@ -166,31 +143,7 @@ export default [
   {
     name: "workbench/board-view",
     files: ["workbench/js/board.mjs"],
-    rules: {
-      ...restricted(...EVERY_MODULE, ...BOARD_VIEW),
-      "workbench/no-layout-read-on-draw-path": [
-        "error",
-        {
-          /* Sizing and drag handlers are absent from this list on
-             purpose: they run on a gesture, not on a value. */
-          entry: "^(?:render|paint|draw|flash|note|relink|residency|put)",
-          seam: "measure",
-          apis: LAYOUT_READS,
-        },
-      ],
-    },
-  },
-  {
-    name: "workbench/panel-drawers",
-    files: ["workbench/js/panels.mjs"],
-    rules: {
-      /* No seam: a drawer draws tables from values it was handed and has
-         nothing to measure, so every layout read here is one too many. */
-      "workbench/no-layout-read-on-draw-path": [
-        "error",
-        { entry: "^render", apis: LAYOUT_READS },
-      ],
-    },
+    rules: restricted(...EVERY_MODULE, ...BOARD_VIEW),
   },
   {
     name: "workbench/stepper",

@@ -170,6 +170,7 @@ export class StreamLog {
      `settle(row, past)` applies the caller's own rule. */
   cutTo(ts, settle) {
     this.cut = ts;
+    this.dirty = true;
     /* No cut is a bound nothing is past, so it needs no case of its
        own: the walk forward reaches the end and leaves no boundary. */
     const bound = ts ?? Infinity;
@@ -254,7 +255,9 @@ export class StreamLog {
     this.#recount();
     if (!this.dirty) return;
     this.dirty = false;
-    if (!this.container.hidden) this.pin();
+    /* Chunks out of view stand at estimated heights, so the first pin can
+       land short of a bottom that only then takes its real one. */
+    if (!this.container.hidden) this.pin({ recheck: true });
   }
 
   clear() {

@@ -36,7 +36,9 @@ const STEP_MAX_MS = 900;
 
 const CPU_COLOURS = ["--vm0", "--vm1", "--vm2", "--vm3"];
 
-export function createTimeline({ strip, canvas, foldButton, followButton, request, onSelect }) {
+export function createTimeline({
+  strip, canvas, foldButton, followButton, playButton, prevButton, nextButton, request, onSelect,
+}) {
   const context = canvas.getContext("2d");
   /* Parallel columns rather than objects: one array of 65536 records
      as objects is several megabytes of headers, and every field here
@@ -124,12 +126,11 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
     dense = null;
     view = null;
     pending = 0;
-    follow = true;
     /* A selection is an index into a set of records that no longer
        exists. Carrying it across would point the cursor at whatever
        happens to land in that slot on the new machine. */
     dropSelection();
-    draw();
+    setFollow(true);
   }
 
   const seen = new Set(); /* event ids observed this run */
@@ -200,6 +201,8 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
     const { from, to } = data.window;
     const forView = view && view.from === from && view.to === to;
     if (!forView && view) return; /* a tail answer that a drag overtook */
+    const toured = view !== null && touring === view;
+    touring = null;
     if (data.cols) {
       if (forView) {
         /* A different set of records answers for this window now, and
@@ -209,24 +212,17 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
         dense = null;
         /* The tour's answer arrived: start at its first passage and
            walk. Through the same cursor as everything else. */
-        if (touring) {
-          touring = null;
-          if (cols_length(data.cols)) {
-            requestAnimationFrame(() => {
-              select(0);
-              play();
-            });
-          }
+        if (toured && cols_length(data.cols)) {
+          requestAnimationFrame(() => {
+            select(0);
+            play();
+          });
         }
       } else {
         append(data.cols, from);
       }
       noteLanes(data.cols.code);
     } else if (data.hist) {
-      /* Even filtered to one path the stretch can be too busy to
-         enumerate. Said rather than left as a tour that quietly never
-         starts. */
-      touring = null;
       /* Too many records in the window to enumerate at the resolution
          asked for. Drawn as density, rather than as a sample of its
          marks that would read as a quiet stretch. */
@@ -279,13 +275,14 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
   function setFollow(on) {
     follow = on;
     if (follow) {
+      stop(); /* playing the tail while the tail keeps moving is two cursors chasing each other */
       view = null;
       chosen = null;
       dense = null;
       schedule();
     }
     strip.dataset.follow = follow ? "on" : "off";
-    if (followButton) followButton.setAttribute("aria-pressed", String(follow));
+    followButton.setAttribute("aria-pressed", String(follow));
     draw();
   }
 
@@ -692,10 +689,8 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
          is looking at. Not stored: the next move recomputes it. */
       index: at,
       total: rows.n,
-      prev: named(rows.read(at - 1)),
       next: named(rows.read(at + 1)),
-      /* The gap from the previous mark, in real microseconds, whatever
-         speed the cursor is being moved at. */
+      /* The gap from the previous mark, in real microseconds. */
       dt: at > 0 ? micros(record.ts - rows.tsAt(at - 1), freq) : null,
       micros: micros(record.ts - (bounds()?.from ?? record.ts), freq),
     });
@@ -716,7 +711,7 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
   /* Auto-advance. Not a second renderer: it pushes the same cursor the
      click pushes, so everything downstream of a selection happens for
      free and cannot disagree with the manual case. */
-  function play(speed = 1) {
+  function play() {
     stop();
     const rows = onScreen();
     if (positionOf(rows) < 0) select(0, rows);
@@ -728,27 +723,49 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
       if (!landed || landed.at >= landed.rows.n - 1) return stop();
       const gap = landed.rows.tsAt(landed.at + 1) - landed.rows.tsAt(landed.at);
       const real = freq ? (gap * 1000) / freq : STEP_MIN_MS;
-      playing = setTimeout(tick, Math.min(STEP_MAX_MS, Math.max(STEP_MIN_MS, real / speed)));
+      playing = setTimeout(tick, Math.min(STEP_MAX_MS, Math.max(STEP_MIN_MS, real)));
     };
     playing = setTimeout(tick, STEP_MIN_MS);
-    return true;
+    showPlaying();
   }
 
   function stop() {
     if (playing !== null) clearTimeout(playing);
     playing = null;
-    return false;
+    showPlaying();
   }
+
+  function showPlaying() {
+    playButton.setAttribute("aria-pressed", String(playing !== null));
+    playButton.textContent = playing !== null ? "정지" : "재생";
+  }
+
+  /* A reader moving the selection, by key or by button: neither the tail nor
+     a playback may move it too. */
+  function take(move) {
+    stop();
+    if (follow) setFollow(false);
+    move();
+  }
+
+  function togglePlay() {
+    if (playing !== null) stop();
+    else take(play);
+  }
+
+  prevButton.addEventListener("click", () => take(() => step(-1)));
+  nextButton.addEventListener("click", () => take(() => step(+1)));
+  playButton.addEventListener("click", togglePlay);
+  followButton.addEventListener("click", () => setFollow(!follow));
 
   /* Everything a path carried this run, in order: the bridge's event-filtered
      window walked by the same cursor, so a tour adds no second way to draw. */
-  let touring = null; /* the request in flight, so its answer can start it */
-  function tour(eventIds, label) {
+  let touring = null; /* the window a tour asked for: its answer starts the walk while `view` is still it */
+  function tour(eventIds) {
     if (!span || !span.n || !eventIds.length) return false;
     dropSelection();
     setFollow(false);
-    touring = { events: eventIds, label };
-    view = { from: span.from, to: span.to };
+    view = touring = { from: span.from, to: span.to };
     request({
       op: "window",
       from: view.from,
@@ -760,8 +777,6 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
     return true;
   }
 
-  const touringLabel = () => touring?.label ?? null;
-
   function dropSelection() {
     stop();
     picked = null;
@@ -770,8 +785,6 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
        measuring from it are now describing one nothing is on. */
     onSelect({ kind: "none" });
   }
-
-  const isPlaying = () => playing !== null;
 
   canvas.addEventListener("pointerdown", (event) => {
     dragFrom = timeAt(event);
@@ -817,19 +830,18 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
      clicked; the strip is focusable so the keys work before any click. */
   canvas.tabIndex = 0;
   canvas.addEventListener("keydown", (event) => {
-    const acted = {
-      ArrowRight: () => step(+1),
-      ArrowLeft: () => step(-1),
-      Home: () => select(0),
-      End: () => select(onScreen().n - 1),
-      " ": () => (isPlaying() ? stop() : play()),
+    const act = {
+      ArrowRight: () => take(() => step(+1)),
+      ArrowLeft: () => take(() => step(-1)),
+      Home: () => take(() => select(0)),
+      End: () => take(() => select(onScreen().n - 1)),
+      " ": togglePlay,
     }[event.key];
-    if (!acted) return;
+    if (!act) return;
     /* Space scrolls a page and the arrows scroll a strip; neither is
        what a reader stepping through events asked for. */
     event.preventDefault();
-    if (follow) setFollow(false); /* stepping is not following */
-    acted();
+    act();
   });
 
   /* Everything the bridge still holds — the widest honest view, and not
@@ -859,27 +871,6 @@ export function createTimeline({ strip, canvas, foldButton, followButton, reques
   });
 
   new ResizeObserver(() => draw()).observe(canvas);
-  window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => draw());
 
-  return {
-    setCatalogue,
-    setLimits,
-    setBoard,
-    note,
-    apply,
-    newRun,
-    setFollow,
-    draw,
-    freqHz: () => freq,
-    /* One cursor, three movers. Exposed so the chrome can drive it the
-       same way a key does — a second entry point into the board is how
-       the caption, the focus and the grade end up existing twice. */
-    select,
-    step,
-    play,
-    stop,
-    isPlaying,
-    tour,
-    touringLabel,
-  };
+  return { setCatalogue, setLimits, setBoard, note, apply, newRun, draw, tour };
 }

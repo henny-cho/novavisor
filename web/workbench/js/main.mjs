@@ -16,6 +16,7 @@ import { createSession } from "./session.mjs";
 import { createStepper } from "./stepper.mjs";
 import { createTimeline } from "./timeline.mjs";
 import { createTopology } from "./topology.mjs";
+import { load, save } from "./primitives/stored.mjs";
 
 const THEME_KEY = "nv-wb-theme";
 const ref = (id) => document.getElementById(id);
@@ -59,9 +60,7 @@ const board = createBoard({
      The board decides which those are, from the paths touching it; the
      log keeps that separate from what the reader muted by hand. */
   onFocus: (badges) => events.narrow(badges),
-  onTour: (edge) => {
-    if (session.tour(edge)) setPlaying(true);
-  },
+  onTour: (edge) => session.tour(edge),
 });
 
 const panels = createPanels({ tabs: ref("panel-tabs"), host: ref("panels") });
@@ -95,6 +94,9 @@ const timeline = createTimeline({
   canvas: ref("tl-canvas"),
   foldButton: ref("tl-fold"),
   followButton: ref("tl-follow"),
+  playButton: ref("tl-play"),
+  prevButton: ref("tl-prev"),
+  nextButton: ref("tl-next"),
   request: (data) => ask("trace", data),
   onSelect: (choice) => session.picked(choice),
 });
@@ -163,43 +165,6 @@ function showView(wanted) {
 
 for (const tab of viewTabs) tab.addEventListener("click", () => showView(tab.dataset.view));
 
-/* ---------------- the strip's buttons ---------------- */
-
-/* The strip owns the state — a drag turns following off from inside —
-   so the button asks for a change and the strip decides what it says. */
-ref("tl-follow").addEventListener("click", (event) => {
-  timeline.setFollow(event.currentTarget.getAttribute("aria-pressed") !== "true");
-});
-
-/* The same three movers the keys use. Buttons because a reader who has
-   not clicked the strip yet has nowhere to press a key, and stepping is
-   the first thing they want. */
-const playButton = ref("tl-play");
-function setPlaying(on) {
-  playButton.setAttribute("aria-pressed", String(on));
-  playButton.textContent = on ? "정지" : "재생";
-}
-function stepBy(delta) {
-  timeline.stop();
-  setPlaying(false);
-  timeline.setFollow(false);
-  timeline.step(delta);
-}
-ref("tl-prev").addEventListener("click", () => stepBy(-1));
-ref("tl-next").addEventListener("click", () => stepBy(+1));
-playButton.addEventListener("click", () => {
-  const on = !timeline.isPlaying();
-  if (on) {
-    /* Playing the tail while the tail keeps moving is two cursors
-       chasing each other. */
-    timeline.setFollow(false);
-    timeline.play();
-  } else {
-    timeline.stop();
-  }
-  setPlaying(on);
-});
-
 /* ---------------- theme ---------------- */
 
 const themeButton = ref("theme");
@@ -209,25 +174,14 @@ function applyTheme(theme) {
   document.documentElement.dataset.nvTheme = dark ? "dark" : "light";
   themeButton.textContent = dark ? "☀ Light" : "☾ Dark";
   themeButton.setAttribute("aria-pressed", String(dark));
-}
-
-function storedTheme() {
-  try {
-    return localStorage.getItem(THEME_KEY);
-  } catch {
-    return null;
-  }
+  timeline.draw(); /* a canvas holds the colours it was painted with */
 }
 
 themeButton.addEventListener("click", () => {
   const next = document.documentElement.dataset.nvTheme === "light" ? "dark" : "light";
   applyTheme(next);
-  try {
-    localStorage.setItem(THEME_KEY, next);
-  } catch {
-    /* private mode: the theme simply does not persist */
-  }
+  save(THEME_KEY, next);
 });
 
-applyTheme(storedTheme() || "dark");
+applyTheme(load(THEME_KEY));
 link = connect(session.wire);

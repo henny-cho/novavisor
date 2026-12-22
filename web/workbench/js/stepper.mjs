@@ -4,6 +4,7 @@
    and no request of this page's still unanswered. */
 
 import { clear, el } from "./format.mjs";
+import { load, save } from "./primitives/stored.mjs";
 
 /* Instructions, not events: this is for looking *inside* one. At about
    700us per instruction over the debug socket, forty is a fraction of a
@@ -172,11 +173,7 @@ export function createStepper({
   });
 
   countInput.addEventListener("change", () => {
-    try {
-      localStorage.setItem(STEP_KEY, String(count()));
-    } catch {
-      /* private mode: the count simply does not persist */
-    }
+    save(STEP_KEY, String(count()));
   });
 
   autoButton.addEventListener("click", () => {
@@ -203,11 +200,7 @@ export function createStepper({
      reading habit, so it opens where they left it. */
   released();
   setState({ phase: "", paused: false, pending: null, halt: null });
-  try {
-    countInput.value = localStorage.getItem(STEP_KEY) || "";
-  } catch {
-    /* private mode: the count opens at its default */
-  }
+  countInput.value = load(STEP_KEY) || "";
   count();
 
   return { setState, setStops, setLimits, chosen, say, stopAt, released, newRun: released, armed };

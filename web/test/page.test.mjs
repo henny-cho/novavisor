@@ -5,9 +5,10 @@
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { beforeEach, describe, it, mock } from "node:test";
 
-import { fire, gesture, installPage, walk } from "./dom.mjs";
+import { readings, snapshot } from "../perf/session.mjs";
+import { bubble, fire, gesture, installPage, layoutReads, walk } from "./dom.mjs";
 
 const HTML = readFileSync(new URL("../workbench/index.html", import.meta.url), "utf8");
 
@@ -29,13 +30,14 @@ class Socket {
 }
 Socket.OPEN = 1;
 
-const EDGE = { id: "trap", from: "band:guests", to: "band:el2", label: "trap", grade: "console", badges: ["TRAP"] };
+const EDGE = { id: "trap", from: "band:el1", to: "band:el2", label: "trap", grade: "console", badges: ["TRAP"] };
 const WORLD = {
   session: "one", run_id: 0, phase: "idle", paused: false, halt: null, sealed: null,
   board: { name: "qemu-virt", cpus: 1, max_guests: 4, vcpu_stride: 4, blocks: [], edges: [EDGE], regions: { pa: [], ipa: [] } },
-  observations: {}, guests: [{ slot: 0, name: "linux", vcpus: 1 }],
+  observations: Object.fromEntries(Object.keys(readings()).map((topic) => [topic, { rate: 10 }])),
+  guests: [{ slot: 0, name: "linux", vcpus: 1 }],
   taxonomy: { badges: {} }, timers: {}, limits: { steps: 100, buckets: 64 },
-  stops: [{ id: "bind", code: 1, edge: "inject", fields: ["lr"], label: "bind", stop: true }],
+  stops: [{ id: "bind", code: 1, edge: "trap", fields: ["lr"], label: "bind", stop: true }],
   catalog: [{ id: "01", name: "one", variants: [] }],
   command: { period_us: 250, slots: 8, ops: [{ name: "mark", label: "표식", action: "표식", args: [] }] },
 };
@@ -93,16 +95,21 @@ const left = ({ ref }) => ({
 
 const FRESH = { card: "0줄", banner: "", held: "트레이스 대기", stop: "", verdict: "" };
 
+/* What a reader sees of it: a view hides a node and leaves its last words in it. */
+const visible = (node) =>
+  node.hidden || node.style?.display === "none"
+    ? ""
+    : node.own + (node.children ?? []).map(visible).join("");
+
 describe("workbench page", () => {
-  /* The strip asks again for as long as it follows; on a real clock the
-     test process would never end. */
+  /* The strip asks again for as long as it follows; with a timer that
+     fires the test process would never end. */
   beforeEach(() => {
-    mock.timers.reset();
-    mock.timers.enable({ apis: ["setTimeout"] });
-    /* The board names every topic this small manifest leaves out. */
-    mock.method(console, "error", () => {});
+    mock.restoreAll();
+    mock.method(globalThis, "setTimeout", () => 0);
+    /* A view that fails to draw says so here and the page goes on. */
+    mock.method(console, "error", (...said) => assert.fail(said.join(" ")));
   });
-  afterEach(() => mock.restoreAll());
 
   it("starts over with every run, however it learns of one", async () => {
     const ways = {
@@ -212,6 +219,84 @@ describe("workbench page", () => {
     assert.match(ref("drive-note").textContent, /mark 7 → full/u);
     assert.ok(ref("drive-note").classes.has("bad"));
     assert.deepEqual(ref("stop-at").options.map((option) => option.value).filter(Boolean), ["bind"]);
+  });
+
+  const wire = (ref) => walk(ref("wires")).find((node) => node.dataset.edge === "trap");
+  const chips = (ref) => walk(ref("filters")).filter((node) => node.classes.has("narrowed"));
+
+  it("focuses a path, tours it, and lets go of both", async () => {
+    const { bridge, ref } = await page({ taxonomy: { badges: { TRAP: "trap", GIC: "gic" } } });
+    bridge.says("trace", { span: { n: 3, from: 1, to: 9, freq_hz: 1000 } });
+    bubble(wire(ref), "click");
+    assert.ok(ref("bands").classes.has("focusing"), "the click that focused the path let it go again");
+    assert.match(ref("tl-sel").textContent, /투어/u);
+    assert.ok(chips(ref).length);
+
+    bubble(ref("bands"), "keydown", { key: "Escape" });
+    assert.equal(ref("bands").classes.has("focusing"), false);
+    assert.equal(chips(ref).length, 0);
+
+    /* A board rebuilt under a focus takes the narrowed log with it. */
+    bubble(wire(ref), "click");
+    bridge.world({ guests: [{ slot: 1, name: "other", vcpus: 1 }] });
+    assert.equal(chips(ref).length, 0);
+  });
+
+  it("keeps the strip's buttons saying what the strip does", async () => {
+    const { bridge, ref } = await page();
+    const on = (id) => ref(id).getAttribute("aria-pressed") === "true";
+    bridge.says("life", running(1));
+    fire(ref("tl-play"), "click");
+    assert.deepEqual([on("tl-play"), on("tl-follow")], [true, false]);
+    fire(ref("tl-follow"), "click");
+    assert.deepEqual([on("tl-play"), on("tl-follow")], [false, true]);
+    fire(ref("tl-play"), "click");
+    bridge.says("life", running(2));
+    assert.deepEqual([on("tl-play"), on("tl-follow")], [false, true]);
+  });
+
+  it("returns every view to the moment a replay is pointed at", async () => {
+    const memory = { regimes: [{ id: "el2", label: "EL2 S1", role: "self", ground: "live", root: "0x1000" }] };
+    const { bridge, ref } = await page({ phase: "replay", run_id: 3, memory });
+    for (const tab of ref("panel-tabs").children) {
+      if (tab.getAttribute("aria-pressed") === "false") fire(tab, "click");
+    }
+    bridge.says("probe", { regime: "el2", ground: "live", root: "0x1000", probe: null });
+    const shown = () => ["bands", "panels", "mmap"].map((id) => ref(id).children.map(visible).join(""));
+    const unread = shown();
+    const streams = [{ stream: 5, state: "translate", vmid: 1, root: "0x1000" }];
+    for (const [topic, values] of Object.entries({ ...readings(), "smmu.stream": streams })) {
+      const { data, kind, src } = snapshot(topic, values);
+      bridge.says(topic, data, { kind, src });
+    }
+    shown().forEach((text, at) => assert.notEqual(text, unread[at]));
+    bridge.says("cursor", { ts: 1, wire: 1, unread: Object.keys(readings()) });
+    assert.deepEqual(shown(), unread);
+  });
+
+  /* Twenty times a second, with every drawer open: a value that made the
+     browser reflow would be the whole cost of the page. */
+  it("draws a reading without measuring the page", async () => {
+    const { bridge, ref } = await page(running(1));
+    for (const tab of ref("panel-tabs").children) {
+      if (tab.getAttribute("aria-pressed") === "false") fire(tab, "click");
+    }
+    const deliver = (change) => {
+      for (const [topic, values] of Object.entries(readings())) {
+        const { data, kind, src } = snapshot(topic, change(values));
+        bridge.says(topic, data, { kind, src });
+      }
+    };
+    deliver((values) => values);
+    layoutReads.length = 0;
+    deliver((values) => (Array.isArray(values) ? [...values].reverse() : values));
+    /* The strip draws to the size of its canvas and the logs pin their last
+       line: both in the frame that lays the page out anyway. */
+    const own = [ref("tl-canvas"), ref("logs"), ref("elog")];
+    const measured = layoutReads.filter((node) => !own.includes(node));
+    assert.deepEqual(measured.map((node) => node.id || node.className || node.tagName), []);
+    assert.ok(ref("panels").textContent.length > 200, "nothing was drawn");
+    deliver(() => null); /* a pointer that is not set yet reads as nothing at all */
   });
 
   it("switches the view slot to every tab the page offers", async () => {
