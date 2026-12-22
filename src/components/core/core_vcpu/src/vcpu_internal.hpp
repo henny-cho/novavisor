@@ -30,7 +30,7 @@ inline constexpr std::uint64_t kSpsrEl1h = 0x3C5ULL;
 inline constexpr std::uint64_t kSliceMs = 10;
 
 // The quantum's runtime band, a decade either side of the boot value: lower approaches the switch's own cost,
-// higher lets the scheduler decide other millisecond budgets. set_slice_us() and slice_band() both read it.
+// higher lets the scheduler decide other millisecond budgets.
 inline constexpr std::uint64_t kSliceSpan  = 10;
 inline constexpr std::uint64_t kSliceUs    = kSliceMs * 1000;
 inline constexpr std::uint64_t kSliceMinUs = kSliceUs / kSliceSpan;
@@ -48,10 +48,8 @@ struct CpuSched {
 
 extern DomainArray<VcpuSlot, Vcpu> g_vcpus;
 extern std::size_t                 g_count; // vCPU slots; boot-immutable after init()
-// Set at init and movable from there by set_slice_us(). Atomic because
-// a peer core reads it while arming its own quantum; relaxed on both
-// sides, since the only ordering that matters is that a core sees one
-// value or the other.
+// Set at init, moved by the slice command. Relaxed on both sides: a core arming its own quantum needs only to
+// see one value or the other.
 extern std::atomic<std::uint64_t> g_slice_ticks;
 extern PerCpu<CpuSched>           g_sched;
 

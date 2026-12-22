@@ -114,7 +114,7 @@ class Machine:
     def writer(self) -> commands.Writer:
         if self._writer is None:
             symbols = image_symbols(self.provider())
-            if symbols is None:
+            if symbols is None or not symbols.has(COMMAND_PAGE):
                 raise commands.NotFormatted("this image publishes no command page")
             page, size = symbols.extent_of(COMMAND_PAGE)
             self._writer = commands.Writer(

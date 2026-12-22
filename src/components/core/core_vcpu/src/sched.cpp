@@ -26,7 +26,6 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <span>
 #include <utility>
@@ -36,44 +35,41 @@ namespace nova {
 namespace {
 
 // Injecting an SPI needs the VM to be on, which is this component's state, so the command lands here
-// rather than in the vGIC. `c` is drain's copy, so the values checked are the values used; the wider
-// argument is checked before it is narrowed (2^32 + 30 would pass a test on the truncated value).
+// rather than in the vGIC.
 auto command_spi(command::Record c) noexcept -> std::uint64_t {
-  const std::optional<VmId> vm = vm_id(c.a);
-  if (!vm || c.b > std::numeric_limits<std::uint32_t>::max()) {
-    return NOVA_CMD_RESULT_RANGE;
-  }
-  if (!vcpu::vm_on(*vm)) {
-    // Well formed, nothing to deliver it to. Posting anyway leaves a
-    // pending bit for whatever boots into that slot next.
-    return NOVA_CMD_RESULT_STATE;
-  }
-  return vgic::post_spi(*vm, static_cast<std::uint32_t>(c.b)) == vgic::PostResult::kPosted ? NOVA_CMD_RESULT_OK
-                                                                                           : NOVA_CMD_RESULT_RANGE;
+  const VmId vm = argument_vm(c.a);
+  // An off VM has nothing to deliver to; posting anyway leaves a pending bit for whatever boots there next.
+  return vcpu::vm_on(vm) && vgic::post_spi(vm, static_cast<std::uint32_t>(c.b)) == vgic::PostResult::kPosted
+             ? NOVA_CMD_RESULT_OK
+             : NOVA_CMD_RESULT_STATE;
 }
 
+// Moves the machine-wide preemption quantum. This core restarts its slice at the new length now; a peer keeps its
+// armed slice and takes the new value at its next ready-set change.
 auto command_slice(command::Record c) noexcept -> std::uint64_t {
-  return vcpu::set_slice_us(c.a) ? NOVA_CMD_RESULT_OK : NOVA_CMD_RESULT_RANGE;
+  const auto plan = arch::us_to_ticks(hyp_timer::freq(), c.a);
+  if (!plan.accepted) {
+    return NOVA_CMD_RESULT_STATE;
+  }
+  vcpu::g_slice_ticks.store(plan.ticks, std::memory_order_relaxed);
+  vcpu::reschedule_slice();
+  return NOVA_CMD_RESULT_OK;
 }
 
 } // namespace
 
-// The bands come from the same accessors the handlers enforce with, so
-// what the page advertises and what a command is refused for cannot
-// drift apart.
 void core_vcpu_component::commands(CommandCall* call) noexcept {
-  const auto slice = vcpu::slice_band();
-  const auto spi   = vgic::spi_band();
-  const auto vms   = static_cast<std::uint32_t>(guest_table().size());
+  const auto spi = vgic::spi_band();
   call->declare({.op    = NOVA_CMD_OP_SPI,
                  .words = 2,
-                 .a     = {.kind = NOVA_CMD_ARG_VM, .lo = 0, .hi = vms - 1},
+                 .a     = vm_argument(),
                  .b     = {.kind = NOVA_CMD_ARG_PLAIN, .lo = spi.lo, .hi = spi.hi, .def = spi.lo},
                  .run   = &command_spi});
-  call->declare({.op    = NOVA_CMD_OP_SLICE,
-                 .words = 1,
-                 .a   = {.kind = NOVA_CMD_ARG_MICROS, .lo = slice.min_us, .hi = slice.max_us, .def = slice.default_us},
-                 .run = &command_slice});
+  call->declare(
+      {.op    = NOVA_CMD_OP_SLICE,
+       .words = 1,
+       .a     = {.kind = NOVA_CMD_ARG_MICROS, .lo = vcpu::kSliceMinUs, .hi = vcpu::kSliceMaxUs, .def = vcpu::kSliceUs},
+       .run   = &command_slice});
 }
 
 // Who runs where, what they are allowed to run for, and the trap frame
@@ -308,30 +304,6 @@ void reschedule_slice() noexcept {
   } else {
     soft_timer::cancel(g_slice.local());
   }
-}
-
-// The band set_slice_us will accept, and the quantum booted with. Read
-// from the same constants that gate the setter, so what is offered and
-// what is taken cannot drift apart.
-auto slice_band() noexcept -> SliceBand {
-  // Narrowing on purpose: these are constant expressions, so a band the
-  // published field cannot hold stops the build here.
-  return {.min_us = kSliceMinUs, .default_us = kSliceUs, .max_us = kSliceMaxUs};
-}
-
-// Move the machine-wide preemption quantum. This core restarts its slice at the new length now; a peer keeps its
-// armed slice and takes the new value at its next ready-set change.
-auto set_slice_us(std::uint64_t microseconds) noexcept -> bool {
-  if (microseconds < kSliceMinUs || microseconds > kSliceMaxUs) {
-    return false;
-  }
-  const auto plan = arch::us_to_ticks(hyp_timer::freq(), microseconds);
-  if (!plan.accepted) {
-    return false;
-  }
-  g_slice_ticks.store(plan.ticks, std::memory_order_relaxed);
-  reschedule_slice();
-  return true;
 }
 
 [[noreturn]] void enter_cpu() noexcept {

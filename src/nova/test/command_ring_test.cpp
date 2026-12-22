@@ -125,10 +125,23 @@ TEST(CommandOpTable, AnOpNobodyClaimedIsUnknownRatherThanCarriedOut) {
   nova::command::OpTable ops;
   ASSERT_TRUE(ops.declare(kSpi));
 
-  EXPECT_EQ(ops.dispatch(command(NOVA_CMD_OP_SPI)), NOVA_CMD_RESULT_OK);
+  EXPECT_EQ(ops.dispatch(command(NOVA_CMD_OP_SPI, 0, 32)), NOVA_CMD_RESULT_OK);
   EXPECT_EQ(ops.dispatch(command(NOVA_CMD_OP_SLICE)), NOVA_CMD_RESULT_UNKNOWN);
   // Too wide to name in the answering record, so it cannot be claimed either.
   EXPECT_EQ(ops.dispatch(command(NOVA_CMD_ANSWER_MASK + 1)), NOVA_CMD_RESULT_UNKNOWN);
+}
+
+TEST(CommandOpTable, AnArgumentOutsideTheBandItsRowOffersNeverReachesTheHandler) {
+  nova::command::OpTable ops;
+  ASSERT_TRUE(ops.declare(kSpi)); // a in 0..3, b in 32..991
+  EXPECT_EQ(ops.dispatch(command(NOVA_CMD_OP_SPI, 3, 991)), NOVA_CMD_RESULT_OK);
+  EXPECT_EQ(ops.dispatch(command(NOVA_CMD_OP_SPI, 4, 32)), NOVA_CMD_RESULT_RANGE);
+  EXPECT_EQ(ops.dispatch(command(NOVA_CMD_OP_SPI, 0, 31)), NOVA_CMD_RESULT_RANGE);
+  EXPECT_EQ(ops.dispatch(command(NOVA_CMD_OP_SPI, 0, (1ULL << 32) + 33)), NOVA_CMD_RESULT_RANGE); // before narrowing
+
+  // A word the op gives no meaning to is not judged, and lo > hi admits anything.
+  ASSERT_TRUE(ops.declare({.op = NOVA_CMD_OP_MARK, .words = 1, .run = &stub}));
+  EXPECT_EQ(ops.dispatch(command(NOVA_CMD_OP_MARK, ~0ULL, ~0ULL)), NOVA_CMD_RESULT_OK);
 }
 
 TEST(CommandOpTable, OneOpHasOneOwnerAndTheTableIsBoundedByThePage) {

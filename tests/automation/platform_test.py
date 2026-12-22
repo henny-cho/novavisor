@@ -312,7 +312,7 @@ class PlatformContractTests(unittest.TestCase):
         return output
 
     def test_full_capability_contract_is_valid(self):
-        # Without NOVA_DIAG the tier is the whole composition: no probe, no diagnostic hypercalls.
+        # Without NOVA_DIAG the tier is the whole composition: no probe, no diagnostic hypercalls, no command ring.
         self.assertIn("components=core_gic;vgic;smmu;dma_device\n", self.configure())
 
     def test_project_without_smmu_or_dma_is_valid(self):
@@ -342,8 +342,8 @@ class PlatformContractTests(unittest.TestCase):
 
     def test_diagnostics_are_an_axis_over_any_tier(self):
         # The device's probe joins only a tier that composes the device.
-        for tier, expected in (("gic", "core_gic;vgic;diag_hvc"),
-                               ("full", "core_gic;vgic;smmu;dma_device;dma_probe;diag_hvc")):
+        for tier, expected in (("gic", "core_gic;vgic;command;diag_hvc"),
+                               ("full", "core_gic;vgic;smmu;dma_device;dma_probe;command;diag_hvc")):
             with self.subTest(tier=tier):
                 self.write_project_manifest(tier)
                 self.assertIn(f"components={expected}\n", self.configure(None, "-DNOVA_DIAG=ON"))

@@ -11,7 +11,7 @@ from typing import NamedTuple
 from unittest import mock
 
 from novakit.core import board, config
-from novakit.image import abi
+from novakit.image import abi, elfsym
 from novakit.services import (
     artifacts,
     expect,
@@ -1086,6 +1086,19 @@ class TerminalCommandTest(unittest.TestCase):
         self.assertEqual(answer, "")
         self.assertIn("offers no bogus command", said)
         self.assertIn("start, stop", said)
+
+    def test_an_image_composed_without_the_ring_is_refused_at_once(self):
+        """Its symbols name no command page, so no wait would bring one."""
+        from novakit.services.workbench import steps
+
+        machine = steps.Machine(Path("image.elf"), Path("guest-ram"))
+        slept = []
+        with mock.patch.object(machine, "provider"), \
+                mock.patch.object(steps, "image_symbols", return_value=elfsym.SymbolTable({})):
+            answer, said = steps.carry_out(machine, "stop 0", 1.0, slept.append)
+
+        self.assertEqual((answer, said), ("", "this image publishes no command page"))
+        self.assertFalse(slept)
 
     def test_waiting_out_a_ring_that_never_appears_says_so(self):
         from novakit.services.workbench import commands as ring

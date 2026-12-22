@@ -487,39 +487,27 @@ namespace nova {
 
 namespace {
 
-// The three power operations, offered to the host: the functions the guest-facing paths already call. Out
-// of range is told apart from refused, so an advertised VM band is one the handler really enforces.
+auto answer(vm_power::LifecycleResult result) noexcept -> std::uint64_t {
+  return result == vm_power::LifecycleResult::kAccepted ? NOVA_CMD_RESULT_OK : NOVA_CMD_RESULT_STATE;
+}
+
 auto command_stop(command::Record c) noexcept -> std::uint64_t {
-  const std::optional<VmId> vm = vm_id(c.a);
-  if (!vm) {
-    return NOVA_CMD_RESULT_RANGE;
-  }
-  return vm_power::stop(*vm) == vm_power::LifecycleResult::kAccepted ? NOVA_CMD_RESULT_OK : NOVA_CMD_RESULT_STATE;
+  return answer(vm_power::stop(argument_vm(c.a)));
 }
 
 auto command_reset(command::Record c) noexcept -> std::uint64_t {
-  const std::optional<VmId> vm = vm_id(c.a);
-  if (!vm) {
-    return NOVA_CMD_RESULT_RANGE;
-  }
-  return vm_power::reset(*vm) == vm_power::LifecycleResult::kAccepted ? NOVA_CMD_RESULT_OK : NOVA_CMD_RESULT_STATE;
+  return answer(vm_power::reset(argument_vm(c.a)));
 }
 
 auto command_start(command::Record c) noexcept -> std::uint64_t {
-  const std::optional<VmId> vm = vm_id(c.a);
-  if (!vm) {
-    return NOVA_CMD_RESULT_RANGE;
-  }
-  return vm_power::start(*vm) ? NOVA_CMD_RESULT_OK : NOVA_CMD_RESULT_STATE;
+  return vm_power::start(argument_vm(c.a)) ? NOVA_CMD_RESULT_OK : NOVA_CMD_RESULT_STATE;
 }
 
 } // namespace
 
-// The band is the expression the handlers check against, so what the page offers and what a command is
-// refused for cannot drift.
+// The three power operations, offered to the host: the functions the guest-facing paths already call.
 void vm_power_component::commands(CommandCall* call) noexcept {
-  const auto         last = static_cast<std::uint32_t>(guest_table().size() - 1);
-  const command::Arg vm{.kind = NOVA_CMD_ARG_VM, .lo = 0, .hi = last};
+  const command::Arg vm = vm_argument();
   call->declare({.op = NOVA_CMD_OP_STOP, .words = 1, .a = vm, .run = &command_stop});
   call->declare({.op = NOVA_CMD_OP_RESET, .words = 1, .a = vm, .run = &command_reset});
   call->declare({.op = NOVA_CMD_OP_START, .words = 1, .a = vm, .run = &command_start});

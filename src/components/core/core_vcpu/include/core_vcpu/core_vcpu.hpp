@@ -127,22 +127,6 @@ void retire_vcpu(VcpuSlot slot) noexcept;
 // kBlocked. Foreign and off slots are skipped.
 void reevaluate_virq(VcpuSlot slot) noexcept;
 
-// Move the preemption quantum, machine-wide. False outside a decade
-// either side of the boot value: shorter and it approaches the cost of
-// the switch it schedules, longer and a guest waiting its turn can miss
-// the window a VM reset gives it to quiesce.
-[[nodiscard]] auto set_slice_us(std::uint64_t microseconds) noexcept -> bool;
-
-// The band set_slice_us accepts and its boot value, published so a host offers only what is taken. u32
-// microseconds, the command page's width, so a band that outgrew it fails to narrow where it is built.
-struct SliceBand {
-  std::uint32_t min_us     = 0;
-  std::uint32_t default_us = 0;
-  std::uint32_t max_us     = 0;
-};
-
-[[nodiscard]] auto slice_band() noexcept -> SliceBand;
-
 // Type every configured vCPU's core (boot core, once); every vCPU stays off until its VM is started.
 void init() noexcept;
 

@@ -1,9 +1,9 @@
-# Composition tiers over one base; a project selects one by name. Guest-reachable
-# diagnostics are no tier: NOVA_DIAG adds them to whichever tier was chosen.
+# Composition tiers over one base; a project selects one by name. Diagnostics a guest or
+# the host can reach are no tier: NOVA_DIAG adds them to whichever tier was chosen.
 #
 #   minimal  — single core, one guest booted once, no device models
 #   standard — SMP, guest PSCI, VM lifecycle and watchdog recovery, doorbells, vUART, guest console; no IOMMU
-#   full     — standard plus SMMU-backed device passthrough and the host command ring
+#   full     — standard plus SMMU-backed device passthrough
 
 set(NOVA_BASE_COMPONENTS
     console_mux contracts boot_msg
@@ -18,4 +18,4 @@ set(NOVA_TIER_standard ${NOVA_BASE_COMPONENTS}
     smp vm_power psci ivc watchdog vuart guest_console)
 
 set(NOVA_TIER_full ${NOVA_TIER_standard}
-    smmu dma_device command)
+    smmu dma_device)

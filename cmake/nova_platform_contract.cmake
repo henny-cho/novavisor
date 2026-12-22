@@ -77,15 +77,15 @@ function(nova_validate_platform_manifest)
     endif()
 endfunction()
 
-# The composition: the project's tier, then the diagnostic axis. Guest-reachable diagnostics and fault
-# injection never ship in a tier; NOVA_DIAG adds them to whichever tier was chosen.
+# The composition: the project's tier, then the diagnostic axis. Diagnostics and fault injection a guest or the
+# host can reach never ship in a tier; NOVA_DIAG adds them to whichever tier was chosen.
 function(nova_resolve_components)
     set(components ${NOVA_TIER_${NOVA_PROJECT_TIER}})
     if(NOVA_DIAG)
         if(dma_device IN_LIST components)
             list(APPEND components dma_probe) # the passthrough device's boot self-test and fault injection
         endif()
-        list(APPEND components diag_hvc)
+        list(APPEND components command diag_hvc) # the host's command ring, the guests' diagnostic hypercalls
     endif()
     set(NOVA_COMPONENTS ${components} PARENT_SCOPE)
 endfunction()

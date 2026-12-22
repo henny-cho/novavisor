@@ -90,11 +90,14 @@ struct Arg {
   std::uint32_t lo   = 1;
   std::uint32_t hi   = 0;
   std::uint32_t def  = 0;
+
+  [[nodiscard]] constexpr auto admits(std::uint64_t value) const noexcept -> bool {
+    return lo > hi || (value >= lo && value <= hi);
+  }
 };
 
-// One op this build carries out: the record's shape and the code that carries it out, declared by one owner so
-// the advertised band and its check cannot part. A handler gets drain's private copy (a producer rewriting the
-// slot cannot change a checked value) and may request a vCPU switch but never performs one.
+// One op this build carries out, declared by one owner. A handler gets drain's private copy, each word the op gives
+// meaning to already inside its declared band, and may request a vCPU switch but never performs one.
 using Handler = std::uint64_t (*)(Record command) noexcept;
 
 struct Op {
@@ -105,7 +108,7 @@ struct Op {
   Handler       run = nullptr;
 };
 
-// The ops one build carries out: dispatch() walks it and format() projects it into the page, so what is
+// The ops one build carries out: dispatch() refuses by it and format() projects it into the page, so what is
 // advertised and what is accepted are one table.
 class OpTable {
 public:
@@ -123,7 +126,13 @@ public:
       return NOVA_CMD_RESULT_UNKNOWN; // too wide to name, so nothing claims it
     }
     const Op* entry = find(static_cast<std::uint16_t>(command.op));
-    return entry == nullptr ? NOVA_CMD_RESULT_UNKNOWN : entry->run(command);
+    if (entry == nullptr) {
+      return NOVA_CMD_RESULT_UNKNOWN;
+    }
+    if ((entry->words > 0 && !entry->a.admits(command.a)) || (entry->words > 1 && !entry->b.admits(command.b))) {
+      return NOVA_CMD_RESULT_RANGE;
+    }
+    return entry->run(command);
   }
 
   [[nodiscard]] auto entries() const noexcept -> std::span<const Op> { return {row_.data(), count_}; }
