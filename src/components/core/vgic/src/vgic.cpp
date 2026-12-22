@@ -63,66 +63,6 @@ void request_reevaluate(VcpuSlot slot) noexcept {
   cib::service<VirqReevaluateService>(&call);
 }
 
-// Refresh a resident vCPU's LR shadow from the live hardware registers
-// — the guest retires entries as it runs, so the hardware is the truth
-// while resident. Mutates the shadow; a no-op for non-resident vCPUs.
-void sync_resident_lrs(VcpuSlot index) noexcept {
-  if (g_resident.local() != index) {
-    return;
-  }
-  CpuState& cpu = g_cpu[index];
-  for (std::size_t i = 0; i < g_lr_count; ++i) {
-    cpu.lr[i] = gic_virt::read_lr(i);
-  }
-  cpu.synced_at = telemetry::last_turn();
-}
-
-// Push deliverable pending INTIDs of one VCPU into its list registers.
-// For the resident VCPU the hardware LRs are the live truth: sync them
-// into the shadow first, refill, and write everything back. Overflow
-// arms the underflow maintenance IRQ so draining LRs pull the queue.
-void flush(VcpuSlot index) noexcept {
-  CpuState&  cpu      = g_cpu[index];
-  const bool resident = g_resident.local() == index;
-
-  sync_resident_lrs(index);
-
-  // The delivery model stays pure, so the injection is observed here
-  // instead: the shadow this function already reads is diffed across
-  // the refill, and a slot that newly holds an interrupt is the hop.
-  std::array<std::uint64_t, kMaxLrs> before{};
-  for (std::size_t i = 0; i < g_lr_count; ++i) {
-    before[i] = cpu.lr[i];
-  }
-
-  bool overflow = false;
-  {
-    const VmId  vm = vm_of(index);
-    sync::Guard guard{g_vm_lock[vm]}; // refill claims `pending` bits — races sibling-frame MMIO
-    overflow = refill(cpu, g_lr_count, &g_dist[vm], static_cast<std::uint32_t>(vcpu_of(index)), guest_of(vm).vcpus,
-                      &g_spi_tokens[vm]);
-  }
-  for (std::size_t i = 0; i < g_lr_count; ++i) {
-    if (cpu.lr[i] != before[i] && (cpu.lr[i] & kLrStatePending) != 0U) {
-      // The generation says whether a physical interrupt is behind this
-      // one: refill moves the token here, so its presence is the answer.
-      trace_emit(NOVA_TRACE_EV_VGIC_INJECT, static_cast<std::uint32_t>(index.raw()),
-                 lr_vintid(cpu.lr[i]) | (static_cast<std::uint64_t>(i) << NOVA_TRACE_PAIR_SHIFT),
-                 cpu.lr_token[i].generation);
-    }
-  }
-  const std::uint64_t hcr = gic_virt::kIchHcrBase | (overflow ? gic_virt::kIchHcrUie : 0U);
-
-  if (resident) {
-    for (std::size_t i = 0; i < g_lr_count; ++i) {
-      gic_virt::write_lr(i, cpu.lr[i]);
-    }
-    gic_virt::write_hcr(hcr);
-  } else {
-    g_hw[index].hcr = hcr;
-  }
-}
-
 // Only the resident's EOIs are in the hardware, so only the resident is passed here.
 void drain_eois(VcpuSlot index) noexcept {
   const std::uint64_t eisr = gic_virt::read_eisr();
@@ -157,22 +97,6 @@ void drain_eois(VcpuSlot index) noexcept {
     };
     cib::service<VirtualEoiService>(&call);
   }
-}
-
-// The wfi wake predicate: a pending vIRQ enabled for this vCPU, or one already pending in an LR. A pending
-// LR answers without the distributor lock, so the shadow is judged first.
-auto has_deliverable(VcpuSlot index) noexcept -> bool {
-  sync_resident_lrs(index);
-  CpuState& cpu = g_cpu[index];
-  for (std::size_t i = 0; i < g_lr_count; ++i) {
-    if ((cpu.lr[i] & kLrStatePending) != 0U) {
-      return true;
-    }
-  }
-  const VmId  vm = vm_of(index);
-  sync::Guard guard{g_vm_lock[vm]};
-  return deliverable(cpu.redist) != 0U ||
-         spi_deliverable(g_dist[vm], static_cast<std::uint32_t>(vcpu_of(index)), guest_of(vm).vcpus) != 0U;
 }
 
 void log_raz_wi(VmId vm, const char* frame, std::uint64_t off) noexcept {
@@ -362,8 +286,58 @@ auto resident() noexcept -> std::optional<VcpuSlot> {
   return g_resident.local();
 }
 
+// Push deliverable pending INTIDs of one vCPU into its list registers; whether it has a vIRQ to take. A resident's
+// hardware LRs are the live truth, so they are read into the shadow first and written back. Overflow arms the
+// underflow maintenance IRQ so draining LRs pull the queue.
+auto reevaluate(VcpuSlot index) noexcept -> bool {
+  CpuState&  cpu      = g_cpu[index];
+  const bool resident = g_resident.local() == index;
+  if (resident) {
+    for (std::size_t i = 0; i < g_lr_count; ++i) {
+      cpu.lr[i] = gic_virt::read_lr(i);
+    }
+    cpu.synced_at = telemetry::last_turn();
+  }
+
+  // The delivery model stays pure, so the injection is observed here
+  // instead: the shadow this function already reads is diffed across
+  // the refill, and a slot that newly holds an interrupt is the hop.
+  std::array<std::uint64_t, kMaxLrs> before{};
+  for (std::size_t i = 0; i < g_lr_count; ++i) {
+    before[i] = cpu.lr[i];
+  }
+
+  Refill refilled{};
+  {
+    const VmId  vm = vm_of(index);
+    sync::Guard guard{g_vm_lock[vm]}; // refill claims `pending` bits — races sibling-frame MMIO
+    refilled = refill(cpu, g_lr_count, &g_dist[vm], static_cast<std::uint32_t>(vcpu_of(index)), guest_of(vm).vcpus,
+                      &g_spi_tokens[vm]);
+  }
+  for (std::size_t i = 0; i < g_lr_count; ++i) {
+    if (cpu.lr[i] != before[i] && (cpu.lr[i] & kLrStatePending) != 0U) {
+      // The generation says whether a physical interrupt is behind this
+      // one: refill moves the token here, so its presence is the answer.
+      trace_emit(NOVA_TRACE_EV_VGIC_INJECT, static_cast<std::uint32_t>(index.raw()),
+                 lr_vintid(cpu.lr[i]) | (static_cast<std::uint64_t>(i) << NOVA_TRACE_PAIR_SHIFT),
+                 cpu.lr_token[i].generation);
+    }
+  }
+  const std::uint64_t hcr = gic_virt::kIchHcrBase | (refilled.overflow ? gic_virt::kIchHcrUie : 0U);
+
+  if (resident) {
+    for (std::size_t i = 0; i < g_lr_count; ++i) {
+      gic_virt::write_lr(i, cpu.lr[i]);
+    }
+    gic_virt::write_hcr(hcr);
+  } else {
+    g_hw[index].hcr = hcr;
+  }
+  return refilled.signals;
+}
+
 void load(VcpuSlot slot) noexcept {
-  flush(slot); // self-heal a notification that raced an off/on transition
+  static_cast<void>(reevaluate(slot)); // self-heal a notification that raced an off/on transition
   const CpuState& cpu = g_cpu[slot];
   for (std::size_t i = 0; i < g_lr_count; ++i) {
     gic_virt::write_lr(i, cpu.lr[i]);
@@ -451,11 +425,6 @@ auto post_spi_tracked(VmId vm, std::uint32_t vintid, std::uint32_t physical_inti
   return PostResult::kPosted;
 }
 
-auto reevaluate(VcpuSlot index) noexcept -> bool {
-  flush(index);
-  return has_deliverable(index);
-}
-
 } // namespace nova::vgic
 
 namespace nova {
@@ -501,7 +470,7 @@ void vgic_component::handle_irq(const IrqCall& /*call*/) noexcept {
   // unload() parks the interface, so an idle core sees at most one interrupt latched before the park.
   if (const std::optional<VcpuSlot> resident = vgic::resident()) {
     vgic::drain_eois(*resident);
-    vgic::flush(*resident); // underflow: top the LRs up; flush drops UIE once the queue is empty
+    static_cast<void>(vgic::reevaluate(*resident)); // underflow: top the LRs up; UIE drops once the queue is empty
   }
 }
 

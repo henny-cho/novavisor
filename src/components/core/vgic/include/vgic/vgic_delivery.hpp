@@ -165,12 +165,18 @@ struct EoiHarvest {
   return d.spi_pending & d.spi_enabled & routed;
 }
 
+struct Refill {
+  bool overflow = false; // an INTID not yet in an LR found none free: the caller arms UIE
+  bool signals  = false; // a vIRQ pends in an LR, or an enabled one waits behind them: what ends the vCPU's wfi
+};
+
 // Move deliverable pending INTIDs (with a distributor bank, also the vCPU's routed SPIs) into free LRs, lowest
-// priority value then INTID first. Returns true when an INTID not yet in an LR found none free (the caller arms UIE).
-// One already in an LR stays pending and gets EOI maintenance on that LR instead of UIE, which QEMU raises at once
-// while LRs are free; the guest's deactivate then re-runs this refill even on a vCPU that never reaches wfi.
-inline auto refill(CpuState& c, std::size_t lr_count, DistState* dist = nullptr, std::uint32_t vcpu = 0,
-                   std::size_t vcpus = 1, std::array<EoiToken, kNumSpis>* spi_tokens = nullptr) noexcept -> bool {
+// priority value then INTID first. One already in an LR stays pending and gets EOI maintenance on that LR instead
+// of UIE, which QEMU raises at once while LRs are free; the guest's deactivate then re-runs this refill even on a
+// vCPU that never reaches wfi.
+[[nodiscard]] inline auto refill(CpuState& c, std::size_t lr_count, DistState* dist = nullptr, std::uint32_t vcpu = 0,
+                                 std::size_t vcpus = 1, std::array<EoiToken, kNumSpis>* spi_tokens = nullptr) noexcept
+    -> Refill {
   constexpr std::uint32_t kPriorityLimit = 0x100; // above every 8-bit priority
 
   // The deliverable and in-flight sets are invariant across iterations
@@ -223,7 +229,7 @@ inline auto refill(CpuState& c, std::size_t lr_count, DistState* dist = nullptr,
       }
     }
     if (slot == lr_count) {
-      return true; // all LRs busy — maintenance IRQ refills later
+      return {.overflow = true, .signals = true}; // all LRs busy — maintenance IRQ refills later
     }
     EoiToken token{};
     if (best >= kNumPrivate && spi_tokens != nullptr) {
@@ -239,7 +245,12 @@ inline auto refill(CpuState& c, std::size_t lr_count, DistState* dist = nullptr,
       dist->spi_pending &= ~(1U << (best - kNumPrivate));
     }
   }
-  return false; // no distinct candidate remains; duplicates wait for a later refill
+  // No distinct candidate remains; a duplicate waits for a later refill, and still counts as pending.
+  bool signals = (wanted & inflight) != 0U;
+  for (std::size_t i = 0; i < lr_count; ++i) {
+    signals = signals || (c.lr[i] & kLrStatePending) != 0U;
+  }
+  return {.signals = signals};
 }
 
 } // namespace nova::vgic

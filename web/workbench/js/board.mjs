@@ -1155,8 +1155,8 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
       for (const vcpu of entry.vcpus) {
         fitCells(vcpu, capacity);
         /* While a vCPU is resident its shadow is whatever EL2 last
-           wrote: sync_resident_lrs() reads the hardware back only on
-           the next entry. Marking the row is the honest alternative to
+           wrote: the hardware is read back only when the vGIC looks at
+           that vCPU again. Marking the row is the honest alternative to
            showing a stale value as if it were current. */
         vcpu.lrs.classList.toggle("stale", resident.includes(vcpu.slot));
         const held = inflight[vcpu.slot] || [];
