@@ -15,9 +15,9 @@ from dataclasses import dataclass
 from enum import StrEnum
 from urllib.parse import urlsplit
 
-# 3: every uplink carries a request identity, and replies reflect it so
-#    readers sharing the broadcast never consume one another's answers.
-PROTOCOL_VERSION = 3
+# 4: a life frame carries a session `phase` or an `event`, never both, and a
+#    frame made for one socket carries `as_of` in place of `seq`.
+PROTOCOL_VERSION = 4
 REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}\Z")
 
 # A limit on a request field is part of the contract, not an
@@ -57,6 +57,57 @@ class Kind(StrEnum):
     EVENT = "event"
 
 
+class Phase(StrEnum):
+    """What the session is doing. Exactly one holds at a time, and only the session changes it."""
+
+    IDLE = "idle"
+    BUILDING = "building"
+    RUNNING = "running"
+    VERIFYING = "verifying"
+    EXITED = "exited"
+    FAILED = "failed"
+    # A run being read back from disk. Distinct from every phase above because the machine is not merely stopped,
+    # it is absent: a command that pretended otherwise would be a control that quietly does nothing.
+    REPLAY = "replay"
+
+
+class LifeEvent(StrEnum):
+    """Something that happened within a phase; the session's phase is unchanged by it."""
+
+    # said by the firmware's console
+    BOOTED = "booted"
+    DEMO_EXIT = "demo-exit"
+    PANIC = "panic"
+    HALTED = "halted"
+    # the session and its verify run
+    VERIFY_PASS = "verify-pass"
+    VERIFY_FAIL = "verify-fail"
+    STOP_FAILED = "stop-failed"
+    RUN_SEALED = "run-sealed"
+    # the H layer holding the machine
+    HALT_BEGIN = "halt-begin"
+    HALT_END = "halt-end"
+    ARMED = "armed"
+    WAITING = "waiting"
+    STOPPED = "stopped"
+    PAUSED = "paused"
+    RESUMED = "resumed"
+    STEPPED = "stepped"
+    # the layers that read it
+    TRACE = "trace"
+    SNAPSHOT_UNAVAILABLE = "snapshot-unavailable"
+    # the bridge itself
+    TASK_FAILED = "task-failed"
+    RECORDING_FAILED = "recording-failed"
+    FRAMES_DROPPED = "frames-dropped"
+    # the end of one request, addressed by `reply_to`
+    UPLINK_REJECTED = "uplink-rejected"
+    QUERY_CANCELLED = "query-cancelled"
+
+
+REFUSALS = frozenset({LifeEvent.UPLINK_REJECTED, LifeEvent.QUERY_CANCELLED})
+
+
 class Src(StrEnum):
     SERIAL = "serial"
     BRIDGE = "bridge"
@@ -77,7 +128,7 @@ class Clock:
 
 
 class Envelopes:
-    """Envelope factory owning the connection-independent sequence."""
+    """Envelope factory owning the sequence every client counts by."""
 
     def __init__(self, clock: Clock):
         self._clock = clock
@@ -93,23 +144,32 @@ class Envelopes:
         ts: int | None = None,
         reply_to: str | None = None,
     ) -> dict:
+        """The next frame of the broadcast. `ts` is given only for a past moment, as a replayed frame's."""
+        self._seq += 1
+        frame = self._envelope({"seq": self._seq}, topic, kind, data, src, ts)
+        if reply_to is not None:
+            frame["reply_to"] = reply_to
+        return frame
+
+    def private(self, topic: Topic, kind: Kind, data: dict) -> dict:
+        """A frame for one socket: it takes no number, so nobody else sees a hole where it went.
+
+        `as_of` is the newest broadcast it already accounts for.
+        """
+        return self._envelope({"as_of": self._seq}, topic, kind, data, Src.BRIDGE, None)
+
+    def _envelope(self, order: dict, topic, kind, data: dict, src, ts: int | None) -> dict:
         # Fields take a string as readily as their enum: manifest topics and a replay's
         # `kind`/`src` may lie outside this build's enums; coercing them would raise.
-        # `ts` is given only for a past moment (a replayed frame); `seq` never is, since
-        # it orders this connection rather than the run.
-        self._seq += 1
-        frame = {
+        return {
             "v": PROTOCOL_VERSION,
-            "seq": self._seq,
+            **order,
             "topic": topic.value if isinstance(topic, Topic) else topic,
             "kind": kind.value if isinstance(kind, Kind) else kind,
             "ts": self._clock.now() if ts is None else ts,
             "src": src.value if isinstance(src, Src) else src,
             "data": data,
         }
-        if reply_to is not None:
-            frame["reply_to"] = reply_to
-        return frame
 
 
 def encode(frames: Iterable[dict]) -> str:

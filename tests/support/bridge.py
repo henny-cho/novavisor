@@ -10,8 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 
 from novakit.services.surfaces import Surfaces
+from novakit.services.workbench.protocol import Phase
 from novakit.services.workbench.server import Bridge
-from novakit.services.workbench.session import Phase
 
 # A UI root for the socket-side tests: they never serve a file, and a
 # real directory would suggest they might.

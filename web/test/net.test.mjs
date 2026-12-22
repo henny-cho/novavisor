@@ -28,7 +28,7 @@ class FakeSocket {
 }
 
 const frame = (seq, topic, replyTo, data = {}) => ({
-  v: 3,
+  v: 4,
   seq,
   topic,
   kind: "snapshot",
@@ -117,7 +117,7 @@ describe("workbench receiver faults", () => {
     receiver.ingest("{");
     receiver.ingest("{");
     receiver.ingest("{}");
-    receiver.ingest(JSON.stringify([frame(1, "topo", undefined)]));
+    receiver.ingest(JSON.stringify([frame(1, "trace", undefined)]));
     receiver.ingest("{");
 
     assert.deepEqual(faults.map(({ kind, count }) => [kind, count]), [
@@ -141,8 +141,8 @@ describe("workbench receiver faults", () => {
     receiver.opened();
 
     receiver.ingest(JSON.stringify([
-      { v: 3, topic: "trace", data: {} },
-      { ...frame(1, "trace", undefined), v: 2 },
+      { v: 4, topic: "trace", data: {} },
+      { ...frame(1, "trace", undefined), v: 3 },
       frame(2, "trace", undefined),
     ]));
 
@@ -177,27 +177,47 @@ describe("workbench receiver faults", () => {
     assert.match(faults[0].detail, /renderer exploded/);
   });
 
-  it("distinguishes reconnect gaps, stream loss, and sequence restart", () => {
-    const gaps = [];
-    const losses = [];
-    const resets = [];
+  const watched = () => {
+    const said = [];
     const receiver = createReceiver({
-      onGap: () => gaps.push(true),
-      onLoss: (count) => losses.push(count),
-      onReset: () => resets.push(true),
+      onGap: () => said.push("gap"),
+      onLoss: (count) => said.push(`loss ${count}`),
+      onReset: () => said.push("reset"),
+      onFrame: (value) => said.push(value.seq ?? `as of ${value.as_of}`),
     });
-    receiver.opened();
-    receiver.ingest(JSON.stringify([frame(1, "trace", undefined)]));
-    receiver.ingest(JSON.stringify([frame(3, "trace", undefined)]));
+    return { said, receive: (...frames) => receiver.ingest(JSON.stringify(frames)) };
+  };
+  const opening = (asOf, session = "one") => ({
+    v: 4, as_of: asOf, topic: "topo", kind: "snapshot", ts: 0, src: "bridge", data: { session },
+  });
 
-    receiver.opened();
-    receiver.ingest(JSON.stringify([frame(6, "trace", undefined)]));
-    receiver.opened();
-    receiver.ingest(JSON.stringify([frame(1, "trace", undefined)]));
+  it("counts a hole in the broadcast, from where the opening frame says it stands", () => {
+    const { said, receive } = watched();
+    receive(opening(40), frame(12, "life", undefined), frame(39, "life", undefined));
+    receive(frame(41, "trace", undefined), frame(43, "trace", undefined));
+    assert.deepEqual(said, ["as of 40", 12, 39, 41, "loss 1", 43]);
+  });
 
-    assert.deepEqual(losses, [1]);
-    assert.equal(gaps.length, 1);
-    assert.equal(resets.length, 1);
+  it("knows a reconnect from a new bridge by its token, whatever the numbers", () => {
+    const { said, receive } = watched();
+    receive(opening(0), frame(1, "life", undefined), frame(2, "life", undefined));
+    receive(opening(2), frame(1, "life", undefined), frame(2, "life", undefined), frame(3, "life", undefined));
+    receive(opening(9), frame(3, "life", undefined), frame(10, "life", undefined));
+    receive(opening(30, "two"), frame(3, "life", undefined));
+    assert.deepEqual(said, ["as of 0", 1, 2, "as of 2", 3, "gap", "as of 9", 10, "reset", "as of 30", 3]);
+  });
+
+  it("calls a reconnect a gap only when something was said meanwhile", () => {
+    const quiet = watched();
+    /* 40 was a reply nobody replays, so the backlog ends at 39. */
+    quiet.receive(opening(40), frame(39, "life", undefined));
+    quiet.receive(opening(40), frame(39, "life", undefined));
+    assert.deepEqual(quiet.said, ["as of 40", 39, "as of 40"]);
+
+    const busy = watched();
+    busy.receive(opening(0));
+    busy.receive(opening(9));
+    assert.deepEqual(busy.said, ["as of 0", "gap", "as of 9"]);
   });
 
   it("surfaces WebSocket transport errors", (t) => {

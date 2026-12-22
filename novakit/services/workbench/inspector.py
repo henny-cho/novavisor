@@ -9,8 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import halt, snapshot
 from .dispatcher import Request
-from .protocol import MAX_STEPS, Kind, Src, Topic
-from .session import Phase
+from .protocol import MAX_STEPS, Kind, LifeEvent, Phase, Src, Topic
 
 if TYPE_CHECKING:
     from .session import Session
@@ -148,9 +147,7 @@ class HaltController:
             )
 
     def _unavailable(self, error: Exception) -> None:
-        self.store.publish(
-            Topic.LIFE, Kind.EVENT, {"phase": "snapshot-unavailable", "error": str(error)}
-        )
+        self.store.announce(LifeEvent.SNAPSHOT_UNAVAILABLE, {"error": str(error)})
 
     def stop_floor(self, poller: snapshot.SnapshotPoller | None) -> int | None:
         """The machine's clock as of the stop, from below. The instant itself
@@ -187,9 +184,7 @@ class HaltController:
             self.session.paused = False
             # Every resume, not only the one at launch: between repeats
             # the machine runs again and the reader's pause state must say so.
-            self.store.publish(
-                Topic.LIFE, Kind.EVENT, {"phase": "armed", "stops": inspector.armed}
-            )
+            self.store.announce(LifeEvent.ARMED, {"stops": inspector.armed})
             stop = None
             waited = 0.0
             noticed = False
@@ -198,17 +193,11 @@ class HaltController:
                 waited += RUN_SLICE_SECONDS
                 if stop is None and not noticed and waited >= WAIT_NOTICE_SECONDS:
                     noticed = True
-                    self.store.publish(
-                        Topic.LIFE,
-                        Kind.EVENT,
-                        {"phase": "waiting", "stops": sorted(inspector.armed)},
-                    )
+                    self.store.announce(LifeEvent.WAITING, {"stops": sorted(inspector.armed)})
             if stop is None:
                 stop = await self._on_stub(inspector, inspector.interrupt)
             self.session.paused = True
-            self.store.publish(
-                Topic.LIFE, Kind.EVENT, {"phase": "stopped", **stop.payload()}
-            )
+            self.store.announce(LifeEvent.STOPPED, {"stop": stop.payload()})
             await self.sweep_to_panels(inspector)
 
     async def arm_at_launch(self, run: int, stops: list[str], reply_to: str | None = None) -> None:
@@ -265,7 +254,7 @@ class HaltController:
         the request they remember sending."""
         self.flight = {"cmd": command}
         self.abort = False
-        self.store.publish(Topic.LIFE, Kind.EVENT, {"phase": "halt-begin", **self.flight})
+        self.store.announce(LifeEvent.HALT_BEGIN, self.flight)
         try:
             await body(await self.hold())
         except Released:
@@ -275,23 +264,23 @@ class HaltController:
         finally:
             self.flight = None
             self.abort = False
-            self.store.publish(Topic.LIFE, Kind.EVENT, {"phase": "halt-end"})
+            self.store.announce(LifeEvent.HALT_END)
 
     async def halt_stop(self, inspector: halt.HaltInspector, _data: dict) -> None:
         await self.sweep_to_panels(inspector)
-        self.store.publish(Topic.LIFE, Kind.EVENT, {"phase": "paused"})
+        self.store.announce(LifeEvent.PAUSED)
 
     async def halt_cont(self, _inspector: halt.HaltInspector, _data: dict) -> None:
         await self._detach()
         self.session.paused = False
-        self.store.publish(Topic.LIFE, Kind.EVENT, {"phase": "resumed"})
+        self.store.announce(LifeEvent.RESUMED)
 
     async def halt_step(self, inspector: halt.HaltInspector, data: dict) -> None:
         if not inspector.paused:
             await self.sweep_to_panels(inspector)
         count = max(1, min(int(data.get("count", 1)), MAX_STEPS))
         result = await self._on_stub(inspector, inspector.step, count, lambda: self.abort)
-        self.store.publish(Topic.LIFE, Kind.EVENT, {"phase": "stepped", **result})
+        self.store.announce(LifeEvent.STEPPED, result)
         await self.sweep_to_panels(inspector)
 
     async def halt_run(self, inspector: halt.HaltInspector, data: dict) -> None:

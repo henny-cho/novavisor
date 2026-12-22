@@ -10,7 +10,6 @@ import asyncio  # noqa: TID251 — the event loop lives here
 import sys
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from enum import StrEnum
 from pathlib import Path
 
 from ...core import board, cpu_profiles
@@ -19,24 +18,9 @@ from .. import artifacts, cmake, expect, manifest, spawn, verify
 from ..surfaces import Surfaces
 from . import anchors, derive, events, hardware, paths, steps
 from .observations import observation_rates
-from .protocol import MAX_BUCKETS, MAX_STEPS, Kind, Src, Topic
+from .protocol import MAX_BUCKETS, MAX_STEPS, Kind, LifeEvent, Phase, Src, Topic
 from .store import StateStore
 from .taxonomy import vocabulary
-
-
-class Phase(StrEnum):
-
-    IDLE = "idle"
-    BUILDING = "building"
-    RUNNING = "running"
-    VERIFYING = "verifying"
-    EXITED = "exited"
-    FAILED = "failed"
-    # A run being read back from disk. Distinct from every phase above
-    # because the machine is not merely stopped, it is absent: nothing
-    # can be selected, stepped or resumed, and a command that pretended
-    # otherwise would be a control that quietly does nothing.
-    REPLAY = "replay"
 
 
 @dataclass(frozen=True)
@@ -270,6 +254,11 @@ class Session:
         # about the machine it owns, and its answer is discarded here.
         self.on_run_end: Callable[[int, bool], object] | None = None
 
+    def enter_replay(self, run_id: int) -> None:
+        """Stand for a recorded run: no machine, and the number its frames name, so a page that reconnects is still
+        on the one it shows."""
+        self.phase, self.run_id = Phase.REPLAY, run_id
+
     def regrade_paths(self, tracing: bool) -> None:
         """Republish the board's edges as graded for this run's image and `tracing`, if that changed them."""
         topology = self._store.topology
@@ -352,7 +341,7 @@ class Session:
             self._fd = self._live.fileno()
             loop.add_reader(self._fd, self._on_readable)
             self.run_id += 1
-            self._set_phase(Phase.RUNNING, demo=target.demo)
+            self._set_phase(Phase.RUNNING, demo=target.demo, run_id=self.run_id)
             return self.run_id
 
     async def _verify_locked(self, target: Target, prepared: Prepared) -> None:
@@ -418,7 +407,6 @@ class Session:
             self._ingest(raw)
         result = run.result
         data = {
-            "phase": "verify-pass" if result.ok else "verify-fail",
             "carried": len(result.results),
             "total": total,
         }
@@ -426,7 +414,8 @@ class Session:
             data["failure"] = result.failure.value if result.failure else "unknown"
             if result.step_kind:
                 data["step"] = result.step
-        self._store.publish(Topic.LIFE, Kind.EVENT, data, src=Src.SERIAL)
+        outcome = LifeEvent.VERIFY_PASS if result.ok else LifeEvent.VERIFY_FAIL
+        self._store.announce(outcome, data, src=Src.SERIAL)
         self._set_phase(Phase.EXITED, code=0 if result.ok else 1)
 
     def _publish_reading(self, topic: str, value: object) -> None:
@@ -494,11 +483,7 @@ class Session:
             # A child that survived SIGKILL keeps its RAM backend pinned
             # in tmpfs; say so instead of pretending the slate is clean.
             target = self._store.topology.get("demo") or "current machine"
-            self._store.publish(
-                Topic.LIFE,
-                Kind.EVENT,
-                {"phase": "stop-failed", "target": target},
-            )
+            self._store.announce(LifeEvent.STOP_FAILED, {"target": target})
         self._set_phase(Phase.IDLE)
         return dead
 
@@ -571,5 +556,5 @@ class Session:
             )
         outcome = anchors.lifecycle(line)
         if outcome is not None:
-            phase, data = outcome
-            self._store.publish(Topic.LIFE, Kind.EVENT, {"phase": phase, **data}, src=Src.SERIAL)
+            event, data = outcome
+            self._store.announce(event, data, src=Src.SERIAL)

@@ -1,14 +1,14 @@
 """Frame batching and late-joiner state, free of any socket.
 
 Readings reach every client through `StateStore.publish` and the flush loop's one `FrameWindow` per
-interval; `stamp()` mints a frame for one socket only. A client may see a frame twice across connect replay and the next flush; `seq` dedupes it.
+interval. A client may see a frame twice across connect replay and the next flush; `seq` dedupes it.
 """
 
 from __future__ import annotations
 
 from collections import deque
 
-from .protocol import Envelopes, Kind, Src, Topic
+from .protocol import Envelopes, Kind, LifeEvent, Src, Topic
 
 
 class FrameWindow:
@@ -75,7 +75,7 @@ class StateStore:
 
         `replay=False` keeps per-request noise out of the connect backlog; `ts` dates an earlier frame.
         """
-        frame = self.stamp(topic, kind, data, src=src, ts=ts, reply_to=reply_to)
+        frame = self._envelopes.make(topic, kind, data, src=src, ts=ts, reply_to=reply_to)
         self.window.add(frame)
         if replay:
             self._backlog.append(frame)
@@ -84,19 +84,29 @@ class StateStore:
             self._on_frame(frame)
         return frame
 
-    def stamp(
+    def announce(
         self,
-        topic: Topic | str,
-        kind: Kind | str,
-        data: dict,
+        event: LifeEvent,
+        data: dict | None = None,
         *,
-        src: Src | str = Src.BRIDGE,
-        ts: int | None = None,
+        src: Src = Src.BRIDGE,
+        replay: bool = True,
         reply_to: str | None = None,
     ) -> dict:
-        """Mint an envelope and return it without broadcasting, for a caller delivering to one socket."""
+        """Say something happened. A phase is not one of these: only the session publishes that."""
+        return self.publish(
+            Topic.LIFE,
+            Kind.EVENT,
+            {"event": event.value, **(data or {})},
+            src=src,
+            replay=replay,
+            reply_to=reply_to,
+        )
+
+    def number(self, recorded: dict) -> dict:
+        """A recorded frame as part of this session's sequence, its own moment and source kept, told to nobody."""
         return self._envelopes.make(
-            topic, kind, data, src=src, ts=ts, reply_to=reply_to
+            recorded["topic"], recorded["kind"], recorded["data"], src=recorded["src"], ts=recorded["ts"]
         )
 
     @property
@@ -111,7 +121,8 @@ class StateStore:
 
     def set_topology(self, data: dict) -> dict:
         self._topology = data
-        return self.publish(Topic.TOPO, Kind.SNAPSHOT, data)
+        # Not kept for joiners: each is handed the current world, and an older one after it would undo that.
+        return self.publish(Topic.TOPO, Kind.SNAPSHOT, data, replay=False)
 
     def drain(self) -> list[dict]:
         frames = self.window.drain()
@@ -119,7 +130,7 @@ class StateStore:
             notice = self._envelopes.make(
                 Topic.LIFE,
                 Kind.EVENT,
-                {"phase": "frames-dropped", "count": self.window.dropped},
+                {"event": LifeEvent.FRAMES_DROPPED.value, "count": self.window.dropped},
             )
             # Late joiners replay the backlog; the loss must be part of
             # the history it punched a hole into.
@@ -129,12 +140,8 @@ class StateStore:
         return frames
 
     def connect_frames(self, live_state: dict | None = None) -> list[dict]:
-        """Return a new connection's replay: a fresh topology carrying `live_state`, then the backlog.
-
-        The topology is published, so its `seq` is one every client sees, but kept out of the backlog.
-        """
-        history = list(self._backlog)
-        topo = self.publish(
-            Topic.TOPO, Kind.SNAPSHOT, {**self._topology, **(live_state or {})}, replay=False
+        """A new connection's start, for that socket alone: the world with `live_state` in it, then the backlog."""
+        topology = self._envelopes.private(
+            Topic.TOPO, Kind.SNAPSHOT, {**self._topology, **(live_state or {})}
         )
-        return [topo, *history]
+        return [topology, *self._backlog]

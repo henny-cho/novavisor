@@ -511,20 +511,25 @@ Every frame is one envelope; a WebSocket message is a **batch** (JSON array)
 flushed every 50 ms:
 
 ```json
-{"v": 3, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
+{"v": 4, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
  "ts": 3417000000, "src": "S", "data": {"values": [...]}}
 ```
 
 - `seq` is monotonic per bridge; clients drop duplicates (a frame may be seen
-  twice across connect replay and the next flush).
+  twice across connect replay and the next flush). A frame made for one socket
+  carries `as_of` in its place: the newest broadcast it already accounts for,
+  from where that client goes on counting.
 - `ts` is session-monotonic nanoseconds, anchored at bridge start.
-- On connect a client receives a freshly **published** topology snapshot plus
+- On connect a client receives a topology snapshot made for its socket plus
   a bounded backlog — a late joiner is never blank. The connect topo also
   carries live session state the evictable backlog cannot guarantee:
   `session` (a per-bridge token — a change means the bridge restarted),
   `phase`, `paused`, `halt` (the command the bridge holds the machine for,
   or null), and `run_id` (a change is a run boundary; the client clears
   panel values and counters).
+- A `life` frame carries the session's `phase` — exactly one holds at a time —
+  or an `event` that happened within it, never both. `stopped` puts where the
+  machine came to rest under `stop`.
 - H-layer life events: `halt-begin` (`cmd`) and `halt-end` bracket every
   inspection the bridge holds the machine for, and `armed` (`stops`) is
   published each time a run lets the machine go again — at launch and at
@@ -755,8 +760,8 @@ import itself.
   `call_soon_threadsafe` can be overtaken. The verify path yields once
   (`await asyncio.sleep(0)`) after the worker returns; keep this in mind for
   any new executor + marshalling pattern.
-- **Connect replay is newest-first for topology**: clients dedup by `seq`,
-  and topology snapshots carry the highest `seq` wins semantics (`topoSeq`).
+- **Joining costs the others nothing**: the frame a connection opens with takes
+  no `seq`, so no other client sees a hole where it went.
 - **A batch's layout visits every live box in a scroller**, dirty or not, so
   what a log costs follows how much of it is in the DOM rather than how much
   of it changed. The console and event logs hold their rows in groups of a

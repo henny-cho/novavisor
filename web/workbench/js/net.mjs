@@ -2,7 +2,7 @@
    Downlink messages are arrays of envelopes; uplinks are single objects. */
 
 const WS_PATH = "/ws";
-const PROTOCOL_VERSION = 3;
+const PROTOCOL_VERSION = 4;
 const BACKOFF_MIN_MS = 500;
 const BACKOFF_MAX_MS = 5000;
 const SEEN_LIMIT = 8192;
@@ -10,7 +10,7 @@ const PAGE = typeof location === "undefined"
   ? { protocol: "http:", host: "localhost", search: "" }
   : location;
 const DEBUG = new URLSearchParams(PAGE.search).has("debug");
-const TERMINAL_PHASES = new Set(["uplink-rejected", "query-cancelled"]);
+const REFUSALS = new Set(["uplink-rejected", "query-cancelled"]);
 
 function endpoint() {
   const scheme = PAGE.protocol === "https:" ? "wss://" : "ws://";
@@ -77,7 +77,7 @@ function createQueryBroker(transmit) {
     if (frame.topic !== "life") {
       const slot = slots.get(frame.topic);
       if (slot?.active?.requestId === replyTo) entry = [frame.topic, slot];
-    } else if (TERMINAL_PHASES.has(frame.data?.phase)) {
+    } else if (REFUSALS.has(frame.data?.event)) {
       entry = [...slots].find(([, slot]) => slot.active?.requestId === replyTo) || null;
     }
     if (!entry) return;
@@ -109,11 +109,11 @@ function createQueryBroker(transmit) {
 }
 
 export function createReceiver(callbacks = {}, options = {}) {
-  let lastSeq = 0;
+  let lastSeq = 0; /* the newest broadcast delivered */
+  let counted = 0; /* the newest one accounted for, delivered here or folded into an opening frame */
   let floorSeq = 0;
   let seen = new Set();
   let sessionToken = null;
-  let firstOfConnection = true;
   let faultKind = null;
   let faultCount = 0;
   let batchFaulted = false;
@@ -143,9 +143,25 @@ export function createReceiver(callbacks = {}, options = {}) {
 
   function reset() {
     lastSeq = 0;
+    counted = 0;
     floorSeq = 0;
     seen = new Set();
     sessionToken = null;
+  }
+
+  /* The frame a connection opens with: the world as it stands, made for this socket alone. Another token is
+     another bridge, whose numbers say nothing about this one's. */
+  function opening(frame) {
+    const token = frame.data?.session ?? null;
+    if (sessionToken !== null && token !== sessionToken) {
+      debug("new bridge", { token });
+      reset();
+      callbacks.onReset?.();
+    } else if (sessionToken !== null && frame.as_of > counted) {
+      callbacks.onGap?.();
+    }
+    sessionToken = token;
+    counted = Math.max(counted, frame.as_of);
   }
 
   function accept(seq) {
@@ -160,40 +176,22 @@ export function createReceiver(callbacks = {}, options = {}) {
   }
 
   function dispatch(frame) {
-    if (!frame || !Number.isSafeInteger(frame.seq) || frame.seq < 1) {
+    const broadcast = Number.isSafeInteger(frame?.seq) && frame.seq >= 1;
+    if (!broadcast && !(Number.isSafeInteger(frame?.as_of) && frame.as_of >= 0)) {
       fault("envelope", "missing or invalid frame sequence");
       return;
     }
-    const seq = frame.seq;
-    const compatible = frame.v === undefined || frame.v === PROTOCOL_VERSION;
-    const token = compatible && frame.topic === "topo" && frame.data
-      ? frame.data.session
-      : undefined;
-    if (token !== undefined) {
-      if (sessionToken !== null && token !== sessionToken) {
-        debug("new bridge", { token });
-        reset();
-        callbacks.onReset?.();
-      }
-      sessionToken = token;
+    if (broadcast) {
+      const { seq } = frame;
+      if (seq > counted + 1) callbacks.onLoss?.(seq - counted - 1);
+      counted = Math.max(counted, seq);
+      if (!accept(seq)) return;
     }
-    if (firstOfConnection) {
-      firstOfConnection = false;
-      if (seq <= lastSeq) {
-        debug("new session", { seq, lastSeq });
-        reset();
-        callbacks.onReset?.();
-      } else if (lastSeq && seq > lastSeq + 1) {
-        callbacks.onGap?.();
-      }
-    } else if (seq > lastSeq + 1) {
-      callbacks.onLoss?.(seq - lastSeq - 1);
-    }
-    if (!accept(seq)) return;
-    if (!compatible) {
+    if (frame.v !== undefined && frame.v !== PROTOCOL_VERSION) {
       fault("protocol", `received version ${frame.v}; expected ${PROTOCOL_VERSION}`);
       return;
     }
+    if (!broadcast) opening(frame);
     if (frame.reply_to !== undefined && !ownsReply(frame.reply_to)) return;
     try {
       callbacks.onFrame?.(frame);
@@ -234,7 +232,6 @@ export function createReceiver(callbacks = {}, options = {}) {
     fault,
     ingest,
     opened() {
-      firstOfConnection = true;
       faultKind = null;
       faultCount = 0;
     },

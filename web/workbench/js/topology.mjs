@@ -156,9 +156,10 @@ export function createTopology({
     /* A run boundary: whoever launched the machine — this page, another,
        the CLI — its launch is what 실행 sends next. Once per run, and only
        a target the catalogue offers, so a republish within a run leaves
-       the reader's pick alone. A replay carries no run to adopt. */
+       the reader's pick alone. A run read back from a file launched nothing. */
     const demo = data.demo ? String(data.demo) : "";
-    if (data.run_id !== undefined && data.run_id !== adoptedRun && demo && variants.has(demo)) {
+    const launched = data.run_id !== undefined && data.phase !== "replay";
+    if (launched && data.run_id !== adoptedRun && demo && variants.has(demo)) {
       adoptedRun = data.run_id;
       adopt({ demo, variant: data.variant ? String(data.variant) : null, verify: false });
     }

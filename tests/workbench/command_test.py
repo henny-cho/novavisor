@@ -16,7 +16,7 @@ from pathlib import Path
 from novakit.image import abi
 from novakit.services.surfaces import Surfaces
 from novakit.services.workbench import commands, events, trace
-from novakit.services.workbench.session import Phase
+from novakit.services.workbench.protocol import Phase
 from tests.support import bridge as support
 
 _OFFSETS = abi.read_defines(
@@ -314,7 +314,7 @@ class PublishedRingTest(unittest.TestCase):
         return [
             frame["data"]["reason"]
             for frame in bridge.store.drain()
-            if frame["data"].get("phase") == "uplink-rejected"
+            if frame["data"].get("event") == "uplink-rejected"
         ]
 
     def test_a_page_placed_late_is_waited_for_and_then_published(self):

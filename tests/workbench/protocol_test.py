@@ -52,7 +52,7 @@ class EnvelopeTest(unittest.TestCase):
         self.assertEqual((second["seq"], second["src"]), (2, "serial"))
 
     def test_encode_is_always_an_array(self):
-        frame = envelopes().make(protocol.Topic.LIFE, protocol.Kind.EVENT, {"phase": "booted"})
+        frame = envelopes().make(protocol.Topic.LIFE, protocol.Kind.EVENT, {"event": "booted"})
         decoded = json.loads(protocol.encode([frame]))
         self.assertIsInstance(decoded, list)
         self.assertEqual(decoded, [frame])
@@ -149,7 +149,7 @@ class FrameWindowTest(unittest.TestCase):
     def test_overflow_sheds_console_first(self):
         window = FrameWindow(max_frames=2)
         factory = envelopes()
-        life = factory.make(protocol.Topic.LIFE, protocol.Kind.EVENT, {"phase": "booted"})
+        life = factory.make(protocol.Topic.LIFE, protocol.Kind.EVENT, {"event": "booted"})
         console = factory.make(protocol.Topic.CONSOLE, protocol.Kind.EVENT, {"vm": 0})
         extra = factory.make(protocol.Topic.EV, protocol.Kind.EVENT, {})
 
@@ -207,7 +207,7 @@ class StateStoreTest(unittest.TestCase):
 
         drained = store.drain()
         self.assertEqual(drained[-1]["topic"], "life")
-        self.assertEqual(drained[-1]["data"], {"phase": "frames-dropped", "count": 1})
+        self.assertEqual(drained[-1]["data"], {"event": "frames-dropped", "count": 1})
         self.assertEqual(store.drain(), [])
 
     def test_reject_frames_stay_out_of_replay(self):
@@ -215,7 +215,7 @@ class StateStoreTest(unittest.TestCase):
         frame = store.publish(
             protocol.Topic.LIFE,
             protocol.Kind.EVENT,
-            {"phase": "uplink-rejected"},
+            {"event": "uplink-rejected"},
             replay=False,
         )
 
@@ -229,13 +229,13 @@ class StateStoreTest(unittest.TestCase):
 
         notice = store.drain()[-1]
 
-        self.assertEqual(notice["data"]["phase"], "frames-dropped")
+        self.assertEqual(notice["data"]["event"], "frames-dropped")
         self.assertIn(notice, store.connect_frames())
 
     def test_connect_replays_topology_first(self):
         store = StateStore(envelopes())
         store.set_topology({"cpus": 2})
-        published = store.publish(protocol.Topic.LIFE, protocol.Kind.EVENT, {"phase": "booted"})
+        published = store.publish(protocol.Topic.LIFE, protocol.Kind.EVENT, {"event": "booted"})
         store.drain()  # broadcast consumed before this client connected
 
         replay = store.connect_frames({"phase": "running", "paused": False})
@@ -243,12 +243,19 @@ class StateStoreTest(unittest.TestCase):
         self.assertEqual(replay[0]["topic"], "topo")
         self.assertEqual(replay[0]["data"], {"cpus": 2, "phase": "running", "paused": False})
         self.assertEqual(replay[-1], published)
-        # The fresh topo carries the highest seq, so replayed older topo
-        # frames can never override its connect-time session state.
-        self.assertGreater(replay[0]["seq"], published["seq"])
-        # It is published, not private: every other client receives the
-        # same frame on the next flush instead of observing a seq hole.
-        self.assertEqual(store.drain(), [replay[0]])
+        # Made for this socket: no number was taken for it, so no other client sees a hole or a second world.
+        self.assertNotIn("seq", replay[0])
+        self.assertEqual(replay[0]["as_of"], published["seq"])
+        self.assertEqual(store.drain(), [])
+        after = store.publish(protocol.Topic.CONSOLE, protocol.Kind.EVENT, {"vm": 0})
+        self.assertEqual(after["seq"], published["seq"] + 1)
+
+    def test_a_joiner_is_handed_one_world(self):
+        store = StateStore(envelopes())
+        store.set_topology({"cpus": 1})
+        store.set_topology({"cpus": 2})
+        worlds = [f["data"] for f in store.connect_frames() if f["topic"] == "topo"]
+        self.assertEqual(worlds, [{"cpus": 2}])
 
     def test_live_state_never_sticks_to_the_topology(self):
         store = StateStore(envelopes())

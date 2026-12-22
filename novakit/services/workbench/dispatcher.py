@@ -11,13 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
-from .protocol import (
-    ProtocolError,
-    Topic,
-    UplinkError,
-    parse_uplink,
-)
-from .session import Phase
+from .protocol import Phase, ProtocolError, Topic, UplinkError, parse_uplink
 
 if TYPE_CHECKING:
     from .server import Bridge

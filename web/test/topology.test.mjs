@@ -194,6 +194,12 @@ describe("target picker", () => {
     assert.equal(select.value, "12_zephyr");
   });
 
+  it("leaves the pick alone for a run read back from a file", () => {
+    const { view, select } = harness();
+    view.render(topo({ demo: "12_zephyr", variant: "dma", run_id: 3, phase: "replay" }));
+    assert.equal(select.value, "02_timer");
+  });
+
   it("leaves the pick alone for a machine the catalogue does not offer", () => {
     const { view, select } = harness();
     view.render(topo());

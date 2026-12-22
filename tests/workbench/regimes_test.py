@@ -636,7 +636,7 @@ class BridgeProbeTest(Walkable, unittest.IsolatedAsyncioTestCase):
         said = [
             f["data"]["reason"]
             for f in bridge.store.drain()
-            if f["data"].get("phase") == "uplink-rejected"
+            if f["data"].get("event") == "uplink-rejected"
         ]
         self.assertEqual(len(said), 1, f"expected one refusal, got {said}")
         self.assertTrue(said[0].startswith("probe: "), said[0])

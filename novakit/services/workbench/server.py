@@ -41,6 +41,8 @@ from .protocol import (
     Clock,
     Envelopes,
     Kind,
+    LifeEvent,
+    Phase,
     ProtocolError,
     Src,
     Topic,
@@ -48,7 +50,7 @@ from .protocol import (
     encode,
     may_connect,
 )
-from .session import Deps, Phase, Session, Target, initial_topology
+from .session import Deps, Session, Target, initial_topology
 from .store import StateStore
 from .trace_drain import TraceDrain
 
@@ -180,7 +182,7 @@ class Bridge:
     def load_replay(self, rec: recording.Recording) -> None:
         """Serve a recorded run by filling the history and topology the live bridge answers from."""
         self._replay = rec
-        self.session.phase = Phase.REPLAY
+        self.session.enter_replay(rec.meta.get("run_id", 0))
         # Nothing in a replay reads a region header, so the clock the
         # timestamps are in comes from the meta.
         self._history.freq_hz = int(rec.meta.get("freq_hz", 0))
@@ -189,20 +191,11 @@ class Bridge:
         # last topology frame: a run republishes it as what it can witness changes.
         for frame in reversed(rec.frames):
             if frame["topic"] == Topic.TOPO.value:
-                # Drop the session state the run merged in: phase, pause, identity
-                # and seal describe a connection, and this one is to a file.
-                session_keys = set(self._live_state())
-                world = {
-                    key: value
-                    for key, value in frame["data"].items()
-                    if key not in session_keys
-                }
-                self.store.adopt_topology(world)
+                self.store.adopt_topology(frame["data"])
                 break
-        # Everything but the topology, adopted above. A second one would
-        # put the recorded run's phase over the replay's.
+        # Numbered once, so a client that reconnects recognises what it already has.
         self._replay_frames = [
-            frame for frame in rec.frames if frame["topic"] != Topic.TOPO.value
+            self.store.number(frame) for frame in rec.frames if frame["topic"] != Topic.TOPO.value
         ]
 
     async def open(self, host: str, port: int) -> None:
@@ -286,15 +279,15 @@ class Bridge:
             return
         error = task.exception()
         if error is not None:
-            self._report("task-failed", str(error))
+            self._report(LifeEvent.TASK_FAILED, str(error))
 
     def _recording_failed(self, reason: str) -> None:
-        self._report("recording-failed", reason)
+        self._report(LifeEvent.RECORDING_FAILED, reason)
 
-    def _report(self, phase: str, error: str) -> None:
+    def _report(self, event: LifeEvent, error: str) -> None:
         """Say a loss on the wire, and to the terminal in case the loop that empties the wire is what was lost."""
-        self.store.publish(Topic.LIFE, Kind.EVENT, {"phase": phase, "error": error})
-        print(f"[workbench] {phase}: {error}", file=sys.stderr)
+        self.store.announce(event, {"error": error})
+        print(f"[workbench] {event}: {error}", file=sys.stderr)
 
     async def close(self) -> None:
         self._closing = True
@@ -341,9 +334,8 @@ class Bridge:
             # records the file already holds, so a stored total is one
             # more thing free to disagree with the stream.
             self._recorder.note(**totals.raw())
-        self.store.publish(
-            Topic.LIFE,
-            Kind.EVENT,
+        self.store.announce(
+            LifeEvent.RUN_SEALED,
             self._sealed_data(run, totals),
             # Not replayed: it describes a run whose records a late
             # joiner never received. The recording still holds it — the
@@ -358,17 +350,13 @@ class Bridge:
         Spelled once for the life event and the connect topology alike;
         `freq_hz` travels with it so sealed ticks read as durations."""
         return {
-            "phase": "run-sealed",
             "run_id": run,
             "freq_hz": self._history.freq_hz,
             **totals.as_dict(),
         }
 
     def _live_state(self) -> dict:
-        """What a late joiner cannot recover from evictable life events: session, phase, pause, halt, run, seal.
-
-        `sealed` is always present, since a replay strips exactly these keys.
-        """
+        """What a late joiner cannot recover from evictable life events: session, phase, pause, halt, run, seal."""
         last = next(reversed(self._sealed.items()), None)
         return {
             "session": self._token,
@@ -380,18 +368,9 @@ class Bridge:
         }
 
     def _connect_payload(self) -> list[dict]:
-        """Return a joining client's start: the topology and backlog, plus the whole run in a replay.
-
-        Stamped for this one socket, not broadcast. Recorded frames keep their `ts`, `kind` and `src` verbatim
-        and take this connection's `seq`.
-        """
-        frames = self.store.connect_frames(self._live_state())
-        if self._replay is None:
-            return frames
-        return frames + [
-            self.store.stamp(frame["topic"], frame["kind"], frame["data"], src=frame["src"], ts=frame["ts"])
-            for frame in self._replay_frames
-        ]
+        """A joining client's start: the world, the whole run in a replay, then what this session has said since."""
+        topology, *backlog = self.store.connect_frames(self._live_state())
+        return [topology, *self._replay_frames, *backlog]
 
     async def _handler(self, connection) -> None:
         *_, closed = _require_websockets()
@@ -468,21 +447,13 @@ class Bridge:
     def _reject(self, reason: str, reply_to: str | None = None) -> None:
         # Window only: a flood of bad uplinks must not evict the replay
         # history every future connection depends on.
-        self.store.publish(
-            Topic.LIFE,
-            Kind.EVENT,
-            {"phase": "uplink-rejected", "reason": reason},
-            replay=False,
-            reply_to=reply_to,
+        self.store.announce(
+            LifeEvent.UPLINK_REJECTED, {"reason": reason}, replay=False, reply_to=reply_to
         )
 
     def _cancel_publication(self, request: Request, reason: str) -> None:
-        self.store.publish(
-            Topic.LIFE,
-            Kind.EVENT,
-            {"phase": "query-cancelled", "reason": reason},
-            replay=False,
-            reply_to=request.request_id,
+        self.store.announce(
+            LifeEvent.QUERY_CANCELLED, {"reason": reason}, replay=False, reply_to=request.request_id
         )
 
     def _take_halt(self, request: Request) -> None:

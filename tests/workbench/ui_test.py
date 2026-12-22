@@ -37,7 +37,7 @@ class ProtocolVersionTest(unittest.TestCase):
 class FailureVisibilityTest(unittest.TestCase):
     def setUp(self):
         self.main = (UI / "js" / "main.mjs").read_text()
-        found = re.search(r"function onLife\(.*?\n}\n\nfunction onFrame", self.main, re.S)
+        found = re.search(r"function onEvent\(.*?\n}\n\nfunction onFrame", self.main, re.S)
         self.assertIsNotNone(found, "life handler not found")
         self.life = found.group(0)
 
@@ -81,7 +81,7 @@ class FailureVisibilityTest(unittest.TestCase):
     def test_a_stop_names_the_core_it_was_taken_on(self):
         """The other cores were somewhere else, so a stop on an SMP
         machine is evidence about one of them."""
-        self.assertIn("data.thread", self.life_case("stopped"))
+        self.assertIn("stop.thread", self.life_case("stopped"))
 
     def test_every_view_tab_is_live(self):
         tabs = re.findall(r'<button class="vtab".*?</button>', (UI / "index.html").read_text(), re.S)
@@ -289,7 +289,7 @@ class StepperTest(unittest.TestCase):
     def test_a_stop_reaches_the_board_as_measurement(self):
         """The stop carries the event's own argument registers, so the
         board states them rather than describing how closely it looked."""
-        self.assertIn("boardView.stopped(ts, data)", self.main)
+        self.assertIn("boardView.stopped(ts, stop)", self.main)
         board = (UI / "js" / "board.mjs").read_text()
         self.assertRegex(board, r"function stopped\(ts, data\)")
         self.assertIn("stopped,", board)

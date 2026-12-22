@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass
 
 from ...image import abi
+from .protocol import LifeEvent
 from .taxonomy import Badge, Severity
 
 # The two firmware strings this module recognises, from the headers that
@@ -218,17 +219,17 @@ def classify(line: ConsoleLine) -> tuple[Anchor, ...]:
     return (Anchor(badge, severity, line.text, fields),)
 
 
-def lifecycle(line: ConsoleLine) -> tuple[str, dict] | None:
-    """Phase transitions the session state machine consumes."""
+def lifecycle(line: ConsoleLine) -> tuple[LifeEvent, dict] | None:
+    """What a line of the hypervisor's own console says about the machine's life."""
     if line.vm is not None:
         return None
     if line.raw == "NovaVisor booted":
-        return ("booted", {})
+        return (LifeEvent.BOOTED, {})
     match = _DEMO_EXIT.match(line.raw)
     if match:
-        return ("demo-exit", {"code": int(match.group(1))})
+        return (LifeEvent.DEMO_EXIT, {"code": int(match.group(1))})
     if _PANIC.search(line.raw):
-        return ("panic", {"message": line.raw})
+        return (LifeEvent.PANIC, {"message": line.raw})
     if line.tag == "core_vcpu" and "all VCPUs off" in line.text:
-        return ("halted", {})
+        return (LifeEvent.HALTED, {})
     return None

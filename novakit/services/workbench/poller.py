@@ -9,8 +9,7 @@ from typing import TYPE_CHECKING
 
 from ...image import observe
 from . import commands, observations, regimes, snapshot
-from .protocol import Kind, Src, Topic
-from .session import Phase
+from .protocol import Kind, LifeEvent, Phase, Src
 
 if TYPE_CHECKING:
     from .session import Session
@@ -166,11 +165,7 @@ class ObservationPoller:
                 except (FileNotFoundError, snapshot.NotPublishedYet):
                     continue
                 except Exception as error:
-                    self.store.publish(
-                        Topic.LIFE,
-                        Kind.EVENT,
-                        {"phase": "snapshot-unavailable", "error": str(error)},
-                    )
+                    self.store.announce(LifeEvent.SNAPSHOT_UNAVAILABLE, {"error": str(error)})
                     self.provider_failed = self.session.run_id
                     self.drop_provider()
         finally:

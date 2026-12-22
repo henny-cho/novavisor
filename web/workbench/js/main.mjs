@@ -59,9 +59,6 @@ let clockText = "";
 let lostFrames = 0;
 let currentRun = null;
 let wireFault = null;
-/* Snapshots may arrive out of order during connect replay; the highest
-   sequence is the current world. */
-let topoSeq = 0;
 /* Runs whose seal has already been logged. The summary arrives as a
    life event and again on every connect topology, and it is one fact. */
 const sealedRuns = new Set();
@@ -493,23 +490,26 @@ function lifeDetail(data) {
   return "";
 }
 
-function onLife(ts, data) {
-  const phase = String(data.phase || "");
+/* The session's own phase: one holds at a time, and the badge says which. */
+function onPhase(ts, data) {
   const demo = data.demo ? ` — ${data.demo}` : "";
-  switch (phase) {
+  switch (data.phase) {
     case "idle":
-      setPhase(phase);
+      setPhase(data.phase);
       events.addNotice(ts, "세션 대기");
       break;
     case "building":
-      setPhase(phase);
+      setPhase(data.phase);
       bootMark.hidden = true;
       events.addNotice(ts, `빌드 중${demo}`);
       break;
     case "running":
-      setPhase(phase);
+      setPhase(data.phase);
       setPaused(false);
       stepper.reset();
+      currentRun = data.run_id;
+      /* The world as published names no run: the picker learns here of a launch made elsewhere. */
+      topology.render({ ...world, run_id: data.run_id });
       consoleView.setBanner(null); /* a panic banner lives until the next run */
       /* Run boundary: measurements and counters from the previous
          machine must not read as this one's. The timeline goes too —
@@ -525,6 +525,30 @@ function onLife(ts, data) {
       consoleView.mark(`── ${data.demo || "?"} ──`);
       events.addNotice(ts, `실행 중${demo}`);
       break;
+    case "verifying":
+      setPhase(data.phase);
+      consoleView.mark("── verify ──");
+      events.addNotice(ts, "검증 중");
+      break;
+    case "exited":
+      setPhase(data.phase, `종료 (code=${data.code ?? "?"})`);
+      events.addNotice(ts, `세션 종료 code=${data.code ?? "?"}`, {
+        severity: exitSeverity(data.code),
+      });
+      break;
+    case "failed":
+      setPhase(data.phase);
+      events.addNotice(ts, `실패: ${data.error || "원인 미상"}`, { severity: "CRIT" });
+      break;
+    default:
+      setPhase(data.phase);
+      events.addNotice(ts, `상태: ${data.phase}`, { severity: "WARN" });
+  }
+}
+
+/* Something that happened within a phase. */
+function onEvent(ts, data) {
+  switch (data.event) {
     /* H layer: the machine (and its virtual clock) is stopped. */
     case "paused":
       setPaused(true);
@@ -544,19 +568,20 @@ function onLife(ts, data) {
        The board lights the path this is evidence for; the log keeps the
        values, because a pulse fades and a reader may look away. */
     case "stopped": {
+      const stop = data.stop || {};
       setPaused(true);
-      setPhase("running", data.event ? `정지 · ${data.event}` : "정지");
-      boardView.stopped(ts, data);
-      const args = data.args && typeof data.args === "object" ? data.args : {};
+      setPhase("running", stop.event ? `정지 · ${stop.event}` : "정지");
+      boardView.stopped(ts, stop);
+      const args = stop.args && typeof stop.args === "object" ? stop.args : {};
       const named = Object.keys(args).map((key) => `${key}=${args[key]}`).join(" ");
       /* Which core it stopped on: on an SMP machine the other cores were
          somewhere else, and the stop is evidence about this one. */
-      const where = data.thread ? ` · thread ${data.thread}` : "";
+      const where = stop.thread ? ` · thread ${stop.thread}` : "";
       events.addNotice(
         ts,
-        `정지 ${data.event || data.pc || ""}${where}${named ? ` — ${named}` : ""}`,
+        `정지 ${stop.event || stop.pc || ""}${where}${named ? ` — ${named}` : ""}`,
       );
-      stepper.say(data.event ? `정지 · ${data.event}` : "정지");
+      stepper.say(stop.event ? `정지 · ${stop.event}` : "정지");
       break;
     }
     /* The machine is running toward the stops, at launch and again at
@@ -599,21 +624,6 @@ function onLife(ts, data) {
           ? "스텝 정지 — wfi에서 대기 중 (인터럽트 전까지 명령이 끝나지 않음)"
           : `${data.steps} 명령 진행 → ${(data.stop && data.stop.pc) || ""}`,
       );
-      break;
-    case "verifying":
-      setPhase(phase);
-      consoleView.mark("── verify ──");
-      events.addNotice(ts, "검증 중");
-      break;
-    case "exited":
-      setPhase(phase, `종료 (code=${data.code ?? "?"})`);
-      events.addNotice(ts, `세션 종료 code=${data.code ?? "?"}`, {
-        severity: exitSeverity(data.code),
-      });
-      break;
-    case "failed":
-      setPhase(phase);
-      events.addNotice(ts, `실패: ${data.error || "원인 미상"}`, { severity: "CRIT" });
       break;
     case "booted":
       bootMark.hidden = false;
@@ -696,7 +706,7 @@ function onLife(ts, data) {
     default:
       {
         const detail = lifeDetail(data);
-        events.addNotice(ts, `상태: ${phase || "?"}${detail ? ` — ${detail}` : ""}`, {
+        events.addNotice(ts, `상태: ${data.event || "?"}${detail ? ` — ${detail}` : ""}`, {
           severity: detail ? "CRIT" : "WARN",
         });
       }
@@ -708,10 +718,7 @@ function onFrame(frame) {
   const data = frame.data && typeof frame.data === "object" ? frame.data : {};
   switch (frame.topic) {
     case "topo":
-      if (frame.seq >= topoSeq) {
-        topoSeq = frame.seq;
-        onTopo(frame.ts, data);
-      }
+      onTopo(frame.ts, data);
       break;
     case "console":
       consoleView.append(data, frame.ts);
@@ -760,7 +767,8 @@ function onFrame(frame) {
       memory.answer(data);
       break;
     case "life":
-      onLife(frame.ts, data);
+      if (data.phase !== undefined) onPhase(frame.ts, data);
+      else onEvent(frame.ts, data);
       break;
     /* Where in the run the reader is looking: the one moment the strip, the
        panels and the console agree on. The panels' readings arrive as
@@ -831,7 +839,6 @@ function onReset() {
   currentRun = null;
   sealedRuns.clear();
   setPaused(false);
-  topoSeq = 0;
   clockText = "";
   latestTs = 0;
   setPhase("idle");

@@ -6,7 +6,7 @@ const US = 1_000;
 let seq = 0;
 
 const frame = (topic, data, kind = "event", src = "B") => ({
-  v: 3,
+  v: 4,
   seq: (seq += 1),
   ts: seq * US * 1000,
   topic,
@@ -40,7 +40,7 @@ export const topics = () => Object.keys(world.observations);
 export const rate = (topic) => world.observations[topic]?.rate;
 
 export function topology() {
-  return frame("topo", {
+  const { seq: _, ...opening } = frame("topo", {
     session: "perf", run_id: 1, phase: "running", demo: "07-shm", variant: null,
     description: "공유 메모리 부트 카운터",
     /* The machine, from the bridge; the run's own placement, from here. */
@@ -54,9 +54,10 @@ export function topology() {
       { name: "mark", label: "표식", action: "표식", args: [{ kind: "int", free: true, lo: 0, hi: 65535 }] },
     ] },
   }, "snapshot");
+  return { ...opening, as_of: 0 };
 }
 
-export const life = (phase, extra = {}) => frame("life", { phase, ...extra });
+export const life = (said) => frame("life", said);
 
 export const consoleLines = (count, from = 0) =>
   Array.from({ length: count }, (_, i) =>

@@ -74,7 +74,7 @@ class RoundTripTest(Recorded):
         sent = []
         for index in range(5):
             frame = {"seq": index, "topic": "life", "kind": "event",
-                     "ts": index * 10, "src": "bridge", "data": {"phase": "x", "n": index}}
+                     "ts": index * 10, "src": "bridge", "data": {"event": "x", "n": index}}
             if index == 2:
                 frame["reply_to"] = "recorded:2"
             sent.append(frame)
@@ -422,22 +422,18 @@ class TeeTest(Recorded):
 
     def test_a_bridge_with_no_recorder_publishes_exactly_as_before(self):
         store = StateStore(Envelopes(Clock()))
-        store.publish(Topic.LIFE, Kind.EVENT, {"phase": "x"})
+        store.publish(Topic.LIFE, Kind.EVENT, {"event": "x"})
         self.assertEqual(len(store.drain()), 1)
 
-    def test_stamping_a_frame_tells_nobody(self):
-        """Publishing means "tell every client"; stamping means "give me
-        one frame with the next sequence", for a caller handing it to one
-        socket itself. They were the same function, and the replay path
-        wanted the second."""
+    def test_numbering_a_recorded_frame_tells_nobody(self):
+        """Its moment and source are the recording's; its place in the sequence is this session's."""
         store = StateStore(Envelopes(Clock()))
-        first = store.stamp(Topic.CONSOLE, Kind.EVENT, {"line": "a"})
-        second = store.stamp(Topic.CONSOLE, Kind.EVENT, {"line": "b"})
+        recorded = {"seq": 900, "topic": "console", "kind": "gossip", "ts": 3, "src": "martian", "data": {"line": "a"}}
+        first, second = store.number(recorded), store.number(recorded)
         self.assertEqual(store.drain(), [])
-        self.assertEqual(store.window.dropped, 0)
-        # Still this connection's ordering, which is why the sequence
-        # is minted rather than reused from the recording.
-        self.assertLess(first["seq"], second["seq"])
+        self.assertEqual((first["seq"], second["seq"]), (1, 2))
+        self.assertEqual({k: first[k] for k in ("topic", "kind", "ts", "src", "data")},
+                         {k: recorded[k] for k in ("topic", "kind", "ts", "src", "data")})
 
 
 class IdentityTest(Recorded):
@@ -529,9 +525,7 @@ class IdentityTest(Recorded):
 
         self.assertEqual(len(payload), 9_001)  # the run, plus this connect's topo
         self.assertEqual(bridge.store.window.dropped, 0)
-        again = bridge.store.drain()
-        self.assertEqual([f["topic"] for f in again], ["topo"])
-        self.assertEqual([f for f in again if f["data"].get("phase") == "frames-dropped"], [])
+        self.assertEqual(bridge.store.drain(), [])
 
     def test_a_kind_or_src_this_build_never_heard_of_survives(self):
         """A kind or src this build does not know is kept, not coerced:
@@ -565,18 +559,27 @@ class IdentityTest(Recorded):
             bridge.store.topology["board"]["edges"], [{"id": "post", "grade": "direct"}]
         )
 
-    def test_a_replay_does_not_adopt_the_recorded_session_seal(self):
-        """A connect topology carries the live session's last seal, and
-        the recorder tees it. Adopted, a replay would show a summary of
-        the machine that made the file — it seals from its own frames."""
+    def test_a_connection_puts_nothing_in_the_recording(self):
+        """What a joiner is told about the session is for that socket, so a replay has no session to undo."""
         recorder = self.recorder({"freq_hz": 1})
-        recorder.frame({"seq": 1, "topic": "topo", "kind": "snapshot", "ts": 1, "src": "bridge",
-                        "data": {"image": "abc", "sealed": {"run_id": 3}, "phase": "running"}})
+        bridge = support.Bridge(ui_root=self.ui, recorder=recorder)
+        bridge.store.set_topology({"image": "abc"})
+        bridge._connect_payload()
         recorder.close()
+        worlds = [f["data"] for f in recording.load(self.directory).frames if f["topic"] == "topo"]
+        self.assertEqual(worlds, [{"image": "abc"}])
 
+    def test_a_reconnect_to_a_replay_is_the_same_run_again(self):
+        recorder = self.recorder({"freq_hz": 1})
+        recorder.frame({"seq": 7, "topic": "console", "kind": "event", "ts": 3, "src": "serial", "data": {"line": "a"}})
+        recorder.close()
         bridge = support.bridge(ui_root=self.ui)
         bridge.load_replay(recording.load(self.directory))
-        self.assertEqual(bridge.store.topology, {"image": "abc"})
+        first, again = bridge._connect_payload(), bridge._connect_payload()
+        self.assertEqual(first[1:], again[1:])
+        self.assertEqual(first[0]["data"]["run_id"], 1, "the run the recording followed")
+        answer = bridge.store.publish(Topic.CONSOLE, Kind.EVENT, {"line": "b"})
+        self.assertEqual(answer["seq"], first[0]["as_of"] + 1, "a second reader made the first one count a loss")
 
     def test_a_connect_topology_is_not_replayed_to_the_next_joiner(self):
         """A topology made for one connect is not replayed to the next joiner.
@@ -593,7 +596,7 @@ class IdentityTest(Recorded):
         self.assertEqual([frame["topic"] for frame in payload].count("topo"), 1)
 
     def test_a_replay_says_it_is_one(self):
-        from novakit.services.workbench.session import Phase
+        from novakit.services.workbench.protocol import Phase
 
         recorder = self.recorder({"freq_hz": 1})
         recorder.close()
@@ -646,7 +649,7 @@ class IdentityTest(Recorded):
         replay's and the reader would be told it is live."""
         recorder = self.recorder({"freq_hz": 1})
         recorder.frame({"seq": 900, "topic": "topo", "kind": "snapshot", "ts": 0,
-                        "src": "bridge", "data": {"stops": [{"id": "trap"}], "phase": "running"}})
+                        "src": "bridge", "data": {"stops": [{"id": "trap"}]}})
         recorder.frame({"seq": 901, "topic": "console", "kind": "event", "ts": 3,
                         "src": "serial", "data": {"line": "hello"}})
         recorder.frame({"seq": 902, "topic": "console", "kind": "event", "ts": 4,
@@ -667,8 +670,8 @@ class IdentityTest(Recorded):
         # wearing "now" puts yesterday on screen as if it were live.
         console = [frame for frame in payload if frame["topic"] == "console"]
         self.assertEqual([frame["ts"] for frame in console], [3, 4])
-        # The sequence, though, belongs to this socket. Carried over,
-        # the recorded numbers would read to the client as a rewind and
+        # The sequence, though, is this bridge's. Carried over, the
+        # recorded numbers would read to the client as a rewind and
         # every frame after the first would be dropped as a duplicate.
         seqs = [frame["seq"] for frame in console]
         self.assertEqual(seqs, sorted(seqs))

@@ -101,7 +101,6 @@ const STOPS = [
 const TAXONOMY = { esr_ec: { 22: "kHvcAa64" } };
 const TIMERS = { "0x1": "nova::vm_power::g_quiesce_timer[0]" };
 const SEALED = {
-  phase: "run-sealed",
   run_id: 2,
   freq_hz: 62_500_000,
   complete: true,

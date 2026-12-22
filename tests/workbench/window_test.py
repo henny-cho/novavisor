@@ -207,7 +207,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         reasons = [
             f["data"]["reason"]
             for f in bridge.store.drain()
-            if f["data"].get("phase") == "uplink-rejected"
+            if f["data"].get("event") == "uplink-rejected"
         ]
         self.assertEqual(len(reasons), 1)
         return reasons[0]
@@ -268,7 +268,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         reasons = [
             f["data"].get("reason")
             for f in bridge.store.drain()
-            if f["data"].get("phase") == "uplink-rejected"
+            if f["data"].get("event") == "uplink-rejected"
         ]
         self.assertEqual(len(reasons), 1)
         self.assertIn("unknown op", reasons[0])
@@ -320,7 +320,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         rejected = [
             frame["reply_to"]
             for frame in frames
-            if frame["data"].get("phase") == "uplink-rejected"
+            if frame["data"].get("event") == "uplink-rejected"
         ]
         self.assertEqual(calls, [0, 2])
         self.assertEqual(peak, 1)
@@ -383,7 +383,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
             if frame.get("reply_to") == "old-run:1"
         ]
         self.assertEqual(len(terminal), 1)
-        self.assertEqual(terminal[0]["data"]["phase"], "query-cancelled")
+        self.assertEqual(terminal[0]["data"]["event"], "query-cancelled")
 
     async def test_a_disconnected_question_publishes_no_orphaned_answer(self):
         from novakit.services.workbench import server
@@ -440,7 +440,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
             [
                 (frame["reply_to"], frame["data"]["reason"])
                 for frame in frames
-                if frame["data"].get("phase") == "uplink-rejected"
+                if frame["data"].get("event") == "uplink-rejected"
             ],
             [("q-2", "trace: superseded by a newer request")],
         )

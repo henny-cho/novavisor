@@ -342,7 +342,7 @@ class SessionTest(Draining):
         await session.stop()
 
         frames = state.drain()
-        phases = [frame["data"].get("phase") for frame in frames]
+        phases = named(f["data"] for f in frames if f["topic"] == "life")
         self.assertEqual(phases, ["stop-failed", "idle"])
         self.assertEqual(frames[0]["data"]["target"], "10_console_mux")
 
@@ -407,7 +407,7 @@ class VerifyStreamTest(unittest.IsolatedAsyncioTestCase):
         await session.select(Target(demo="10_console_mux", verify=True))
 
         frames = state.drain()
-        phases = [frame["data"].get("phase") for frame in frames if frame["topic"] == "life"]
+        phases = named(frame["data"] for frame in frames if frame["topic"] == "life")
         self.assertEqual(
             phases,
             ["building", "verifying", "verify-pass", "exited"],
@@ -443,12 +443,12 @@ class VerifyStreamTest(unittest.IsolatedAsyncioTestCase):
 
         frames = state.drain()
         outcome = [
-            frame["data"] for frame in frames if frame["data"].get("phase") == "verify-fail"
+            frame["data"] for frame in frames if frame["data"].get("event") == "verify-fail"
         ]
         self.assertEqual(
             outcome[0],
             {
-                "phase": "verify-fail",
+                "event": "verify-fail",
                 "carried": 0,
                 "total": 3,
                 "failure": "timeout",
@@ -511,13 +511,13 @@ class VerifyInterruptTest(unittest.IsolatedAsyncioTestCase):
         await select
 
         self.assertTrue(killed.is_set())
-        phases = [frame["data"].get("phase") for frame in state.drain()]
+        phases = named(f["data"] for f in state.drain() if f["topic"] == "life")
         self.assertIn("verify-fail", phases)
         self.assertIn("exited", phases)
         # The stop has the last word. The verify run publishes its own
         # outcome while still holding the lock, so a reader that took
         # that as final would keep offering to stop a session that ended.
-        self.assertEqual([phase for phase in phases if phase][-1], "idle")
+        self.assertEqual(phases[-1], "idle")
 
 
 class SurfaceSweepTest(unittest.TestCase):
@@ -676,7 +676,7 @@ class PollLoopTest(Draining):
                     await self.drain_until(
                         bridge.store,
                         lambda seen: any(
-                            frame["data"].get("phase") == "snapshot-unavailable"
+                            frame["data"].get("event") == "snapshot-unavailable"
                             for frame in seen
                         ),
                     )
@@ -821,7 +821,7 @@ class TraceAttachTest(unittest.IsolatedAsyncioTestCase):
         return [
             frame["data"]["state"]
             for frame in bridge.store.drain()
-            if frame["data"].get("phase") == "trace"
+            if frame["data"].get("event") == "trace"
         ]
 
     def test_an_unformatted_region_is_waited_on_never_concluded_absent(self):
@@ -1078,7 +1078,7 @@ class BackgroundLossTest(unittest.IsolatedAsyncioTestCase):
             bridge._ensure_flusher()
             await asyncio.sleep(0)
             await asyncio.sleep(0)
-        self.assertIn({"phase": "task-failed", "error": "gone"}, [f["data"] for f in bridge.store.drain()])
+        self.assertIn({"event": "task-failed", "error": "gone"}, [f["data"] for f in bridge.store.drain()])
         self.assertIn("gone", terminal.getvalue())
 
     async def test_a_recording_that_fails_leaves_the_wire_running(self):
@@ -1093,7 +1093,7 @@ class BackgroundLossTest(unittest.IsolatedAsyncioTestCase):
                 bridge.store.publish(Topic.CONSOLE, Kind.EVENT, {"vm": 0, "text": "a"})
                 recorder.flush()
             said = [f["data"] for f in bridge.store.drain() if f["topic"] == "life"]
-            self.assertEqual(said, [{"phase": "recording-failed", "error": "disk full"}])
+            self.assertEqual(said, [{"event": "recording-failed", "error": "disk full"}])
             # A run boundary writes the meta: it must reach its phase with the disk gone.
             self.assertIsNotNone(bridge.finalize_run(1, True))
 
@@ -1108,7 +1108,9 @@ class BackgroundLossTest(unittest.IsolatedAsyncioTestCase):
             ):
                 bridge.store.publish(Topic.LIFE, Kind.EVENT, {"phase": "building"})
             frames = bridge.store.drain()
-            self.assertEqual([f["data"]["phase"] for f in frames], ["building", "recording-failed"])
+            self.assertEqual(
+                [f["data"] for f in frames], [{"phase": "building"}, {"event": "recording-failed", "error": "disk full"}]
+            )
             self.assertEqual([f["seq"] for f in frames], sorted(f["seq"] for f in frames))
 
 
@@ -1198,7 +1200,7 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
         reasons = [
             frame["data"].get("reason", "")
             for frame in bridge.store.drain()
-            if frame["data"].get("phase") == "uplink-rejected"
+            if frame["data"].get("event") == "uplink-rejected"
         ]
         self.assertTrue(any("unknown uplink" in reason for reason in reasons), reasons)
         self.assertTrue(any("session is idle" in reason for reason in reasons), reasons)
@@ -1217,7 +1219,7 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
         rejections = [
             frame["data"]
             for frame in bridge.store.drain()
-            if frame["data"].get("phase") == "uplink-rejected"
+            if frame["data"].get("event") == "uplink-rejected"
         ]
         self.assertEqual(rejections, [])
 
@@ -1261,7 +1263,7 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
             [
                 frame["data"]
                 for frame in bridge.store.drain()
-                if frame["data"].get("phase") == "uplink-rejected"
+                if frame["data"].get("event") == "uplink-rejected"
             ],
             [],
         )
@@ -1275,7 +1277,7 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
         reasons = [
             frame["data"].get("reason")
             for frame in bridge.store.drain()
-            if frame["data"].get("phase") == "uplink-rejected"
+            if frame["data"].get("event") == "uplink-rejected"
         ]
         self.assertEqual(reasons, ["halt: inspection in progress"])
 
@@ -1297,7 +1299,7 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
             [
                 (frame["reply_to"], frame["data"]["reason"])
                 for frame in bridge.store.drain()
-                if frame["data"].get("phase") == "uplink-rejected"
+                if frame["data"].get("event") == "uplink-rejected"
             ],
             [("halt:1", "halt: unknown cmd 'invalid_cmd'")],
         )
@@ -1383,7 +1385,12 @@ class Refusing(Held):
 
 
 def life_of(bridge) -> list[dict]:
-    return [frame["data"] for frame in bridge.store.drain() if "phase" in frame["data"]]
+    """What the life topic said, in order, each named by its phase or its event."""
+    return [frame["data"] for frame in bridge.store.drain() if frame["topic"] == "life"]
+
+
+def named(entries: list[dict]) -> list[str]:
+    return [entry.get("event") or entry["phase"] for entry in entries]
 
 
 def holding(bridge, held):
@@ -1405,8 +1412,8 @@ class HaltFlightTest(unittest.IsolatedAsyncioTestCase):
         await service.halt_command("stop", {})
 
         life = life_of(bridge)
-        self.assertEqual(life[0], {"phase": "halt-begin", "cmd": "stop"})
-        self.assertEqual([entry["phase"] for entry in life[1:]], ["paused", "halt-end"])
+        self.assertEqual(life[0], {"event": "halt-begin", "cmd": "stop"})
+        self.assertEqual(named(life[1:]), ["paused", "halt-end"])
         self.assertIsNone(service.flight)
 
     async def test_a_run_says_when_the_machine_runs_again_and_ends_on_abort(self):
@@ -1423,8 +1430,8 @@ class HaltFlightTest(unittest.IsolatedAsyncioTestCase):
         await running
 
         life = life_of(bridge)
-        phases = [entry["phase"] for entry in life]
-        self.assertEqual(life[0], {"phase": "halt-begin", "cmd": "run"})
+        phases = named(life)
+        self.assertEqual(life[0], {"event": "halt-begin", "cmd": "run"})
         # The resume is on the wire, with what it is armed for.
         self.assertEqual(life[phases.index("armed")]["stops"], ["vgic.bind"])
         self.assertEqual(phases[-2:], ["stopped", "halt-end"])
@@ -1446,7 +1453,7 @@ class HaltFlightTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(len(held.threads), 1, "two threads read one stub")
         self.assertEqual(held.interrupts, 0)
-        phases = [entry["phase"] for entry in life_of(bridge)]
+        phases = named(life_of(bridge))
         self.assertEqual(phases[-1], "halt-end")
         self.assertNotIn("uplink-rejected", phases)
 
@@ -1464,7 +1471,7 @@ class HaltFlightTest(unittest.IsolatedAsyncioTestCase):
         await stepping
 
         self.assertFalse(held.paused)
-        self.assertEqual([entry["phase"] for entry in life_of(bridge)], ["halt-begin", "halt-end"])
+        self.assertEqual(named(life_of(bridge)), ["halt-begin", "halt-end"])
 
         await service.halt_command("stop", {})
         self.assertIsNone(service.inspector)
@@ -1479,7 +1486,7 @@ class HaltFlightTest(unittest.IsolatedAsyncioTestCase):
 
         await service.halt_command("run", {"stops": ["nope"]})
 
-        phases = [entry["phase"] for entry in life_of(bridge)]
+        phases = named(life_of(bridge))
         self.assertEqual(phases, ["halt-begin", "resumed", "uplink-rejected", "halt-end"])
         self.assertFalse(held.paused)
         self.assertFalse(bridge.session.paused)
@@ -1489,7 +1496,7 @@ class HaltFlightTest(unittest.IsolatedAsyncioTestCase):
         service = bridge._halt_service  # and no surfaces to open a stub on
         await service.halt_command("stop", {})
 
-        phases = [entry["phase"] for entry in life_of(bridge)]
+        phases = named(life_of(bridge))
         self.assertEqual(phases, ["halt-begin", "uplink-rejected", "halt-end"])
         self.assertIsNone(service.flight)
 
@@ -1635,15 +1642,14 @@ class ServerSmokeTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(state["run_id"], 0)
                     self.assertTrue(state["session"])
 
-                    # The connect topo was published, so a later flush
-                    # re-broadcasts it; answers are found, not indexed.
+                    # A flush may put other frames ahead of the answer, so it is found, not indexed.
                     await connection.send(
                         '{"topic":"nonesuch","data":{},"request_id":"smoke:1"}'
                     )
                     await self.until(
                         connection,
                         {
-                            "phase": "uplink-rejected",
+                            "event": "uplink-rejected",
                             "reason": "unknown uplink topic: 'nonesuch'",
                         },
                     )
@@ -1653,7 +1659,7 @@ class ServerSmokeTest(unittest.IsolatedAsyncioTestCase):
                     )
                     await self.until(
                         connection,
-                        {"phase": "uplink-rejected", "reason": "halt: session is idle"},
+                        {"event": "uplink-rejected", "reason": "halt: session is idle"},
                     )
             finally:
                 await bridge.close()

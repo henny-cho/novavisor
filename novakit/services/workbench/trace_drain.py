@@ -8,8 +8,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from . import trace
-from .protocol import Kind, Src, Topic
-from .session import Phase
+from .protocol import Kind, LifeEvent, Phase, Src, Topic
 
 if TYPE_CHECKING:
     from .history import History
@@ -82,12 +81,7 @@ class TraceDrain:
         if state == self.trace_state:
             return
         self.trace_state = state
-        self.store.publish(
-            Topic.LIFE,
-            Kind.EVENT,
-            {"phase": "trace", "state": state, **detail},
-            replay=False,
-        )
+        self.store.announce(LifeEvent.TRACE, {"state": state, **detail}, replay=False)
 
     def attach(self) -> bool:
         """This run's trace reader, opened once the header is formatted."""

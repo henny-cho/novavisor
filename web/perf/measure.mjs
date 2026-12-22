@@ -70,7 +70,7 @@ function harness() {
   window.__wire = { seq: 0, ts: 0 };
   window.__feed = (frames) => {
     for (const frame of frames) {
-      frame.seq = window.__wire.seq += 1;
+      if ("seq" in frame) frame.seq = window.__wire.seq += 1;
       frame.ts = window.__wire.ts += 1_000_000;
     }
     const text = JSON.stringify(frames);
@@ -154,8 +154,8 @@ function session() {
   const drain = wire.traceDrain(2048);
   return [
     wire.topology(),
-    wire.life("running", { demo: "07-shm" }),
-    wire.life("booted"),
+    wire.life({ phase: "running", run_id: 1, demo: "07-shm" }),
+    wire.life({ event: "booted" }),
     ...wire.consoleLines(OVER_CAP),
     ...wire.events(OVER_CAP),
     ...Object.entries(wire.readings()).map(([topic, value]) => wire.snapshot(topic, value)),
@@ -222,7 +222,7 @@ async function main() {
      views recognise a topology they already hold and rebuild nothing,
      which is correct of them and useless here. */
   const opening = [];
-  const first = [wire.topology(), wire.life("running", { demo: "07-shm" })];
+  const first = [wire.topology(), wire.life({ phase: "running", run_id: 1, demo: "07-shm" })];
   for (let round = 0; round < 5; round += 1) {
     const page = await open();
     opening.push(await page.evaluate((frames) => {
@@ -251,7 +251,7 @@ async function main() {
   const walking = [];
   const walkFrames = [
     wire.topology(),
-    wire.life("running", { demo: "07-shm" }),
+    wire.life({ phase: "running", run_id: 1, demo: "07-shm" }),
     wire.memoryAnswer(),
   ];
   for (let round = 0; round < 5; round += 1) {

@@ -26,11 +26,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import trace
-from .protocol import Topic
+from .protocol import Phase, Topic
 
 # Bumped whenever a recorded shape changes; load() refuses any other version
 # rather than misdraw an old file.
-VERSION = 7
+VERSION = 8
 META = "meta.json"
 WIRE = "wire.jsonl"
 RECORDS = "trace.bin"
@@ -154,7 +154,7 @@ class Recorder:
         # A run opens with its build, ahead of the topology it publishes
         # and the launch that numbers it — so a file holding a run already
         # rolls here, and the new run's opening lands in its own file.
-        if self._run and frame.get("topic") == LIFE and _phase(frame) == "building":
+        if self._run and frame.get("topic") == LIFE and _phase(frame) == Phase.BUILDING:
             self._finish()
             self._open()
         self._pending.append(json.dumps(frame, ensure_ascii=False))
@@ -237,8 +237,7 @@ class Checkpoint:
 def _readings(frame: dict) -> bool:
     """Whether a frame carries a topic's reading.
 
-    The topology is excluded: it is the world, answered from the store,
-    and folding it in would put the session's phase in a panel's table.
+    The topology is excluded: it is the world, answered from the store.
     """
     return frame["kind"] == "snapshot" and frame["topic"] != "topo"
 

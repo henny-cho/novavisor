@@ -11,7 +11,7 @@ import time
 import uuid
 
 from . import trace
-from .protocol import MAX_BUCKETS
+from .protocol import MAX_BUCKETS, REFUSALS
 
 # Rounds of narrowing before giving up. The ratio below converges in one
 # or two; the rest is headroom for a stretch whose density is wildly
@@ -146,7 +146,7 @@ def _window(
             continue
         if (
             frame.get("topic") == "life"
-            and frame.get("data", {}).get("phase") in ("uplink-rejected", "query-cancelled")
+            and frame.get("data", {}).get("event") in REFUSALS
         ):
             raise RuntimeError(frame["data"].get("reason", "query failed"))
         if frame.get("topic") != "trace" or frame.get("kind") != "snapshot":

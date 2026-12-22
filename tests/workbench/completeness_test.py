@@ -178,7 +178,6 @@ class SealedWireTest(unittest.TestCase):
         made = support.bridge()
         made._history.freq_hz = 1_000_000
         data = made._sealed_data(4, self.totals())
-        self.assertEqual(data["phase"], "run-sealed")
         self.assertEqual(data["run_id"], 4)
         self.assertEqual(data["freq_hz"], 1_000_000)
         self.assertEqual(data["latency"], {f"{LATE}:1": 20})
@@ -194,8 +193,6 @@ class SealedWireTest(unittest.TestCase):
         self.assertEqual(topo["data"]["sealed"], made._sealed_data(4, self.totals()))
 
     def test_a_bridge_with_nothing_sealed_says_so_rather_than_omitting_it(self):
-        """The replay strip removes exactly the names live state carries;
-        a key that appeared only on some bridges would survive into one."""
         state = support.bridge()._live_state()
         self.assertIn("sealed", state)
         self.assertIsNone(state["sealed"])
@@ -516,7 +513,7 @@ class SealOnceTest(unittest.TestCase):
         @property
         def store(self):
             class _Store:
-                def publish(self, *args, **kwargs) -> None:
+                def announce(self, *args, **kwargs) -> None:
                     pass
 
             return _Store()
