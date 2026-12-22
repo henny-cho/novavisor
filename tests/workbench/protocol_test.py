@@ -98,6 +98,7 @@ class UplinkTest(unittest.TestCase):
             '{"topic":"console","data":{},"request_id":"test:3"}',
             '{"topic":"target","data":{},"request_id":"test:3"}',
             '{"topic":"nope","data":{},"request_id":"test:3"}',
+            '{"topic":[],"data":{},"request_id":"test:3"}',
             '{"topic":"uart","data":[1],"request_id":"test:3"}',
         ):
             with self.subTest(text=text):
@@ -113,10 +114,31 @@ class UplinkTest(unittest.TestCase):
             '{"topic":"uart","request_id":""}',
             '{"topic":"uart","request_id":"spaces are unsafe"}',
             json.dumps({"topic": "uart", "request_id": "x" * 65}),
+            "[" * 100_000,  # deeper than the parser recurses
+            '{"n":' + "9" * 5000 + "}",  # more digits than int() takes
+            '{"topic":"uart","data":{"bytes":"\\ud800"},"request_id":"x"}',  # half a surrogate pair
         ):
             with self.subTest(text=text):
                 with self.assertRaises(protocol.ProtocolError):
                     protocol.parse_uplink(text, accepted)
+
+    def test_only_the_bridges_own_page_may_connect(self):
+        here = "127.0.0.1:8787"
+        for origin, host, bound, admitted in (
+            (None, here, "127.0.0.1", True),  # a terminal, which is no page
+            (f"http://{here}", here, "127.0.0.1", True),
+            ("http://localhost:9000", "localhost:9000", "127.0.0.1", True),  # a forwarded port
+            ("http://evil.example", here, "127.0.0.1", False),
+            ("http://127.0.0.1:3000", here, "127.0.0.1", False),
+            ("null", here, "127.0.0.1", False),  # a sandboxed frame or a local file
+            ("http://evil.example:8787", "evil.example:8787", "127.0.0.1", False),  # rebound DNS
+            ("http://evil.example:8787", "evil.example:8787", "127.0.0.2", False),
+            ("http://[", here, "127.0.0.1", False),
+            ("http://[::1]:8787", "[::1]:8787", "::1", True),
+            ("http://board.lan:8787", "board.lan:8787", "0.0.0.0", True),
+        ):
+            with self.subTest(origin=origin, host=host, bound=bound):
+                self.assertIs(protocol.may_connect(origin, host, bound), admitted)
 
     def test_control_bytes_decode(self):
         self.assertEqual(protocol.decode_bytes("ping\n"), b"ping\n")

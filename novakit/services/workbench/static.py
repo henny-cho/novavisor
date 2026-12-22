@@ -37,6 +37,9 @@ def _error(status: int, reason: str) -> StaticReply:
     return StaticReply(status, reason, "text/plain; charset=utf-8", f"{reason}\n".encode())
 
 
+FORBIDDEN = _error(403, "Forbidden")
+
+
 def resolve(root: Path, target: str) -> StaticReply:
     try:
         path = unquote(urlsplit(target).path)
@@ -44,7 +47,7 @@ def resolve(root: Path, target: str) -> StaticReply:
             path += "index.html"
         candidate = (root / path.lstrip("/")).resolve()
         if not candidate.is_relative_to(root.resolve()):
-            return _error(403, "Forbidden")
+            return FORBIDDEN
         if not candidate.is_file():
             return _error(404, "Not Found")
         content_type = _CONTENT_TYPES.get(candidate.suffix, "application/octet-stream")

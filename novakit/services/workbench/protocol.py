@@ -6,12 +6,14 @@ are session-monotonic nanoseconds from bridge start.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
+from urllib.parse import urlsplit
 
 # 3: every uplink carries a request identity, and replies reflect it so
 #    readers sharing the broadcast never consume one another's answers.
@@ -114,6 +116,28 @@ def encode(frames: Iterable[dict]) -> str:
     return json.dumps(list(frames), separators=(",", ":"), ensure_ascii=False)
 
 
+def _is_loopback(name: str | None) -> bool:
+    try:
+        return name == "localhost" or ipaddress.ip_address(name).is_loopback
+    except ValueError:
+        return False
+
+
+def may_connect(origin: str | None, host: str | None, bound: str) -> bool:
+    """Whether a socket request comes from the page this bridge serves, or from a client that is no page.
+
+    A browser names its page's origin on every WebSocket. A bridge bound to loopback also refuses any other name for
+    itself, which is what a rebound DNS name arrives under.
+    """
+    if origin is None:
+        return True
+    try:
+        page = urlsplit(origin)
+    except ValueError:
+        return False
+    return page.netloc == host and (not _is_loopback(bound) or _is_loopback(page.hostname))
+
+
 class ProtocolError(ValueError):
     """The request has no safe identity to answer and closes its socket."""
 
@@ -141,7 +165,8 @@ def parse_uplink(text: str, accepted: frozenset[Topic]) -> Uplink:
     """
     try:
         payload = json.loads(text)
-    except (json.JSONDecodeError, TypeError) as error:
+        json.dumps(payload, ensure_ascii=False).encode()  # an escaped half of a surrogate pair parses, yet has no UTF-8
+    except (ValueError, TypeError, RecursionError) as error:
         raise ProtocolError(f"malformed JSON: {error}") from error
     if not isinstance(payload, dict):
         raise ProtocolError("uplink must be a JSON object")
@@ -150,7 +175,7 @@ def parse_uplink(text: str, accepted: frozenset[Topic]) -> Uplink:
         raise ProtocolError("request_id must match [A-Za-z0-9._:-]{1,64}")
     topic = payload.get("topic")
     values = {candidate.value: candidate for candidate in accepted}
-    if topic not in values:
+    if not isinstance(topic, str) or topic not in values:
         raise UplinkError(f"unknown uplink topic: {topic!r}", request_id)
     data = payload.get("data", {})
     if not isinstance(data, dict):

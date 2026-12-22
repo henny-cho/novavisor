@@ -46,6 +46,7 @@ from .protocol import (
     Topic,
     decode_bytes,
     encode,
+    may_connect,
 )
 from .session import Deps, Phase, Session, Target, initial_topology
 from .store import StateStore
@@ -85,13 +86,14 @@ def _require_websockets():
     try:
         from websockets.asyncio import server as websocket_server  # noqa: TID251
         from websockets.datastructures import Headers  # noqa: TID251
+        from websockets.exceptions import ConnectionClosed  # noqa: TID251
         from websockets.http11 import Response  # noqa: TID251
     except ImportError as error:
         raise SystemExit(
             "nova workbench: the pinned websockets package is missing; "
             "run novakit/python-env"
         ) from error
-    return websocket_server, Headers, Response
+    return websocket_server, Headers, Response, ConnectionClosed
 
 
 class Bridge:
@@ -201,12 +203,15 @@ class Bridge:
         ]
 
     async def open(self, host: str, port: int) -> None:
-        websocket_server, headers_type, response_type = _require_websockets()
+        websocket_server, headers_type, response_type, _ = _require_websockets()
 
         def process_request(_connection, request):
-            if request.path == WS_PATH:
+            if request.path != WS_PATH:
+                reply = static.resolve(self._ui_root, request.path)
+            elif may_connect(request.headers.get("Origin"), request.headers.get("Host"), host):
                 return None  # proceed with the WebSocket handshake
-            reply = static.resolve(self._ui_root, request.path)
+            else:
+                reply = static.FORBIDDEN
             headers = headers_type()
             headers["Content-Type"] = reply.content_type
             headers["Content-Length"] = str(len(reply.body))
@@ -383,6 +388,7 @@ class Bridge:
         ]
 
     async def _handler(self, connection) -> None:
+        *_, closed = _require_websockets()
         self._connections.add(connection)
         try:
             await connection.send(encode(self._connect_payload()))
@@ -392,11 +398,8 @@ class Bridge:
                 except ProtocolError as error:
                     await connection.close(code=1008, reason=str(error)[:120])
                     break
-        except Exception:
-            # Everything else here is transport: a tab that navigated
-            # away, slept, or missed the keepalive deadline ends its
-            # connection, which is not a server fault to report.
-            pass
+        except (closed, OSError):
+            pass  # a tab that navigated away, slept, or missed the keepalive deadline
         finally:
             self._connections.discard(connection)
             self._disconnect_queries(connection)

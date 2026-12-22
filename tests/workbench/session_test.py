@@ -981,6 +981,7 @@ class TraceSummaryTest(unittest.TestCase):
             self.assertNotIn("count", event["data"])
 
 
+@unittest.skipUnless(importlib.util.find_spec("websockets"), "websockets is not installed")
 class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
     """The socket handler against a scripted connection: a client that
     dies is not a server fault, and one bad message is not a disconnect."""
@@ -1007,13 +1008,17 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
     async def test_hard_close_ends_the_connection_quietly(self):
         # websockets re-raises a non-clean close (a keepalive timeout, a
         # reset) out of the message iterator.
-        bridge = support.bridge()
-        connection = self.FakeConnection(error=ConnectionResetError("keepalive ping timeout"))
+        from websockets.exceptions import ConnectionClosedError
 
-        await bridge._handler(connection)
+        for error in (ConnectionClosedError(None, None), ConnectionResetError("reset by peer")):
+            with self.subTest(error=error):
+                bridge = support.bridge()
+                connection = self.FakeConnection(error=error)
 
-        self.assertEqual(len(connection.sent), 1)  # the replay still went out
-        self.assertNotIn(connection, bridge._connections)
+                await bridge._handler(connection)
+
+                self.assertEqual(len(connection.sent), 1)  # the replay still went out
+                self.assertNotIn(connection, bridge._connections)
 
     async def test_a_message_without_an_identity_closes_only_its_socket(self):
         bridge = support.bridge()
@@ -1401,6 +1406,20 @@ class ServerSmokeTest(unittest.IsolatedAsyncioTestCase):
             except TimeoutError:
                 self.fail(f"{expected} never arrived; saw {seen}")
             seen += [frame["data"] for frame in batch]
+
+    async def test_a_page_served_elsewhere_cannot_drive_the_machine(self):
+        from websockets.asyncio.client import connect
+        from websockets.exceptions import InvalidStatus
+
+        bridge = support.bridge()
+        await bridge.open("127.0.0.1", 0)
+        try:
+            with self.assertRaises(InvalidStatus) as refused:
+                async with connect(f"ws://127.0.0.1:{bridge.port}/ws", origin="http://evil.example"):
+                    pass
+            self.assertEqual(refused.exception.response.status_code, 403)
+        finally:
+            await bridge.close()
 
     async def test_static_page_and_ws_frames_share_one_port(self):
         from websockets.asyncio.client import connect
