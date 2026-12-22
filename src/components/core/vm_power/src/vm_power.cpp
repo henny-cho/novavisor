@@ -47,8 +47,6 @@ DomainArray<VmId, soft_timer::Timer>                         g_quiesce_timer;
 DomainArray<VmId, soft_timer::Timer>                         g_dma_poll_timer;
 // When each VM's current lifecycle began, on the trace ring's clock, so its terminal record is a span.
 DomainArray<VmId, std::uint64_t> g_lifecycle_since;
-// Set by autostart; before it VM power is preflight: a DMA fault is the probe's own, renew_preboot is allowed.
-std::atomic<bool> g_open{false};
 
 // The ring's outcome vocabulary, mirrored so an emit site reads as a word.
 enum class LifecycleOutcome : std::uint8_t {
@@ -273,8 +271,8 @@ void on_lifecycle_timeout(VmId vm) noexcept {
 }
 
 // Boot vCPU's owner core: start the lifecycle its caller claimed. Every live vCPU's core is online (a start
-// reserves only on one, autostart checks VM 0's), so every quiesce is delivered. A local vCPU retired here
-// leaves its core at the next guest exit.
+// reserves only on one), so every quiesce is delivered. A local vCPU retired here leaves its core at the next
+// guest exit.
 void begin(VmId vm) noexcept {
   if (lifecycle::phase_of(claim_word(vm)) != lifecycle::Phase::kReserved) {
     panic::fail("[vm_power] VM ", console::Dec{vm.raw()}, " lifecycle begun without its claim");
@@ -481,24 +479,9 @@ void cpu_off(VcpuSlot self) noexcept {
   }
 }
 
-auto renew_preboot(VmId vm) noexcept -> std::uint64_t {
-  const bool seeded = vcpu::power_state(boot_slot(vm)) == vcpu::PowerState::kOn; // the instance core_vcpu booted
-  return !g_open.load(std::memory_order_acquire) && seeded ? next_instance(vm) : 0;
-}
-
 void autostart() noexcept {
-  // VM 0 booted at core_vcpu init and cannot be withheld, so an instance whose core is offline or whose devices
-  // will not attach stops the boot instead of running without them.
-  const VmId boot_vm = VmId::at<0>();
-  if (!smp::online(vcpu::owner(boot_slot(boot_vm)))) {
-    panic::fail("[vm_power] VM 0 boot core offline");
-  }
-  if (dma_quiesce(DmaQuiesceOp::kResume, boot_vm, vcpu::generation(boot_vm)) != DmaQuiesceResult::kComplete) {
-    panic::fail("[vm_power] VM 0 DMA attach failed");
-  }
-  g_open.store(true, std::memory_order_release);
-  for (std::size_t i = 1; const auto vm = vm_id(i); ++i) {
-    if (guest_table()[i].auto_start && start(*vm) != StartResult::kAccepted) {
+  for (std::size_t i = 0; const auto vm = vm_id(i); ++i) {
+    if ((i == 0 || guest_table()[i].auto_start) && start(*vm) != StartResult::kAccepted) {
       console::line("[vm_power] VM ", console::Dec{i}, " autostart failed\n");
     }
   }
@@ -584,9 +567,6 @@ void vm_power_component::handle_vm_fault(VmFaultCall* call) noexcept {
 void vm_power_component::handle_dma_fault(DmaFaultCall* call) noexcept {
   call->handled                  = true;
   const dma::FaultNotice& notice = call->notice;
-  if (!vm_power::g_open.load(std::memory_order_acquire)) {
-    return;
-  }
   vm_power::recover_dma_fault(notice.owner_vm, notice.stream_id, notice.generation);
 }
 

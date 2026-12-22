@@ -66,9 +66,8 @@ extern DomainArray<VcpuSlot, std::atomic<PowerState>> g_published_state;
 extern DomainArray<VmId, std::atomic<std::uint64_t>> g_cntvoff;
 static_assert(std::atomic<std::uint64_t>::is_always_lock_free);
 
-// Each VM's boot-instance token (generation()), taken whenever its boot vCPU enters a new instance.
+// Each VM's current token: generation() reads it, mint_generation() takes the next.
 extern DomainArray<VmId, std::atomic<std::uint64_t>> g_vm_generation;
-extern bool                                          g_scheduler_started;
 
 // The halt line is printed exactly once, by whichever core first sees every vCPU off.
 extern std::atomic<bool> g_halt_announced;

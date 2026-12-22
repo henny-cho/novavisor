@@ -36,10 +36,7 @@ enum class StartResult : std::uint8_t { kAccepted, kAlreadyOn, kOnPending, kDeni
 void               stop_current(VcpuSlot self) noexcept;
 [[nodiscard]] auto cpu_on(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) noexcept -> StartResult;
 void               cpu_off(VcpuSlot self) noexcept; // the last vCPU out stops the VM
-// Before MainLoop only: replace the seeded boot instance with a fresh one; 0 when refused.
-[[nodiscard]] auto renew_preboot(VmId vm) noexcept -> std::uint64_t;
-// Boot core, before MainLoop: attach VM 0's devices to the instance core_vcpu booted, then boot the VMs
-// configured to start on their own.
+// Boot core, before MainLoop: start VM 0 and the VMs configured to start on their own.
 void autostart() noexcept;
 
 } // namespace nova::vm_power
@@ -62,7 +59,7 @@ struct vm_power_component {
 
   constexpr static auto AUTOSTART = flow::action<"vm_power_autostart">([]() noexcept { vm_power::autostart(); });
 
-  // Wait for every core and telemetry before booting VMs or attaching VM 0's devices.
+  // Every core and telemetry are up before the first VM boots.
   constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(boot::kObservable >> *AUTOSTART),
                                              cib::extend<HvcRouteService>(&vm_power_component::hvc_routes),
                                              cib::extend<VmFaultService>(&vm_power_component::handle_vm_fault),

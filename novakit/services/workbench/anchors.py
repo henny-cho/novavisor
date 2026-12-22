@@ -103,6 +103,7 @@ TAG_BADGES: dict[str, Badge] = {
     "telemetry": Badge.BOOT,
     "trap_handler": Badge.TRAP,
     "vgic": Badge.VGIC,
+    "boot_guest": Badge.SCHED,
     "vm_power": Badge.SMP,
     "vuart": Badge.VUART,
     "watchdog": Badge.WDG,

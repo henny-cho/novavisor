@@ -103,8 +103,6 @@ PerCpu<sched::SwitchIntent> g_switch;
 
 DomainArray<VcpuSlot, soft_timer::Timer> g_cntv_wake;
 
-bool g_scheduler_started = false;
-
 std::atomic<bool> g_halt_announced{false};
 
 // Every FP-trap write funnels through these so the per-core mirror
@@ -233,8 +231,18 @@ void wait_at_el2() noexcept {
   return call.vetoed;
 }
 
-// Run the next runnable vCPU, or wait at EL2 until one appears; halts once every VM machine-wide has
-// retired, while a core whose own set is merely empty keeps waiting for a cross-call.
+// Stop the machine once every VM has retired and nobody left could start one.
+void halt_when_done() noexcept {
+  // The veto is asked before the exchange, which is a claim and not a question.
+  if (all_off() && !halt_vetoed() && !g_halt_announced.exchange(true)) {
+    console::line("[core_vcpu] all VCPUs off — halting\n");
+    cib::service<HaltService>();
+    cpu::halt();
+  }
+}
+
+// Run the next runnable vCPU, or wait at EL2 until one appears: a core whose own set is empty still takes
+// cross-calls while the machine runs.
 void schedule_out(TrapContext* frame) noexcept {
   for (;;) {
     if (const std::optional<VcpuSlot> next = pick_next()) {
@@ -248,13 +256,7 @@ void schedule_out(TrapContext* frame) noexcept {
       return;
     }
 
-    // The veto is asked before the exchange, which is a claim and not a question.
-    if (all_off() && !halt_vetoed() && !g_halt_announced.exchange(true)) {
-      console::line("[core_vcpu] all VCPUs off — halting\n");
-      cib::service<HaltService>();
-      cpu::halt();
-    }
-
+    halt_when_done();
     wait_at_el2();
   }
 }
@@ -335,7 +337,6 @@ auto set_slice_us(std::uint64_t microseconds) noexcept -> bool {
 }
 
 [[noreturn]] void enter_cpu() noexcept {
-  g_scheduler_started = true;
   // Not a guest entry, so nothing commits here: a cross-call start marks kReady and the pick below
   // performs the first entry.
   for (;;) {
@@ -352,6 +353,10 @@ auto set_slice_us(std::uint64_t microseconds) noexcept -> bool {
       cs.since = hyp_timer::now_relaxed();
       reschedule_slice();
       el1::enter(v.ctx.elr, v.ctx.sp, v.ctx.spsr, v.ctx.x[0]);
+    }
+    // No VM may have come up at all. Only the boot core can tell: a secondary gets here before the VMs are started.
+    if (cpu::id() == cpu::kBootCpu) {
+      halt_when_done();
     }
     wait_at_el2();
   }

@@ -10,7 +10,6 @@
 #include "nova/abi/hvc_abi.h"
 #include "nova/arch/trap_context.hpp"
 #include "smmu/smmu.hpp"
-#include "vm_power/vm_power.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -112,7 +111,7 @@ void run() noexcept {
   const VmId vm                      = *owner;
   resources.owner_vm                 = vm;
   const GuestDescriptor& guest       = guest_table()[vm.raw()];
-  const std::uint64_t    generation  = vcpu::generation(vm);
+  const std::uint64_t    generation  = vcpu::mint_generation(vm); // its own: no guest instance runs yet
   const std::uint64_t    source_ipa  = guest.entry_pc;
   const std::uint64_t    scratch_ipa = guest.dtb_ipa - kTransferBytes;
   if (guest.dtb_ipa < guest.ipa_base + kTransferBytes || !guest.contains(source_ipa, kTransferBytes) ||
@@ -162,10 +161,6 @@ void run() noexcept {
   }
   static_cast<void>(smmu::poll_events());
   console::line("[dma] EDU isolation probe passed\n");
-  // The probe spent this instance; the guest boots a fresh one, which vm_power attaches before it runs.
-  if (vm_power::renew_preboot(vm) == 0U) {
-    fail("guest activation", resources);
-  }
 }
 
 auto inject_runtime_fault(VmId vm, std::uint64_t generation) noexcept -> bool {

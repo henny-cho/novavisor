@@ -78,9 +78,8 @@ void wake(VcpuSlot index) noexcept;
 [[nodiscard]] auto reserve_start(VcpuSlot slot) noexcept -> bool;
 void               cancel_start(VcpuSlot slot) noexcept;
 
-// Owner core, the boot vCPU not scheduled (or no scheduler started yet) and no sibling on or reserved:
-// reseed it at its descriptor entry, rebase the VM's virtual counter and mint the next instance token,
-// which it returns. 0 when refused.
+// Owner core, the boot vCPU off and no sibling on or reserved: reseed it at its descriptor entry, rebase the
+// VM's virtual counter and mint the next instance token, which it returns. 0 when refused.
 [[nodiscard]] auto reseed_boot(VmId vm) noexcept -> std::uint64_t;
 
 // Owner core: make the reseeded boot vCPU runnable and publish it on; refused while a sibling is on.
@@ -114,9 +113,12 @@ void retire_vcpu(VcpuSlot slot) noexcept;
 // same atomic snapshots as vcpu_on().
 [[nodiscard]] auto vm_on(VmId vm) noexcept -> bool;
 
-// The VM's boot-instance token, nonzero once it booted. Delayed work carries it so an old instance's
-// request cannot alter a new one.
+// The VM's current token, 0 before the first is minted. Every instance runs under its own, and delayed work
+// carries it so an old instance's request cannot alter a new one.
 [[nodiscard]] auto generation(VmId vm) noexcept -> std::uint64_t;
+// Take the VM's next token: for an instance about to boot, or for work done while the VM is off, which then never
+// passes for an instance's.
+[[nodiscard]] auto mint_generation(VmId vm) noexcept -> std::uint64_t;
 
 // Refill a target on this core after its deliverable set changed; a newly deliverable interrupt wakes
 // kBlocked. Foreign and off slots are skipped.
@@ -138,13 +140,11 @@ struct SliceBand {
 
 [[nodiscard]] auto slice_band() noexcept -> SliceBand;
 
-// Seed all VCPUs from guest_table() (boot core, once).
+// Type every configured vCPU's core (boot core, once); every vCPU stays off until its VM is started.
 void init() noexcept;
 
-// Enter this core's scheduler: run the first local kReady VCPU (ERET
-// — the only way back is a hardware trap), or idle in wfi + IRQ drain
-// until a cross-call hands the core one. The primary enters VCPU 0
-// immediately; secondaries start idle.
+// Enter this core's scheduler: run the first local kReady vCPU (ERET: only a hardware trap comes back), or
+// idle in wfi + IRQ drain until one becomes ready here.
 [[noreturn]] void enter_cpu() noexcept;
 
 } // namespace nova::vcpu
@@ -177,15 +177,12 @@ struct core_vcpu_component {
   // vGIC cannot ask for it without depending back on us.
   static void commands(CommandCall* call) noexcept;
 
-  // A reseed resets the vCPU's vGIC bank to the boot values vgic INIT derives, so once INIT ran a vCPU is
-  // reseedable (vm_power renews a preboot instance within RuntimeInit).
-  constexpr static auto config =
-      cib::config(cib::extend<cib::RuntimeInit>(vgic_component::INIT >> *INIT), cib::extend<cib::MainLoop>(*ENTER),
-                  cib::extend<HvcRouteService>(&core_vcpu_component::hvc_routes),
-                  cib::extend<SysregRouteService>(&core_vcpu_component::sysreg_routes),
-                  cib::extend<VirqReevaluateService>(&core_vcpu_component::reevaluate_local),
-                  cib::extend<CommandService>(&core_vcpu_component::commands),
-                  cib::extend<TelemetryService>(&core_vcpu_component::telemetry));
+  constexpr static auto config = cib::config(cib::extend<cib::RuntimeInit>(*INIT), cib::extend<cib::MainLoop>(*ENTER),
+                                             cib::extend<HvcRouteService>(&core_vcpu_component::hvc_routes),
+                                             cib::extend<SysregRouteService>(&core_vcpu_component::sysreg_routes),
+                                             cib::extend<VirqReevaluateService>(&core_vcpu_component::reevaluate_local),
+                                             cib::extend<CommandService>(&core_vcpu_component::commands),
+                                             cib::extend<TelemetryService>(&core_vcpu_component::telemetry));
 };
 
 } // namespace nova

@@ -73,9 +73,7 @@ struct GuestDescriptor {
 
   UartKind uart = UartKind::kNone; // vuart claims the PL011 frame only when set
 
-  // Boot vCPU 0 at machine start without a guest-issued HVC_VM_START.
-  // Entry [0] always boots regardless (it is the machine's reason to
-  // exist); this flag brings up the other VMs of a multi-OS config.
+  // Start at machine boot without a guest-issued HVC_VM_START. Entry [0] starts regardless.
   bool auto_start = false;
 
   // Configuration blob (FDT) embedded in the hypervisor image. Copied
@@ -179,8 +177,8 @@ static_assert(
   return end;
 }
 
-// Defined by the composition root: never empty, at most kMaxGuests. Entry [0] boots (vcpu 0 on core 0); the
-// rest start off until HVC_VM_START, and secondary vCPUs until the guest's PSCI CPU_ON.
+// Defined by the composition root: never empty, at most kMaxGuests. Every VM is off until
+// it is started, and its secondary vCPUs until the guest's PSCI CPU_ON.
 auto guest_table() noexcept -> std::span<const GuestDescriptor>;
 
 // The storage behind it, whole. guest_table() hands back the prefix in

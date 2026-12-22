@@ -28,7 +28,7 @@ namespace {
 
 // Hardware registers that carry live guest state while resident. The
 // VMCR reset value is runtime-derived from ICH_VTR (binary-point
-// minimums); init() seeds every bank and cpu_reset() re-seeds one.
+// minimums); cpu_reset() seeds a bank whenever its vCPU is seeded.
 struct HwBank {
   std::uint64_t vmcr = 0;
   std::uint64_t hcr  = gic_virt::kIchHcrBase;
@@ -346,9 +346,6 @@ void init() noexcept {
   // The LR count is a hardware-derived array index: clamp it to the
   // shadow size instead of trusting the 5-bit field's full range.
   g_lr_count = std::min(gic_virt::lr_count(), kMaxLrs);
-  for (std::size_t i = 0; const auto slot = VcpuSlot::from(i); ++i) {
-    g_hw[*slot].vmcr = g_vmcr_reset;
-  }
   console::line("vGIC: ", console::Dec{g_lr_count}, " list registers, GICD/GICR emulation active\n");
 }
 

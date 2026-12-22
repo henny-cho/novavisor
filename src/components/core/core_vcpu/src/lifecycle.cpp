@@ -37,28 +37,6 @@ DomainArray<VcpuSlot, std::optional<cpu::CpuId>> g_core;
 
 namespace {
 
-// Every new boot instance takes the next nonzero token: VM 0's power-on, a reseed, a re-onlined vcpu 0.
-auto next_generation(VmId vm) noexcept -> std::uint64_t {
-  return sync::next_nonzero(g_vm_generation[vm]);
-}
-
-// Reset a vCPU to a fresh context at `entry` with zeroed GP registers; x0 = `arg`, the DTB IPA (0 without one)
-// at boot or the PSCI CPU_ON context_id. Touches only the slot's own banks, so the boot core may seed any slot.
-void seed_context(VcpuSlot slot, std::uint64_t entry, std::uint64_t sp, std::uint64_t arg) noexcept {
-  Vcpu& v    = g_vcpus[slot];
-  v.ctx      = TrapContext{};
-  v.ctx.elr  = entry;
-  v.ctx.sp   = sp;
-  v.ctx.x[0] = arg;
-  v.ctx.spsr = kSpsrEl1h;
-  v.el1      = el1::Bank{};
-  v.fp       = fpu::Bank{};
-  // The bank is this VCPU's state again, exactly, from here: a reseed
-  // is a write of what the guest will resume with. Leaving the old
-  // stamp would date the fresh bank to the previous life.
-  v.synced_at = telemetry::last_turn();
-}
-
 // A vCPU life ends or restarts here, on its affinity core: its parked-CNTV mirror, then every other owner
 // of per-vCPU state (their timers live in this core's queue).
 void end_vcpu_life(VcpuSlot slot) noexcept {
@@ -67,30 +45,22 @@ void end_vcpu_life(VcpuSlot slot) noexcept {
   cib::service<VcpuResetService>(&call);
 }
 
-// Owner-local half of a reseed: FP ownership, the vGIC bank and the previous life's timers.
-void reseed_owner_state(VcpuSlot slot) noexcept {
+// Owner core: a fresh vCPU at `entry` with zeroed GP registers; x0 = `arg`, the DTB IPA (0 without one) at boot
+// or the PSCI CPU_ON context_id.
+void seed(VcpuSlot slot, std::uint64_t entry, std::uint64_t sp, std::uint64_t arg) noexcept {
+  Vcpu& v    = g_vcpus[slot];
+  v.ctx      = TrapContext{};
+  v.ctx.elr  = entry;
+  v.ctx.sp   = sp;
+  v.ctx.x[0] = arg;
+  v.ctx.spsr = kSpsrEl1h;
+  v.el1      = el1::Bank{};
+  v.fp       = fpu::Bank{};
+  // The fresh bank is this vCPU's exact state from here; the old stamp would date it to the previous life.
+  v.synced_at = telemetry::last_turn();
   g_sched.local().fp.invalidate(slot); // what it owned in the FP file is garbage now
   vgic::cpu_reset(slot);
   end_vcpu_life(slot);
-}
-
-void seed(VcpuSlot slot, std::uint64_t entry, std::uint64_t sp, std::uint64_t arg) noexcept {
-  seed_context(slot, entry, sp, arg);
-  reseed_owner_state(slot);
-}
-
-// Descriptor boot state: vcpu 0's cold/warm entry, x0 = the guest's
-// DTB IPA (Linux boot protocol shape). Secondary vCPUs are seeded by
-// CPU_ON with a caller-supplied entry and x0 = context_id instead
-// (SP is the guest's own business there — PSCI leaves it undefined).
-void seed_boot_context(VcpuSlot slot) noexcept {
-  const GuestDescriptor& guest = guest_table()[vm_of(slot).raw()];
-  seed_context(slot, guest.entry_pc, guest.stack_top, guest.dtb_size != 0 ? guest.dtb_ipa : 0);
-}
-
-void seed_boot(VcpuSlot slot) noexcept {
-  seed_boot_context(slot);
-  reseed_owner_state(slot);
 }
 
 // True while a vCPU of `vm` is on or has a start reserved. `except` names a slot to ignore: the boot vCPU
@@ -129,13 +99,14 @@ auto generation(VmId vm) noexcept -> std::uint64_t {
   return g_vm_generation[vm].load(std::memory_order_acquire);
 }
 
+auto mint_generation(VmId vm) noexcept -> std::uint64_t {
+  return sync::next_nonzero(g_vm_generation[vm]);
+}
+
 void init() noexcept {
   const auto        guests = guest_table();
   const std::size_t vms    = guests.size() <= kMaxGuests ? guests.size() : kMaxGuests; // init_guest_table refused more
   g_count                  = vms * kMaxVcpusPerVm;
-  // Context-only: the boot core must not touch other cores' FP
-  // ownership or timer queues, and every bank is already in its
-  // zero-initialized reset state here.
   for (std::size_t i = 0; const auto vm = vm_id(i); ++i) {
     for (std::size_t v = 0; const auto slot = vcpu_slot(*vm, v); ++v) {
       g_core[*slot] = cpu::CpuId::from(guests[i].cpu[v]);
@@ -143,15 +114,8 @@ void init() noexcept {
         panic::fail("[core_vcpu] VM ", console::Dec{i}, " vCPU ", console::Dec{v}, " is pinned to core ",
                     console::Dec{guests[i].cpu[v]}, ", past the board's ", console::Dec{cpu::kMaxCpus});
       }
-      seed_boot_context(*slot);
     }
   }
-  const VmId     boot_vm = VmId::at<0>(); // entry [0] always exists and always boots
-  const VcpuSlot boot    = boot_slot(boot_vm);
-  g_vcpus[boot].state    = sched::State::kReady;
-  static_cast<void>(next_generation(boot_vm)); // read back through generation()
-  publish_power(boot, PowerState::kOn);
-  publish_cntvoff(boot_vm, hyp_timer::now());
   g_slice_ticks.store(hyp_timer::ms_to_ticks(kSliceMs), std::memory_order_relaxed);
   console_mux::set_liveness_probe(&vcpu_on); // focus cycling skips off VMs
   seed_fp_trap(true);                        // no owner yet — first FP use claims the file
@@ -170,13 +134,14 @@ void cancel_start(VcpuSlot slot) noexcept {
 
 auto reseed_boot(VmId vm) noexcept -> std::uint64_t {
   const VcpuSlot slot = boot_slot(vm);
-  if (owner(slot) != cpu::id() || vm_has_live(vm, slot) ||
-      (g_vcpus[slot].state != sched::State::kOff && g_scheduler_started)) {
+  if (owner(slot) != cpu::id() || vm_has_live(vm, slot) || g_vcpus[slot].state != sched::State::kOff) {
     return 0;
   }
   publish_cntvoff(vm, hyp_timer::now());
-  seed_boot(slot);
-  return next_generation(vm);
+  // x0 = the guest's DTB IPA, the Linux boot protocol; a CPU_ON seeds its own entry and context_id instead.
+  const GuestDescriptor& guest = guest_table()[vm.raw()];
+  seed(slot, guest.entry_pc, guest.stack_top, guest.dtb_size != 0 ? guest.dtb_ipa : 0);
+  return mint_generation(vm);
 }
 
 auto publish_boot(VmId vm) noexcept -> bool {
@@ -197,7 +162,7 @@ auto start_vcpu(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) no
   seed(slot, entry, /*sp=*/0, context_id);
   g_vcpus[slot].state = sched::State::kReady;
   if (vcpu_of(slot) == 0) {
-    static_cast<void>(next_generation(vm_of(slot))); // a re-onlined boot vCPU is a new instance
+    static_cast<void>(mint_generation(vm_of(slot))); // a re-onlined boot vCPU is a new instance
   }
   publish_power(slot, PowerState::kOn);
   reschedule_slice();
