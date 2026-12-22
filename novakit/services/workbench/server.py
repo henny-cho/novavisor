@@ -162,6 +162,7 @@ class Bridge:
             self._trace_service.newest_ts,
             self.spawn,
         )
+        self.session.on_teardown = self._halt_service.release
         # The bridge's memory of the run. The firmware's rings hold
         # about a second, so this is where the cause of anything noticed
         # late is still findable.
@@ -305,12 +306,12 @@ class Bridge:
         if self._server is not None:
             self._server.close()
             await self._server.wait_closed()
-        self._release()
         # Before the trace loop is cancelled: stopping the machine is
         # what fixes the ring heads, and session.stop() calls back into
         # finalize_run to drain up to them. Cancelling first would close
         # the reader on whatever the run last wrote.
         await self.session.stop()
+        await self._halt_service.close()
         if self._trace_task is not None:
             self._trace_task.cancel()
         if self._recorder is not None:
@@ -440,38 +441,28 @@ class Bridge:
             self._reject("target: missing demo", request.request_id)
             return
         if self.session.phase in (Phase.BUILDING, Phase.VERIFYING):
-            # Selects queue on the session lock; accepting one per click
-            # would replay every impatient click as a build+teardown.
+            # Neither is cut short for a select, so one accepted now would sit unanswered until it ends.
             self._reject(
                 f"target: session is {self.session.phase.value}", request.request_id
             )
             return
         variant = data.get("variant")
-        # Hand the outgoing machine back before it is torn down; a run
-        # that ends while we hold its stop leaves QEMU frozen mid-exit.
-        self._release()
         stops = [str(name) for name in data.get("stops", [])]
-        if stops:
-            self.spawn(
-                self._arm_at_launch(self.session.run_id, stops, request.request_id)
-            )
-        self.spawn(
-            self.session.select(
-                Target(
-                    demo=str(demo),
-                    variant=None if variant is None else str(variant),
-                    verify=bool(data.get("verify", False)),
-                )
-            )
+        target = Target(
+            demo=str(demo),
+            variant=None if variant is None else str(variant),
+            verify=bool(data.get("verify", False)),
         )
+        self.spawn(self._launch(target, stops, request.request_id))
+
+    async def _launch(self, target: Target, stops: list[str], reply_to: str) -> None:
+        run = await self.session.select(target)
+        if run is not None and stops:
+            await self._halt_service.arm_at_launch(run, stops, reply_to)
 
     def _stop_machine(self, request: Request) -> None:
-        """End the run the reader is watching, leaving nothing selected.
-
-        Same handover as a select: the machine goes back before teardown,
-        or a run ending while we hold its stop leaves QEMU frozen."""
+        """End the run the reader is watching, leaving nothing selected."""
         del request  # a stop names no target
-        self._release()
         self.spawn(self.session.stop())
 
     def _reject(self, reason: str, reply_to: str | None = None) -> None:
@@ -493,16 +484,6 @@ class Bridge:
             replay=False,
             reply_to=request.request_id,
         )
-
-    def _release(self) -> None:
-        """Give the machine back and forget the inspector."""
-        self._halt_service.release()
-
-    async def _arm_at_launch(
-        self, previous_run: int, stops: list[str], reply_to: str | None = None
-    ) -> None:
-        """Take the stop before the guest can reach the event."""
-        await self._halt_service.arm_at_launch(previous_run, stops, reply_to)
 
     def _take_halt(self, request: Request) -> None:
         """Accept one halt command, or say why it is not one."""

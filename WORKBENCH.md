@@ -86,9 +86,9 @@ client — the bridge and QEMU keep running for the next connection.
   interactive machine, then press `실행`. That is one button with two meanings:
   it reads `정지` while a machine is building, running or verifying and stops
   it, and either way it disarms until the next phase arrives, so a click storm
-  is one request. A `정지` pressed while the build is still running is held
-  behind it and lands the moment the machine comes up — the notice says so
-  rather than implying an immediate stop. What `실행` sends next is the launch
+  is one request. A `정지` pressed while the build is still running takes effect
+  when the build ends, and no machine comes up — the notice says so rather than
+  implying an immediate stop. What `실행` sends next is the launch
   this page last made or saw — demo, variant and verify — remembered for the
   next reload: a machine launched by the CLI or another page becomes that
   launch as it comes up, so `정지` then `실행` runs the same machine again,

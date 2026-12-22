@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio  # noqa: TID251 — the event loop lives here
 import sys
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -255,11 +255,16 @@ class Session:
         # What the build resolved about this run's image.
         self.view: observe.View | None = None
         # H-layer machine state: the halt controller sets it while it holds
-        # the gdb stop, and every phase transition that replaces the machine clears it.
+        # the gdb stop, and a machine that is not running is not paused either.
         self.paused = False
         # Bumped on every RUNNING transition: snapshot readers key their
         # resolved state on it, since a rebuild moves symbols.
         self.run_id = 0
+        # The newest request about the machine. A select or a stop acts on what it finds after a wait only while it
+        # is still this one.
+        self._intent = object()
+        # Set by the bridge: hand back whatever holds the machine, before it is torn down.
+        self.on_teardown: Callable[[], Awaitable[None]] | None = None
         # Set by the bridge: what to tell when a run's writer is gone.
         # Injected rather than imported so the session keeps knowing only
         # about the machine it owns, and its answer is discarded here.
@@ -295,23 +300,35 @@ class Session:
 
     def _set_phase(self, phase: Phase, **data) -> None:
         self.phase = phase
+        if phase is not Phase.RUNNING:
+            self.paused = False
         self._store.publish(Topic.LIFE, Kind.EVENT, {"phase": phase.value, **data})
 
-    async def select(self, target: Target) -> None:
+    async def select(self, target: Target) -> int | None:
+        """Replace the machine with `target`'s, unless a newer select or stop arrives before it launches.
+
+        Returns the run it launched, or None.
+        """
+        mine = self._intent = object()
         async with self._lock:
-            await self._stop_locked()
+            await self._stop_locked()  # whatever came since wants this machine gone too
+            if self._intent is not mine:
+                return None
             self._set_phase(Phase.BUILDING, demo=target.demo)
             loop = asyncio.get_running_loop()
             try:
                 prepared = await loop.run_in_executor(None, self._deps.prepare, target)
             except (Exception, SystemExit) as error:
                 self._set_phase(Phase.FAILED, error=str(error))
-                return
+                return None
+            if self._intent is not mine:
+                self._set_phase(Phase.IDLE)
+                return None
             self.scenario = prepared.scenario
             self._store.set_topology(prepared.topology)
             if target.verify:
                 await self._verify_locked(target, prepared)
-                return
+                return None
             command = list(prepared.scenario.command)
             if self.surfaces is not None:
                 self.surfaces.reset()
@@ -330,13 +347,13 @@ class Session:
                 self._live = self._deps.launch(tuple(command))
             except (Exception, SystemExit) as error:
                 self._set_phase(Phase.FAILED, error=str(error))
-                return
+                return None
             self._assembler = anchors.LineAssembler()
             self._fd = self._live.fileno()
             loop.add_reader(self._fd, self._on_readable)
-            self.paused = False  # a fresh machine is running by definition
             self.run_id += 1
             self._set_phase(Phase.RUNNING, demo=target.demo)
+            return self.run_id
 
     async def _verify_locked(self, target: Target, prepared: Prepared) -> None:
         """Run the demo's verification scenario in its own child.
@@ -438,11 +455,12 @@ class Session:
             self._ingest(raw)
 
     async def stop(self) -> bool:
-        """Stop the machine and say whether it is confirmed gone.
+        """Stop the machine, unless a newer select took it over, and say whether it is confirmed gone.
 
         The answer matters downstream: a reader can only drain a ring up
         to a fixed head, and the heads stop moving when the writer does.
         """
+        mine = self._intent = object()
         child, self._verify_child = self._verify_child, None
         if child is not None:
             # A verify run holds the lock for its whole scenario; ending
@@ -450,6 +468,8 @@ class Session:
             # back now instead of at the scenario timeout.
             await asyncio.get_running_loop().run_in_executor(None, _kill, child)
         async with self._lock:
+            if self._intent is not mine:
+                return self._live is None
             dead = await self._stop_locked()
             # A verify run holds the lock to its end and publishes its
             # own outcome, so the stop's IDLE has to be said here or the
@@ -462,6 +482,9 @@ class Session:
         if self._live is None:
             return True  # nothing running: no writer to outlive the reader
         run = self.run_id
+        if self.on_teardown is not None:
+            # A run that ends while the H layer holds its stop leaves QEMU frozen mid-exit.
+            await self.on_teardown()
         self._detach_reader()
         live, self._live = self._live, None
         # terminate() blocks on the child's demise; keep the loop alive.
@@ -476,7 +499,6 @@ class Session:
                 Kind.EVENT,
                 {"phase": "stop-failed", "target": target},
             )
-        self.paused = False
         self._set_phase(Phase.IDLE)
         return dead
 

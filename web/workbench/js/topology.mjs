@@ -7,8 +7,8 @@ import { clear, el, vmAccent } from "./format.mjs";
 
 const TARGET_KEY = "nv-wb-target";
 
-/* Phases in which a machine exists to be stopped. `building` counts: the
-   select holds the session lock, so the stop lands once it launches. */
+/* Phases a stop has something to end. `building` counts: the launch after
+   the build is what it cancels. */
 const ACTIVE = new Set(["building", "running", "verifying"]);
 
 /* The whole launch choice, not only the demo: which variant to build and
@@ -201,10 +201,8 @@ export function createTopology({
       return;
     }
     onPending?.("stop");
-    /* A stop taken during a build lands after the launch — the session
-       lock holds it — so the machine starts and is at once terminated.
-       The outcome is the one asked for; the delay is what to say. */
-    onNotice?.(building ? "정지 요청 — 빌드가 끝난 뒤 적용됩니다" : "정지 요청 — 머신을 정지합니다");
+    // A build runs to its end; what the stop drops is the launch after it.
+    onNotice?.(building ? "정지 요청 — 빌드가 끝나면 실행하지 않습니다" : "정지 요청 — 머신을 정지합니다");
   }
 
   /* A replay has no machine for any of this group to act on, so the

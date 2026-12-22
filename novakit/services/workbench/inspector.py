@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio  # noqa: TID251 — the event loop lives here
 from collections.abc import Callable, Coroutine
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any
 
 from . import halt, snapshot
@@ -22,9 +23,13 @@ RUN_SLICE_SECONDS = 0.05
 # never occur on this demo; silence reads as a hung bridge.
 WAIT_NOTICE_SECONDS = 0.5
 # Arming at launch races the guest, so the watch is tight; the budget
-# covers a cold build ahead of the machine it is waiting for.
+# covers QEMU opening its gdb socket.
 LAUNCH_POLL_SECONDS = 0.02
-LAUNCH_ARM_TIMEOUT_SECONDS = 600.0
+LAUNCH_ARM_TIMEOUT_SECONDS = 10.0
+
+
+class Released(Exception):
+    """The machine was given back under this command: the rest of it has nothing to act on."""
 
 
 class HaltController:
@@ -48,6 +53,8 @@ class HaltController:
 
         self.inspector: halt.HaltInspector | None = None
         self.inspector_run = 0
+        # The run whose teardown took the machine back; what is left of it is nobody's to stop.
+        self.released_run: int | None = None
         # The command the bridge holds the machine for, or None. Reported
         # at both ends so controls follow it instead of what they sent.
         self.flight: dict | None = None
@@ -55,11 +62,27 @@ class HaltController:
         # The previous stop's reading, per topic. A stop publishes the
         # whole machine; this is what lets it also say what moved.
         self.stopped_at: dict[str, object] = {}
+        # The one thread that talks to the gdb stub: a request and its reply never interleave with another's, and
+        # the loop never waits on the socket.
+        self._stub = ThreadPoolExecutor(max_workers=1, thread_name_prefix="gdb-stub")
 
-    def hold(self) -> halt.HaltInspector:
+    async def _on_stub(self, inspector: halt.HaltInspector, call: Callable, *args) -> Any:
+        """One exchange with the gdb stub, for a command that has the machine before it and still has it after."""
+        self._require(inspector)
+        answer = await asyncio.get_running_loop().run_in_executor(self._stub, call, *args)
+        self._require(inspector)
+        return answer
+
+    def _require(self, inspector: halt.HaltInspector) -> None:
+        if self.inspector is not inspector:
+            raise Released
+
+    async def hold(self) -> halt.HaltInspector:
         """The held gdb connection, created if this is the first stop."""
+        if self.released_run == self.session.run_id:
+            raise RuntimeError("the machine is being stopped")
         if self.inspector_run != self.session.run_id:
-            self.release()
+            await self._detach()
             # The delta's baseline is a stop of *this* run; against the
             # last machine's it would report registers nothing moved.
             self.stopped_at = {}
@@ -74,16 +97,24 @@ class HaltController:
             self.inspector_run = self.session.run_id
         return self.inspector
 
-    def release(self) -> None:
-        """Give the machine back and forget the inspector."""
+    async def _detach(self) -> None:
         inspector, self.inspector = self.inspector, None
         if inspector is not None:
-            inspector.resume()
+            await asyncio.get_running_loop().run_in_executor(self._stub, inspector.resume)
+
+    async def release(self) -> None:
+        """End whatever command is in flight and give the machine back, for good."""
+        self.abort = True
+        self.released_run = self.session.run_id
+        await self._detach()
+
+    async def close(self) -> None:
+        await self.release()
+        self._stub.shutdown(wait=False)
 
     async def sweep_to_panels(self, inspector: halt.HaltInspector) -> None:
         """Everything the machine knows about the instant it stopped."""
-        loop = asyncio.get_running_loop()
-        data = await loop.run_in_executor(None, inspector.pause)
+        data = await self._on_stub(inspector, inspector.pause)
         self.session.paused = True
         was, self.stopped_at = self.stopped_at, {Topic.SYSREG.value: data}
         poller = None
@@ -91,6 +122,7 @@ class HaltController:
             poller = await self._ensure_poller()
         except Exception as error:
             self._unavailable(error)
+        self._require(inspector)
         at = self.stop_floor(poller)
         self.store.publish(
             Topic.SYSREG,
@@ -101,10 +133,11 @@ class HaltController:
         if poller is None:
             return
         try:
-            values = await loop.run_in_executor(None, poller.sweep)
+            values = await asyncio.get_running_loop().run_in_executor(None, poller.sweep)
         except Exception as error:
             self._unavailable(error)
             return
+        self._require(inspector)
         for obs, value in values:
             self.stopped_at[obs.topic] = value
             self.store.publish(
@@ -143,7 +176,6 @@ class HaltController:
         stops = [str(name) for name in data.get("stops", [])]
         period = max(0.0, min(float(data.get("period", 0.0)), 10.0))
         repeat = max(1, min(int(data.get("repeat", 1)), 1000))
-        loop = asyncio.get_running_loop()
         for index in range(repeat):
             if self.abort:
                 break
@@ -151,7 +183,7 @@ class HaltController:
                 await asyncio.sleep(period)
                 if self.abort:
                     break
-            await loop.run_in_executor(None, inspector.begin, stops)
+            await self._on_stub(inspector, inspector.begin, stops)
             self.session.paused = False
             # Every resume, not only the one at launch: between repeats
             # the machine runs again and the reader's pause state must say so.
@@ -162,7 +194,7 @@ class HaltController:
             waited = 0.0
             noticed = False
             while stop is None and not self.abort:
-                stop = await loop.run_in_executor(None, inspector.wait, RUN_SLICE_SECONDS)
+                stop = await self._on_stub(inspector, inspector.wait, RUN_SLICE_SECONDS)
                 waited += RUN_SLICE_SECONDS
                 if stop is None and not noticed and waited >= WAIT_NOTICE_SECONDS:
                     noticed = True
@@ -172,31 +204,25 @@ class HaltController:
                         {"phase": "waiting", "stops": sorted(inspector.armed)},
                     )
             if stop is None:
-                stop = await loop.run_in_executor(None, inspector.interrupt)
+                stop = await self._on_stub(inspector, inspector.interrupt)
             self.session.paused = True
             self.store.publish(
                 Topic.LIFE, Kind.EVENT, {"phase": "stopped", **stop.payload()}
             )
             await self.sweep_to_panels(inspector)
 
-    async def arm_at_launch(
-        self, previous_run: int, stops: list[str], reply_to: str | None = None
-    ) -> None:
-        """Take the stop before the guest can reach the event."""
-        deadline = asyncio.get_running_loop().time() + LAUNCH_ARM_TIMEOUT_SECONDS
-        while asyncio.get_running_loop().time() < deadline:
-            await asyncio.sleep(LAUNCH_POLL_SECONDS)
-            if self.session.phase in (Phase.FAILED, Phase.IDLE, Phase.EXITED):
+    async def arm_at_launch(self, run: int, stops: list[str], reply_to: str | None = None) -> None:
+        """Take the stop before the guest of `run` can reach the event."""
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + LAUNCH_ARM_TIMEOUT_SECONDS
+        surfaces = self.session.surfaces
+        while surfaces is not None and not surfaces.gdb_path.exists():
+            if loop.time() > deadline:
+                self._reject("halt: the machine never came up to be armed", reply_to)
                 return
-            if self.session.run_id == previous_run:
-                continue
-            surfaces = self.session.surfaces
-            if surfaces is None or not surfaces.gdb_path.exists():
-                continue
-            break
-        else:
-            self._reject("halt: the machine never came up to be armed", reply_to)
-            return
+            await asyncio.sleep(LAUNCH_POLL_SECONDS)
+            if self.session.run_id != run or self.session.phase is not Phase.RUNNING:
+                return
         if self.flight is not None:
             return
 
@@ -241,7 +267,9 @@ class HaltController:
         self.abort = False
         self.store.publish(Topic.LIFE, Kind.EVENT, {"phase": "halt-begin", **self.flight})
         try:
-            await body(self.hold())
+            await body(await self.hold())
+        except Released:
+            pass  # its teardown says what became of the machine
         except Exception as error:
             self._reject(f"halt: {error}", reply_to)
         finally:
@@ -254,7 +282,7 @@ class HaltController:
         self.store.publish(Topic.LIFE, Kind.EVENT, {"phase": "paused"})
 
     async def halt_cont(self, _inspector: halt.HaltInspector, _data: dict) -> None:
-        await asyncio.get_running_loop().run_in_executor(None, self.release)
+        await self._detach()
         self.session.paused = False
         self.store.publish(Topic.LIFE, Kind.EVENT, {"phase": "resumed"})
 
@@ -262,9 +290,7 @@ class HaltController:
         if not inspector.paused:
             await self.sweep_to_panels(inspector)
         count = max(1, min(int(data.get("count", 1)), MAX_STEPS))
-        result = await asyncio.get_running_loop().run_in_executor(
-            None, inspector.step, count, lambda: self.abort
-        )
+        result = await self._on_stub(inspector, inspector.step, count, lambda: self.abort)
         self.store.publish(Topic.LIFE, Kind.EVENT, {"phase": "stepped", **result})
         await self.sweep_to_panels(inspector)
 
@@ -280,7 +306,7 @@ class HaltController:
         try:
             await self.advance(inspector, data)
         except Exception:
-            if stopped_here:
+            if stopped_here and self.inspector is inspector:
                 await self.halt_cont(inspector, data)
             raise
 

@@ -279,8 +279,8 @@ describe("target picker", () => {
     at({ phase: "building" });
     fire(runButton, "click");
     assert.deepEqual(sent, [["stop", {}]]);
-    /* The machine came up anyway — the stop lands once it has. A phase
-       that re-armed the button here would let a second stop go out. */
+    /* The launch beat the stop to it. A phase that re-armed the button
+       here would let a second stop go out. */
     view.setState({ phase: "running", paused: false, replaying: false, pending: "stop" });
     assert.equal(runButton.disabled, true);
     fire(runButton, "click");
@@ -354,8 +354,8 @@ describe("target picker", () => {
     const { view, at, runButton, notices } = harness();
     view.render(topo());
 
-    /* The session lock holds the stop until the launch it is queued
-       behind lands, and the button alone implies none of that. */
+    /* A build is not cut short, so the stop waits for its end, and the
+       button alone implies none of that. */
     at({ phase: "building" });
     fire(runButton, "click");
     assert.match(notices.at(-1), /빌드/u);
