@@ -23,7 +23,7 @@ class ImageLayoutTest(unittest.TestCase):
             segments=[layout.Segment(0xE0000000, 0x200000)],
             ram_base=0xE0000000,
             ram_size=0x08000000,
-            symbols="00000000e0010000 r guest_image_0_start\n",
+            symbols="00000000e0010000 r guest_image_0\n",
             require_payload=True,
         )
         self.assertEqual(errors, [])

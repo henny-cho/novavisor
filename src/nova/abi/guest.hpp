@@ -1,7 +1,7 @@
 #pragma once
 
-// Static per-guest configuration: the project defines guest_table() in one TU and components read it,
-// so components never include projects/ headers.
+// Static per-guest configuration: the image generator emits and validates it, one TU serves it, and components
+// read it from here, so they never include projects/ headers.
 
 #include "nova/abi/guest_layout.h"
 #include "nova/index.hpp"
@@ -14,13 +14,6 @@
 #include <span>
 
 namespace nova {
-
-// Guest PA windows pack at NOVA_GUEST_PA_ALIGN: window i+1 starts at
-// the aligned end of window i. The live PA packing (projects/common)
-// and the pristine snapshot layout (guest_image) share this single rule.
-[[nodiscard]] constexpr auto align_up_pa(std::uint64_t addr) noexcept -> std::uint64_t {
-  return (addr + NOVA_GUEST_PA_ALIGN - 1) & ~static_cast<std::uint64_t>(NOVA_GUEST_PA_ALIGN - 1);
-}
 
 // Compile-time upper bound on guest_table() entries; sizes the static per-VM stores.
 inline constexpr std::size_t kMaxGuests = NOVA_MAX_GUESTS;
@@ -59,13 +52,13 @@ struct GuestAuthority {
 enum class UartKind : std::uint8_t { kNone, kVuart };
 
 struct GuestDescriptor {
-  std::uint64_t ipa_base  = 0; // Stage 2 IPA window base (guest view; same for every guest)
-  std::uint64_t ipa_size  = 0; // IPA window length in bytes
-  std::uint64_t load_pa   = 0; // PA slot backing the window (Stage 2 output address)
-  std::uint64_t entry_pc  = 0; // initial ELR_EL2 — EL1 entry point (IPA)
-  std::uint64_t stack_top = 0; // initial SP_EL1 (IPA)
-  std::uint16_t vmid      = 0; // VTTBR_EL2 VMID tag (0 is reserved — never valid here)
-  std::uint8_t  vcpus     = 1; // execution contexts sharing this VM's Stage 2 window
+  std::uint64_t ipa_base    = 0; // Stage 2 IPA window base (guest view; same for every guest)
+  std::uint64_t ipa_size    = 0; // IPA window length in bytes
+  std::uint64_t load_pa     = 0; // PA slot backing the window (Stage 2 output address)
+  std::uint64_t pristine_pa = 0; // PA of the window's pristine copy, which a restart restores from
+  std::uint64_t entry_pc    = 0; // initial ELR_EL2 — EL1 entry point (IPA)
+  std::uint16_t vmid        = 0; // VTTBR_EL2 VMID tag (0 is reserved — never valid here)
+  std::uint8_t  vcpus       = 1; // execution contexts sharing this VM's Stage 2 window
 
   // Static affinity per vCPU: the physical core each one runs on. A
   // vCPU executes only there; all its state is owned by that core.
@@ -73,7 +66,7 @@ struct GuestDescriptor {
 
   UartKind uart = UartKind::kNone; // vuart claims the PL011 frame only when set
 
-  // Start at machine boot without a guest-issued HVC_VM_START. Entry [0] starts regardless.
+  // Start at machine boot, without a guest-issued HVC_VM_START.
   bool auto_start = false;
 
   // Configuration blob (FDT) embedded in the hypervisor image. Copied
@@ -162,30 +155,9 @@ static_assert(
     }(),
     "a window at the top of memory needs no special case");
 
-// Total bytes the pristine snapshot area spans for `guests`, packed
-// with the same align_up_pa rule as the live windows. Consumers: the
-// guest_image reservation check and the SMMU's DMA-protected range —
-// both must see the exact layout the snapshot copies use.
-[[nodiscard]] constexpr auto pristine_span(std::span<const GuestDescriptor> guests) noexcept -> std::uint64_t {
-  std::uint64_t end = 0;
-  for (std::size_t i = 0; i < guests.size(); ++i) {
-    end += guests[i].ipa_size;
-    if (i + 1 < guests.size()) {
-      end = align_up_pa(end);
-    }
-  }
-  return end;
-}
-
-// Defined by the composition root: never empty, at most kMaxGuests. Every VM is off until
+// The generated table: never empty, at most kMaxGuests. Every VM is off until
 // it is started, and its secondary vCPUs until the guest's PSCI CPU_ON.
 auto guest_table() noexcept -> std::span<const GuestDescriptor>;
-
-// The storage behind it, whole. guest_table() hands back the prefix in
-// use and a copy of a prefix cannot say how long it was, so a reader
-// that copies takes the array and tells the entries apart by vmid —
-// zero is reserved, so an entry carrying one is one this machine built.
-auto guest_table_storage() noexcept -> std::span<const GuestDescriptor>;
 
 // Trust-boundary parsers: a raw value names a VM or vCPU only if this run configured it.
 [[nodiscard]] inline auto vm_id(std::uint64_t raw) noexcept -> std::optional<VmId> {

@@ -104,9 +104,8 @@ auto mint_generation(VmId vm) noexcept -> std::uint64_t {
 }
 
 void init() noexcept {
-  const auto        guests = guest_table();
-  const std::size_t vms    = guests.size() <= kMaxGuests ? guests.size() : kMaxGuests; // init_guest_table refused more
-  g_count                  = vms * kMaxVcpusPerVm;
+  const auto guests = guest_table();
+  g_count           = guests.size() * kMaxVcpusPerVm;
   for (std::size_t i = 0; const auto vm = vm_id(i); ++i) {
     for (std::size_t v = 0; const auto slot = vcpu_slot(*vm, v); ++v) {
       g_core[*slot] = cpu::CpuId::from(guests[i].cpu[v]);
@@ -138,9 +137,10 @@ auto reseed_boot(VmId vm) noexcept -> std::uint64_t {
     return 0;
   }
   publish_cntvoff(vm, hyp_timer::now());
-  // x0 = the guest's DTB IPA, the Linux boot protocol; a CPU_ON seeds its own entry and context_id instead.
+  // x0 = the guest's DTB IPA, the Linux boot protocol, and the stack grows down from below that blob; a CPU_ON
+  // seeds its own entry and context_id instead.
   const GuestDescriptor& guest = guest_table()[vm.raw()];
-  seed(slot, guest.entry_pc, guest.stack_top, guest.dtb_size != 0 ? guest.dtb_ipa : 0);
+  seed(slot, guest.entry_pc, /*sp=*/guest.dtb_ipa, guest.dtb_size != 0 ? guest.dtb_ipa : 0);
   return mint_generation(vm);
 }
 

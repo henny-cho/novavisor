@@ -24,7 +24,7 @@ class MangleTest(unittest.TestCase):
         )
 
     def test_global_scope_passes_through(self):
-        self.assertEqual(elfsym.mangle("g_guest_payloads"), "g_guest_payloads")
+        self.assertEqual(elfsym.mangle("guest_dtb_0"), "guest_dtb_0")
 
 
 UINT64 = TypeInfo("uint", 8)

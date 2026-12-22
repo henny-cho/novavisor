@@ -139,20 +139,6 @@ CommandRing<HalHw> g_commands{
 [[nodiscard]] auto build_dma_contexts(const Capabilities& caps) noexcept -> bool {
   const auto guests      = guest_table();
   const auto assignments = dma::assignment_table();
-  const auto devices     = dma::device_stream_table();
-  if (guests.empty() || guests.size() > kMaxGuests) {
-    return false;
-  }
-
-  // The project owns which physical ranges are off-limits to DMA; it builds them with the guest table, from
-  // the same board reservations and snapshot packing rule guest_image bounds-checks.
-  const auto protected_pa = dma::protected_pa_table();
-  if (!dma::validate_policy(assignments, devices, guests,
-                            {.sid_bits = dma::kStreamIdBits, .protected_pa = protected_pa})
-           .ok()) {
-    return false;
-  }
-
   g_contexts.fill(TranslationContext{});
   g_bindings.fill(StreamBinding{});
   g_vm_streams = {};

@@ -54,10 +54,8 @@ OBSERVED: tuple[Want, ...] = (
     # Both of those shadow registers that live in hardware, so they are
     # the VCPU's state as of this stamp and no earlier.
     Want("ctx.synced", "nova::vcpu::g_vcpus", ("synced_at",)),
-    # What the machine was built to run, as the machine built it. The
-    # whole array: the entries in use are told from the rest by a vmid,
-    # which is reserved at zero.
-    Want("vm.table", "nova::(anonymous)::g_table"),
+    # What the image was built to run.
+    Want("vm.table", "nova::generated::kGuests"),
     Want("smp.lifecycle", "nova::vm_power::(anonymous)::g_lifecycle"),
     Want("smp.claim", "nova::vm_power::(anonymous)::g_claim"),
     Want("smp.online", "nova::smp::g_online"),

@@ -175,9 +175,7 @@ else()
     nova_add_test(index_test)           # bounded index domains + guest-table parsers
     nova_add_test(bounded_vec_test)     # fixed-capacity storage whose count is the only record
     nova_add_test(bound_call_test)      # a function and its typed argument, stored inline
-    nova_add_test(dma_policy_test)      # Stream ID ownership and DMA windows
     nova_add_test(gic_spi_test)         # arbitrary physical SPI banks
-    nova_add_test(payload_test)         # embedded image metadata and checksum
     nova_add_test(el2_stage1_test)      # EL2 Stage-1 identity map + W^X
     nova_add_test(timebase_test)        # CNTFRQ contract + overflow-safe ms conversion
     nova_add_test(cpu_features_test)    # speculation-barrier ID fields → SMCCC verdict
@@ -185,7 +183,6 @@ else()
     nova_add_test(command_ring_test)    # refusing command ring: accepted means delivered once
     nova_add_test(telemetry_test)       # publishing region: a reading is one moment, a sequence one change
     nova_add_test(route_test)           # init-time route table: one owner per key, refusals counted
-    nova_add_test(fdt_test)             # FDT walker + guest extraction
     nova_add_test(stage2_builder_test)  # Stage 2 identity-map builder
     nova_add_test(vgic_model_test)      # GICD/GICR register model
     nova_add_test(vgic_delivery_test)   # pending → LR multiplexing

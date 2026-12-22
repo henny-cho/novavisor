@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
-"""YAML guest/device config -> payload bundle, runtime policy, and assembly.
+"""YAML guest/device config -> guest DTBs, embedded blobs, and the tables EL2 boots from.
 
 Reads a guest configuration YAML (configs/*.yml), validates it against
 the platform layout and selected board inventory, and emits:
 
-  <outdir>/guest<N>.dtb   one FDT (v17) per guest, the blob the guest
-                          receives in x0 and the hypervisor parses to
-                          build its runtime guest table
-  <outdir>/guest_dtbs.S   .incbin wrapper exposing guest binary, DTB,
-                          placement, size, and checksum metadata
-  <outdir>/device_policy.hpp
-                          static DMA ownership, device tables and per-guest
-                          cross-VM authority
+  <outdir>/guest<N>.dtb   one FDT (v17) per guest, the blob the guest receives in x0
+  <outdir>/guest_dtbs.S   .incbin wrapper embedding each guest's DTB and binary
+  <outdir>/guest_tables.hpp
+                          the guest table, DMA ownership and device tables
+
+This is the only validation those tables get: EL2 uses them as emitted.
 
 Pure stdlib + PyYAML to write the blobs; dtc reads each one back before
 it is kept, so a structural mistake the writer cannot see itself fails
@@ -38,6 +36,9 @@ DEFAULT_LAYOUT = abi.GUEST_LAYOUT
 GIC_REGS = REPO / "src" / "nova" / "arch" / "gicv3" / "regs.h"
 
 MIB = 0x10_0000
+# Each guest's cores when its config names none: VMs 0/1 on core 0 and 2/3 on core 1, with VM 0's second vCPU
+# across, so the boot guest can run SMP.
+DEFAULT_CORES = ((0, 1), (0, 0), (1, 0), (1, 1))
 # The registry capacity and stream-table width are the runtime's, not this generator's: an inventory it
 # accepts must be one EL2 can hold.
 _DMA_LIMITS = abi.read_constexprs(abi.DMA, wanted={"kMaxDevices", "kStreamIdBits"})
@@ -70,7 +71,7 @@ def read_layout(path: Path, board_layout: Path) -> dict[str, int | str]:
             "NOVA_BOARD_IVC_SHM_PA",
             "NOVA_BOARD_TRACE_PA",
             "NOVA_BOARD_TRACE_SIZE",
-            "NOVA_BOARD_PRISTINE_PA",
+            "NOVA_BOARD_PRISTINE_PA", "NOVA_BOARD_PRISTINE_SIZE",
             "NOVA_BOARD_UART0_BASE", "NOVA_BOARD_UART0_INTID",
             "NOVA_BOARD_GICD_BASE", "NOVA_BOARD_GICR_BASE",
             "NOVA_BOARD_SMMU_BASE", "NOVA_BOARD_SMMU_SIZE",
@@ -176,12 +177,6 @@ def build_guest_dtb(
     w.prop_u32("#address-cells", 2)
     w.prop_u32("#size-cells", 2)
     w.prop_u32("interrupt-parent", PHANDLE_GIC)
-    # Hypervisor-only placement hints (vendor-prefixed; guests ignore
-    # them): boot without a guest-issued VM_START, per-vCPU core pin.
-    if guest["autostart"]:
-        w.prop("nova,autostart")
-    if guest["cores"] is not None:
-        w.prop_u32("nova,affinity", *guest["cores"])
 
     w.begin_node(f"memory@{ipa_base:x}")
     w.prop_str("device_type", "memory")
@@ -444,10 +439,11 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
     if not isinstance(guests, list) or not 1 <= len(guests) <= abi.MAX_GUESTS:
         sys.exit(f"nova dtb: {path}: 'guests' must list 1..{abi.MAX_GUESTS} entries")
 
-    # Guest windows pack upward with Block-aligned starts, the cursor rule boot applies,
-    # and must end inside the board's guest PA region; overlaps fall to the range check.
+    # Guest windows pack upward with Block-aligned starts and their pristine copies end to end, each inside its
+    # board region; overlaps fall to the range check.
     align = layout["NOVA_GUEST_PA_ALIGN"]
     load_pa = layout["NOVA_BOARD_GUEST_PA_BASE"]
+    pristine_base = pristine_pa = layout["NOVA_BOARD_PRISTINE_PA"]
     parsed = []
     for i, g in enumerate(guests):
         name = g.get("name", f"vm{i}")
@@ -455,18 +451,17 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
         vcpus = abi.validate_guest(f"nova dtb: {name}", g)
         uart = g.get("uart", "none")
         bootargs = g.get("bootargs", "")
-        cores = g.get("cores")
-        autostart = bool(g.get("autostart", False))
+        cores = g.get("cores", list(DEFAULT_CORES[i][:vcpus]))
+        autostart = i == 0 or bool(g.get("autostart", False))  # the boot VM always starts
         manages = _vm_set(name, "manages", g.get("manages"), len(guests), exclude=i)
         ivc_peers = _vm_set(name, "ivc_peers", g.get("ivc_peers"), len(guests), exclude=i)
         if not isinstance(bootargs, str):
             sys.exit(f"nova dtb: {name}: bootargs must be a string")
-        if cores is not None:
-            smp = layout["NOVA_BOARD_SMP_CPUS"]
-            if (not isinstance(cores, list) or len(cores) != vcpus or
-                    not all(isinstance(c, int) and 0 <= c < smp for c in cores)):
-                sys.exit(f"nova dtb: {name}: cores must list one core index "
-                         f"in [0, {smp}) per vcpu ({vcpus})")
+        smp = layout["NOVA_BOARD_SMP_CPUS"]
+        if (not isinstance(cores, list) or len(cores) != vcpus or
+                not all(type(c) is int and 0 <= c < smp for c in cores)):
+            sys.exit(f"nova dtb: {name}: cores must list one core index "
+                     f"in [0, {smp}) per vcpu ({vcpus})")
         if size < layout["NOVA_GUEST_IPA_SIZE"] or size % MIB:
             sys.exit(f"nova dtb: {name}: memory_size {size:#x} must be a MiB "
                      f"multiple >= {layout['NOVA_GUEST_IPA_SIZE']:#x} (linker window)")
@@ -475,12 +470,17 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
         if load_pa + size > window_end:
             sys.exit(f"nova dtb: {name}: window {load_pa:#x}+{size:#x} exceeds "
                      f"the guest PA region ending at {window_end:#x}")
+        pristine_end = pristine_base + layout["NOVA_BOARD_PRISTINE_SIZE"]
+        if pristine_pa + size > pristine_end:
+            sys.exit(f"nova dtb: {name}: pristine copy {pristine_pa:#x}+{size:#x} exceeds "
+                     f"the pristine region ending at {pristine_end:#x}")
         parsed.append({"name": name, "memory_size": size, "vcpus": vcpus,
                        "uart": uart, "bootargs": bootargs, "cores": cores,
-                       "autostart": autostart, "load_pa": load_pa,
+                       "autostart": autostart, "load_pa": load_pa, "pristine_pa": pristine_pa,
                        "entry": layout["NOVA_GUEST_IPA_BASE"], "devices": [],
                        "manages": manages, "ivc_peers": ivc_peers})
         load_pa = (load_pa + size + align - 1) & ~(align - 1)
+        pristine_pa += size
 
     # One page for every guest on it; a doorbell is the narrower grant, mutual, between two guests on the page.
     ivc_page = _vm_set(str(path), "ivc_page", doc.get("ivc_page"), len(guests))
@@ -492,7 +492,6 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
         if guest["ivc_peers"] and not guest["ivc_page"]:
             sys.exit(f"nova dtb: {guest['name']}: ivc_peers needs the guest on ivc_page")
 
-    pristine_size = sum(guest["memory_size"] for guest in parsed)
     physical_ranges = [
         ("EL2 RAM", layout["NOVA_BOARD_RAM_BASE"], layout["NOVA_BOARD_RAM_SIZE"]),
     ] + [
@@ -502,7 +501,7 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
         # Reserved, not merely unused: the overlap check below is what
         # keeps a future guest window or a resized IVC page off it.
         ("trace", layout["NOVA_BOARD_TRACE_PA"], layout["NOVA_BOARD_TRACE_SIZE"]),
-        ("pristine", layout["NOVA_BOARD_PRISTINE_PA"], pristine_size),
+        ("pristine", pristine_base, pristine_pa - pristine_base),
     ]
     ram_base = layout["NOVA_BOARD_PHYS_RAM_BASE"]
     ram_end = ram_base + layout["NOVA_BOARD_PHYS_RAM_SIZE"]
@@ -642,10 +641,9 @@ def load_payloads(path: Path, guests: list[dict], layout: dict[str, int]) -> lis
 # Outputs
 # ---------------------------------------------------------------------------
 
-def emit_asm(outdir: Path, guests: list[dict], payloads: list[dict | None], digest: str) -> str:
+def emit_asm(outdir: Path, payloads: list[dict | None], digest: str) -> str:
     lines = [
         "// Generated by novakit.image.dtb — do not edit.",
-        "// Embeds per-guest binaries, FDT blobs, and boot metadata.",
         # The digest makes this file's text change whenever any blob
         # changes, so ninja's restat never prunes the recompile that
         # re-reads the .incbin payloads.
@@ -653,51 +651,15 @@ def emit_asm(outdir: Path, guests: list[dict], payloads: list[dict | None], dige
         "",
         '    .section .rodata.guest_payload, "a"',
     ]
-    for i in range(len(guests)):
-        lines += [
-            "    .balign 8",
-            f"guest_dtb_{i}_start:",
-            f'    .incbin "{outdir}/guest{i}.dtb"',
-            f"guest_dtb_{i}_end:",
-        ]
     for i, payload in enumerate(payloads):
+        lines += _blob(f"guest_dtb_{i}", 8, outdir / f"guest{i}.dtb")
         if payload is not None:
-            lines += [
-                "    .balign 16",
-                f"guest_image_{i}_start:",
-                f'    .incbin "{payload["binary"]}"',
-                f"guest_image_{i}_end:",
-            ]
-    lines += [
-        "",
-        "    .balign 8",
-        "    .global g_guest_payloads",
-        "g_guest_payloads:",
-    ]
-    for i, (guest, payload) in enumerate(zip(guests, payloads, strict=True)):
-        image = f"guest_image_{i}_start" if payload is not None else "0"
-        image_size = payload["size"] if payload is not None else 0
-        entry = payload["entry"] if payload is not None else guest["entry"]
-        checksum = payload["checksum"] if payload is not None else 0
-        lines += [
-            f"    .quad {image}",
-            f"    .quad guest_dtb_{i}_start",
-            f"    .quad guest_dtb_{i}_end",
-            f"    .quad 0x{guest['load_pa']:X}",
-            f"    .quad 0x{entry:X}",
-            f"    .quad 0x{guest['memory_size']:X}",
-            f"    .quad 0x{image_size:X}",
-            f"    .word 0x{checksum:08X}",
-            "    .word 0",
-        ]
-    lines += [
-        "",
-        "    .global g_guest_payload_count",
-        "g_guest_payload_count:",
-        f"    .word {len(guests)}",
-        "",
-    ]
-    return "\n".join(lines)
+            lines += _blob(f"guest_image_{i}", 16, payload["binary"])
+    return "\n".join([*lines, ""])
+
+
+def _blob(symbol: str, align: int, path: Path) -> list[str]:
+    return [f"    .balign {align}", f"    .global {symbol}", f"{symbol}:", f'    .incbin "{path}"']
 
 
 def emit_array(type_name: str, name: str, values: list[str]) -> list[str]:
@@ -711,16 +673,40 @@ def emit_array(type_name: str, name: str, values: list[str]) -> list[str]:
     ]
 
 
-def emit_device_policy(inventory: dict, assigned: list[dict], guests: list[dict]) -> str:
+def _guest(index: int, guest: dict, blob: bytes, payload: dict | None, layout: dict[str, int]) -> str:
+    """One GuestDescriptor, in the struct's field order."""
+    fields = {
+        "ipa_base": f"0x{layout['NOVA_GUEST_IPA_BASE']:X}ULL",
+        "ipa_size": f"0x{guest['memory_size']:X}ULL",
+        "load_pa": f"0x{guest['load_pa']:X}ULL",
+        "pristine_pa": f"0x{guest['pristine_pa']:X}ULL",
+        "entry_pc": f"0x{payload['entry'] if payload else guest['entry']:X}ULL",
+        "vmid": index + 1,
+        "vcpus": guest["vcpus"],
+        "cpu": "{" + ", ".join(map(str, guest["cores"])) + "}",
+        "uart": f"nova::UartKind::k{guest['uart'].capitalize()}",
+        "auto_start": str(guest["autostart"]).lower(),
+        "dtb": f"&guest_dtb_{index}[0]",
+        "dtb_size": len(blob),
+        "dtb_ipa": f"0x{layout['NOVA_GUEST_IPA_BASE'] + guest['memory_size'] - layout['NOVA_GUEST_DTB_SIZE']:X}ULL",
+    }
+    if payload is not None:
+        fields |= {
+            "payload": f"&guest_image_{index}[0]",
+            "payload_size": payload["size"],
+            "payload_checksum": f"0x{payload['checksum']:08X}U",
+        }
+    fields["authority"] = (f"{{.manages = {_mask(guest['manages'])}, .ivc_peers = {_mask(guest['ivc_peers'])}, "
+                           f".ivc_page = {str(guest['ivc_page']).lower()}}}")
+    return "nova::GuestDescriptor{" + ", ".join(f".{name} = {value}" for name, value in fields.items()) + "}"
+
+
+def emit_tables(guests: list[dict], blobs: list[bytes], payloads: list[dict | None], assigned: list[dict],
+                layout: dict[str, int]) -> str:
     assignments = [
         ("nova::dma::Assignment{.device_id = %d, .stream_id = 0x%XU, .vm = %d}"
          % (device["device_id"], stream, device["owner"]))
         for device in assigned for stream in device["streams"]
-    ]
-    streams = [
-        ("nova::dma::DeviceStream{.device_id = %d, .stream_id = 0x%XU}"
-         % (device["device_id"], stream))
-        for device in inventory["devices"] for stream in device["streams"]
     ]
     regions = [
         ("nova::dma::DeviceRegion{.device_id = %d, .ipa_base = 0x%XULL, "
@@ -736,29 +722,30 @@ def emit_device_policy(inventory: dict, assigned: list[dict], guests: list[dict]
             device["virtual_intid"], device["trigger"].capitalize()))
         for device in assigned
     ]
-    authority = [
-        f"nova::GuestAuthority{{.manages = {_mask(guest['manages'])}, "
-        f".ivc_peers = {_mask(guest['ivc_peers'])}, .ivc_page = {str(guest['ivc_page']).lower()}}}"
-        for guest in guests
-    ]
+    symbols = [f"guest_dtb_{i}" for i in range(len(guests))]
+    symbols += [f"guest_image_{i}" for i, payload in enumerate(payloads) if payload is not None]
     lines = [
         "#pragma once",
         "",
-        "// Generated device ownership and cross-VM authority for the selected board and project.",
+        "// Generated by novakit.image.dtb: the guests this image runs and what each may reach.",
         "#include \"nova/abi/dma.hpp\"",
         "#include \"nova/abi/guest.hpp\"",
         "",
         "#include <array>",
+        "#include <cstdint>",
+        "",
+        "extern \"C\" {",
+        *(f"extern const std::uint8_t {symbol}[];" for symbol in symbols),
+        "}",
         "",
         "namespace nova::generated {",
         "",
     ]
+    lines += emit_array("nova::GuestDescriptor", "kGuests",
+                        [_guest(i, *row, layout) for i, row in enumerate(zip(guests, blobs, payloads, strict=True))])
     lines += emit_array("nova::dma::Assignment", "kDmaAssignments", assignments)
-    lines += emit_array("nova::dma::DeviceStream", "kDeviceStreams", streams)
     lines += emit_array("nova::dma::DeviceRegion", "kDeviceRegions", regions)
     lines += emit_array("nova::dma::DeviceInterrupt", "kDeviceInterrupts", interrupts)
-    # One row per configured guest, in guest_table order; EL2 alone reads it, so no guest DTB carries it.
-    lines += emit_array("nova::GuestAuthority", "kGuestAuthority", authority)
     lines += ["} // namespace nova::generated", ""]
     return "\n".join(lines)
 
@@ -798,6 +785,7 @@ def main() -> int:
     # traceback from the first round-trip.
     if shutil.which("dtc") is None:
         sys.exit("nova dtb: dtc is missing; run ./bootstrap")
+    blobs = []
     for i, guest in enumerate(guests):
         blob = build_guest_dtb(
             guest, layout, args.cpu_compatible, serves_psci=not args.no_psci)
@@ -806,6 +794,7 @@ def main() -> int:
                      f"{layout['NOVA_GUEST_DTB_SIZE']:#x} guest window reservation")
         (args.outdir / f"guest{i}.dtb").write_bytes(blob)
         digest.update(blob)
+        blobs.append(blob)
         # Round-trip through dtc: the writer cannot see malformed structure in its
         # own output. Always run: bootstrap installs dtc, so a missing one is a fault.
         r = subprocess.run(
@@ -818,9 +807,9 @@ def main() -> int:
         if payload is not None:
             digest.update(payload["sha256"].encode())
     (args.outdir / "guest_dtbs.S").write_text(
-        emit_asm(args.outdir.resolve(), guests, payloads, digest.hexdigest()))
-    (args.outdir / "device_policy.hpp").write_text(
-        emit_device_policy(inventory, assigned, guests))
+        emit_asm(args.outdir.resolve(), payloads, digest.hexdigest()))
+    (args.outdir / "guest_tables.hpp").write_text(
+        emit_tables(guests, blobs, payloads, assigned, layout))
     if args.depfile is not None:
         args.depfile.write_text(inputs.depfile(args.outdir / "guest_dtbs.S"))
     print(f"nova dtb: {args.config} -> {len(guests)} guest DTB(s), "

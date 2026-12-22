@@ -202,7 +202,7 @@ def enum_vocabulary(view: observe.View | None) -> dict[str, dict[int, str]]:
 
 
 def guest_table(value: object, info: elfsym.TypeInfo) -> object:
-    """Return the guest table entries the machine built (non-zero `vmid`), keeping only what places a guest."""
+    """Return the guest table, keeping only what places a guest."""
     del info
     return [
         {
@@ -217,7 +217,7 @@ def guest_table(value: object, info: elfsym.TypeInfo) -> object:
             "auto_start": entry.get("auto_start"),
         }
         for index, entry in enumerate(value if isinstance(value, list) else [])
-        if isinstance(entry, dict) and entry.get("vmid")
+        if isinstance(entry, dict)
     ]
 
 

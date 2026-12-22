@@ -244,8 +244,8 @@ PL011 at the standard address: TX by polling `DR`, RX by the UART SPI
 unmasked in `IMSC`. Host input goes to the focused VM; `Ctrl-T` (0x14)
 cycles focus across live vuart VMs.
 
-**Configuration.** The hypervisor's guest table is built at boot from
-per-guest DTBs generated out of a config YAML. Each boot vCPU gets its
+**Configuration.** A config YAML generates the hypervisor's constant guest
+table and one DTB per guest at build time. Each boot vCPU gets its
 DTB's IPA in x0 — parse it with `fdt_el1.h` to learn the window size and
 vCPU count, rather than assuming them.
 

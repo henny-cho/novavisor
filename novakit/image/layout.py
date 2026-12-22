@@ -67,7 +67,7 @@ def validate(
                 f"LOAD {segment.physical_address:#x}..{end:#x} lies outside "
                 f"{ram_base:#x}..{ram_end:#x}"
             )
-    if require_payload and re.search(r"\bguest_image_\d+_start$", symbols, re.MULTILINE) is None:
+    if require_payload and re.search(r"\bguest_image_\d+$", symbols, re.MULTILINE) is None:
         errors.append("embedded guest payload symbol is missing")
     return errors
 

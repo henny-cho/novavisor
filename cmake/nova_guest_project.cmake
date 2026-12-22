@@ -1,6 +1,6 @@
 # Shared executable pipeline for every guest-hosting project; the project contributes only its tier.
 
-# The assembly root every image shares: the entry points, the guest-table builder, the panic hooks and the
+# The assembly root every image shares: the entry points, the guest-table accessors, the panic hooks and the
 # nexus template the composition is generated into.
 set(NOVA_PROJECT_COMMON_DIR ${CMAKE_CURRENT_LIST_DIR}/../src/projects/common)
 
@@ -45,7 +45,7 @@ function(nova_add_guest_project)
     nova_python_module(nova_dtb_command image.dtb)
     add_custom_command(
         OUTPUT ${guest_dtb_dir}/guest_dtbs.S
-               ${guest_dtb_dir}/device_policy.hpp
+               ${guest_dtb_dir}/guest_tables.hpp
         COMMAND ${nova_dtb_command}
                 ${guest_config_file}
                 -o ${guest_dtb_dir}
@@ -63,7 +63,7 @@ function(nova_add_guest_project)
         ${NOVA_PROJECT_COMMON_DIR}/main.cpp
         ${NOVA_PROJECT_COMMON_DIR}/guest_config.cpp
         ${guest_dtb_dir}/guest_dtbs.S
-        ${guest_dtb_dir}/device_policy.hpp
+        ${guest_dtb_dir}/guest_tables.hpp
         ${NOVA_PROJECT_COMMON_DIR}/nova_panic.cpp
     )
     set_target_properties(novavisor.elf PROPERTIES

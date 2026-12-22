@@ -31,13 +31,10 @@ inline constexpr std::size_t kSmpCpus     = NOVA_BOARD_SMP_CPUS;
 inline constexpr auto        kCpuAffinity = std::to_array<std::uint64_t>({NOVA_BOARD_CPU_AFFINITY});
 static_assert(kCpuAffinity.size() == kSmpCpus && kCpuAffinity[0] == NOVA_BOARD_BOOT_MPIDR);
 
-inline constexpr std::uint64_t kGuestPaBase      = NOVA_BOARD_GUEST_PA_BASE;
-inline constexpr std::uint64_t kGuestPaSize      = NOVA_BOARD_GUEST_PA_SIZE;
 inline constexpr std::uint64_t kIvcShmPa         = NOVA_BOARD_IVC_SHM_PA;
 inline constexpr std::uint64_t kTracePa          = NOVA_BOARD_TRACE_PA;
 inline constexpr std::size_t   kTraceSize        = NOVA_BOARD_TRACE_SIZE;
 inline constexpr std::uint64_t kGuestPristinePa  = NOVA_BOARD_PRISTINE_PA;
-inline constexpr std::uint64_t kPristineSize     = NOVA_BOARD_PRISTINE_SIZE;
 inline constexpr std::uint32_t kSmmuEventIntid   = NOVA_BOARD_SMMU_EVENT_INTID;
 inline constexpr std::uint32_t kSmmuCommandIntid = NOVA_BOARD_SMMU_CMD_INTID;
 inline constexpr std::uint32_t kSmmuErrorIntid   = NOVA_BOARD_SMMU_ERROR_INTID;

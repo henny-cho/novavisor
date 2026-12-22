@@ -8,7 +8,7 @@ extern "C" [[noreturn]] void novavisor_secondary() noexcept;
 // The boot core, BSS zeroed and EL2 Stage 1 on, runs each phase in turn; the composed components place
 // their own actions in phases 2–5:
 //   1. EarlyRuntimeInit → platform bring-up (boot_component): console, contract gate, trace,
-//                         GIC distributor and this core's interface, guest table.
+//                         GIC distributor and this core's interface.
 //   2. RuntimeInit      → state every core shares, built once here.
 //   3. PerCpuInit       → this core's banked registers.
 //   4. PerCpuOnline     → what this core announces, after every banked init is done.

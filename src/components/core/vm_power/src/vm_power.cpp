@@ -486,7 +486,7 @@ void cpu_off(VcpuSlot self) noexcept {
 
 void autostart() noexcept {
   for (std::size_t i = 0; const auto vm = vm_id(i); ++i) {
-    if ((i == 0 || guest_table()[i].auto_start) && !start(*vm)) {
+    if (guest_table()[i].auto_start && !start(*vm)) {
       console::line("[vm_power] VM ", console::Dec{i}, " autostart failed\n");
     }
   }

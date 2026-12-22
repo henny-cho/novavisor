@@ -154,7 +154,7 @@ all and **Devices** without the DMA registry.
 | **Sysreg** | H-layer ground truth captured by the pause button (see below) |
 | **smmu** | the stream table entries a run configured: translating through a VM's own Stage 2 root, or aborted so every transaction is refused |
 | **vgic** | list registers in flight with their EoI tokens, SPI tokens bound but not yet taken into one, the INTIDs the emulated distributor has set, the resident slot per core, the LR count |
-| **vm** | the guest table the machine actually built (vmid, IPA, load PA, size, vCPUs, core, uart, auto-start) and per-VM generation |
+| **vm** | the guest table compiled into the running image (vmid, IPA, load PA, size, vCPUs, core, uart, auto-start) and per-VM generation |
 
 Reading values:
 

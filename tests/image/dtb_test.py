@@ -29,6 +29,10 @@ devices:
 """
 
 
+def tables(guests, assigned, layout, payloads=None):
+    return dtb.emit_tables(guests, [b"dtb"] * len(guests), payloads or [None] * len(guests), assigned, layout)
+
+
 class DevicePolicyTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -56,7 +60,7 @@ class DevicePolicyTest(unittest.TestCase):
         self.assertIn(b"qemu,edu\0", owner_blob)
         self.assertIn(b"nova,dma-window\0", owner_blob)
 
-        policy = dtb.emit_device_policy(inventory, assigned, guests)
+        policy = tables(guests, assigned, self.layout)
         self.assertIn(".stream_id = 0x10U, .vm = 1", policy)
         self.assertIn(".ipa_base = 0x10000000ULL", policy)
         self.assertIn(".virtual_intid = 48", policy)
@@ -175,8 +179,8 @@ class DevicePolicyTest(unittest.TestCase):
             self.load()
 
 
-class AuthorityTest(unittest.TestCase):
-    """Cross-VM authority: declared once per guest, emitted only for EL2, refused when malformed."""
+class ConfigCase(unittest.TestCase):
+    """A guest config loaded against the qemu_virt layout."""
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -195,15 +199,19 @@ class AuthorityTest(unittest.TestCase):
         parsed, assigned = dtb.load_config(self.config_path, self.layout, inventory)
         return inventory, parsed, assigned
 
+
+class AuthorityTest(ConfigCase):
+    """Cross-VM authority: declared once per guest, emitted only for EL2, refused when malformed."""
+
     def test_grants_reach_the_policy_and_no_guest_dtb(self):
         inventory, guests, assigned = self.load(
             "  - {name: vm0, memory_size: 0x00100000, vcpus: 1, manages: [1], ivc_peers: [1]}\n"
             "  - {name: vm1, memory_size: 0x00100000, vcpus: 1, ivc_peers: [0]}\n",
             top="ivc_page: [0, 1]\n",
         )
-        policy = dtb.emit_device_policy(inventory, assigned, guests)
-        self.assertIn("nova::GuestAuthority{.manages = 0x2U, .ivc_peers = 0x2U, .ivc_page = true}", policy)
-        self.assertIn("nova::GuestAuthority{.manages = 0x0U, .ivc_peers = 0x1U, .ivc_page = true}", policy)
+        policy = tables(guests, assigned, self.layout)
+        self.assertIn(".authority = {.manages = 0x2U, .ivc_peers = 0x2U, .ivc_page = true}", policy)
+        self.assertIn(".authority = {.manages = 0x0U, .ivc_peers = 0x1U, .ivc_page = true}", policy)
         for guest in guests:
             blob = dtb.build_guest_dtb(guest, self.layout, "arm,cortex-a57")
             self.assertNotIn(b"manages", blob)
@@ -212,8 +220,8 @@ class AuthorityTest(unittest.TestCase):
     def test_omitted_keys_grant_nothing(self):
         inventory, guests, assigned = self.load("  - {name: vm0, memory_size: 0x00100000, vcpus: 1}\n")
         self.assertIn(
-            "nova::GuestAuthority{.manages = 0x0U, .ivc_peers = 0x0U, .ivc_page = false}",
-            dtb.emit_device_policy(inventory, assigned, guests),
+            ".authority = {.manages = 0x0U, .ivc_peers = 0x0U, .ivc_page = false}",
+            tables(guests, assigned, self.layout),
         )
 
     def test_a_guest_may_hold_the_page_without_a_peer(self):
@@ -222,9 +230,9 @@ class AuthorityTest(unittest.TestCase):
             "  - {name: vm1, memory_size: 0x00100000, vcpus: 1}\n",
             top="ivc_page: [0]\n",
         )
-        policy = dtb.emit_device_policy(inventory, assigned, guests)
-        self.assertIn("nova::GuestAuthority{.manages = 0x0U, .ivc_peers = 0x0U, .ivc_page = true}", policy)
-        self.assertIn("nova::GuestAuthority{.manages = 0x0U, .ivc_peers = 0x0U, .ivc_page = false}", policy)
+        policy = tables(guests, assigned, self.layout)
+        self.assertIn(".authority = {.manages = 0x0U, .ivc_peers = 0x0U, .ivc_page = true}", policy)
+        self.assertIn(".authority = {.manages = 0x0U, .ivc_peers = 0x0U, .ivc_page = false}", policy)
 
     def test_a_peer_must_be_on_the_page(self):
         with self.assertRaisesRegex(SystemExit, "needs the guest on ivc_page"):
@@ -253,6 +261,32 @@ class AuthorityTest(unittest.TestCase):
                 "  - {name: vm1, memory_size: 0x00100000, vcpus: 1}\n",
                 top="ivc_page: [0, 1]\n",
             )
+
+
+class PlacementTest(ConfigCase):
+    """Where each guest and its pristine copy land, and which cores run it."""
+
+    GUEST = "  - {{name: vm{i}, memory_size: {size:#x}, vcpus: {vcpus}}}\n"
+
+    def guests(self, *sizes_mib: int, vcpus: int = 1) -> str:
+        return "".join(self.GUEST.format(i=i, size=mib << 20, vcpus=vcpus) for i, mib in enumerate(sizes_mib))
+
+    def test_windows_align_and_pristine_copies_pack_end_to_end(self):
+        _, guests, _ = self.load(self.guests(1, 3, 1))
+        window, pristine = (self.layout[f"NOVA_BOARD_{name}"] for name in ("GUEST_PA_BASE", "PRISTINE_PA"))
+        self.assertEqual([guest["load_pa"] - window for guest in guests], [0, 0x20_0000, 0x60_0000])
+        self.assertEqual([guest["pristine_pa"] - pristine for guest in guests], [0, 0x10_0000, 0x40_0000])
+
+    def test_the_copies_may_fill_the_pristine_region_and_no_more(self):
+        self.load(self.guests(128, 109, 1, 1))
+        with self.assertRaisesRegex(SystemExit, "exceeds the pristine region"):
+            self.load(self.guests(128, 109, 1, 2))
+
+    def test_cores_default_by_guest_and_are_checked_either_way(self):
+        _, guests, _ = self.load(self.guests(1, 1, 1, 1, vcpus=2))
+        self.assertEqual([guest["cores"] for guest in guests], [[0, 1], [0, 0], [1, 0], [1, 1]])
+        with self.assertRaisesRegex(SystemExit, "cores must list one core index"):
+            self.load("  - {name: vm0, memory_size: 0x00100000, vcpus: 1, cores: [2]}\n")
 
 
 class PayloadBundleTest(unittest.TestCase):
@@ -287,7 +321,7 @@ class PayloadBundleTest(unittest.TestCase):
             "entry: 0x50000000, memory_size: 0x00100000}\n"
         )
 
-    def test_emits_binary_dtb_and_metadata_records(self):
+    def test_embeds_the_binary_and_describes_it(self):
         self.write_payloads()
         payloads = dtb.load_payloads(
             self.payload_path, self.guests, self.layout
@@ -298,27 +332,21 @@ class PayloadBundleTest(unittest.TestCase):
             payloads[0]["checksum"],
             zlib.crc32(self.binary_path.read_bytes()) & 0xFFFFFFFF,
         )
-        assembly = dtb.emit_asm(
-            self.root, self.guests, payloads, "test-digest"
-        )
+        assembly = dtb.emit_asm(self.root, payloads, "test-digest")
         self.assertIn(f'.incbin "{self.binary_path}"', assembly)
-        self.assertIn(".global g_guest_payloads", assembly)
-        self.assertIn(".quad 0x50200000", assembly)
-        self.assertIn(f".word 0x{payloads[0]['checksum']:08X}", assembly)
+        self.assertIn(".global guest_image_1", assembly)
+        table = tables(self.guests, [], self.layout, payloads)
+        self.assertIn(".load_pa = 0x50200000ULL", table)
+        self.assertIn(f".payload_checksum = 0x{payloads[0]['checksum']:08X}U", table)
 
     def test_empty_payload_list_keeps_loader_compatibility(self):
         self.payload_path.write_text("payloads: []\n")
         payloads = dtb.load_payloads(
             self.payload_path, self.guests, self.layout
         )
-        assembly = dtb.emit_asm(
-            self.root, self.guests, payloads, "test-digest"
-        )
-
         self.assertEqual(payloads, [None, None])
-        self.assertNotIn("guest_image_0_start", assembly)
-        self.assertIn(".quad 0x0", assembly)
-        self.assertIn(".word 0x00000000", assembly)
+        self.assertNotIn("guest_image_0", dtb.emit_asm(self.root, payloads, "test-digest"))
+        self.assertNotIn(".payload", tables(self.guests, [], self.layout, payloads))
 
     def test_rejects_checksum_and_guest_index_mismatch(self):
         self.write_payloads(sha256="0" * 64)

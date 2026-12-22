@@ -279,7 +279,7 @@ class Session:
         self._store.set_topology(self._store.topology | {"command": facts})
 
     def adopt_guest_table(self, entries: list) -> None:
-        """Replace the requested guests' placement with what EL2 built, keeping only the requested names.
+        """Replace the requested guests' placement with what the running image holds, keeping only the requested names.
 
         Fields that differ from what the request stated are also published as a `guests-differ` life event.
         """

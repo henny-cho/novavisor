@@ -17,9 +17,6 @@ std::size_t                             g_count = 0;
 auto guest_table() noexcept -> std::span<const GuestDescriptor> {
   return {g_table.data(), g_count};
 }
-auto guest_table_storage() noexcept -> std::span<const GuestDescriptor> {
-  return g_table;
-}
 } // namespace nova
 
 using namespace nova;
