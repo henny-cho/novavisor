@@ -2,7 +2,7 @@
    bridge knows of it — identity, vCPU count, console volume and the last
    line that guest printed. No state is inferred here. */
 
-import { clear, el, vmAccent, vmSlot } from "./format.mjs";
+import { clear, el, vmAccent } from "./format.mjs";
 import { hostsGuest } from "./world.mjs";
 
 const ACTIVE_MS = 700;
@@ -52,10 +52,7 @@ export function createCards(root) {
   function setGuests(guests) {
     const list = Array.isArray(guests) ? guests : [];
     const next = list
-      .map(
-        (guest, index) =>
-          `${vmSlot(guest, index)}:${(guest && guest.name) || ""}:${(guest && guest.vcpus) || ""}`,
-      )
+      .map((guest) => `${guest.slot}:${guest.name || ""}:${guest.vcpus || ""}`)
       .join("|");
     if (next === signature) return;
     signature = next;
@@ -63,9 +60,7 @@ export function createCards(root) {
     cards.clear();
     touched.clear();
     clear(root);
-    list.forEach((guest, index) =>
-      makeCard(vmSlot(guest, index), String((guest && guest.name) || ""), Number(guest && guest.vcpus)),
-    );
+    for (const guest of list) makeCard(guest.slot, String(guest.name || ""), Number(guest.vcpus));
     emptyState();
   }
 

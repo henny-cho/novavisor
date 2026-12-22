@@ -94,6 +94,12 @@ def variant_preset(variant: dict) -> str:
     return variant.get("preset") or config.HV_PRESET
 
 
+def variant_config(variant: dict) -> Path:
+    """The guest config one run's image is built from."""
+    named = variant.get("config")
+    return config.DEFAULT_CONFIG if named is None else config.REPO / named
+
+
 def manifest_preset(manifest: dict) -> str:
     # For run/debug (no variant loop): the first variant's, like config.
     return variant_preset(manifest_variants(manifest)[0])

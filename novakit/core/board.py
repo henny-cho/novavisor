@@ -74,6 +74,15 @@ def devices(guest_config: Path) -> list[str]:
     return argv
 
 
+def configured_guests(guest_config: Path) -> list[dict]:
+    """The guests an image built from this config runs, by slot, as the image generator's own parser places them."""
+    from ..image import dtb  # noqa: PLC0415 — PyYAML only where a run reads its config
+
+    layout, inventory = _board_inputs()
+    guests, _ = dtb.load_config(guest_config, layout, inventory)
+    return guests
+
+
 def command(
     *,
     cpu_model: str,

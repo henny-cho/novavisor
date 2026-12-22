@@ -159,10 +159,9 @@ def scenario_for(
     if demo_build is None:
         demo_build = build_demos()
     payloads = prepare_payload_manifest(name, demo_build, demo_manifest)
-    guest_config = variant.get("config")
     spec = cmake.BuildSpec.of(
         preset=manifests.variant_preset(variant),
-        config_path=None if guest_config is None else config.REPO / guest_config,
+        config_path=manifests.variant_config(variant),
         payloads_path=payloads,
     )
     elf = cmake.build(spec)

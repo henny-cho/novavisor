@@ -152,6 +152,23 @@ TEST(TelemetryRegion, TheSequenceMovesWhenTheValueDoes) {
   EXPECT_EQ(out[0], 2U);
 }
 
+TEST(TelemetryRegion, AValueOfZerosIsToldFromOneNeverCopied) {
+  Fixture fixture;
+  Source  source{};
+  ASSERT_TRUE(fixture.publisher.declare(&source, sizeof source));
+  fixture.publisher.open();
+  EXPECT_EQ(fixture.descriptor(0).seq, 0U);
+
+  fixture.publisher.publish(100);
+  const std::uint64_t copied = fixture.descriptor(0).seq;
+  EXPECT_NE(copied, 0U);
+  EXPECT_EQ(fixture.descriptor(0).stamp, 100U);
+
+  fixture.publisher.publish(200);
+  EXPECT_EQ(fixture.descriptor(0).seq, copied);
+  EXPECT_EQ(fixture.descriptor(0).stamp, 100U);
+}
+
 TEST(TelemetryRegion, AReaderInsideTheWindowIsToldToRetry) {
   Fixture fixture;
   Source  source{};

@@ -1,4 +1,4 @@
-import { clear, el, vmAccent, vmSlot } from "./format.mjs";
+import { clear, el, vmAccent } from "./format.mjs";
 import { hostsGuest } from "./world.mjs";
 import { StreamLog } from "./primitives/stream_log.mjs";
 
@@ -68,7 +68,7 @@ export function createConsole({ tabs, logs, banner, form, input, focusButton, se
   function setGuests(guests) {
     const list = Array.isArray(guests) ? guests : [];
     const next = list
-      .map((guest, index) => `${vmSlot(guest, index)}:${(guest && guest.name) || ""}`)
+      .map((guest) => `${guest.slot}:${guest.name || ""}`)
       .join("|");
     if (next === signature) return;
     signature = next;
@@ -79,12 +79,11 @@ export function createConsole({ tabs, logs, banner, form, input, focusButton, se
       views.delete(key);
     }
     merged();
-    list.forEach((guest, index) => {
-      const id = vmSlot(guest, index);
-      const label = `vm${id}`;
-      const name = String((guest && guest.name) || "");
-      makeView(id, label, name === label ? "" : name, vmAccent(id));
-    });
+    for (const guest of list) {
+      const label = `vm${guest.slot}`;
+      const name = String(guest.name || "");
+      makeView(guest.slot, label, name === label ? "" : name, vmAccent(guest.slot));
+    }
     activate(active);
   }
 

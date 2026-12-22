@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from ...image import abi, elfsym, observe
 from . import translation
 from .observations import EL1_BANKS, OBSERVATIONS
-from .snapshot import Reading, settled
+from .snapshot import NOT_YET, Reading, settled
 
 # vCPU slots are flat: a VM owns a fixed stride of them, so a slot names
 # its VM by division rather than by a table this file would keep.
@@ -239,7 +239,7 @@ class Capture:
         """
         try:
             listed = roster(self._reader, self._resolved)
-        except elfsym.TornRead:
+        except NOT_YET:
             return None
         if not listed:
             return None

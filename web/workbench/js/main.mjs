@@ -490,7 +490,6 @@ function traceStateText(data) {
 function lifeDetail(data) {
   if (data.error) return String(data.error);
   if (data.reason) return String(data.reason);
-  if (Array.isArray(data.guests) && data.guests.length) return data.guests.map(String).join(", ");
   return "";
 }
 
@@ -676,15 +675,6 @@ function onLife(ts, data) {
         severity: "WARN",
       });
       break;
-    /* Which guest, and which of its fields the machine placed otherwise. */
-    case "guests-differ": {
-      const guests = data.guests && typeof data.guests === "object" ? data.guests : {};
-      const said = Object.entries(guests)
-        .map(([name, fields]) => `${name}: ${Array.isArray(fields) ? fields.join(", ") : "?"}`)
-        .join(" · ");
-      events.addNotice(ts, `게스트 구성 불일치: ${said || "대상 미상"}`, { severity: "WARN" });
-      break;
-    }
     case "uplink-rejected":
       reported({}); /* a rejected request ends its attempt */
       events.addNotice(ts, `업링크 거부: ${data.reason || "?"}`, { severity: "WARN" });

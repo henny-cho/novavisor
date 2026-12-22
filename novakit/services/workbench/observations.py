@@ -198,9 +198,6 @@ _check_rates()
 _check_as_of()
 
 
-# The readings the topology defers to. Named here with the rest of the
-# manifest; the session is what does something with them.
-GUEST_TABLE = "vm.table"
 # A guest's Stage 1 roots and geometry, which the regime roster is built
 # from — the same bank the Context panel draws.
 EL1_BANKS = "ctx.el1"

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from ...image import elfsym, observe
+from ...image import observe
 from .. import expect
 from . import commands, hardware, regimes, snapshot, trace
 from .observations import COMMAND_PAGE, OBSERVATIONS
@@ -133,7 +133,7 @@ class Machine:
 # because two handlers spelling it differently ended a run at 0.1s the
 # other waited out. observe.Stale is wrong, not early — all of them say
 # "rebuild" — so polling it only delayed the same answer by the wait.
-NOT_YET = (FileNotFoundError, snapshot.NotPublishedYet, elfsym.TornRead)
+NOT_YET = (FileNotFoundError, *snapshot.NOT_YET)
 
 
 def _at(fields: dict, name: str) -> object:

@@ -163,8 +163,6 @@ class ObservationPoller:
                         if stamp is not None:
                             payload["ts"] = stamp
                         self.store.publish(obs.topic, Kind.SNAPSHOT, payload, src=Src.SNAP)
-                        if obs.topic == observations.GUEST_TABLE:
-                            self.session.adopt_guest_table(value)
                 except (FileNotFoundError, snapshot.NotPublishedYet):
                     continue
                 except Exception as error:

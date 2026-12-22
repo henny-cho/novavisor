@@ -11,8 +11,8 @@ import { setGuestSlots } from "../workbench/js/world.mjs";
 import { element, find, findAll, installDom } from "./dom.mjs";
 
 const GUESTS = [
-  { name: "linux", vcpus: 2 },
-  { name: "zephyr", vcpus: 1 },
+  { slot: 0, name: "linux", vcpus: 2 },
+  { slot: 1, name: "zephyr", vcpus: 1 },
 ];
 
 function harness({ slots = 4 } = {}) {

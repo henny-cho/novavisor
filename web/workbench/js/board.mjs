@@ -2,7 +2,7 @@
    place. Structure (addresses, sizes, interrupts, CPU count) arrives in
    `topo.board`, and what is not observed says so rather than being guessed. */
 
-import { accentOf, clear, el, enumName, stamp, vmAccent, vmSlot } from "./format.mjs";
+import { accentOf, clear, el, enumName, stamp, vmAccent } from "./format.mjs";
 import { observationOf } from "./world.mjs";
 
 const SIZE_KEY = "nv-wb-view-h";
@@ -641,10 +641,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     return metaNode;
   }
 
-  function guests() {
-    const list = topology && Array.isArray(topology.guests) ? topology.guests : [];
-    return list.map((guest, index) => ({ ...guest, slot: vmSlot(guest, index) }));
-  }
+  const guests = () => (Array.isArray(topology?.guests) ? topology.guests : []);
 
   const stride = () => Number(topology?.board?.vcpu_stride) || 1;
   const cpuCount = () => Number(topology?.board?.cpus) || 1;
@@ -1465,8 +1462,8 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
       const next = JSON.stringify([
         topology?.board?.name,
         topology?.board?.cpus,
-        (topology?.guests || []).map((guest, index) => [
-          vmSlot(guest, index),
+        (topology?.guests || []).map((guest) => [
+          guest.slot,
           guest.name,
           guest.vcpus,
           guest.pa,

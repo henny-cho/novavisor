@@ -12,8 +12,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from novakit.core import board
 from novakit.image import observe
-from novakit.services import expect, spawn
+from novakit.services import expect, manifest, spawn
 from novakit.services.surfaces import Surfaces
 from novakit.services.workbench import (
     events,
@@ -39,7 +40,7 @@ from novakit.services.workbench.session import (
     Session,
     Target,
     _catalog,
-    requested_guests,
+    run_guests,
 )
 from novakit.services.workbench.store import StateStore
 from novakit.services.workbench.trace_drain import (
@@ -596,101 +597,29 @@ class InitialTopologyTest(unittest.TestCase):
         )
 
 
-class GuestTableTest(unittest.TestCase):
-    """The manifest asks and the machine answers; the answer wins.
+class RunGuestsTest(unittest.TestCase):
+    """The manifest names the guests; the configuration the image is built from places them."""
 
-    A guest drawn at the configured address when the firmware put it elsewhere places every later
-    walk, region and fault against a fiction.
-    """
+    CONFIGURED = [
+        {"load_pa": 0x1000, "entry": 0x9000, "memory_size": 0x100, "vcpus": 2, "uart": "none"},
+        {"load_pa": 0x2000, "entry": 0x9000, "memory_size": 0x200, "vcpus": 1, "uart": "vuart"},
+    ]
 
-    def session(self, guests):
-        made = Session(store())
-        made._store.set_topology({"demo": "x", "guests": guests})
-        return made
+    def test_a_guest_takes_its_slot_and_its_shape_from_the_configuration(self):
+        (guest,) = run_guests([{"name": "pong", "load_addr": 0x2000}], self.CONFIGURED)
+        self.assertEqual(guest, {"slot": 1, "name": "pong", "vcpus": 1, "pa": 0x2000, "ipa": 0x9000,
+                                 "size": 0x200, "uart": "vuart"})
 
-    def frames(self, made):
-        return [frame for frame in made._store.drain()]
+    def test_a_guest_loaded_where_the_image_places_none_is_refused(self):
+        with self.assertRaisesRegex(SystemExit, "vm0"):
+            run_guests([{"name": "vm0", "load_addr": 0x3000}], self.CONFIGURED)
 
-    def test_the_placement_becomes_the_machines(self):
-        made = self.session([{"name": "one", "vcpus": 2, "pa": 1, "ipa": 2, "size": 3, "uart": "none"}])
-        made.adopt_guest_table(
-            [{"vm": 0, "vmid": 1, "ipa": 0x4000, "pa": 0x8000, "size": 0x1000, "vcpus": 1, "uart": "kVuart"}]
-        )
-        (guest,) = made._store.topology["guests"]
-        # The name is the request's; everything that places it is the
-        # machine's, in the spelling the wire has always used.
-        self.assertEqual(guest["name"], "one")
-        self.assertEqual((guest["pa"], guest["ipa"], guest["size"]), (0x8000, 0x4000, 0x1000))
-        self.assertEqual((guest["vcpus"], guest["uart"]), (1, "vuart"))
-
-    def test_a_difference_is_said_as_well_as_drawn(self):
-        made = self.session([{"name": "one", "vcpus": 1, "pa": 1, "ipa": 2, "size": 3, "uart": "none"}])
-        made.adopt_guest_table(
-            [{"vm": 0, "vmid": 1, "ipa": 2, "pa": 0x8000, "size": 3, "uart": "kNone", "vcpus": 1}]
-        )
-        said = [
-            frame["data"]
-            for frame in self.frames(made)
-            if frame["data"].get("phase") == "guests-differ"
-        ]
-        self.assertEqual(said, [{"phase": "guests-differ", "guests": {"one": ["pa"]}}])
-
-    def test_agreement_publishes_nothing(self):
-        asked = {"name": "one", "vcpus": 1, "pa": 0x8000, "ipa": 0x4000, "size": 0x1000, "uart": "none"}
-        made = self.session([asked])
-        self.frames(made)  # the topology set above
-        made.adopt_guest_table(
-            [{"vm": 0, "vmid": 1, "ipa": 0x4000, "pa": 0x8000, "size": 0x1000, "vcpus": 1, "uart": "kNone"}]
-        )
-        self.assertEqual(self.frames(made), [])
-        self.assertEqual(made._store.topology["guests"], [asked])
-
-    def test_an_entry_the_machine_never_built_is_left_alone(self):
-        """A VM that has not started yet has no table entry, and drawing
-        it as absent would be a machine that lost a guest."""
-        asked = {"name": "two", "vcpus": 1, "pa": 1, "ipa": 2, "size": 3, "uart": "none"}
-        made = self.session([asked])
-        made.adopt_guest_table([{"vm": 1, "vmid": 2, "ipa": 9, "pa": 9, "size": 9, "vcpus": 1, "uart": "kNone"}])
-        self.assertEqual(made._store.topology["guests"], [asked])
-
-
-    def test_a_field_the_request_left_out_is_not_a_disagreement(self):
-        """A variant built from a config states only the guest's name:
-        the config is what the DTB and the table are both made from, and
-        the manifest's memory_size is the payload reservation. A request
-        that says nothing about a field cannot be contradicted about it."""
-        made = self.session([{"name": "one"}])
-        self.frames(made)  # the topology set above
-        made.adopt_guest_table(
-            [{"vm": 0, "vmid": 1, "ipa": 0x4000, "pa": 0x8000, "size": 0x200000,
-              "vcpus": 1, "uart": "kVuart"}]
-        )
-        said = [frame["data"] for frame in self.frames(made)
-                if frame["data"].get("phase") == "guests-differ"]
-        self.assertEqual(said, [])
-        (guest,) = made._store.topology["guests"]
-        # The machine fills what the request did not claim.
-        self.assertEqual((guest["size"], guest["vcpus"], guest["uart"]), (0x200000, 1, "vuart"))
-
-
-class RequestedGuestsTest(unittest.TestCase):
-    """What the manifest is entitled to claim about a run's guests."""
-
-    GUESTS = [{"name": "vm0", "load_addr": 1, "ipa_base": 2, "memory_size": 3, "vcpus": 2}]
-
-    def test_a_manifest_that_is_the_request_states_the_placement(self):
-        (guest,) = requested_guests({"guests": self.GUESTS}, {})
-        self.assertEqual(guest, {"name": "vm0", "vcpus": 2, "pa": 1, "ipa": 2,
-                                 "size": 3, "uart": "none"})
-
-    def test_a_variant_built_from_a_config_states_only_the_name(self):
-        """The config is what the DTB and the guest table are both made
-        from; the manifest's memory_size beside it is the payload
-        reservation, a different number about a different thing."""
-        self.assertEqual(
-            requested_guests({"guests": self.GUESTS}, {"config": "configs/small.yml"}),
-            [{"name": "vm0"}],
-        )
+    def test_every_shipped_variant_loads_its_guests_where_its_image_places_them(self):
+        for name, demo in manifest.iter_demos():
+            for variant in manifest.manifest_variants(demo):
+                with self.subTest(demo=name, variant=variant.get("name")):
+                    configured = board.configured_guests(manifest.variant_config(variant))
+                    run_guests(demo.get("guests", []), configured)
 
 
 class PollLoopTest(Draining):

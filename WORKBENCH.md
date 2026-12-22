@@ -98,8 +98,8 @@ client — the bridge and QEMU keep running for the next connection.
   (`building → running → verifying → exited/failed`); the connection badge
   tracks the WebSocket; the loss counter appears only if the bridge had to
   drop frames; the clock is the bridge's session clock.
-- **Topology rail** — the running demo, its guests and vCPU counts, taken from
-  the demo manifest.
+- **Topology rail** — the running demo and its guests: names from the demo
+  manifest, slots and vCPU counts from the configuration its image is built from.
 - **Console** — one tab per VM plus the hypervisor. The input line sends UART
   bytes to the focused guest (`Enter` to send; the `Ctrl-T` button, or the key
   itself, sends `0x14` to rotate console focus between VMs). It stands down

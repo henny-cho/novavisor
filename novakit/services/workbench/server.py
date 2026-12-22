@@ -14,7 +14,6 @@ import uuid
 from pathlib import Path
 
 from ...core import config
-from ...image import elfsym
 from ..surfaces import Surfaces, make_surfaces
 from . import (
     commands,
@@ -538,7 +537,7 @@ class Bridge:
         loop = asyncio.get_running_loop()
         try:
             answer = await loop.run_in_executor(None, build, *inputs)
-        except (KeyError, ValueError, elfsym.TornRead) as error:
+        except (KeyError, ValueError, *snapshot.NOT_YET) as error:
             if self.session.run_id != run:
                 raise QueryCancelled("the run changed while the answer was built") from error
             raise QueryRejected(str(error)) from error

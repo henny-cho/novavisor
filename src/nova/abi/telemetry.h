@@ -1,5 +1,6 @@
 /* Telemetry region wire format: EL2 copies firmware globals into slots, each guarded by a sequence word (odd
- * while writing, unchanged when the copy came out identical) and stamped with CNTPCT_EL0, the trace clock.
+ * while writing, 0 until the first copy, unchanged when a later one came out identical) and stamped with
+ * CNTPCT_EL0, the trace clock.
  * A slot is identified by the address of the global it copies; the host's DWARF says what its bytes mean.
  * Plain #defines: the single source for the C++ publisher and the Python reader. */
 
@@ -31,7 +32,7 @@
  * it guards, so a change poll touches one line per slot. */
 #define NOVA_TLM_DESC_SIZE       32
 #define NOVA_TLM_DESC_SOURCE_OFF 0x00 /* u64 address of the global copied */
-#define NOVA_TLM_DESC_SEQ_OFF    0x08 /* u64 odd while writing, else even */
+#define NOVA_TLM_DESC_SEQ_OFF    0x08 /* u64 odd while writing, else even; 0: never copied */
 #define NOVA_TLM_DESC_STAMP_OFF  0x10 /* u64 CNTPCT_EL0 when it last moved */
 #define NOVA_TLM_DESC_AT_OFF     0x18 /* u32 payload offset from region base */
 #define NOVA_TLM_DESC_BYTES_OFF  0x1C /* u32 payload bytes */

@@ -173,17 +173,6 @@ export function clear(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
 }
 
-/* A guest's VM id is the firmware slot its console lines are tagged with,
-   which is not always the array position: a manifest may name a guest
-   after the slot it loads into (a two-guest demo can hold vm0 and vm2).
-   The name wins when it states a slot, position otherwise. */
-const SLOT_NAME = /^vm(\d+)$/;
-
-export function vmSlot(guest, index) {
-  const match = SLOT_NAME.exec(String((guest && guest.name) || ""));
-  return match ? Number(match[1]) : index;
-}
-
 /* Accents a subsystem name can be given. Severity keeps its own colours,
    so the crit red is deliberately absent from this rotation. */
 const ACCENTS = [

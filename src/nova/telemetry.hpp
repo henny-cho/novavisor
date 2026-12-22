@@ -2,7 +2,7 @@
 
 // EL2's publisher of the telemetry region over the nova/abi/telemetry.h layout, host-tested under real threads.
 // It never interprets a slot; it guarantees that bytes a reader accepts are one reading and that a sequence
-// moves exactly when its bytes do.
+// leaves 0 at the first copy and then moves exactly when its bytes do.
 
 #include "nova/abi/telemetry.h"
 #include "nova/sync.hpp"
@@ -180,8 +180,10 @@ private:
     // Odd first, so a reader arriving mid-copy retries instead of mixing two readings.
     std::atomic_ref{descriptor.seq}.store(start + 1, std::memory_order_relaxed);
     std::atomic_thread_fence(std::memory_order_release);
-    const bool moved =
+    const bool differs =
         copy_changed(base_ + descriptor.at, reinterpret_cast<const void*>(descriptor.source), descriptor.bytes);
+    // An all-zero value lands on an all-zero region; its first copy still has to leave 0, "never copied".
+    const bool moved = differs || start == 0;
     if (moved) {
       descriptor.stamp = stamp;
     }

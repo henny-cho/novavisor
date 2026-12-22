@@ -152,22 +152,25 @@ def _select_variant(demo_manifest: dict, name: str | None) -> dict:
     raise SystemExit(f"[workbench] unknown variant '{name}'")
 
 
-def requested_guests(demo_manifest: dict, variant: dict) -> list[dict]:
-    """Return the guests this run's manifest asks for; a config-built variant gives only their names."""
-    guests = demo_manifest.get("guests", [])
-    if variant.get("config"):
-        return [{"name": guest.get("name")} for guest in guests]
-    return [
-        {
-            "name": guest.get("name"),
-            "vcpus": guest.get("vcpus"),
-            "pa": guest.get("load_addr"),
-            "ipa": guest.get("ipa_base"),
-            "size": guest.get("memory_size"),
-            "uart": guest.get("uart", "none"),
-        }
-        for guest in guests
-    ]
+def run_guests(loaded: list[dict], configured: list[dict]) -> list[dict]:
+    """The guests a run loads, named by its manifest and placed by the configuration its image is built from."""
+    slots = {guest["load_pa"]: slot for slot, guest in enumerate(configured)}
+    guests = []
+    for guest in loaded:
+        slot = slots.get(guest["load_addr"])
+        if slot is None:
+            raise SystemExit(f"[workbench] guest '{guest['name']}' loads where this image places no guest")
+        window = configured[slot]
+        guests.append({
+            "slot": slot,
+            "name": guest["name"],
+            "vcpus": window["vcpus"],
+            "pa": window["load_pa"],
+            "ipa": window["entry"],
+            "size": window["memory_size"],
+            "uart": window["uart"],
+        })
+    return guests
 
 
 def prepare(target: Target) -> Prepared:
@@ -184,7 +187,10 @@ def prepare(target: Target) -> Prepared:
         "demo": name,
         "variant": target.variant,
         "description": demo_manifest.get("description", ""),
-        "guests": requested_guests(demo_manifest, variant),
+        "guests": run_guests(
+            demo_manifest.get("guests", []),
+            board.configured_guests(manifest.variant_config(variant)),
+        ),
         **world(view, elf),
     }
     return Prepared(scenario, topology)
@@ -277,50 +283,6 @@ class Session:
     def adopt_command_ring(self, facts: dict) -> None:
         """Put this run's command offer on the topology, so a late reader learns the machine can be driven."""
         self._store.set_topology(self._store.topology | {"command": facts})
-
-    def adopt_guest_table(self, entries: list) -> None:
-        """Replace the requested guests' placement with what the running image holds, keeping only the requested names.
-
-        Fields that differ from what the request stated are also published as a `guests-differ` life event.
-        """
-        topology = self._store.topology
-        asked = topology.get("guests")
-        if not isinstance(asked, list) or not entries:
-            return
-        built = {entry["vm"]: entry for entry in entries if isinstance(entry, dict) and "vm" in entry}
-        merged = []
-        differs: dict[str, list[str]] = {}
-        for index, guest in enumerate(asked):
-            entry = built.get(index)
-            if entry is None:
-                merged.append(guest)
-                continue
-            # kNone -> none: the enumerator's spelling is the
-            # firmware's, the wire's has always been the manifest's.
-            uart = str(entry.get("uart", "")).removeprefix("k").lower()
-            says = {
-                "name": guest.get("name"),
-                "vcpus": entry.get("vcpus"),
-                "pa": entry.get("pa"),
-                "ipa": entry.get("ipa"),
-                "size": entry.get("size"),
-                "uart": uart,
-            }
-            # Named per field, and only for what the request stated: a
-            # field it left out is not a claim the machine can contradict.
-            moved = [key for key in says if key in guest and says[key] != guest[key]]
-            if moved:
-                differs[guest.get("name") or f"vm{index}"] = moved
-            merged.append(guest | says)
-        if merged == asked:
-            return
-        self._store.set_topology(topology | {"guests": merged})
-        if differs:
-            self._store.publish(
-                Topic.LIFE,
-                Kind.EVENT,
-                {"phase": "guests-differ", "guests": differs},
-            )
 
     def adopt_memory_map(self, captured: dict) -> None:
         """Put this run's page tables on the topology, so late joiners and recordings carry them."""

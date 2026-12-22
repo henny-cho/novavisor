@@ -19,8 +19,8 @@ export const snapshot = (topic, values, src = "S") =>
   frame(topic, { values }, "snapshot", src);
 
 const GUESTS = [
-  { name: "vm0", vcpus: 2, pa: 0x48000000, ipa: 0x40000000, size: 64 << 20, uart: "pl011" },
-  { name: "vm1", vcpus: 2, pa: 0x4c000000, ipa: 0x40000000, size: 64 << 20, uart: "none" },
+  { slot: 0, name: "vm0", vcpus: 2, pa: 0x48000000, ipa: 0x40000000, size: 64 << 20, uart: "pl011" },
+  { slot: 1, name: "vm1", vcpus: 2, pa: 0x4c000000, ipa: 0x40000000, size: 64 << 20, uart: "none" },
 ];
 
 /* Everything a topology says about the machine rather than the run: the

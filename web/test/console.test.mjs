@@ -118,7 +118,7 @@ describe("console multiplexer", () => {
   it("dynamically manages guest tabs from topology", () => {
     const { consoleView, tabs, logs } = harness();
     setGuestSlots({ max_guests: 4 });
-    consoleView.setGuests([{ name: "linux", vcpus: 1 }, { name: "zephyr", vcpus: 1 }]);
+    consoleView.setGuests([{ slot: 0, name: "linux", vcpus: 1 }, { slot: 1, name: "zephyr", vcpus: 1 }]);
 
     const guestTabs = findAll(tabs, "tab");
     assert.equal(guestTabs.length, 3); // all + vm0 + vm1
@@ -167,7 +167,7 @@ describe("console multiplexer", () => {
   it("keeps a pane nobody is looking at ready to be looked at", () => {
     const { consoleView, logs } = harness();
     setGuestSlots({ max_guests: 2 });
-    consoleView.setGuests([{ name: "linux", vcpus: 1 }]);
+    consoleView.setGuests([{ slot: 0, name: "linux", vcpus: 1 }]);
     /* The merged tab is active, so vm0's pane is hidden. What its groups
        declare is still owed: activating it pins to a bottom computed
        from those declarations. */
@@ -295,7 +295,7 @@ describe("console focus", () => {
   const twoGuests = () => {
     const kit = harness();
     setGuestSlots({ max_guests: 4 });
-    kit.consoleView.setGuests([{ name: "vm0", vcpus: 1 }, { name: "vm1", vcpus: 1 }]);
+    kit.consoleView.setGuests([{ slot: 0, name: "vm0", vcpus: 1 }, { slot: 1, name: "vm1", vcpus: 1 }]);
     return kit;
   };
   const marked = (tabs) => findAll(tabs, "focused").map((tab) => tab.textContent);

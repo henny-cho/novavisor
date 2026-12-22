@@ -19,7 +19,7 @@ const RUN = {
       { name: "mark", code: 1, label: "표식", action: "남기기", args: [free()] },
       {
         name: "spi", code: 2, label: "SPI", action: "주입",
-        args: [band("vm", 0, 1), band("plain", 32, 63, 32)],
+        args: [band("vm", 0, 3), band("plain", 32, 63, 32)],
       },
       {
         name: "slice", code: 3, label: "슬라이스", action: "적용",
@@ -29,7 +29,7 @@ const RUN = {
     period_us: 2000,
     slots: 8,
   },
-  guests: [{ name: "vm0" }, { name: "vm1" }],
+  guests: [{ slot: 0, name: "ping" }, { slot: 2, name: "pong" }],
 };
 
 /* Where the SPI control's INTID input lands among the panel's numbers:
@@ -126,6 +126,15 @@ describe("drive panel", () => {
     assert.deepEqual(sent.at(-1), { op: "stop", a: 1, b: 0 });
   });
 
+  it("offers a VM by its slot, not its place in the list", () => {
+    const { drive, root } = harness();
+    drive.setWorld(RUN);
+    assert.deepEqual(
+      findAll(root, "pick")[0].children.map((option) => [option.value, option.textContent]),
+      [["0", "vm0 · ping"], ["2", "vm2 · pong"]],
+    );
+  });
+
   it("bounds the SPI control by the range the run declares", () => {
     const { drive, root, sent } = harness();
     drive.setWorld(RUN);
@@ -138,10 +147,10 @@ describe("drive panel", () => {
     press(root, "주입");
     assert.deepEqual(sent.at(-1), { op: "spi", a: 0, b: 32 });
 
-    find(root, "pick").value = "1";
+    find(root, "pick").value = "2";
     intid.value = "40";
     press(root, "주입");
-    assert.deepEqual(sent.at(-1), { op: "spi", a: 1, b: 40 });
+    assert.deepEqual(sent.at(-1), { op: "spi", a: 2, b: 40 });
   });
 
   it("offers the quantum's own band and starts at the value it booted with", () => {

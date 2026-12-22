@@ -58,7 +58,7 @@ class FailureVisibilityTest(unittest.TestCase):
                 self.assertIn('severity: "CRIT"', block)
 
     def test_warnings_name_their_target(self):
-        expected = {"stop-failed": "data.target", "guests-differ": "data.guests"}
+        expected = {"stop-failed": "data.target"}
         for phase, field in expected.items():
             with self.subTest(phase=phase):
                 block = self.life_case(phase)

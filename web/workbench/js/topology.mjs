@@ -3,7 +3,7 @@
    by the topo snapshot: the catalog fills one, the guest list the other.
    Every control the group owns follows the shared control state. */
 
-import { clear, el, vmAccent, vmSlot } from "./format.mjs";
+import { clear, el, vmAccent } from "./format.mjs";
 
 const TARGET_KEY = "nv-wb-target";
 
@@ -131,22 +131,21 @@ export function createTopology({
       return;
     }
     const glist = el("div", "glist");
-    guests.forEach((guest, index) => {
-      const id = vmSlot(guest, index);
-      const slot = `vm${id}`;
-      const item = el("div", `gitem ${vmAccent(id)}`);
+    for (const guest of guests) {
+      const slot = `vm${guest.slot}`;
+      const item = el("div", `gitem ${vmAccent(guest.slot)}`);
       item.append(el("span", "gi", slot));
-      const name = String((guest && guest.name) || "");
+      const name = String(guest.name || "");
       /* Some manifests name a guest after its slot; repeating it adds nothing. */
       if (name && name !== slot) {
         const label = el("span", "gn", name);
         label.title = name;
         item.append(label);
       }
-      const vcpus = Number(guest && guest.vcpus);
+      const vcpus = Number(guest.vcpus);
       item.append(el("span", "gv", Number.isFinite(vcpus) ? `vCPU ${vcpus}` : "vCPU ?"));
       glist.append(item);
-    });
+    }
     pane.append(glist);
   }
 

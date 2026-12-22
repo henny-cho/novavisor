@@ -379,6 +379,8 @@ class TelemetryProvider:
         at = self._descriptor[index]
         descriptor = self._inner.read_bytes(at, _TLM["NOVA_TLM_DESC_SIZE"])
         before = _u64(descriptor, _TLM["NOVA_TLM_DESC_SEQ_OFF"])
+        if before == 0:
+            raise NotPublishedYet(f"{obs.topic}: the publisher has not copied it yet")
         if before % 2:
             raise elfsym.TornRead(f"{obs.topic}: the publisher is inside the window")
         # Compared with this caller's cursor, not the last reader's, so one reader's
@@ -418,7 +420,12 @@ class TelemetryProvider:
 
 
 class NotPublishedYet(Exception):
-    """The firmware has not opened its region yet: wait and retry, where a fault ends the run's S layer."""
+    """The firmware has not opened its region, or not copied this topic into it: wait and retry, where a fault ends
+    the run's S layer."""
+
+
+# The reading is not there at this instant: look again.
+NOT_YET = (NotPublishedYet, elfsym.TornRead)
 
 
 def open_provider(
@@ -468,7 +475,7 @@ class SnapshotPoller:
             self._due[obs.topic] = now + 1.0 / obs.rate_hz
             try:
                 reading = self._provider.read(obs, since=self._seq.get(obs.topic))
-            except (elfsym.TornRead, Unchanged):
+            except (*NOT_YET, Unchanged):
                 continue
             if reading.seq is not None:
                 self._seq[obs.topic] = reading.seq

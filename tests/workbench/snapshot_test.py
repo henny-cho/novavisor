@@ -400,6 +400,11 @@ class Publisher:
         self._put(self._field(topic, _TLM["NOVA_TLM_DESC_SEQ_OFF"]), 8, self._seq(topic) + 1)
         self.flush()
 
+    def unvisit(self, topic: str) -> None:
+        """A slot the publisher has not reached since the machine came up."""
+        self._put(self._field(topic, _TLM["NOVA_TLM_DESC_SEQ_OFF"]), 8, 0)
+        self.flush()
+
     def flush(self) -> None:
         with self._path.open("r+b") as ram:
             ram.seek(self.base - RAM_BASE)
@@ -437,6 +442,13 @@ class TelemetryProviderTest(unittest.TestCase):
         second = self.provider.read(self.obs)
         self.assertEqual(first.value, second.value)
         self.assertEqual(first.seq, second.seq)
+
+    def test_a_topic_never_copied_is_not_a_reading_of_zero(self):
+        self.publisher.unvisit("sched.cpu")
+        with self.assertRaises(snapshot.NotPublishedYet):
+            self.provider.read(self.obs)
+        poller = snapshot.SnapshotPoller(self.provider)
+        self.assertNotIn("sched.cpu", {obs.topic for obs, _ in poller.tick()})
 
     def test_the_saving_is_the_cursor_the_caller_brings(self):
         taken = self.provider.read(self.obs)

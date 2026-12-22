@@ -42,7 +42,7 @@ function harness(observations) {
       onFocus: () => {},
       onTour: () => {},
     });
-    board.setTopology({ board: BOARD, observations, guests: [{ name: "linux", vcpus: 1 }] });
+    board.setTopology({ board: BOARD, observations, guests: [{ slot: 0, name: "linux", vcpus: 1 }] });
     board.settle();
   } finally {
     console.error = spoke;

@@ -31,12 +31,13 @@ export function createDrive({ root, note, send }) {
   function vmPicker(arg, guests) {
     const pick = el("select", "pick sm");
     pick.setAttribute("aria-label", "대상 VM");
-    guests.forEach((guest, index) => {
-      if (index < arg.lo || index > arg.hi) return;
-      const option = el("option", "", `vm${index}${guest?.name ? ` · ${guest.name}` : ""}`);
-      option.value = String(index);
+    for (const { slot, name } of guests) {
+      if (slot < arg.lo || slot > arg.hi) continue;
+      const label = `vm${slot}`;
+      const option = el("option", "", name && name !== label ? `${label} · ${name}` : label);
+      option.value = String(slot);
       pick.append(option);
-    });
+    }
     return pick;
   }
 
