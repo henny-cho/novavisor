@@ -104,7 +104,7 @@ def scenario() -> expect.Scenario:
     return expect.Scenario(
         label="demo",
         phase=1,
-        command=("qemu-system-aarch64", "-kernel", "novavisor.elf"),
+        command=("qemu-system-aarch64", "-machine", "virt", "-m", "16", "-kernel", "novavisor.elf"),
         timeout_seconds=5,
         steps=(),
     )
@@ -641,8 +641,6 @@ class PollLoopTest(Draining):
     async def test_provider_fault_ends_the_run_not_the_loop(self):
         from unittest import mock
 
-        from novakit.services.workbench import server as server_module
-
         class GoodProvider:
             def __init__(self):
                 self.closed = False
@@ -668,8 +666,8 @@ class PollLoopTest(Draining):
 
         with tempfile.TemporaryDirectory() as name:
             bridge = self.bridge_with_run(Path(name))
-            with mock.patch.object(server_module.snapshot, "open_provider", factory):
-                poll = asyncio.create_task(bridge._poll_loop())
+            with mock.patch.object(snapshot, "open_provider", factory):
+                poll = asyncio.create_task(bridge._poller_service.loop())
                 try:
                     await self.drain_until(
                         bridge.store,
@@ -680,61 +678,13 @@ class PollLoopTest(Draining):
                     )
                     # The fault ended run 1's S layer; run 2 must poll again.
                     state["fail"] = False
-                    bridge.session.run_id = 2
+                    support.relaunch(bridge)
                     await self.drain_until(
                         bridge.store,
                         lambda seen: any(frame["topic"] == "sched.cpu" for frame in seen),
                     )
                 finally:
                     poll.cancel()
-
-    async def test_restart_during_build_discards_the_stale_provider(self):
-        from unittest import mock
-
-        from novakit.services.workbench import server as server_module
-
-        class Provider:
-            def __init__(self):
-                self.closed = False
-                # No image behind it, so no page tables to publish, no
-                # publisher behind it, so no firmware clock to quote, and
-                # one topic to poll — the one the drains below wait for.
-                self.regimes: dict = {}
-                self.observations = (Obs("sched.cpu", "nova::vcpu::g_sched"),)
-
-            def read(self, _obs, *, live=True, since=None):
-                del live, since
-                return snapshot.Reading({"n": 1})
-
-            def close(self):
-                self.closed = True
-
-        instances: list[Provider] = []
-
-        def factory(_elf, _shm, _base, _view=None):
-            provider = Provider()
-            instances.append(provider)
-            if len(instances) == 1:
-                # A restart lands while the DWARF walk is still running:
-                # this provider maps the previous run's RAM file.
-                bridge.session.run_id = 2
-            return provider
-
-        with tempfile.TemporaryDirectory() as name:
-            bridge = self.bridge_with_run(Path(name))
-            with mock.patch.object(server_module.snapshot, "open_provider", factory):
-                poll = asyncio.create_task(bridge._poll_loop())
-                try:
-                    await self.drain_until(
-                        bridge.store,
-                        lambda seen: any(frame["topic"] == "sched.cpu" for frame in seen),
-                    )
-                finally:
-                    poll.cancel()
-
-        self.assertEqual(len(instances), 2)
-        self.assertTrue(instances[0].closed, "the mid-build provider must be dropped")
-        self.assertFalse(instances[1].closed)
 
 
 class _Symbols:
@@ -894,7 +844,7 @@ class TraceAttachTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(bridge._history.span().count, 1, "the run's records went with the reader")
             self.assertFalse(drain.drain_to_head(producer_dead=True).complete)
 
-            bridge.session.run_id += 1
+            support.relaunch(bridge)
             self.assertTrue(drain.attach())
             drain.drop()
 
@@ -920,6 +870,37 @@ class TraceAttachTest(unittest.IsolatedAsyncioTestCase):
 
             self.assertFalse(bridge._trace_service.attach())
             self.assertEqual(self.states(bridge), ["mismatch"])
+            support.relaunch(bridge)
+            self.assertFalse(bridge._trace_service.attach())
+            self.assertEqual(self.states(bridge), ["mismatch"], "the next run was not told")
+
+    async def test_a_relaunch_reaches_every_layer_and_says_nothing_of_the_last_run(self):
+        with tempfile.TemporaryDirectory() as name:
+            launched = []
+            deps = Deps(
+                prepare=lambda target: Prepared(scenario(), {"demo": target.demo}),
+                launch=lambda _command: launched.append(FakeLive()) or launched[-1],
+            )
+            bridge = Bridge(ui_root=Path(name), deps=deps, surfaces=Surfaces(Path(name)))
+            bridge._board = self.bridge_at(Path(name))._board
+            drain, halts = bridge._trace_service, bridge._halt_service
+            await bridge.session.select(Target(demo="one"))
+            bridge.session.surfaces.shm_path.write_bytes(self.region_bytes(formatted=True))
+            self.assertTrue(drain.attach())
+            drain.consume([trace.Record(ts=1_000, code=1, cpu=0, a=0, b=0, c=0)])
+            halts.stopped_at = {"sysreg": {"pc": "0x1000"}}
+            bridge.store.drain()
+
+            await bridge.session.select(Target(demo="two"))
+            self.addCleanup(launched[-1].terminate)
+            support.ask(bridge, '{"topic":"uart","data":{"bytes":"ping"},"request_id":"uart:1"}')
+            self.assertEqual(launched[-1].peer.recv(16), b"ping")
+            self.assertIsNone(drain.tracer)
+            self.assertEqual(bridge._history.span().count, 0)
+            self.assertEqual(halts.stopped_at, {})
+            self.assertFalse(halts.released, "the next machine cannot be stopped")
+            life = [frame["data"] for frame in bridge.store.drain() if frame["topic"] == "life"]
+            self.assertEqual([said.get("phase", said.get("event")) for said in life], ["idle", "building", "running"])
 
     async def test_a_new_run_starts_a_new_epoch(self):
         """A new run drops the last run's records and stop, since its clock starts again.
@@ -938,12 +919,10 @@ class TraceAttachTest(unittest.IsolatedAsyncioTestCase):
                  for stamp in (1_000, 1_001, 1_002)]
             )
             bridge._halt_service.stopped_at = {"sysreg": {"pc": "0x1000"}}
-            bridge._halt_service.inspector_run = bridge.session.run_id
             self.assertEqual(bridge._history.span().count, 3)
 
-            bridge.session.run_id += 1
+            support.relaunch(bridge)
             self.assertTrue(bridge._trace_service.attach())
-            await bridge._halt_service.hold()
 
             self.assertEqual(bridge._history.span().count, 0, "kept the last run's records")
             self.assertEqual(bridge._halt_service.stopped_at, {}, "kept the last run's stop")
@@ -1079,7 +1058,7 @@ class NewestRequestTest(unittest.IsolatedAsyncioTestCase):
             mock.patch.object(bridge.session, "select") as select,
             mock.patch.object(bridge._halt_service, "release") as release,
         ):
-            bridge._handle_uplink('{"topic":"target","data":{"demo":"one","stops":5},"request_id":"target:1"}')
+            support.ask(bridge, '{"topic":"target","data":{"demo":"one","stops":5},"request_id":"target:1"}')
         select.assert_not_called()
         release.assert_not_called()
         self.assertEqual([frame.get("reply_to") for frame in bridge.store.drain()], ["target:1"])
@@ -1092,6 +1071,22 @@ class NewestRequestTest(unittest.IsolatedAsyncioTestCase):
         while session.phase is session_module.Phase.RUNNING:
             await asyncio.sleep(0.01)
         self.assertFalse(session.paused)
+
+    async def test_a_machine_that_ended_by_itself_is_torn_down_before_the_next(self):
+        session, torn = self.session([]), []
+
+        async def teardown():
+            torn.append(session.phase)
+
+        session.on_teardown = teardown
+        await session.select(Target(demo="one"))
+        session._live.peer.close()
+        while session.phase is session_module.Phase.RUNNING:
+            await asyncio.sleep(0.01)
+        torn.clear()
+        await session.select(Target(demo="two"))
+        self.assertEqual(torn, [session_module.Phase.EXITED])
+        await session.stop()
 
 
 class BackgroundLossTest(unittest.IsolatedAsyncioTestCase):
@@ -1130,7 +1125,8 @@ class BackgroundLossTest(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             recorder = recording.Recorder(Path(directory), {})
             bridge = Bridge(ui_root=support.NOWHERE, recorder=recorder)
-            recorder.for_run(1)
+            bridge.store.publish(Topic.LIFE, Kind.EVENT, {"phase": "running", "run_id": 1})
+            bridge.store.drain()
             with (
                 mock.patch.object(recorder, "_open", side_effect=OSError("disk full")),
                 contextlib.redirect_stderr(io.StringIO()),
@@ -1267,7 +1263,7 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
                 mock.patch.object(bridge.session, "select", mock.AsyncMock(return_value=run)),
                 mock.patch.object(bridge._halt_service, "arm_at_launch", mock.AsyncMock()) as arm,
             ):
-                bridge._handle_uplink(json.dumps(
+                support.ask(bridge, json.dumps(
                     {"topic": "target", "data": {"demo": "01_hello", "stops": stops}, "request_id": "target:1"}))
                 await bridge.settled()
             self.assertEqual(arm.await_args_list, [mock.call(run, stops, "target:1")] if armed else [])
@@ -1284,7 +1280,7 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
             return True
 
         bridge.session.stop = stop
-        bridge._handle_uplink('{"topic":"stop","data":{},"request_id":"stop:1"}')
+        support.ask(bridge, '{"topic":"stop","data":{},"request_id":"stop:1"}')
         await bridge.settled()
 
         self.assertTrue(called.is_set())
@@ -1319,9 +1315,7 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
         bridge.session.phase = Phase.RUNNING
         bridge.session.surfaces = Surfaces(Path("/nonexistent"))
 
-        bridge._handle_uplink(
-            '{"topic":"halt","data":{"cmd":"invalid_cmd"},"request_id":"halt:1"}'
-        )
+        support.ask(bridge, '{"topic":"halt","data":{"cmd":"invalid_cmd"},"request_id":"halt:1"}')
 
         self.assertEqual(bridge._tasks, set())
         self.assertEqual(
@@ -1425,7 +1419,7 @@ def named(entries: list[dict]) -> list[str]:
 def holding(bridge, held):
     """A bridge whose H layer already holds this run's machine."""
     service = bridge._halt_service
-    service.inspector, service.inspector_run = held, bridge.session.run_id
+    service.inspector = held
     return service
 
 

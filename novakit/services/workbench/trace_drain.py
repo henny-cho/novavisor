@@ -46,49 +46,46 @@ class TraceDrain:
     def __init__(
         self,
         store: StateStore,
-        history_fn: Callable[[], History],
+        history: History,
         session: Session,
         recorder: Recorder | None,
         board_numbers_fn: Callable[[], dict[str, int]],
         image_has_tracing_fn: Callable[[], bool],
     ) -> None:
         self.store = store
-        self._get_history = history_fn
+        self.history = history
         self.session = session
         self.recorder = recorder
         self._board_numbers = board_numbers_fn
         self._image_has_tracing = image_has_tracing_fn
 
         self.tracer: trace.TraceReader | None = None
-        # The run the history and the ledger hold, and the run whose rings broke.
-        self.tracer_run: int | None = None
-        self.failed_run: int | None = None
+        self.failed = False  # this run's rings stopped reading
         self.ledger = trace.RunLedger()
         self.budget: trace.Budget | None = None
         self.drain_limit = TRACE_DRAIN_FLOOR
         self.trace_state = ""
 
-    @property
-    def history(self) -> History:
-        return self._get_history()
+    def new_run(self) -> None:
+        """Forget the last machine's records with its rings: the next one's clock starts again."""
+        self.drop()
+        self.failed = False
+        self.trace_state = ""  # nothing said of this one yet
+        self.history.reset()
+        self.ledger = trace.RunLedger()
 
     def drop(self) -> None:
         """Let go of the rings; the records they gave stay until the next run."""
-        if self.tracer is not None:
-            self._close()
-            self.set_trace_state("inactive" if self.session.phase is Phase.RUNNING else "")
-
-    def fail(self, error: Exception) -> None:
-        """End this run's trace where its rings stopped reading."""
-        self.failed_run = self.session.run_id
-        self._close()
-        self.set_trace_state("failed", reason=str(error))
-
-    def _close(self) -> None:
         tracer, self.tracer = self.tracer, None
         self.budget = None
         if tracer is not None:
             tracer.close()
+
+    def fail(self, error: Exception) -> None:
+        """End this run's trace where its rings stopped reading."""
+        self.failed = True
+        self.drop()
+        self.set_trace_state("failed", reason=str(error))
 
     def set_trace_state(self, state: str, **detail) -> None:
         if state == self.trace_state:
@@ -101,16 +98,8 @@ class TraceDrain:
         session = self.session
         if session.surfaces is None:
             return False
-        if self.tracer_run != session.run_id:
-            self.drop()
-            # A new machine's timestamps are a new epoch.
-            self.history.reset()
-            self.ledger = trace.RunLedger()
-            self.tracer_run = session.run_id
-        if self.tracer is not None:
-            return True
-        if self.failed_run == session.run_id:
-            return False
+        if self.tracer is not None or self.failed:
+            return not self.failed
         board = self._board_numbers()
         try:
             self.tracer = trace.TraceReader(

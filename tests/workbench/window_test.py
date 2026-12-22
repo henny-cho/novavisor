@@ -186,7 +186,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         A window is answered off the loop, so the call that asks for one
         returns before the answer exists.
         """
-        bridge._handle_uplink(json.dumps({
+        support.ask(bridge, json.dumps({
             "topic": "trace",
             "data": {"op": "window", **request},
             "request_id": "window:1",
@@ -198,7 +198,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         return replies[0]["data"]
 
     async def rejection(self, bridge, **request) -> str:
-        bridge._handle_uplink(json.dumps({
+        support.ask(bridge, json.dumps({
             "topic": "trace",
             "data": {"op": "window", **request},
             "request_id": "window:2",
@@ -261,9 +261,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_an_unknown_op_is_refused_rather_than_guessed(self):
         bridge = self.bridge()
-        bridge._handle_uplink(
-            '{"topic":"trace","data":{"op":"everything"},"request_id":"window:3"}'
-        )
+        support.ask(bridge, '{"topic":"trace","data":{"op":"everything"},"request_id":"window:3"}')
         await bridge.settled()
         reasons = [
             f["data"].get("reason")
@@ -305,7 +303,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
 
         with mock.patch.object(server, "_window_payload", side_effect=build):
             for index in range(3):
-                bridge._handle_uplink(
+                bridge._dispatcher.handle(
                     json.dumps({
                         "topic": "trace",
                         "data": {"op": "window", "from": index, "to": 10},
@@ -343,7 +341,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
                 (slow, 1, "slow:1"),
                 (fast, 2, "fast:1"),
             ):
-                bridge._handle_uplink(
+                bridge._dispatcher.handle(
                     json.dumps({
                         "topic": "trace",
                         "data": {"op": "window", "from": first, "to": 10},
@@ -370,7 +368,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
             return {"window": {}, "cols": {}}
 
         with mock.patch.object(server, "_window_payload", side_effect=changes_run):
-            bridge._handle_uplink(json.dumps({
+            support.ask(bridge, json.dumps({
                 "topic": "trace",
                 "data": {"op": "window", "from": 0, "to": 10},
                 "request_id": "old-run:1",
@@ -400,14 +398,14 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
             return {"window": {}, "cols": {}}
 
         with mock.patch.object(server, "_window_payload", side_effect=build):
-            bridge._handle_uplink(json.dumps({
+            bridge._dispatcher.handle(json.dumps({
                 "topic": "trace",
                 "data": {"op": "window", "from": 0, "to": 10},
                 "request_id": "gone:1",
             }), connection)
             self.assertTrue(await asyncio.to_thread(started.wait, 1))
             bridge._connections.discard(connection)
-            bridge._disconnect_queries(connection)
+            bridge._dispatcher.forget(connection)
             release.set()
             await bridge.settled()
 
@@ -424,7 +422,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         """
         bridge = self.bridge()
         for number in (1, 2, 3):
-            bridge._handle_uplink(json.dumps({
+            support.ask(bridge, json.dumps({
                 "topic": "trace",
                 "data": {"op": "window", "from": 0, "to": 9},
                 "request_id": f"q-{number}",

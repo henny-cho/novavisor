@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-import inspect
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from novakit.services.workbench import protocol, static
+from novakit.services.workbench.dispatcher import Dispatcher, Handler, Needs
 from novakit.services.workbench.store import FrameWindow, StateStore
+from tests.support import bridge as support
 
 
 class FakeClock:
@@ -60,28 +61,35 @@ class EnvelopeTest(unittest.TestCase):
 
 
 class UplinkTest(unittest.TestCase):
-    def test_accepts_every_uplink_topic(self):
-        """Every uplink the parser accepts has its own two-argument Bridge handler.
+    def test_every_topic_a_client_may_send_reaches_its_own_handler(self):
+        """Acceptance and dispatch are one table, so no accepted topic can fall through and be refused as malformed."""
+        reached = []
+        accepted = [handler.topic for handler in support.bridge()._handlers()]
+        handlers = tuple(
+            Handler(topic, lambda request, own=topic: reached.append((own, request.topic, request.request_id)))
+            for topic in accepted
+        )
+        refused = []
+        dispatcher = Dispatcher(
+            handlers, phase=lambda: protocol.Phase.RUNNING, is_live=lambda _request: True,
+            reject=lambda reason, _to: refused.append(reason), cancel=lambda *_: None, spawn=lambda _: None,
+        )
+        for topic in protocol.Topic:
+            dispatcher.handle(json.dumps({"topic": topic, "data": {}, "request_id": f"{topic}:1"}), object())
+        self.assertCountEqual(reached, [(topic, topic, f"{topic}:1") for topic in accepted])
+        self.assertEqual(len(refused), len(protocol.Topic) - len(accepted))
 
-        Acceptance and dispatch are one table, so no accepted topic can fall through to another
-        topic's handler and be refused there as malformed.
-        """
-        from novakit.services.workbench.server import HANDLERS, UPLINK, Bridge
-
-        for handler in HANDLERS:
-            with self.subTest(topic=handler.topic.value):
-                uplink = protocol.parse_uplink(
-                    json.dumps(
-                        {"topic": handler.topic.value, "data": {}, "request_id": "test:1"}
-                    ),
-                    UPLINK,
-                )
-                self.assertEqual(uplink.topic, handler.topic)
-                self.assertEqual(uplink.request_id, "test:1")
-                # And what answers it is a method of the bridge the
-                # message arrived at, taking the parsed payload.
-                self.assertIs(getattr(Bridge, handler.call.__name__), handler.call)
-                self.assertEqual(len(inspect.signature(handler.call).parameters), 2)
+    def test_a_need_is_met_by_the_phase_alone(self):
+        met = {
+            needs: {phase for phase in protocol.Phase if needs.unmet(phase) is None} for needs in Needs
+        }
+        live = set(protocol.Phase) - {protocol.Phase.REPLAY}
+        self.assertEqual(met, {
+            Needs.NOTHING: set(protocol.Phase),
+            Needs.MACHINE: live,
+            Needs.RUNNING: {protocol.Phase.RUNNING},
+            Needs.REPLAY: {protocol.Phase.REPLAY},
+        })
 
     def test_data_defaults_to_an_empty_object(self):
         self.assertEqual(

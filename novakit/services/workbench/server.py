@@ -15,23 +15,13 @@ from pathlib import Path
 
 from ...core import config
 from ..surfaces import Surfaces, make_surfaces
-from . import (
-    commands,
-    hardware,
-    history,
-    recording,
-    regimes,
-    snapshot,
-    static,
-    trace,
-)
+from . import commands, hardware, history, recording, regimes, static, trace
 from .dispatcher import (
     Dispatcher,
     Handler,
     Needs,
     QueryCancelled,
     QueryRejected,
-    QuerySlot,
     Request,
 )
 from .inspector import HaltController
@@ -55,22 +45,6 @@ from .session import Deps, Session, Target, initial_topology
 from .store import StateStore
 from .trace_drain import TraceDrain
 
-__all__ = [
-    "Bridge",
-    "Dispatcher",
-    "Handler",
-    "Needs",
-    "ObservationPoller",
-    "QueryCancelled",
-    "QueryRejected",
-    "QuerySlot",
-    "Request",
-    "TraceDrain",
-    "measure",
-    "replay",
-    "serve",
-]
-
 # How often the downlink is flushed to every connection. The H and T
 # loops keep their own cadences beside the state they pace.
 FLUSH_INTERVAL_SECONDS = 0.05
@@ -80,9 +54,6 @@ WS_PATH = "/ws"
 # window and only the individual marks are gated on it, because more
 # points than pixels is a density by definition.
 DEFAULT_BUCKETS = 1200
-
-
-
 
 
 def _require_websockets():
@@ -134,23 +105,20 @@ class Bridge:
         # places that can race, and a run's totals are decided once.
         self._sealed: dict[int, trace.RunTotals] = {}
         self._closing = False
-        self._dispatcher = Dispatcher(
-            HANDLERS,
-            self._reject,
-            self._cancel_publication,
-            self.spawn,
-        )
-        self._queries = self._dispatcher._queries
         self._server = None
         self._flusher: asyncio.Task | None = None
         # The S-layer observation poller manages DWARF provider mapping and S-layer polling.
         self._poller_service = ObservationPoller(
             self.store, self.session, self._board_numbers, self._reject
         )
+        # The bridge's memory of the run. The firmware's rings hold
+        # about a second, so this is where the cause of anything noticed
+        # late is still findable.
+        self._history = history.History(trace_history)
         # The T-layer trace drain manages trace ring attachment, draining, and pacing.
         self._trace_service = TraceDrain(
             self.store,
-            lambda: self._history,
+            self._history,
             self.session,
             self._recorder,
             self._board_numbers,
@@ -161,15 +129,20 @@ class Bridge:
             self.store,
             self.session,
             self._reject,
-            self._ensure_poller,
+            self._poller_service.ensure_poller,
             self._trace_service.newest_ts,
             self.spawn,
         )
+        self._dispatcher = Dispatcher(
+            self._handlers(),
+            phase=lambda: self.session.phase,
+            is_live=self._is_live,
+            reject=self._reject,
+            cancel=self._cancel_publication,
+            spawn=self.spawn,
+        )
+        self.session.on_run_start = self._run_started
         self.session.on_teardown = self._halt_service.release
-        # The bridge's memory of the run. The firmware's rings hold
-        # about a second, so this is where the cause of anything noticed
-        # late is still findable.
-        self._history = history.History(trace_history)
         self._board: dict[str, int] | None = None
         # Stamped into every connect topology: a changed token is the
         # restart signal, whatever the sequence counter says.
@@ -177,8 +150,6 @@ class Bridge:
         # A run read back from disk, if this bridge is showing one.
         self._replay: recording.Recording | None = None
         self._replay_frames: list[dict] = []
-
-
 
     def load_replay(self, rec: recording.Recording) -> None:
         """Serve a recorded run by filling the history and topology the live bridge answers from."""
@@ -230,8 +201,8 @@ class Bridge:
         """The 50 ms loop that empties the store, for either reason.
 
         It serves the wire and the file both — connections get frames,
-        the recorder gets its roll and its write — and either alone is
-        reason enough to run it.
+        the recorder gets its write — and either alone is reason enough
+        to run it.
         """
         if self._flusher is None:
             self._flusher = self._start(self._flush_loop())
@@ -246,8 +217,8 @@ class Bridge:
         if self.session.surfaces is None or self._trace_task is not None:
             return
         self._ensure_flusher()
-        self.spawn(self._poll_loop())
-        self._trace_task = self._start(self._trace_loop())
+        self.spawn(self._poller_service.loop())
+        self._trace_task = self._start(self._trace_service.loop())
         self.session.on_run_end = self.finalize_run
 
     @property
@@ -292,7 +263,6 @@ class Bridge:
 
     async def close(self) -> None:
         self._closing = True
-        self._queries.clear()
         if self._flusher is not None:
             self._flusher.cancel()
         for task in tuple(self._tasks):
@@ -319,6 +289,11 @@ class Bridge:
                 f"({total / 1e6:.1f} MB): {', '.join(run.name for run in written)}"
                 + (f"; ended early: {self._recorder.failure}" if self._recorder.failure else "")
             )
+
+    def _run_started(self) -> None:
+        """Every layer lets go of the last machine before any of them reads the next one."""
+        for layer in (self._poller_service, self._trace_service, self._halt_service):
+            layer.new_run()
 
     def finalize_run(self, run: int, producer_dead: bool) -> trace.RunTotals:
         """Seal one run's totals once, whichever of the three run boundaries arrives first.
@@ -380,7 +355,7 @@ class Bridge:
             await connection.send(encode(self._connect_payload()))
             async for message in connection:
                 try:
-                    self._handle_uplink(message, connection)
+                    self._dispatcher.handle(message, connection)
                 except ProtocolError as error:
                     await connection.close(code=1008, reason=str(error)[:120])
                     break
@@ -388,25 +363,27 @@ class Bridge:
             pass  # a tab that navigated away, slept, or missed the keepalive deadline
         finally:
             self._connections.discard(connection)
-            self._disconnect_queries(connection)
+            self._dispatcher.forget(connection)
 
-    def _handle_uplink(self, message, connection=None) -> None:
-        self._dispatcher.handle_uplink(
-            self,
-            message,
-            connection,
-            self.session.phase,
-            self.session.surfaces,
-            self._replay is not None,
-            self._closing,
-            self._connections,
+    def _handlers(self) -> tuple[Handler, ...]:
+        """What a client may send: the topic, what answers it, and what the session must be for that to mean anything.
+
+        `trace` and `probe` travel both ways; the Kind tells a request from an unasked send.
+        """
+        return (
+            Handler(Topic.UART, self._send_uart),
+            Handler(Topic.TRACE, self._answer_window, query=True),
+            Handler(Topic.PROBE, self._answer_probe, query=True),
+            Handler(Topic.CURSOR, self._answer_cursor, Needs.REPLAY, query=True),
+            Handler(Topic.CMD, self._issue_command, Needs.MACHINE),
+            Handler(Topic.TARGET, self._select_target, Needs.MACHINE),
+            Handler(Topic.STOP, self._stop_machine, Needs.MACHINE),
+            Handler(Topic.HALT, self._halt_service.take_halt, Needs.RUNNING),
         )
 
-    def _disconnect_queries(self, connection) -> None:
-        self._dispatcher.disconnect_queries(connection)
-
-    def _request_live(self, request: Request) -> bool:
-        return self._dispatcher.request_live(request, self._closing, self._connections)
+    def _is_live(self, request: Request) -> bool:
+        """Whether anyone is still there to be answered."""
+        return not self._closing and request.connection in self._connections
 
     def _send_uart(self, request: Request) -> None:
         reason = self.session.send_bytes(decode_bytes(str(request.data.get("bytes", ""))))
@@ -457,10 +434,6 @@ class Bridge:
             LifeEvent.QUERY_CANCELLED, {"reason": reason}, replay=False, reply_to=request.request_id
         )
 
-    def _take_halt(self, request: Request) -> None:
-        """Accept one halt command, or say why it is not one."""
-        self._halt_service.take_halt(request)
-
     def _board_numbers(self) -> dict[str, int]:
         """Board constants, read once. The headers do not change while
         the bridge runs, and the attach probe asks at 200 Hz."""
@@ -509,7 +482,7 @@ class Bridge:
     def _publish_reply(
         self, request: Request, topic: Topic | str, data: dict, src: Src | str
     ) -> None:
-        if not self._request_live(request):
+        if not self._is_live(request):
             return
         self.store.publish(
             topic,
@@ -630,24 +603,12 @@ class Bridge:
         )
         self._publish_reply(request, Topic.TRACE, answer, Src.TRACE)
 
-    async def _ensure_poller(self) -> snapshot.SnapshotPoller | None:
-        return await self._poller_service.ensure_poller()
-
-    async def _poll_loop(self) -> None:
-        await self._poller_service.loop()
-
-    async def _trace_loop(self) -> None:
-        await self._trace_service.loop()
-
     async def _flush_loop(self) -> None:
         while True:
             await asyncio.sleep(FLUSH_INTERVAL_SECONDS)
             if self._recorder is not None:
                 # Ahead of the connection check: recording with nobody
-                # watching is the ordinary case. The run's id reaches its
-                # meta here; the roll happens where the run opens, on the
-                # building frame the recorder sees as it is published.
-                self._recorder.for_run(self.session.run_id)
+                # watching is the ordinary case.
                 self._recorder.flush()
             if not self._connections:
                 # Leave frames in the window: the first joiner gets them
@@ -701,22 +662,6 @@ def _window_payload(
     else:
         payload["cols"] = cols
     return payload
-
-
-# What a client may send: the topic, its handler, and what the session must be for
-# the answer to mean anything. Admission and preconditions are read off the rows.
-# `trace` and `probe` travel both ways; the Kind tells a request from an unasked send.
-HANDLERS = (
-    Handler(Topic.UART, Bridge._send_uart),
-    Handler(Topic.TRACE, Bridge._answer_window, query=True),
-    Handler(Topic.PROBE, Bridge._answer_probe, query=True),
-    Handler(Topic.CURSOR, Bridge._answer_cursor, Needs.REPLAY, query=True),
-    Handler(Topic.CMD, Bridge._issue_command, Needs.MACHINE),
-    Handler(Topic.TARGET, Bridge._select_target, Needs.MACHINE),
-    Handler(Topic.STOP, Bridge._stop_machine, Needs.MACHINE),
-    Handler(Topic.HALT, Bridge._take_halt, Needs.RUNNING),
-)
-UPLINK = frozenset(handler.topic for handler in HANDLERS)
 
 
 def _cancel_on_signals(task: asyncio.Task) -> None:

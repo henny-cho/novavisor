@@ -619,8 +619,8 @@ class SnapshotProvider(Protocol):
 
 `ElfRamProvider` implements it with mmap + DWARF today; a firmware-published
 telemetry block can replace it later without touching the poller, store, or
-UI. The bridge rebuilds the provider per run (`session.run_id`) because a
-rebuild moves symbols. A torn enum read (`TornRead`) skips that observation
+UI. The bridge lets go of the provider when the session announces a new run,
+because a rebuild moves symbols. A torn enum read (`TornRead`) skips that observation
 for one tick; the next tick sees a consistent value.
 
 **Adding an observation:**

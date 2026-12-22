@@ -6,15 +6,11 @@ and cancellation semantics for the workbench wire protocol.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING
 
 from .protocol import Phase, ProtocolError, Topic, UplinkError, parse_uplink
-
-if TYPE_CHECKING:
-    from .server import Bridge
 
 
 class Needs(StrEnum):
@@ -27,13 +23,23 @@ class Needs(StrEnum):
     RUNNING = "session is {phase}"
     REPLAY = "only a replay can be moved in time"
 
+    def unmet(self, phase: Phase) -> str | None:
+        """Why a handler that needs this cannot act on a session in `phase`, or None."""
+        met = {
+            Needs.NOTHING: True,
+            Needs.MACHINE: phase is not Phase.REPLAY,
+            Needs.RUNNING: phase is Phase.RUNNING,
+            Needs.REPLAY: phase is Phase.REPLAY,
+        }[self]
+        return None if met else self.value.format(phase=phase.value)
+
 
 @dataclass(frozen=True)
 class Handler:
     """One uplink topic: what answers it, and what it needs to."""
 
     topic: Topic
-    call: Callable[[Bridge, Request], object]
+    call: Callable[[Request], object]
     needs: Needs = Needs.NOTHING
     query: bool = False
 
@@ -42,7 +48,7 @@ class Handler:
 class Request:
     """One identified uplink and the connection that owns its reply."""
 
-    connection: object | None
+    connection: object
     topic: Topic
     data: dict
     request_id: str
@@ -65,164 +71,90 @@ class QueryCancelled(RuntimeError):
 
 
 class Dispatcher:
-    """Manages uplink routing, query concurrency, and cancellation."""
+    """Routes each uplink to its handler and holds the questions still being answered, per client and topic."""
 
     def __init__(
         self,
         handlers: tuple[Handler, ...],
-        reject_fn: Callable[[str, str | None], None],
-        cancel_fn: Callable[[Request, str], None],
-        spawn_fn: Callable[[object], None],
+        *,
+        phase: Callable[[], Phase],
+        is_live: Callable[[Request], bool],
+        reject: Callable[[str, str | None], None],
+        cancel: Callable[[Request, str], None],
+        spawn: Callable[[Coroutine], None],
     ) -> None:
-        self.handlers = handlers
-        self.by_topic = {h.topic: h for h in handlers}
-        self.uplink_topics = frozenset(h.topic for h in handlers)
-        self._reject = reject_fn
-        self._cancel_pub = cancel_fn
-        self._spawn = spawn_fn
+        self._handlers = {handler.topic: handler for handler in handlers}
+        self._phase = phase
+        self._is_live = is_live
+        self._reject = reject
+        self._cancel = cancel
+        self._spawn = spawn
         self._queries: dict[tuple[object, Topic], QuerySlot] = {}
 
-    def disconnect_queries(self, connection: object) -> None:
-        for key in [k for k in self._queries if k[0] is connection]:
+    def forget(self, connection: object) -> None:
+        """Drop what a client that left was still asking."""
+        for key in [key for key in self._queries if key[0] is connection]:
             del self._queries[key]
 
-    def request_live(
-        self,
-        request: Request,
-        closing: bool,
-        connections: set[object],
-    ) -> bool:
-        return not closing and (
-            request.connection is None or request.connection in connections
-        )
-
-    def reject_query(
-        self,
-        request: Request,
-        reason: str,
-        closing: bool,
-        connections: set[object],
-    ) -> None:
-        if self.request_live(request, closing, connections):
-            self._reject(f"{request.topic.value}: {reason}", request.request_id)
-
-    def cancel_query(
-        self,
-        request: Request,
-        reason: str,
-        closing: bool,
-        connections: set[object],
-    ) -> None:
-        if self.request_live(request, closing, connections):
-            self._cancel_pub(request, reason)
-
-    def unmet(
-        self,
-        needs: Needs,
-        phase: Phase,
-        surfaces: object | None,
-        is_replay: bool,
-    ) -> str | None:
-        """Why this handler cannot act on this session, or None."""
-        if needs is Needs.MACHINE:
-            refused = is_replay
-        elif needs is Needs.RUNNING:
-            refused = phase is not Phase.RUNNING or surfaces is None
-        elif needs is Needs.REPLAY:
-            refused = not is_replay
-        else:
-            refused = False
-        return needs.value.format(phase=phase.value) if refused else None
-
-    def schedule_query(
-        self,
-        bridge: Bridge,
-        handler: Handler,
-        request: Request,
-        closing: bool,
-        connections: set[object],
-    ) -> None:
-        key = (request.connection, request.topic)
-        slot = self._queries.get(key)
-        if slot is None:
-            self._queries[key] = QuerySlot(request)
-            self._spawn(self._run_query(bridge, handler, request, closing, connections))
-            return
-        if slot.replacement is not None:
-            self._reject(
-                f"{request.topic.value}: superseded by a newer request",
-                slot.replacement.request_id,
-            )
-        slot.replacement = request
-
-    async def _run_query(
-        self,
-        bridge: Bridge,
-        handler: Handler,
-        request: Request,
-        closing: bool,
-        connections: set[object],
-    ) -> None:
-        try:
-            await handler.call(bridge, request)
-        except QueryCancelled as error:
-            self.cancel_query(request, str(error), closing, connections)
-        except QueryRejected as error:
-            self.reject_query(request, str(error), closing, connections)
-        except Exception as error:
-            self.reject_query(request, f"internal failure: {error}", closing, connections)
-        finally:
-            self.finish_query(bridge, handler, request, closing, connections)
-
-    def finish_query(
-        self,
-        bridge: Bridge,
-        handler: Handler,
-        request: Request,
-        closing: bool,
-        connections: set[object],
-    ) -> None:
-        key = (request.connection, request.topic)
-        slot = self._queries.get(key)
-        if slot is None or slot.active is not request:
-            return
-        replacement = slot.replacement
-        del self._queries[key]
-        if replacement is not None and self.request_live(replacement, closing, connections):
-            self._queries[key] = QuerySlot(replacement)
-            self._spawn(self._run_query(bridge, handler, replacement, closing, connections))
-
-    def handle_uplink(
-        self,
-        bridge: Bridge,
-        message: str | bytes,
-        connection: object | None,
-        phase: Phase,
-        surfaces: object | None,
-        is_replay: bool,
-        closing: bool,
-        connections: set[object],
-    ) -> None:
+    def handle(self, message: str | bytes, connection: object) -> None:
+        """Answer one uplink or say why not; raises `ProtocolError` for a message that is not one."""
         if isinstance(message, bytes):
             try:
                 message = message.decode("utf-8")
             except UnicodeDecodeError as error:
                 raise ProtocolError(f"uplink must be UTF-8: {error}") from error
         try:
-            uplink = parse_uplink(message, self.uplink_topics)
+            uplink = parse_uplink(message, frozenset(self._handlers))
         except UplinkError as error:
             self._reject(str(error), error.request_id)
             return
-        handler = self.by_topic[uplink.topic]
+        handler = self._handlers[uplink.topic]
         request = Request(connection, uplink.topic, uplink.data, uplink.request_id)
-        unmet_reason = self.unmet(handler.needs, phase, surfaces, is_replay)
-        if unmet_reason is not None:
-            self._reject(f"{handler.topic.value}: {unmet_reason}", request.request_id)
+        reason = handler.needs.unmet(self._phase())
+        if reason is not None:
+            self._refuse(request, reason)
+        elif handler.query:
+            self._schedule(handler, request)
+        else:
+            try:
+                handler.call(request)
+            except Exception as error:
+                self._refuse(request, str(error))
+
+    def _refuse(self, request: Request, reason: str) -> None:
+        self._reject(f"{request.topic.value}: {reason}", request.request_id)
+
+    def _schedule(self, handler: Handler, request: Request) -> None:
+        slot = self._queries.get((request.connection, request.topic))
+        if slot is None:
+            self._ask(handler, request)
             return
-        if handler.query:
-            self.schedule_query(bridge, handler, request, closing, connections)
-            return
+        if slot.replacement is not None:
+            self._refuse(slot.replacement, "superseded by a newer request")
+        slot.replacement = request
+
+    def _ask(self, handler: Handler, request: Request) -> None:
+        self._queries[request.connection, request.topic] = QuerySlot(request)
+        self._spawn(self._run_query(handler, request))
+
+    async def _run_query(self, handler: Handler, request: Request) -> None:
         try:
-            handler.call(bridge, request)
+            await handler.call(request)
+        except QueryCancelled as error:
+            if self._is_live(request):
+                self._cancel(request, str(error))
         except Exception as error:
-            self._reject(f"{handler.topic.value}: {error}", request.request_id)
+            if self._is_live(request):
+                told = str(error) if isinstance(error, QueryRejected) else f"internal failure: {error}"
+                self._refuse(request, told)
+        finally:
+            self._finish(handler, request)
+
+    def _finish(self, handler: Handler, request: Request) -> None:
+        key = (request.connection, request.topic)
+        slot = self._queries.get(key)
+        if slot is None or slot.active is not request:
+            return
+        del self._queries[key]
+        if slot.replacement is not None and self._is_live(slot.replacement):
+            self._ask(handler, slot.replacement)

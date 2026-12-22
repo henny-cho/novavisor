@@ -241,12 +241,14 @@ class Session:
         # H-layer machine state: the halt controller sets it while it holds
         # the gdb stop, and a machine that is not running is not paused either.
         self.paused = False
-        # Bumped on every RUNNING transition: snapshot readers key their
-        # resolved state on it, since a rebuild moves symbols.
+        # Names the machine: an answer built for one run is not given in another.
         self.run_id = 0
         # The newest request about the machine. A select or a stop acts on what it finds after a wait only while it
         # is still this one.
         self._intent = object()
+        # Set by the bridge: another machine stands where the last one did and nothing has read it yet, so what
+        # was learned from the last one goes now.
+        self.on_run_start: Callable[[], None] | None = None
         # Set by the bridge: hand back whatever holds the machine, before it is torn down.
         self.on_teardown: Callable[[], Awaitable[None]] | None = None
         # Set by the bridge: what to tell when a run's writer is gone.
@@ -341,6 +343,8 @@ class Session:
             self._fd = self._live.fileno()
             loop.add_reader(self._fd, self._on_readable)
             self.run_id += 1
+            if self.on_run_start is not None:
+                self.on_run_start()
             self._set_phase(Phase.RUNNING, demo=target.demo, run_id=self.run_id)
             return self.run_id
 
@@ -468,12 +472,13 @@ class Session:
             return dead
 
     async def _stop_locked(self) -> bool:
+        if self.on_teardown is not None:
+            # A run that ends while the H layer holds its stop leaves QEMU frozen mid-exit, and one that exited
+            # by itself leaves the H layer on a stub that is gone.
+            await self.on_teardown()
         if self._live is None:
             return True  # nothing running: no writer to outlive the reader
         run = self.run_id
-        if self.on_teardown is not None:
-            # A run that ends while the H layer holds its stop leaves QEMU frozen mid-exit.
-            await self.on_teardown()
         self._detach_reader()
         live, self._live = self._live, None
         # terminate() blocks on the child's demise; keep the loop alive.

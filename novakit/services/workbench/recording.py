@@ -128,16 +128,6 @@ class Recorder:
             self.on_failure(reason)
 
     @_writes
-    def for_run(self, run_id: int) -> None:
-        """Name the run this file follows, once the launch has numbered it.
-        The roll happened at the run's opening, so by the time the id
-        exists the topology the run published is already in this file."""
-        if run_id == self._run:
-            return
-        self._run = run_id
-        self._note(run_id=run_id, **_named(self._world))
-
-    @_writes
     def note(self, **fields) -> None:
         """Merge facts learned after the run started into the meta, written through at once.
 
@@ -154,12 +144,16 @@ class Recorder:
         # A run opens with its build, ahead of the topology it publishes
         # and the launch that numbers it — so a file holding a run already
         # rolls here, and the new run's opening lands in its own file.
-        if self._run and frame.get("topic") == LIFE and _phase(frame) == Phase.BUILDING:
+        phase = _phase(frame) if frame.get("topic") == LIFE else None
+        if self._run and phase == Phase.BUILDING:
             self._finish()
             self._open()
         self._pending.append(json.dumps(frame, ensure_ascii=False))
         if frame.get("topic") == TOPO:
             self._world = frame
+        elif phase == Phase.RUNNING:
+            self._run = frame["data"]["run_id"]
+            self._note(run_id=self._run, **_named(self._world))
 
     @_writes
     def drained(self, records: list[trace.Record]) -> None:

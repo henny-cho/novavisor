@@ -50,3 +50,21 @@ def running(directory: Path, *, run_id: int = 1, board: dict[str, int] | None = 
         made._board = board
     made.store.drain()
     return made
+
+
+# The one page behind every question a test asks without naming a connection.
+READER = object()
+
+
+def ask(made: Bridge, message: str | bytes) -> None:
+    """One uplink from a page that is still there, answered on the store."""
+    made._connections.add(READER)
+    made._dispatcher.handle(message, READER)
+
+
+def relaunch(made: Bridge) -> None:
+    """Another machine in the last one's place, announced in the phase the session announces it in."""
+    made.session.phase = Phase.BUILDING
+    made.session.run_id += 1
+    made.session.on_run_start()
+    made.session.phase = Phase.RUNNING

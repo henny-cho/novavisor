@@ -36,19 +36,22 @@ class ObservationPoller:
 
         self.poller: snapshot.SnapshotPoller | None = None
         self.provider: snapshot.SnapshotProvider | None = None
-        self.provider_run: int | None = None
-        self.provider_failed: int | None = None
         self.capture: regimes.Capture | None = None
         self.writer: commands.Writer | None = None
-        self.writer_run: int | None = None
+        # This run's own verdicts: its image cannot be observed, or takes no commands.
+        self.unobservable = False
+        self.undriveable = False
 
-    def drop_provider(self) -> None:
+    def new_run(self) -> None:
+        self.drop()
+        self.unobservable = self.undriveable = False
+
+    def drop(self) -> None:
+        """Let go of the machine's memory and its command page."""
         provider, self.provider = self.provider, None
         writer, self.writer = self.writer, None
         self.poller = None
-        self.provider_run = None
         self.capture = None
-        self.writer_run = None
         if provider is not None:
             provider.close()
         if writer is not None:
@@ -71,17 +74,13 @@ class ObservationPoller:
         session = self.session
         if session.phase is not Phase.RUNNING or session.surfaces is None or session.view is None:
             return None
-        current = session.run_id
-        if self.writer_run == current:
+        if self.writer is not None or self.undriveable:
             return self.writer
-        if self.writer is not None:
-            self.writer.close()
-            self.writer = None
         symbols = session.view.symbols
         if not symbols.has(observations.COMMAND_PAGE):
             # This build carries no command component. Settled for the
             # run: the absent block is how a reader is told so.
-            self.writer_run = current
+            self.undriveable = True
             return None
         page, size = symbols.extent_of(observations.COMMAND_PAGE)
         try:
@@ -95,10 +94,9 @@ class ObservationPoller:
         except (LayoutMismatch, OSError) as error:
             # Neither a layout this build cannot read nor a file it may not write
             # changes by asking again: settle the run, and say why once.
-            self.writer_run = current
+            self.undriveable = True
             self._reject(f"cmd: {error}", None)
             return None
-        self.writer_run = current
         self.session.adopt_command_ring(self.writer.as_dict())
         return self.writer
 
@@ -118,20 +116,12 @@ class ObservationPoller:
             return None
         if session.surfaces is None:
             return None
-        current = session.run_id
-        if self.provider_run == current:
+        if self.poller is not None or self.unobservable:
             return self.poller
-        if self.provider_failed == current:
-            return None
-        self.drop_provider()
         built = self._build_provider(session.elf_path, session.surfaces.shm_path)
-        if session.run_id != current:
-            built.close()
-            return None
         self.provider = built
         self.poller = snapshot.SnapshotPoller(built)
         self.capture = regimes.Capture(built, built.regimes)
-        self.provider_run = current
         return self.poller
 
     async def loop(self) -> None:
@@ -157,7 +147,7 @@ class ObservationPoller:
                     continue
                 except Exception as error:
                     self.store.announce(LifeEvent.SNAPSHOT_UNAVAILABLE, {"error": str(error)})
-                    self.provider_failed = self.session.run_id
-                    self.drop_provider()
+                    self.unobservable = True
+                    self.drop()
         finally:
-            self.drop_provider()
+            self.drop()

@@ -52,9 +52,8 @@ class HaltController:
         self._spawn = spawn_fn
 
         self.inspector: halt.HaltInspector | None = None
-        self.inspector_run = 0
-        # The run whose teardown took the machine back; what is left of it is nobody's to stop.
-        self.released_run: int | None = None
+        # From a teardown until the next run: what is left of the machine is nobody's to stop.
+        self.released = False
         # The command the bridge holds the machine for, or None. Reported
         # at both ends so controls follow it instead of what they sent.
         self.flight: dict | None = None
@@ -77,15 +76,16 @@ class HaltController:
         if self.inspector is not inspector:
             raise Released
 
-    async def hold(self) -> halt.HaltInspector:
+    def new_run(self) -> None:
+        self.released = False
+        # The delta's baseline is a stop of *this* run; against the last
+        # machine's it would report registers nothing moved.
+        self.stopped_at = {}
+
+    def hold(self) -> halt.HaltInspector:
         """The held gdb connection, created if this is the first stop."""
-        if self.released_run == self.session.run_id:
+        if self.released:
             raise RuntimeError("the machine is being stopped")
-        if self.inspector_run != self.session.run_id:
-            await self._detach()
-            # The delta's baseline is a stop of *this* run; against the
-            # last machine's it would report registers nothing moved.
-            self.stopped_at = {}
         if self.inspector is None:
             surfaces = self.session.surfaces
             if surfaces is None:
@@ -94,7 +94,6 @@ class HaltController:
             self.inspector = halt.HaltInspector(
                 surfaces.qmp_path, surfaces.gdb_path, None if view is None else view.symbols
             )
-            self.inspector_run = self.session.run_id
         return self.inspector
 
     async def _detach(self) -> None:
@@ -105,7 +104,7 @@ class HaltController:
     async def release(self) -> None:
         """End whatever command is in flight and give the machine back, for good."""
         self.abort = True
-        self.released_run = self.session.run_id
+        self.released = True
         await self._detach()
 
     async def close(self) -> None:
@@ -259,7 +258,7 @@ class HaltController:
         self.abort = False
         self.store.announce(LifeEvent.HALT_BEGIN, self.flight)
         try:
-            await body(await self.hold())
+            await body(self.hold())
         except Released:
             pass  # its teardown says what became of the machine
         except Exception as error:

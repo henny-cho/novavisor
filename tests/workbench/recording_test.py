@@ -17,6 +17,7 @@ from unittest import mock
 
 from novakit.image import abi
 from novakit.services.workbench import events, recording, trace
+from novakit.services.workbench.dispatcher import Needs
 from novakit.services.workbench.protocol import (
     Clock,
     Envelopes,
@@ -34,8 +35,13 @@ def records(count: int, first: int = 100) -> list[trace.Record]:
     ]
 
 
-def life(seq: int, phase: str) -> dict:
-    return {"seq": seq, "topic": "life", "kind": "event", "ts": seq, "src": "bridge", "data": {"phase": phase}}
+def life(seq: int, phase: str, **data) -> dict:
+    return {"seq": seq, "topic": "life", "kind": "event", "ts": seq, "src": "bridge", "data": {"phase": phase, **data}}
+
+
+def launched(run_id: int, seq: int = 0) -> dict:
+    """The frame that numbers a run, as the session says it."""
+    return life(seq, "running", run_id=run_id)
 
 
 def topo(seq: int, demo: str, **data) -> dict:
@@ -58,10 +64,9 @@ class Recorded(unittest.TestCase):
         return made
 
     def recorder(self, meta: dict | None = None) -> recording.Recorder:
-        """A recorder following a numbered run, as the flush loop leaves one
-        once a machine has launched — the state every replay test stands in."""
+        """A recorder whose file names its run, which is what a replay asks of one."""
         made = recording.Recorder(self.directory, meta)
-        made.for_run(1)
+        made.note(run_id=1)
         return made
 
 
@@ -199,10 +204,10 @@ class RoundTripTest(Recorded):
         """
         recorder = recording.Recorder(self.directory, {})
         recorder.frame(life(1, "building"))
-        recorder.for_run(1)
+        recorder.frame(launched(1))
         recorder.drained(records(10, first=1_000))
         recorder.frame(life(2, "building"))  # the machine restarted
-        recorder.for_run(2)
+        recorder.frame(launched(2))
         recorder.drained(records(10, first=10))
         recorder.close()
 
@@ -224,11 +229,10 @@ class RoundTripTest(Recorded):
         recorder = recording.Recorder(self.directory, {})
         recorder.frame(life(1, "building"))
         recorder.frame(topo(2, "01_hello"))
-        recorder.for_run(1)
-        recorder.for_run(1)  # every flush tick asks; only a change is noted
+        recorder.frame(launched(1))
         recorder.close()
         self.assertEqual([child.name for child in self.directory.iterdir()], ["run-1"])
-        self.assertEqual(len(recording.load(self.directory).frames), 2)
+        self.assertEqual(len(recording.load(self.directory).frames), 3)
 
     def test_a_run_opens_its_own_file_where_it_opens(self):
         """A run opens with its build, publishes its topology, and only the
@@ -238,19 +242,19 @@ class RoundTripTest(Recorded):
         recorder = recording.Recorder(self.directory, {"demo": "01_hello"})
         recorder.frame(life(1, "building"))
         recorder.frame(topo(2, "01_hello", guests=[{"name": "hello"}]))
-        recorder.for_run(1)
-        recorder.frame({"seq": 3, "topic": "console", "kind": "event", "ts": 3, "src": "bridge", "data": {}})
-        recorder.frame(life(4, "exited"))
+        recorder.frame(launched(1, seq=3))
+        recorder.frame({"seq": 4, "topic": "console", "kind": "event", "ts": 4, "src": "bridge", "data": {}})
+        recorder.frame(life(5, "exited"))
         # The reader picks a second demo: built, published, then launched.
-        recorder.frame(life(5, "building"))
-        recorder.frame(topo(6, "02_timer", guests=[{"name": "timer"}]))
-        recorder.for_run(2)
+        recorder.frame(life(6, "building"))
+        recorder.frame(topo(7, "02_timer", guests=[{"name": "timer"}]))
+        recorder.frame(launched(2, seq=8))
         recorder.close()
 
         first = recording.load(self.directory / "run-1")
         second = recording.load(self.directory / "run-2")
-        self.assertEqual([frame["seq"] for frame in first.frames], [1, 2, 3, 4])
-        self.assertEqual([frame["seq"] for frame in second.frames], [5, 6])
+        self.assertEqual([frame["seq"] for frame in first.frames], [1, 2, 3, 4, 5])
+        self.assertEqual([frame["seq"] for frame in second.frames], [6, 7, 8])
         world = [frame["data"]["demo"] for frame in second.frames if frame["topic"] == "topo"]
         self.assertEqual(world, ["02_timer"])
 
@@ -260,7 +264,7 @@ class RoundTripTest(Recorded):
         it — the loader seals from exactly these fields."""
         recorder = recording.Recorder(self.directory, {"host": "ci"})
         recorder.frame(life(1, "building"))
-        recorder.for_run(1)
+        recorder.frame(launched(1))
         recorder.note(freq_hz=62_500_000, producer_dead=True, tail_drained=True, absent=False)
         recorder.frame(life(2, "building"))
         recorder.close()
@@ -279,7 +283,7 @@ class RoundTripTest(Recorded):
         it as the newest machine."""
         recorder = recording.Recorder(self.directory, {})
         recorder.frame(life(1, "building"))
-        recorder.for_run(1)
+        recorder.frame(launched(1))
         recorder.drained(records(3))
         recorder.frame(life(2, "building"))  # a verify: built, never launched
         recorder.frame(life(3, "verifying"))
@@ -304,10 +308,10 @@ class RoundTripTest(Recorded):
         only the first run of a session."""
         recorder = recording.Recorder(self.directory, {"demo": "01_hello"})
         recorder.frame(life(1, "building"))
-        recorder.for_run(1)
+        recorder.frame(launched(1))
         recorder.frame(life(2, "building"))
         recorder.frame(topo(3, "02_timer", variant="smp"))
-        recorder.for_run(2)
+        recorder.frame(launched(2))
         recorder.close()
 
         self.assertEqual(recording.load(self.directory / "run-1").meta["demo"], "01_hello")
@@ -319,9 +323,9 @@ class RoundTripTest(Recorded):
         reader has in hand is as often the root as a run."""
         recorder = recording.Recorder(self.directory, {})
         recorder.frame(life(1, "building"))
-        recorder.for_run(1)
+        recorder.frame(launched(1))
         recorder.frame(life(2, "building"))
-        recorder.for_run(2)
+        recorder.frame(launched(2))
         recorder.close()
         self.assertEqual(recording.load(self.directory).meta["run_id"], 2)
 
@@ -333,7 +337,7 @@ class RoundTripTest(Recorded):
         recorder = recording.Recorder(self.directory, {})
         for run_id in range(1, 11):
             recorder.frame(life(run_id, "building"))
-            recorder.for_run(run_id)
+            recorder.frame(launched(run_id))
         recorder.close()
 
         for age, child in enumerate(sorted(self.directory.iterdir())):
@@ -357,8 +361,7 @@ class KilledTest(Recorded):
     def killed(self) -> None:
         """A recorder that got as far as a flush and no further."""
         recorder = recording.Recorder(self.directory, {"demo": "13_linux"})
-        recorder.for_run(1)
-        recorder.note(freq_hz=62_500_000)
+        recorder.note(run_id=1, freq_hz=62_500_000)
         for index in range(3):
             recorder.frame({"seq": index, "topic": "console", "kind": "event",
                             "ts": index, "src": "bridge", "data": {"line": index}})
@@ -449,7 +452,7 @@ class IdentityTest(Recorded):
 
         async def asked():
             # Built on a worker, so the call that asks returns first.
-            bridge._handle_uplink(json.dumps({
+            support.ask(bridge, json.dumps({
                 "topic": "trace",
                 "data": request,
                 "request_id": "identity:1",
@@ -466,7 +469,7 @@ class IdentityTest(Recorded):
         written = records(600, first=1_000)
         recorder = self.recorder({"freq_hz": 62_500_000})
         recorder.frame({"seq": 1, "topic": "life", "kind": "event", "ts": 5,
-                        "src": "bridge", "data": {"phase": "running"}})
+                        "src": "bridge", "data": {"phase": "running", "run_id": 1}})
         recorder.drained(written)
         recorder.close()
 
@@ -611,8 +614,6 @@ class IdentityTest(Recorded):
         Walked off the dispatch table rather than named one by one, so a new driving handler is
         covered the day it is written.
         """
-        from novakit.services.workbench import server
-
         recorder = self.recorder({"freq_hz": 1})
         recorder.close()
         bridge = support.bridge(ui_root=self.ui)
@@ -620,14 +621,14 @@ class IdentityTest(Recorded):
 
         driving = [
             handler
-            for handler in server.HANDLERS
-            if handler.needs in (server.Needs.MACHINE, server.Needs.RUNNING)
+            for handler in bridge._handlers()
+            if handler.needs in (Needs.MACHINE, Needs.RUNNING)
         ]
         self.assertTrue(driving)
         for handler in driving:
             with self.subTest(topic=handler.topic.value):
                 bridge.store.drain()
-                bridge._handle_uplink(json.dumps({
+                support.ask(bridge, json.dumps({
                     "topic": handler.topic.value,
                     "data": {},
                     "request_id": f"replay:{handler.topic.value}",
@@ -840,7 +841,7 @@ class CursorTest(Recorded):
     @staticmethod
     def ask(bridge, ts: int) -> None:
         async def answered():
-            bridge._handle_uplink(json.dumps({
+            support.ask(bridge, json.dumps({
                 "topic": "cursor",
                 "data": {"ts": ts},
                 "request_id": "cursor:1",
@@ -897,7 +898,7 @@ class CursorTest(Recorded):
         would be showing a value nothing can be checked against."""
         bridge = support.bridge(ui_root=self.ui)
         bridge.store.drain()
-        bridge._handle_uplink(json.dumps({
+        support.ask(bridge, json.dumps({
             "topic": "cursor",
             "data": {"ts": 5},
             "request_id": "cursor:2",

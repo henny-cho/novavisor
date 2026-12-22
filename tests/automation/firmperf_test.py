@@ -43,7 +43,7 @@ def record(root: Path, runs: list[tuple[dict, list[trace.Record]]], *, image: st
     recorder = recording.Recorder(root, {"demo": "test", "board": "qemu_virt"})
     for index, (sealed, records) in enumerate(runs, 1):
         recorder.frame(frame("life", index, {"phase": "building"}))
-        recorder.for_run(index)
+        recorder.frame(frame("life", index, {"phase": "running", "run_id": index}))
         recorder.frame(frame("topo", index, {"demo": "test", "image": image}, kind="snapshot"))
         recorder.drained(records)
         recorder.note(**sealed)
@@ -317,7 +317,7 @@ class VerifyTest(Recorded):
 
     def written(self, *, sealed: dict = WHOLE, rows=(), said: str | None = None):
         recorder = recording.Recorder(self.root, {"demo": "test", "board": "qemu_virt"})
-        recorder.for_run(1)
+        recorder.frame(frame("life", 1, {"phase": "running", "run_id": 1}))
         recorder.frame(frame("topo", 1, {"demo": "test", "image": "abc"}, kind="snapshot"))
         if said is not None:
             recorder.frame(frame("console", 2, {"vm": 0, "text": said}))
