@@ -273,20 +273,16 @@ class FlushHeldTest(unittest.TestCase):
         reader.drain()
         with mock.patch.object(trace.TraceReader, "_oldest_intact", return_value=1 << 40):
             self.lap(reader, 0)
-        self.assertGreater(reader.held_losses(), 0)
-
         held = reader.flush_held()
         self.assertTrue(held)
         self.assertTrue(all(record.code == trace.GAP_CODE for record in held))
-        self.assertEqual(reader.held_losses(), 0, "flushing twice would double-count")
-        self.assertEqual(reader.flush_held(), [])
+        self.assertEqual(reader.flush_held(), [], "flushing twice would double-count")
 
     def test_pre_placement_drops_are_flushed_even_with_no_records_at_all(self):
         region = Region(rings=1, early=6)
         self.addCleanup(region.cleanup)
         reader = region.reader()
         self.addCleanup(reader.close)
-        self.assertEqual(reader.held_losses(), 6)
         held = reader.flush_held()
         self.assertEqual([record.a for record in held], [6])
 

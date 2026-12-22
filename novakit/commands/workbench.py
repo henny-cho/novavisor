@@ -9,7 +9,7 @@ from typing import Annotated
 
 import typer  # noqa: TID251 — typer stops at this layer
 
-from ..services import cmake, manifest
+from ..services import cmake, manifest, surfaces
 from ..services.workbench import (
     client,
     commands,
@@ -163,14 +163,14 @@ def show_trace(limit: Limit = 40, follow: Follow = False, since: Since = 5.0) ->
     makes this work with no browser and no image at all: the region
     describes its own geometry.
     """
-    ports = sorted(Path("/dev/shm").glob("nova-wb-*/port"))
-    if ports:
-        code = client.tail(int(ports[-1].read_text()), since, limit, follow)
+    bridge = surfaces.bridged()
+    if bridge is not None:
+        code = client.tail(int(bridge.port_path.read_text()), since, limit, follow)
         if code:
             raise typer.Exit(code)
         return
-    surfaces = sorted(Path("/dev/shm").glob("nova-wb-*/guest-ram"))
-    if not surfaces:
+    run = surfaces.machine()
+    if run is None:
         raise typer.Exit(
             code=_no_session("no workbench session is running (nova workbench serve ...)")
         )
@@ -181,7 +181,7 @@ def show_trace(limit: Limit = 40, follow: Follow = False, since: Since = 5.0) ->
         _no_session("--follow needs a running bridge; showing the rings once")
     board = hardware.platform()
     code = trace.report(
-        surfaces[-1],
+        run.shm_path,
         board["NOVA_BOARD_PHYS_RAM_BASE"],
         board["NOVA_BOARD_TRACE_PA"],
         board["NOVA_BOARD_TRACE_SIZE"],
@@ -222,16 +222,16 @@ def issue_command(op: Op, wait: Wait = 10.0) -> None:
     a bridge holds it for the UI; a second writer would not queue behind
     it, it would race it.
     """
-    if sorted(Path("/dev/shm").glob("nova-wb-*/port")):
+    if surfaces.bridged() is not None:
         raise typer.Exit(code=_no_session(
             "a bridge is running and holds the ring's write cursor; "
             "drive it from the workbench UI instead", scope="command"))
-    surfaces = sorted(Path("/dev/shm").glob("nova-wb-*/guest-ram"))
-    if not surfaces:
+    run = surfaces.machine()
+    if run is None:
         raise typer.Exit(code=_no_session(
             "no machine is running (nova demo run ...)", scope="command"))
 
-    machine = steps.Machine(cmake.default_image(), surfaces[-1])
+    machine = steps.Machine(cmake.default_image(), run.shm_path)
     try:
         answer, said = steps.carry_out(machine, op, wait, time.sleep)
     finally:

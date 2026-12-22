@@ -15,6 +15,11 @@ def records(stamps, code: int = 1) -> list[trace.Record]:
     return [trace.Record(ts=ts, code=code, cpu=ts & 1, a=ts, b=ts * 2, c=ts * 3) for ts in stamps]
 
 
+def within(held: history.History, first: int, last: int) -> list[trace.Record]:
+    """The records a reader asking about `first`..`last` gets, decoded as the window answer decodes them."""
+    return trace.unpack_all(held.slice(first, last))
+
+
 def stamps(held) -> list[int]:
     """What the buffer holds, oldest first, read back out of it.
 
@@ -22,7 +27,7 @@ def stamps(held) -> list[int]:
     is the order a reader gets, which is the only one that matters.
     """
     span = held.span()
-    return [record.ts for record in held.window(span.first, span.last)]
+    return [record.ts for record in within(held, span.first, span.last)]
 
 
 class AppendTest(unittest.TestCase):
@@ -33,7 +38,7 @@ class AppendTest(unittest.TestCase):
         ring = history.History(capacity=8)
         ring.append(records([10, 20, 30]))
 
-        got = ring.window(0, 100)
+        got = within(ring, 0, 100)
         self.assertEqual([r.ts for r in got], [10, 20, 30])
         self.assertEqual(got[1].cpu, 0)
         self.assertEqual(got[1].a, 20)
@@ -63,7 +68,7 @@ class WrapTest(unittest.TestCase):
         ring.append(records([1, 2, 3, 4, 5, 6]))
 
         self.assertEqual(len(ring), 4)
-        self.assertEqual([r.ts for r in ring.window(0, 100)], [3, 4, 5, 6])
+        self.assertEqual([r.ts for r in within(ring, 0, 100)], [3, 4, 5, 6])
 
     def test_a_wrap_is_published_as_a_horizon_not_as_a_loss(self):
         """Reporting this as `dropped` would leave the one actionable
@@ -82,7 +87,7 @@ class WrapTest(unittest.TestCase):
     def test_a_history_of_one_still_answers(self):
         ring = history.History(capacity=1)
         ring.append(records([7, 8]))
-        self.assertEqual([r.ts for r in ring.window(0, 100)], [8])
+        self.assertEqual([r.ts for r in within(ring, 0, 100)], [8])
         self.assertTrue(ring.span().full)
 
     def test_a_batch_that_starts_before_the_last_one_ended_is_put_in_order(self):
@@ -129,25 +134,25 @@ class WindowTest(unittest.TestCase):
 
     def test_both_ends_are_inclusive(self):
         """A reader asking about the instant of a mark means to have it."""
-        self.assertEqual([r.ts for r in self.ring.window(50, 70)], [50, 60, 70])
+        self.assertEqual([r.ts for r in within(self.ring, 50, 70)], [50, 60, 70])
 
     def test_a_window_between_records_is_empty_rather_than_nearest(self):
-        self.assertEqual(self.ring.window(51, 59), [])
+        self.assertEqual(within(self.ring, 51, 59), [])
 
     def test_a_window_past_either_end_is_clamped_to_what_is_held(self):
-        self.assertEqual(len(self.ring.window(-5, 10_000)), 20)
-        self.assertEqual(self.ring.window(1_000, 2_000), [])
+        self.assertEqual(len(within(self.ring, -5, 10_000)), 20)
+        self.assertEqual(within(self.ring, 1_000, 2_000), [])
 
     def test_a_window_survives_the_wrap_it_straddles(self):
         ring = history.History(capacity=4)
         ring.append(records([1, 2, 3, 4, 5, 6, 7]))
         # 1..3 are gone; asking across the horizon returns what is left
         # rather than failing or inventing.
-        self.assertEqual([r.ts for r in ring.window(1, 5)], [4, 5])
+        self.assertEqual([r.ts for r in within(ring, 1, 5)], [4, 5])
 
     def test_duplicate_timestamps_are_all_returned(self):
         """Two cores can stamp the same tick, and a window that dropped
         one of them would break the ordering it exists to show."""
         ring = history.History(capacity=8)
         ring.append(records([5, 5, 5]))
-        self.assertEqual(len(ring.window(5, 5)), 3)
+        self.assertEqual(len(within(ring, 5, 5)), 3)

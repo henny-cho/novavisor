@@ -14,6 +14,7 @@ from pathlib import Path
 
 from novakit.image import abi
 from novakit.services.workbench import commands, events, regions, trace
+from tests.support.regions import trace_region
 
 L = abi.read_defines(
     abi.TRACE_RING,
@@ -39,12 +40,11 @@ CAPACITY = 16  # small enough that lapping is easy to arrange
 class Region:
     """A trace region on disk, written the way the firmware writes one.
 
-    The reader's own packer lays out the header, so the fixture cannot drift from it. Geometry
-    fields are overridable to write a header the firmware could not, which vetting is for; left
-    alone they stay consistent, so a draining test never trips a layout check.
+    Geometry fields are overridable to write a header the firmware could not, which vetting is for;
+    left alone they stay consistent, so a draining test never trips a layout check.
     """
 
-    def __init__(self, rings: int = 2, *, magic: int | None = None, version: int | None = None,
+    def __init__(self, rings: int = 2, *, magic: int = trace.MAGIC, version: int = trace.VERSION,
                  capacity: int = CAPACITY, early: int = 0,
                  header_rings: int | None = None, stride: int | None = None):
         self.rings = rings
@@ -54,7 +54,7 @@ class Region:
         self.path = Path(tempfile.mkstemp(dir="/dev/shm", suffix="-ram")[1])
         self.buffer = bytearray((TRACE_PA - RAM_BASE) + REGION_SIZE)
         self.offset = TRACE_PA - RAM_BASE
-        trace.format_region(
+        trace_region(
             self.buffer, self.offset,
             rings=rings, capacity=capacity, freq_hz=62_500_000, early=early,
             magic=magic, version=version, stride=stride, header_rings=header_rings,

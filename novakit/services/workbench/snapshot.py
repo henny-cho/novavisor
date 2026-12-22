@@ -158,15 +158,6 @@ def settled(
             sleep(0)
 
 
-class MemoryReader(Protocol):
-    """Bytes at a physical address, wherever they come from.
-
-    Separate from `SnapshotProvider`, so a replay serves walks from a copy without claiming symbol reads.
-    """
-
-    def read_bytes(self, pa: int, size: int) -> bytes: ...
-
-
 class ElfRamProvider:
     """Decode firmware globals straight out of the shared RAM file, reading a PA at `pa - ram_base`.
 
@@ -265,20 +256,6 @@ def changed_mask(before, after):
                 out[str(index)] = inner
         return out
     return before != after
-
-
-def moved_count(mask) -> int:
-    """Leaves in a mask: how many values actually moved.
-
-    Here rather than in the caller because the mask's shape is this
-    module's, and a badge counting it by hand would be the second
-    implementation the mask exists to prevent.
-    """
-    if mask is True:
-        return 1
-    if not isinstance(mask, dict):
-        return 0
-    return sum(moved_count(inner) for inner in mask.values())
 
 
 class TelemetryProvider:

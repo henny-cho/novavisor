@@ -12,7 +12,7 @@ Observation is layered by cost and fidelity:
 | **Console** | pty text → anchor parser | events as the firmware narrates them | M1 |
 | **S** (snapshot) | guest RAM mmap + DWARF decode, polled | real state, may race a writer | M2 |
 | **T** (trace) | in-firmware trace ring, drained | ordered causality | M3 |
-| **H** (halt) | QMP stop + gdb register read | ground truth at a frozen instant | M2 |
+| **H** (halt) | gdb stop + register read | ground truth at a frozen instant | M2 |
 
 A path on the board is stroked by what watches it, and never by more
 than that. All eleven are direct evidence on a debug image — a
@@ -256,9 +256,9 @@ finishes its transfers inside the first second of guest time. Selecting a stop
 before pressing 실행 arms it during EL2 boot, ahead of any guest code.
 
 The gdb connection *is* the stop: it is held while the machine is stopped and
-dropped to resume. QMP is read-only here. Mixing a QMP stop in deadlocks the
-stub — a QMP-stopped machine answers no `vCont` and no breakpoint packet at
-all, with no error — which is why `QmpClient` no longer offers `stop`/`cont`.
+dropped to resume. The bridge never stops it over QMP: a QMP-stopped machine
+answers no `vCont` and no breakpoint packet at all, with no error. That socket
+only says whether a machine is still there, when dead runs are swept.
 
 ### The trace layer (T)
 
@@ -407,10 +407,9 @@ the same reader the poller uses.
 flowchart LR
     Q[QEMU child] -->|pty console| AP[anchors parser] --> ST[StateStore]
     Q -->|memory-backend-file| RAM[(guest-ram file)]
-    Q -->|unix sockets| QMP[QMP] & GDB[gdbstub]
+    Q -->|unix socket| GDB[gdbstub]
     RAM --> PR[ElfRamProvider<br/>mmap + DWARF] --> PL[SnapshotPoller<br/>rate + diff] --> ST
-    QMP --> HI[HaltInspector]
-    GDB --> HI --> ST
+    GDB --> HI[HaltInspector] --> ST
     ST --> WS[WS flush 50ms] --> UI[browser UI]
     ELF[novavisor.elf] -.resolution.-> PR
     MF[observe.py<br/>observations.py<br/>manifest] -.single source.-> PR & CI[CI manifest step] & CLI[nova inspect symbols]
@@ -433,7 +432,7 @@ Bridge modules (`novakit/services/workbench/`):
 | `regions.py` | opening the guest RAM file, and the two answers a region in it can give besides its content: not yet, or laid out in a way this build does not read |
 | `snapshot.py` | `SnapshotProvider` seam, `ElfRamProvider`, `SnapshotPoller`, hand-declared guest-page layouts |
 | `poller.py` | the poll loop: publishes S-layer snapshots and keeps the observation and memory-map state |
-| `halt.py` | `QmpClient` (read-only), `GdbClient` (RSP), `HaltInspector` |
+| `halt.py` | `GdbClient` (RSP), `HaltInspector` |
 | `inspector.py` | the H layer's asynchronous half: pause, step, advance, and what a stop publishes |
 | `trace.py` | `TraceReader` (T layer), the wire summary, window shaping, a run's totals, and the `nova workbench trace` report |
 | `trace_drain.py` | the drain loop and the turnaround budget it paces itself by |
@@ -639,12 +638,12 @@ for one tick; the next tick sees a consistent value.
 
 ### The halt path (H layer)
 
-`halt.HaltInspector.pause()` = QMP `stop` → for each gdb thread (one per
-core): select with `Hg`, read `INSPECT_REGISTERS` by name via `p<regnum>`.
+`halt.HaltInspector.pause()` = attach to the gdb stub, which stops the machine
+→ for each gdb thread (one per core): select with `Hg`, read `INSPECT_REGISTERS` by name via `p<regnum>`.
 Register numbers come from the stub's `target.xml` (including `xi:include`d
 documents): sequential assignment unless a `regnum` attribute says otherwise.
 The result is published as one `sysreg` snapshot (`src: "H"`) followed by a
-`paused` life event; `resume()` issues `cont`. The machine stays stopped
+`paused` life event; `resume()` drops the connection. The machine stays stopped
 between the two — pausing is an inspection state, not a transient.
 
 Every command the controller takes — `stop`, `cont`, `step`, `run`, and the
@@ -738,7 +737,7 @@ moved count and topic routing are generic.
 | `tests/workbench/snapshot_test.py` | poll gating and change reporting (fake provider), `ElfRamProvider` against seeded RAM, short-backend rejection |
 | `tests/workbench/trace_test.py` | the reader against a region the test writes: geometry it refuses, every record between cursor and head, and one synthetic record per catalogued kind held to its decoded output |
 | `tests/workbench/completeness_test.py` | whether a run's totals are all of it, and the seal that says so |
-| `tests/workbench/halt_test.py` | `GdbClient` against a scripted fake stub (target.xml regnum sequencing), `QmpClient` against a fake QMP server |
+| `tests/workbench/halt_test.py` | `GdbClient` against a scripted fake stub (target.xml regnum sequencing) |
 | `tests/workbench/session_test.py` | session lifecycle, surfaces attachment, verify streaming, uplink rejection paths |
 | `tests/workbench/recording_test.py` | a recording holds what the wire held — same envelopes, same order, same records |
 | `tests/automation/contract_test.py` | public CLI leaves (`workbench serve`, `inspect symbols`, …), `attach_workbench` leaves the board model frozen |

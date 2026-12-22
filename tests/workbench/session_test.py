@@ -7,6 +7,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import signal
 import socket
 import tempfile
@@ -18,7 +19,7 @@ from unittest import mock
 
 from novakit.core import board
 from novakit.image import observe
-from novakit.services import expect, manifest, spawn
+from novakit.services import expect, manifest, spawn, surfaces
 from novakit.services.surfaces import Surfaces
 from novakit.services.workbench import (
     events,
@@ -57,9 +58,9 @@ from novakit.services.workbench.trace_drain import (
     TRACE_TURN_SECONDS,
 )
 from tests.support import bridge as support
+from tests.support.regions import trace_region
 
-# The T-layer fixture: a region written by the reader's own packer, and
-# the board numbers it is placed at.
+# The T-layer fixture, and the board numbers it is placed at.
 from tests.workbench.trace_test import RAM_BASE, REGION_SIZE, TRACE_PA, Region
 
 
@@ -523,8 +524,6 @@ class VerifyInterruptTest(unittest.IsolatedAsyncioTestCase):
 
 class SurfaceSweepTest(unittest.TestCase):
     def test_sweep_removes_only_dead_surfaces(self):
-        import os
-
         from novakit.services.surfaces import sweep_stale_surfaces
 
         with tempfile.TemporaryDirectory() as base_name:
@@ -561,6 +560,19 @@ class SurfaceSweepTest(unittest.TestCase):
             self.assertTrue(live.exists(), "an answering QMP socket marks a live bridge")
             self.assertTrue(young.exists(), "a starting bridge is never swept")
             self.assertTrue(idle.exists(), "an idle bridge holds no RAM file to reclaim")
+
+    def test_the_run_found_is_the_one_opened_last_whatever_its_name(self):
+        with tempfile.TemporaryDirectory() as base_name, mock.patch.object(surfaces, "_SHM", Path(base_name)):
+            self.assertIsNone(surfaces.machine())
+            for age, name in enumerate(("mmm", "zzz", "aaa")):
+                run = Surfaces(Path(base_name) / f"nova-wb-{name}")
+                run.directory.mkdir()
+                run.shm_path.touch()
+                if name != "mmm":
+                    run.port_path.touch()
+                os.utime(run.directory, (1000 - age, 1000 - age))
+            self.assertEqual(surfaces.machine().directory.name, "nova-wb-mmm")
+            self.assertEqual(surfaces.bridged().directory.name, "nova-wb-zzz")
 
 
 class CatalogTest(unittest.TestCase):
@@ -739,19 +751,14 @@ class TraceAttachTest(unittest.IsolatedAsyncioTestCase):
         self,
         *,
         formatted: bool,
-        version: int | None = None,
+        version: int = trace.VERSION,
         early: int = 0,
         capacity: int = 16,
     ) -> bytes:
-        """A RAM backend with, or without, a region placed at its start.
-
-        Laid out by the reader's own packer: a header spelled here would
-        be a second copy of the layout under test, right up until a field
-        of it moves.
-        """
+        """A RAM backend with, or without, a region placed at its start."""
         buffer = bytearray(REGION_SIZE)
         if formatted:
-            trace.format_region(
+            trace_region(
                 buffer, 0,
                 rings=1, capacity=capacity, freq_hz=62_500_000, early=early,
                 version=version,

@@ -26,6 +26,7 @@ from novakit.services.workbench.protocol import (
 )
 from novakit.services.workbench.store import FrameWindow, StateStore
 from tests.support import bridge as support
+from tests.support.regions import trace_region
 
 
 def records(count: int, first: int = 100) -> list[trace.Record]:
@@ -696,13 +697,9 @@ class DrainJoinTest(Recorded):
     """
 
     def region(self, count: int) -> bytes:
-        """A formatted region with `count` records in its one ring.
-
-        Written with the reader's own packer, so the fixture cannot
-        drift from the layout it is read back through.
-        """
+        """A formatted region with `count` records in its one ring."""
         buffer = bytearray(REGION_SIZE)
-        trace.format_region(buffer, 0, rings=1, capacity=64, freq_hz=62_500_000)
+        trace_region(buffer, 0, rings=1, capacity=64, freq_hz=62_500_000)
         ring = RING["NOVA_TRACE_HEADER_SIZE"]
         for index, record in enumerate(records(count)):
             at = ring + RING["NOVA_TRACE_RECORDS_OFF"] + index * trace.REC_SIZE

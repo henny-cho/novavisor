@@ -33,7 +33,7 @@ class Released(Exception):
 
 
 class HaltController:
-    """Manages GDB/QMP halt inspection, breakpoints, single-stepping, and state sweeps."""
+    """Manages gdb halt inspection, breakpoints, single-stepping, and state sweeps."""
 
     def __init__(
         self,
@@ -92,7 +92,7 @@ class HaltController:
                 raise RuntimeError("no active session surfaces")
             view = self.session.view
             self.inspector = halt.HaltInspector(
-                surfaces.qmp_path, surfaces.gdb_path, None if view is None else view.symbols
+                surfaces.gdb_path, None if view is None else view.symbols
             )
         return self.inspector
 

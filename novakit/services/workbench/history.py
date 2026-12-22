@@ -152,11 +152,3 @@ class History:
         if ahead < count:
             out += bytes(held[: (count - ahead) * trace.REC_SIZE])
         return out
-
-    def window(self, first: int, last: int) -> list[trace.Record]:
-        """Every retained record with `first` <= ts <= `last`.
-
-        Both ends inclusive: a caller asking about the instant of a mark
-        means to include it.
-        """
-        return trace.unpack_all(self.slice(first, last))

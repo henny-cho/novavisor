@@ -131,38 +131,6 @@ def stride_for(capacity: int) -> int:
     return _RECORDS_OFF + capacity * REC_SIZE
 
 
-def format_region(
-    buffer,
-    offset: int,
-    *,
-    rings: int,
-    capacity: int,
-    freq_hz: int,
-    early: int = 0,
-    magic: int | None = None,
-    version: int | None = None,
-    stride: int | None = None,
-    header_rings: int | None = None,
-) -> None:
-    """Write a region header the way the firmware does.
-
-    The overrides write headers the firmware could not, which the reader must refuse; left alone the
-    fields agree.
-    """
-    _HEADER.pack_into(
-        buffer,
-        offset,
-        MAGIC if magic is None else magic,
-        VERSION if version is None else version,
-        REC_SIZE,
-        stride_for(capacity) if stride is None else stride,
-        rings if header_rings is None else header_rings,
-        capacity,
-        freq_hz,
-        early,
-    )
-
-
 # The image symbol that settles whether a build carries the ring writer.
 # One-sided: present means certainly yes, absent only means this reader
 # cannot tell, since an optimised image inlines every use.
@@ -605,10 +573,6 @@ class TraceReader:
             cursor < head for cursor, head in zip(self._cursor, heads, strict=True)
         )
 
-    def held_losses(self) -> int:
-        """Counted losses no record has been able to carry out yet."""
-        return sum(self._pending) + self._early_pending
-
     def flush_held(self) -> list[Record]:
         """Turn the losses still held for a surviving record into gap records, once the producer is gone.
 
@@ -808,20 +772,24 @@ def summarise(records: list[Record]) -> dict:
     The records themselves stay on the bridge; a batch without a reply omits `command`.
     """
     edges: dict[str, int] = {}
-    last: dict[str, dict] = {}
-    answered: dict | None = None
+    newest: dict[str, Record] = {}
+    answered: Record | None = None
     for record in records:
         entry = events.BY_CODE.get(record.code)
         if entry is None:
             continue
         if entry.reply:
-            answered = decode(record)
+            answered = record
         if not entry.edge:
             continue
         edges[entry.edge] = edges.get(entry.edge, 0) + 1
-        last[entry.edge] = decode(record)
-    summary = {"edges": edges, "last": last, "dropped": dropped_in(records)}
-    return summary if answered is None else summary | {"command": answered}
+        newest[entry.edge] = record
+    summary = {
+        "edges": edges,
+        "last": {edge: decode(record) for edge, record in newest.items()},
+        "dropped": dropped_in(records),
+    }
+    return summary if answered is None else summary | {"command": decode(answered)}
 
 
 def window(

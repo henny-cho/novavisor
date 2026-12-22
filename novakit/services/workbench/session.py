@@ -34,6 +34,8 @@ class Target:
 class Prepared:
     scenario: expect.Scenario
     topology: dict
+    # What the build resolved about the image, or None for a run without one.
+    view: observe.View | None = None
 
 
 def _catalog() -> list[dict]:
@@ -177,7 +179,7 @@ def prepare(target: Target) -> Prepared:
         ),
         **world(view, elf),
     }
-    return Prepared(scenario, topology)
+    return Prepared(scenario, topology, view)
 
 
 def _run_verify(scenario: expect.Scenario, stream, on_step, on_spawn, handlers=None) -> spawn.Run:
@@ -330,10 +332,10 @@ class Session:
                     gdb_path=self.surfaces.gdb_path,
                 )
             self.elf_path = Path(prepared.scenario.elf) if prepared.scenario.elf else None
-            # Before the machine starts: the answers are a file, so the
-            # observer stands by for the first instruction instead of
-            # arriving seconds into the boot it was meant to watch.
-            self.view = image_answers(self.elf_path) if self.elf_path else None
+            # Set before the machine starts, so the observer stands by for
+            # the first instruction instead of arriving seconds into the
+            # boot it was meant to watch.
+            self.view = prepared.view
             try:
                 self._live = self._deps.launch(tuple(command))
             except (Exception, SystemExit) as error:

@@ -124,7 +124,7 @@ class Bridge:
             self._board_numbers,
             self._image_has_tracing,
         )
-        # The H-layer halt controller manages GDB/QMP inspection, breakpoints, and stepping.
+        # The H-layer halt controller manages gdb inspection, breakpoints, and stepping.
         self._halt_service = HaltController(
             self.store,
             self.session,

@@ -9,6 +9,7 @@ from __future__ import annotations
 import struct
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from typing import Protocol
 
 from ...core import config
 from ...image import abi
@@ -341,6 +342,12 @@ class GuestReader:
 # which is what lets a replay answer a question it never recorded.
 
 
+class MemoryReader(Protocol):
+    """Bytes at a physical address, wherever they come from."""
+
+    def read_bytes(self, pa: int, size: int) -> bytes: ...
+
+
 @dataclass(frozen=True)
 class Step:
     """One level of a probe: the table read, the slot, what was in it."""
@@ -404,7 +411,7 @@ class _Walk:
     unbounded costs the reader a gigabyte of reads.
     """
 
-    def __init__(self, reader, fmt: Format, limit: int):
+    def __init__(self, reader: MemoryReader, fmt: Format, limit: int):
         self.reader = reader
         self.fmt = fmt
         self.limit = limit
@@ -428,7 +435,7 @@ class _Walk:
         return struct.unpack(f"<{geometry.entries}Q", raw)
 
 
-def probe(reader, fmt: Format, root: int, address: int) -> Probe:
+def probe(reader: MemoryReader, fmt: Format, root: int, address: int) -> Probe:
     """Follow one address down, the way the hardware would.
 
     One descriptor per level rather than a table: a probe is one path,
@@ -465,7 +472,7 @@ def probe(reader, fmt: Format, root: int, address: int) -> Probe:
     return Probe(address, tuple(steps), geometry.levels[-1], fault="translation")
 
 
-def tree(reader, fmt: Format, root: int, limit: int) -> Tree:
+def tree(reader: MemoryReader, fmt: Format, root: int, limit: int) -> Tree:
     """Everything one root maps, folded into runs."""
     walk = _Walk(reader, fmt, limit)
     nodes = _descend(walk, root, 0, 0)

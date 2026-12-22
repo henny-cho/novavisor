@@ -561,15 +561,12 @@ class ChangedMaskTest(unittest.TestCase):
         self.assertIs(snapshot.changed_mask(3, 4), True)
         self.assertIs(snapshot.changed_mask(3, 3), False)
 
-    def test_the_badge_count_is_the_number_of_leaves(self):
-        """One number the tab shows and the cells must add up to. Counted
-        here because the mask's shape belongs to this module."""
+    def test_only_the_leaves_that_moved_are_named(self):
         before = {"cpu": [{"a": 1, "b": 1}, {"a": 1, "b": 1}]}
         after = {"cpu": [{"a": 2, "b": 1}, {"a": 1, "b": 3}]}
-        self.assertEqual(snapshot.moved_count(snapshot.changed_mask(before, after)), 2)
-        self.assertEqual(snapshot.moved_count({}), 0)
-        self.assertEqual(snapshot.moved_count(True), 1)
-        self.assertEqual(snapshot.moved_count(False), 0)
+        self.assertEqual(
+            snapshot.changed_mask(before, after), {"cpu": {"0": {"a": True}, "1": {"b": True}}}
+        )
 
     def test_a_type_change_is_a_change_not_a_descent(self):
         self.assertIs(snapshot.changed_mask({"a": 1}, [1]), True)

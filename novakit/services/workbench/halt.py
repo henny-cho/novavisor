@@ -1,12 +1,11 @@
 """The H layer: halt-and-inspect over the gdb remote protocol, synchronous and run in an executor.
 
-The gdb connection is the pause: held while the machine is stopped, dropped to let it run. QMP stays
-read-only, since a QMP-stopped machine answers no `vCont` or `Z` packet (QEMU 9/10).
+The gdb connection is the pause: held while the machine is stopped, dropped to let it run. Never QMP's
+`stop`: a machine stopped there answers no `vCont` or `Z` packet (QEMU 9/10).
 """
 
 from __future__ import annotations
 
-import json
 import re
 import socket
 from collections.abc import Callable, Iterable
@@ -34,57 +33,6 @@ INSPECT_REGISTERS = (
     "ELR_EL2",
     "SPSR_EL2",
 )
-
-
-class QmpClient:
-    """Minimal QMP: one line-delimited JSON command at a time.
-
-    Read-only by construction. `stop`/`cont` belong to the gdb stub (see
-    the module docstring); offering them here again would re-create the
-    deadlock this layer was reorganised to remove.
-    """
-
-    def __init__(self, path: Path, timeout: float = 5.0):
-        self._sock = socket.socket(socket.AF_UNIX)
-        self._sock.settimeout(timeout)
-        try:
-            self._sock.connect(str(path))
-            self._reader = self._sock.makefile("r")
-            banner = self._readline()
-            if "QMP" not in banner:
-                raise ConnectionError(f"not a QMP socket: {banner}")
-            self.execute("qmp_capabilities")
-        except BaseException:
-            self._sock.close()
-            raise
-
-    def _readline(self) -> dict:
-        line = self._reader.readline()
-        if not line:
-            # readline() returns '' on EOF and after a socket timeout;
-            # json.loads('') would blur both into a decode error.
-            raise ConnectionError("QMP connection closed")
-        return json.loads(line)
-
-    def execute(self, command: str) -> dict:
-        self._sock.sendall(json.dumps({"execute": command}).encode() + b"\n")
-        while True:
-            reply = self._readline()
-            if "event" in reply:
-                continue  # asynchronous events interleave freely
-            if "error" in reply:
-                raise RuntimeError(f"QMP {command}: {reply['error']}")
-            return reply["return"]
-
-    def status(self) -> str:
-        return str(self.execute("query-status").get("status", "unknown"))
-
-    def running(self) -> bool:
-        return bool(self.execute("query-status").get("running"))
-
-    def close(self) -> None:
-        self._reader.close()
-        self._sock.close()
 
 
 class GdbClient:
@@ -202,10 +150,9 @@ class GdbClient:
 
     # -------- advancing the machine --------
 
-    def cont(self, timeout: float | None = None) -> str | None:
-        """Run until something stops us. None means still running."""
+    def cont(self) -> None:
+        """Let the machine run; the reply comes when something stops it, which may be never."""
         self._send("vCont;c")
-        return self._receive(timeout)
 
     def step(self, thread: str, timeout: float = 5.0) -> str | None:
         """One instruction on one thread.
@@ -306,9 +253,8 @@ class HaltInspector:
     """
 
     def __init__(
-        self, qmp_path: Path, gdb_path: Path, symbols: elfsym.SymbolTable | None = None
+        self, gdb_path: Path, symbols: elfsym.SymbolTable | None = None
     ):
-        self._qmp_path = qmp_path
         self._gdb_path = gdb_path
         self._symbols = symbols
         self._gdb: GdbClient | None = None
@@ -356,13 +302,6 @@ class HaltInspector:
             if gdb.set_breakpoint(where[name]):
                 self._armed[name] = where[name]
         return self.armed
-
-    def status(self) -> str:
-        qmp = QmpClient(self._qmp_path)
-        try:
-            return qmp.status()
-        finally:
-            qmp.close()
 
     def pause(self) -> dict:
         if self._gdb is not None:
@@ -470,7 +409,7 @@ class HaltInspector:
         gdb = self._require()
         self.arm(wanted)
         self._running = True
-        gdb._send("vCont;c")
+        gdb.cont()
 
     def wait(self, timeout: float) -> Stop | None:
         """A slice of waiting. None means the machine is still going."""

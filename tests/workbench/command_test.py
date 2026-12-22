@@ -19,6 +19,7 @@ from novakit.services.surfaces import Surfaces
 from novakit.services.workbench import commands, events, regions, trace
 from novakit.services.workbench.protocol import Phase
 from tests.support import bridge as support
+from tests.support.regions import command_page
 
 _OFFSETS = abi.read_defines(
     abi.COMMAND_RING,
@@ -107,7 +108,7 @@ class Machine:
         self.page_pa = RAM_BASE + commands.PAGE
         raw = bytearray(commands.PAGE * 4)
         if placed:
-            commands.format_page(
+            command_page(
                 raw,
                 commands.PAGE,
                 version=version,

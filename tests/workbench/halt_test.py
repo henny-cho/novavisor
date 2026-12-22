@@ -1,8 +1,7 @@
-"""The H layer's protocol clients against scripted fake servers."""
+"""The H layer's gdb client against scripted fake stubs."""
 
 from __future__ import annotations
 
-import json
 import socket
 import tempfile
 import threading
@@ -100,24 +99,6 @@ def handle_gdb(payload: str, documents: dict[str, str]) -> str | None:
     return ""
 
 
-def serve_qmp(listener: socket.socket, log: list[str], sessions: int = 1) -> None:
-    for _ in range(sessions):
-        connection, _ = listener.accept()
-        connection.settimeout(5)
-        connection.sendall(b'{"QMP": {"version": {}}}\n')
-        reader = connection.makefile("r")
-        for line in reader:
-            request = json.loads(line)
-            log.append(request["execute"])
-            if request["execute"] == "query-status":
-                connection.sendall(
-                    b'{"return": {"running": true, "status": "running"}}\n'
-                )
-            else:
-                connection.sendall(b'{"event": "SOMETHING"}\n{"return": {}}\n')
-        connection.close()
-
-
 def serve_eof(listener: socket.socket) -> None:
     """Accept one client and hang up without sending a byte."""
     connection, _ = listener.accept()
@@ -155,42 +136,9 @@ class GdbClientTest(unittest.TestCase):
                 listener.close()
 
 
-class QmpClientTest(unittest.TestCase):
-    def test_handshake_commands_and_event_skipping(self):
-        with tempfile.TemporaryDirectory(dir="/dev/shm") as directory:
-            path = Path(directory) / "qmp.sock"
-            listener = unix_listener(path)
-            log: list[str] = []
-            thread = threading.Thread(target=serve_qmp, args=(listener, log), daemon=True)
-            thread.start()
-
-            client = halt.QmpClient(path)
-            try:
-                self.assertTrue(client.running())
-                self.assertEqual(client.status(), "running")
-            finally:
-                client.close()
-                listener.close()
-            self.assertEqual(
-                log, ["qmp_capabilities", "query-status", "query-status"]
-            )
-
-
 class DeadPeerTest(unittest.TestCase):
-    """EOF from a dying QEMU must surface as ConnectionError, never as a
-    JSON decode error or an infinite recv loop."""
-
-    def test_qmp_eof_raises_connection_error(self):
-        with tempfile.TemporaryDirectory(dir="/dev/shm") as directory:
-            path = Path(directory) / "qmp.sock"
-            listener = unix_listener(path)
-            thread = threading.Thread(target=serve_eof, args=(listener,), daemon=True)
-            thread.start()
-            try:
-                with self.assertRaises(ConnectionError):
-                    halt.QmpClient(path)
-            finally:
-                listener.close()
+    """EOF from a dying QEMU must surface as ConnectionError, never as an
+    infinite recv loop."""
 
     def test_gdb_eof_raises_connection_error(self):
         with tempfile.TemporaryDirectory(dir="/dev/shm") as directory:
@@ -264,14 +212,8 @@ class AdvanceTest(unittest.TestCase):
         self.assertEqual(self.client.step("01"), "T05thread:01;")
         self.assertIn("vCont;s:01", self.log)
 
-    def test_continue_returns_none_while_the_machine_runs(self):
-        """A continue is answered only when something stops the machine.
-        Silence is the normal case, not a fault — treating it as one
-        would turn every healthy run into an error."""
-        self.assertIsNone(self.client.cont(timeout=0.2))
-
     def test_interrupt_stops_a_running_machine(self):
-        self.assertIsNone(self.client.cont(timeout=0.2))
+        self.client.cont()
         self.assertEqual(self.client.interrupt(), "T02thread:01;")
         self.assertIn("\x03", self.log)
 
@@ -290,7 +232,7 @@ class StopOwnershipTest(unittest.TestCase):
                 target=serve_gdb, args=(listener, log), daemon=True
             ).start()
 
-            inspector = halt.HaltInspector(Path(directory) / "qmp.sock", gdb_path)
+            inspector = halt.HaltInspector(gdb_path)
             try:
                 self.assertFalse(inspector.paused)
                 data = inspector.pause()
@@ -316,7 +258,7 @@ class StopOwnershipTest(unittest.TestCase):
                 target=serve_gdb_then_hang_up, args=(listener,), daemon=True
             ).start()
 
-            inspector = halt.HaltInspector(Path(directory) / "qmp.sock", gdb_path)
+            inspector = halt.HaltInspector(gdb_path)
             try:
                 with self.assertRaises(ConnectionError):
                     inspector.pause()
@@ -328,7 +270,7 @@ class StopOwnershipTest(unittest.TestCase):
         """Attaching is the stop, so every advance needs the held
         connection. Asked on a running machine each must say so rather
         than reach for a socket that was never opened."""
-        inspector = halt.HaltInspector(Path("/nonexistent"), Path("/nonexistent"))
+        inspector = halt.HaltInspector(Path("/nonexistent"))
         self.assertFalse(inspector.paused)
         advances = {
             "step": lambda: inspector.step(1),
@@ -355,9 +297,7 @@ class ArmTest(unittest.TestCase):
         threading.Thread(
             target=serve_gdb, args=(self.listener, self.log), daemon=True
         ).start()
-        self.inspector = halt.HaltInspector(
-            Path(self.directory.name) / "qmp.sock", gdb_path
-        )
+        self.inspector = halt.HaltInspector(gdb_path)
         # Stand in for the per-run symbol resolution; the addresses
         # themselves are covered against the real image elsewhere.
         self.inspector._addresses = {"vgic.bind": 0x4000BB24, "trap": 0x400044D8}
@@ -411,7 +351,7 @@ class ImageStopsTest(unittest.TestCase):
     """A subset or -O3 image lacks some stops; the rest still arm."""
 
     def test_a_missing_stop_leaves_the_others_resolvable(self):
-        inspector = halt.HaltInspector(Path("/nonexistent"), Path("/nonexistent"), image_carrying("trap", "mmio"))
+        inspector = halt.HaltInspector(Path("/nonexistent"), image_carrying("trap", "mmio"))
         self.assertEqual(inspector.addresses(), {"trap": 0x40000000, "mmio": 0x40000004})
 
     def test_the_catalogue_offers_only_what_the_image_carries(self):
@@ -420,7 +360,7 @@ class ImageStopsTest(unittest.TestCase):
         self.assertFalse(any(entry["stop"] for entry in events.catalogue(None)))
 
     def test_arming_a_stop_the_image_lacks_is_refused(self):
-        inspector = halt.HaltInspector(Path("/nonexistent"), Path("/nonexistent"), image_carrying("trap"))
+        inspector = halt.HaltInspector(Path("/nonexistent"), image_carrying("trap"))
         with self.assertRaisesRegex(ValueError, "mmio"):
             inspector.arm(["trap", "mmio"])
 
@@ -506,7 +446,7 @@ class AdvanceModeTest(unittest.TestCase):
         self.addCleanup(listener.close)
         log: list[str] = []
         threading.Thread(target=server, args=(listener, log), daemon=True).start()
-        inspector = halt.HaltInspector(Path(directory.name) / "qmp.sock", gdb_path)
+        inspector = halt.HaltInspector(gdb_path)
         # The stub answers pc as the wire-order hex 1122...88, which decodes
         # little-endian to this.
         inspector._addresses = {"vgic.bind": 0x8877665544332211, "trap": 0x400044D8}

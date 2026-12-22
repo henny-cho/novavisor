@@ -202,7 +202,6 @@ def board_map(
         # slot back to (vm, index) without a table of its own.
         "max_guests": abi.MAX_GUESTS,
         "vcpu_stride": abi.MAX_VCPUS_PER_VM,
-        "dtb_reserve": values["NOVA_GUEST_DTB_SIZE"],
         "blocks": blocks,
         # `direct` comes from the caller because it is not a fact about
         # the board: it is what *this run* can witness, and the board

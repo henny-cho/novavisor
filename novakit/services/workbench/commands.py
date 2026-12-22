@@ -9,7 +9,6 @@ from __future__ import annotations
 import mmap
 import struct
 import threading
-from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -211,42 +210,6 @@ class Op:
     @property
     def args(self) -> tuple[Band, ...]:
         return (self.a, self.b)[: self.words]
-
-
-def format_page(
-    buffer,
-    offset: int = 0,
-    *,
-    period_us: int,
-    ops: Sequence[Op] = (),
-    magic: int = MAGIC,
-    version: int = VERSION,
-    record_size: int = REC_SIZE,
-    slots: int = SLOTS,
-    row_size: int = OPS_ROW,
-) -> None:
-    """Lay out a command page as EL2 does, for anything standing in for a machine.
-
-    The overridable arguments are what a page can be wrong about, which `Writer` must refuse.
-    """
-    _HEADER.pack_into(
-        buffer, offset, magic, version, record_size, slots, period_us, len(ops), row_size
-    )
-    for index, op in enumerate(ops):
-        _ROW.pack_into(
-            buffer,
-            offset + _OPS_OFF + index * OPS_ROW,
-            op.code,
-            op.words,
-            op.a.kind,
-            op.b.kind,
-            op.a.lo,
-            op.a.hi,
-            op.a.default,
-            op.b.lo,
-            op.b.hi,
-            op.b.default,
-        )
 
 
 class Full(RuntimeError):
