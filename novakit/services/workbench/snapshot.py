@@ -15,6 +15,7 @@ from typing import Protocol
 
 from ...image import abi, elfsym, observe
 from .observations import OBSERVATIONS, PUBLISH_HZ, Obs, available_observations
+from .regions import NOT_YET, LayoutMismatch, NotYet, ram_file
 
 _U32 = elfsym.TypeInfo("uint", 4)
 _U64 = elfsym.TypeInfo("uint", 8)
@@ -169,7 +170,7 @@ class MemoryReader(Protocol):
 class ElfRamProvider:
     """Decode firmware globals straight out of the shared RAM file, reading a PA at `pa - ram_base`.
 
-    Raises `ValueError` for a backend too small for what it observes; holds no ELF open past construction.
+    Raises `NotYet` while the RAM file is too small for what it observes; holds no ELF open past construction.
     """
 
     # Addresses are read as they are, so there is no window to land in
@@ -185,8 +186,6 @@ class ElfRamProvider:
         self._symbols = image.symbols
         self.regimes = image.walk
         self.observations = available_observations(image)
-        with ram_path.open("rb") as backing:
-            self._ram = mmap.mmap(backing.fileno(), 0, prot=mmap.PROT_READ)
         highest = max(
             entry.address + entry.size
             for entry in (*self._resolved.values(), *self.regimes.values())
@@ -196,9 +195,8 @@ class ElfRamProvider:
         for obs in OBSERVATIONS:
             if obs.pa is not None:
                 highest = max(highest, obs.pa + PAGE_LAYOUTS[obs.layout].size)
-        if len(self._ram) < highest - self._base:
-            self.close()
-            raise ValueError("RAM backend is smaller than the observed image")
+        with ram_file(ram_path, highest - self._base) as backing:
+            self._ram = mmap.mmap(backing.fileno(), 0, prot=mmap.PROT_READ)
 
     def read(self, obs: Obs, *, live: bool = True, since: int | None = None) -> Reading:
         # This provider reads the address either way: there is no
@@ -283,15 +281,6 @@ def moved_count(mask) -> int:
     return sum(moved_count(inner) for inner in mask.values())
 
 
-def image_symbols(provider) -> elfsym.SymbolTable | None:
-    """The symbol table behind a provider, if it has one.
-
-    A scripted provider has no image, and a capability question it
-    cannot answer is unknown rather than no.
-    """
-    return getattr(provider, "symbols", None)
-
-
 class TelemetryProvider:
     """Decode firmware globals out of the published telemetry region, composed over a `MemoryReader`.
 
@@ -309,13 +298,17 @@ class TelemetryProvider:
         base = view.symbols.extent_of(TELEMETRY_REGION)[0]
         header = inner.read_bytes(base, _TLM["NOVA_TLM_HEADER_SIZE"])
         if _u64(header, _TLM["NOVA_TLM_MAGIC_OFF"]) != _TLM["NOVA_TLM_MAGIC"]:
-            raise NotPublishedYet("the firmware has not opened its region yet")
+            raise NotYet("the firmware has not opened its region yet")
         version = _u32(header, _TLM["NOVA_TLM_VERSION_OFF"])
         if version != _TLM["NOVA_TLM_VERSION"]:
-            raise ValueError(f"telemetry region version {version}, this reader speaks {_TLM['NOVA_TLM_VERSION']}")
+            raise LayoutMismatch(
+                f"telemetry region version {version}, this reader speaks {_TLM['NOVA_TLM_VERSION']}"
+            )
         stride = _u32(header, _TLM["NOVA_TLM_DESCSIZE_OFF"])
         if stride != _TLM["NOVA_TLM_DESC_SIZE"]:
-            raise ValueError(f"telemetry descriptor stride {stride}, this reader expects {_TLM['NOVA_TLM_DESC_SIZE']}")
+            raise LayoutMismatch(
+                f"telemetry descriptor stride {stride}, this reader expects {_TLM['NOVA_TLM_DESC_SIZE']}"
+            )
         self.period_us = _u32(header, _TLM["NOVA_TLM_PERIOD_OFF"])
         # The manifest's rates were checked against the period read from
         # the source; this is the period the machine actually runs. An
@@ -323,12 +316,12 @@ class TelemetryProvider:
         # sampled by a manifest describing a different machine.
         declared = round(1_000_000 / PUBLISH_HZ)
         if self.period_us != declared:
-            raise ValueError(
+            raise LayoutMismatch(
                 f"telemetry period {self.period_us} us, the manifest was checked against {declared} us"
             )
         self.budget = _u32(header, _TLM["NOVA_TLM_BUDGET_OFF"])
         if not self.budget:
-            raise ValueError("telemetry budget is zero; the publisher would never advance")
+            raise LayoutMismatch("telemetry budget is zero; the publisher would never advance")
         self.bytes_published = _u32(header, _TLM["NOVA_TLM_BYTES_OFF"])
         # How old a published value can be: one round of budget-limited turns revisits
         # every slot. Derived, because both terms move with the firmware.
@@ -362,7 +355,7 @@ class TelemetryProvider:
             else:
                 self._slot[obs.topic] = index
         if missing:
-            raise ValueError("the firmware publishes no slot for: " + ", ".join(sorted(set(missing))))
+            raise LayoutMismatch("the firmware publishes no slot for: " + ", ".join(sorted(set(missing))))
 
     def read(self, obs: Obs, *, live: bool = True, since: int | None = None) -> Reading:
         # Guest memory, which the firmware does not publish and could
@@ -380,7 +373,7 @@ class TelemetryProvider:
         descriptor = self._inner.read_bytes(at, _TLM["NOVA_TLM_DESC_SIZE"])
         before = _u64(descriptor, _TLM["NOVA_TLM_DESC_SEQ_OFF"])
         if before == 0:
-            raise NotPublishedYet(f"{obs.topic}: the publisher has not copied it yet")
+            raise NotYet(f"{obs.topic}: the publisher has not copied it yet")
         if before % 2:
             raise elfsym.TornRead(f"{obs.topic}: the publisher is inside the window")
         # Compared with this caller's cursor, not the last reader's, so one reader's
@@ -417,15 +410,6 @@ class TelemetryProvider:
 
     def close(self) -> None:
         self._inner.close()
-
-
-class NotPublishedYet(Exception):
-    """The firmware has not opened its region, or not copied this topic into it: wait and retry, where a fault ends
-    the run's S layer."""
-
-
-# The reading is not there at this instant: look again.
-NOT_YET = (NotPublishedYet, elfsym.TornRead)
 
 
 def open_provider(
@@ -506,7 +490,7 @@ class SnapshotPoller:
         for obs in self._observations:
             try:
                 reading = self._provider.read(obs, live=False)
-            except elfsym.TornRead:
+            except NOT_YET:
                 continue
             self._last[obs.topic] = reading.value
             values.append((obs, reading.value))

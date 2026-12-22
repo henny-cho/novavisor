@@ -11,7 +11,7 @@ from typing import NamedTuple
 from unittest import mock
 
 from novakit.core import board, config
-from novakit.image import abi, elfsym
+from novakit.image import abi, elfsym, observe
 from novakit.services import (
     artifacts,
     expect,
@@ -1021,7 +1021,7 @@ class ObservationStepTest(unittest.TestCase):
                     raise elfsym.TornRead("publisher is inside the window")
                 return {"state": "translate"}
 
-        poll = steps.observe_handler(Machine())(
+        poll = steps.handlers_for(Machine())["observe"](
             {"observe": "smmu.stream", "equals": {"state": "translate"}}
         )
 
@@ -1093,21 +1093,19 @@ class TerminalCommandTest(unittest.TestCase):
 
         machine = steps.Machine(Path("image.elf"), Path("guest-ram"))
         slept = []
-        with mock.patch.object(machine, "provider"), \
-                mock.patch.object(steps, "image_symbols", return_value=elfsym.SymbolTable({})):
+        with mock.patch.object(machine, "view", return_value=observe.View({}, elfsym.SymbolTable({}))):
             answer, said = steps.carry_out(machine, "stop 0", 1.0, slept.append)
 
         self.assertEqual((answer, said), ("", "this image publishes no command page"))
         self.assertFalse(slept)
 
     def test_waiting_out_a_ring_that_never_appears_says_so(self):
-        from novakit.services.workbench import commands as ring
-        from novakit.services.workbench import steps
+        from novakit.services.workbench import regions, steps
 
         class Silent:
             @staticmethod
             def writer():
-                raise ring.NotYetFormatted("no command ring on this page")
+                raise regions.NotYet("no command ring on this page")
 
         slept = []
         answer, said = steps.carry_out(Silent, "stop 0", 0.4, slept.append)

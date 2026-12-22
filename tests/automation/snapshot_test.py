@@ -12,9 +12,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from novakit.image import observe
-from novakit.services import artifacts, report
-from novakit.services.workbench import steps
+from novakit.image import elfsym, observe
+from novakit.services import artifacts, expect, report
+from novakit.services.workbench import regions, steps
 
 
 class CopyImageTest(unittest.TestCase):
@@ -164,14 +164,34 @@ class SnapshotTest(unittest.TestCase):
 
 
 class WaitingTest(unittest.TestCase):
-    """Which absences a step waits through, and which it reports at once."""
+    """What every kind of step makes of a machine that cannot answer it, whichever reader said so."""
+
+    STEPS = {
+        "observe": ({"observe": "sched.cpu"}, "reading"),
+        "event": ({"event": "smmu.attach"}, "after_anchor"),
+        "command": ({"command": "stop 0"}, "writer"),
+        "walk": ({"walk": "el2.s1", "address": "0x0"}, "walk"),
+    }
+
+    def outcomes(self, error: Exception) -> dict[str, object]:
+        found = {}
+        for name, (step, asked) in self.STEPS.items():
+            machine = mock.Mock(**{f"{asked}.side_effect": error})
+            found[name] = steps.handlers_for(machine)[name](step)()
+        return found
+
+    def test_a_machine_not_there_yet_is_waited_for(self):
+        for error in (regions.NotYet("no ring"), elfsym.TornRead("mid-copy")):
+            for name, outcome in self.outcomes(error).items():
+                self.assertEqual((outcome.done, outcome.error), (False, ""), name)
+
+    def test_a_layout_no_wait_would_change_fails_at_once(self):
+        said = self.outcomes(regions.LayoutMismatch("version 9"))
+        self.assertEqual(said, dict.fromkeys(self.STEPS, expect.step_failed("version 9")))
 
     def test_a_stale_view_is_not_something_to_wait_for(self):
         """Every Stale says "rebuild", so no amount of polling makes it true."""
-        self.assertNotIn(observe.Stale, steps.NOT_YET)
-
-    def test_a_surface_the_run_has_not_placed_yet_is(self):
-        self.assertIn(FileNotFoundError, steps.NOT_YET)
+        self.assertFalse(issubclass(observe.Stale, regions.NOT_YET))
 
 
 if __name__ == "__main__":

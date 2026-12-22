@@ -430,6 +430,7 @@ Bridge modules (`novakit/services/workbench/`):
 | `static.py` | pure static-file resolution for the UI |
 | `observations.py` | **half the observation manifest**: how each topic is sampled and spelled (see below) |
 | `derive.py` | firmware bit encodings turned into what they mean, once, before the wire |
+| `regions.py` | opening the guest RAM file, and the two answers a region in it can give besides its content: not yet, or laid out in a way this build does not read |
 | `snapshot.py` | `SnapshotProvider` seam, `ElfRamProvider`, `SnapshotPoller`, hand-declared guest-page layouts |
 | `poller.py` | the poll loop: publishes S-layer snapshots and keeps the observation and memory-map state |
 | `halt.py` | `QmpClient` (read-only), `GdbClient` (RSP), `HaltInspector` |

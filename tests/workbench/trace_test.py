@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 from novakit.image import abi
-from novakit.services.workbench import commands, events, trace
+from novakit.services.workbench import commands, events, regions, trace
 
 L = abi.read_defines(
     abi.TRACE_RING,
@@ -105,18 +105,17 @@ class GeometryTest(unittest.TestCase):
         self.assertEqual(reader.geometry.freq_hz, 62_500_000)
 
 
-    def test_a_wrong_magic_is_refused_not_decoded(self):
-        """Decoding anyway would turn a version skew into events that
-        look plausible and are not."""
+    def test_a_region_without_its_magic_is_not_placed_yet(self):
+        """The magic is written last, so bytes under another one are nobody's yet."""
         region = Region(magic=0xDEAD)
         self.addCleanup(region.cleanup)
-        with self.assertRaises(trace.NotFormatted):
+        with self.assertRaises(regions.NotYet):
             region.reader()
 
     def test_a_future_version_is_refused(self):
         region = Region(version=trace.VERSION + 1)
         self.addCleanup(region.cleanup)
-        with self.assertRaises(trace.NotFormatted):
+        with self.assertRaises(regions.LayoutMismatch):
             region.reader()
 
     def test_a_ring_count_past_the_abi_ceiling_is_refused(self):
@@ -125,7 +124,7 @@ class GeometryTest(unittest.TestCase):
         it can still hold that number to."""
         region = Region(header_rings=trace.MAX_RINGS + 1)
         self.addCleanup(region.cleanup)
-        with self.assertRaises(trace.NotFormatted):
+        with self.assertRaises(regions.LayoutMismatch):
             region.reader()
 
     def test_a_stride_that_disagrees_with_the_capacity_is_refused(self):
@@ -135,14 +134,14 @@ class GeometryTest(unittest.TestCase):
         present, all decodable, and all wrong."""
         region = Region(stride=trace.stride_for(CAPACITY) + 32)
         self.addCleanup(region.cleanup)
-        with self.assertRaises(trace.NotFormatted):
+        with self.assertRaises(regions.LayoutMismatch):
             region.reader()
 
-    def test_a_short_backend_is_refused(self):
+    def test_a_short_backend_is_a_launch_in_progress(self):
         region = Region()
         self.addCleanup(region.cleanup)
         region.path.write_bytes(bytes(64))
-        with self.assertRaises(trace.NotFormatted):
+        with self.assertRaises(regions.NotYet):
             trace.TraceReader(region.path, RAM_BASE, TRACE_PA, REGION_SIZE)
 
 

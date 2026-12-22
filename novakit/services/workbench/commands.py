@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...image import abi
+from .regions import LayoutMismatch, NotYet, ram_file
 
 _OP_PREFIX = "NOVA_CMD_OP_"
 _RESULT_PREFIX = "NOVA_CMD_RESULT_"
@@ -95,6 +96,15 @@ _LAYOUT = abi.read_defines(
         "NOVA_CMD_OPS_OFF",
         "NOVA_CMD_OPS_CAP",
         "NOVA_CMD_OPS_ROW",
+        "NOVA_CMD_ROW_OP_OFF",
+        "NOVA_CMD_ROW_WORDS_OFF",
+        "NOVA_CMD_ROW_AKIND_OFF",
+        "NOVA_CMD_ROW_BKIND_OFF",
+        "NOVA_CMD_ROW_A_OFF",
+        "NOVA_CMD_ROW_B_OFF",
+        "NOVA_CMD_REC_OP_OFF",
+        "NOVA_CMD_REC_A_OFF",
+        "NOVA_CMD_REC_B_OFF",
     ],
 )
 MAGIC = _LAYOUT["NOVA_CMD_MAGIC"]
@@ -115,39 +125,45 @@ _OPS_OFF = _LAYOUT["NOVA_CMD_OPS_OFF"]
 OPS_CAP = _LAYOUT["NOVA_CMD_OPS_CAP"]
 OPS_ROW = _LAYOUT["NOVA_CMD_OPS_ROW"]
 
-# Page header, one op row, one command. All fixed by the ABI header the
-# firmware compiles against; these strings only spell its fields.
+# Page header, one op row, one command, each field where the ABI header puts it.
 _WORD = "Q"  # one command word, at the width the record declares
-_HEADER = struct.Struct("<QIIIIII")
-_ROW = struct.Struct("<HBBB3x6I")
-_RECORD = struct.Struct("<" + _WORD * 3)
-_INDEX = struct.Struct("<" + _WORD)
-# The struct spellings above must match the ABI layout: a grown record would be packed
-# short over a stale tail, and an inserted header field would shift every read after it.
-if _RECORD.size != REC_SIZE:
-    raise SystemExit(f"command record is {REC_SIZE} bytes; this packs {_RECORD.size}")
-if _ROW.size != OPS_ROW:
-    raise SystemExit(f"command op row is {OPS_ROW} bytes; this packs {_ROW.size}")
-if _OPS_OFF + OPS_CAP * OPS_ROW != _RECORDS_OFF:
-    raise SystemExit("command page: the op rows do not end where the records begin")
-_HEADER_FIELDS = (
-    "NOVA_CMD_MAGIC_OFF",
-    "NOVA_CMD_VERSION_OFF",
-    "NOVA_CMD_RECSIZE_OFF",
-    "NOVA_CMD_SLOTS_OFF",
-    "NOVA_CMD_PERIOD_OFF",
-    "NOVA_CMD_NROWS_OFF",
-    "NOVA_CMD_ROWSZ_OFF",
+_HEADER = abi.struct_of(
+    _LAYOUT,
+    (
+        ("NOVA_CMD_MAGIC_OFF", "Q"),
+        ("NOVA_CMD_VERSION_OFF", "I"),
+        ("NOVA_CMD_RECSIZE_OFF", "I"),
+        ("NOVA_CMD_SLOTS_OFF", "I"),
+        ("NOVA_CMD_PERIOD_OFF", "I"),
+        ("NOVA_CMD_NROWS_OFF", "I"),
+        ("NOVA_CMD_ROWSZ_OFF", "I"),
+    ),
+    _WIDX_OFF,
 )
-_packed = 0
-for _name, _size in zip(_HEADER_FIELDS, (8, *(4,) * 6), strict=True):
-    if _LAYOUT[_name] != _packed:
-        raise SystemExit(
-            f"command header: {_name} is {_LAYOUT[_name]:#x}; this reader has it at {_packed:#x}"
-        )
-    _packed += _size
-if _packed != _HEADER.size:
-    raise SystemExit(f"command header packs {_HEADER.size} bytes over {_packed} of fields")
+_ROW = abi.struct_of(
+    _LAYOUT,
+    (
+        ("NOVA_CMD_ROW_OP_OFF", "H"),
+        ("NOVA_CMD_ROW_WORDS_OFF", "B"),
+        ("NOVA_CMD_ROW_AKIND_OFF", "B"),
+        ("NOVA_CMD_ROW_BKIND_OFF", "B"),
+        ("NOVA_CMD_ROW_A_OFF", "3I"),
+        ("NOVA_CMD_ROW_B_OFF", "3I"),
+    ),
+    OPS_ROW,
+)
+_RECORD = abi.struct_of(
+    _LAYOUT,
+    (
+        ("NOVA_CMD_REC_OP_OFF", _WORD),
+        ("NOVA_CMD_REC_A_OFF", _WORD),
+        ("NOVA_CMD_REC_B_OFF", _WORD),
+    ),
+    REC_SIZE,
+)
+_INDEX = struct.Struct("<" + _WORD)
+if _OPS_OFF + OPS_CAP * OPS_ROW != _RECORDS_OFF:
+    raise ValueError("command page: the op rows do not end where the records begin")
 _WORD_MAX = (1 << (8 * struct.calcsize(_WORD))) - 1
 
 
@@ -232,18 +248,6 @@ def format_page(
             op.b.default,
         )
 
-class NotFormatted(RuntimeError):
-    """The page carries no ring this writer understands.
-
-    A wrong version or geometry means the firmware and this file
-    disagree about the layout, and writing anyway would put
-    plausible-looking rubbish where commands go.
-    """
-
-
-class NotYetFormatted(NotFormatted):
-    """No ring placed here yet; right after launch that is a boot in progress, so asking again may succeed."""
-
 
 class Full(RuntimeError):
     """The ring had no slot; the command was not delivered.
@@ -297,10 +301,10 @@ class Writer:
             # What the image says the object really is. The mapping has
             # to be the whole of it and no more: a global that outgrew
             # its page would put whatever follows it inside the window.
-            raise NotFormatted(f"command page is {page_bytes} bytes, expected {PAGE}")
+            raise LayoutMismatch(f"command page is {page_bytes} bytes, expected {PAGE}")
         if offset < 0 or offset % mmap.ALLOCATIONGRANULARITY:
-            raise NotFormatted(f"command page at {page_pa:#x} is not on a mapping boundary")
-        with Path(ram_path).open("r+b") as backing:
+            raise LayoutMismatch(f"command page at {page_pa:#x} is not on a mapping boundary")
+        with ram_file(ram_path, offset + PAGE, "r+b") as backing:
             self._window = mmap.mmap(
                 backing.fileno(), PAGE, offset=offset, access=mmap.ACCESS_WRITE
             )
@@ -317,17 +321,17 @@ class Writer:
         if magic != MAGIC:
             # The magic is written last, so its absence says only that
             # nobody has finished placing a ring here.
-            raise NotYetFormatted(f"no command ring on this page (magic {magic:#x})")
+            raise NotYet(f"no command ring on this page (magic {magic:#x})")
         if version != VERSION:
-            raise NotFormatted(f"command ring version {version}, expected {VERSION}")
+            raise LayoutMismatch(f"command ring version {version}, expected {VERSION}")
         if record_size != REC_SIZE:
-            raise NotFormatted(f"command record is {record_size} bytes, expected {REC_SIZE}")
+            raise LayoutMismatch(f"command record is {record_size} bytes, expected {REC_SIZE}")
         if slots != SLOTS:
-            raise NotFormatted(f"command ring has {slots} slots, expected {SLOTS}")
+            raise LayoutMismatch(f"command ring has {slots} slots, expected {SLOTS}")
         if row_size != OPS_ROW:
-            raise NotFormatted(f"command op row is {row_size} bytes, expected {OPS_ROW}")
+            raise LayoutMismatch(f"command op row is {row_size} bytes, expected {OPS_ROW}")
         if rows > OPS_CAP:
-            raise NotFormatted(f"command page claims {rows} op rows over {OPS_CAP}")
+            raise LayoutMismatch(f"command page claims {rows} op rows over {OPS_CAP}")
         return Geometry(slots=slots, period_us=period_us, ops=self._read_ops(rows))
 
     def _read_ops(self, rows: int) -> tuple[Op, ...]:

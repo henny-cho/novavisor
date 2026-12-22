@@ -19,6 +19,7 @@ from pathlib import Path
 
 from ...image import abi
 from . import commands, events
+from .regions import LayoutMismatch, NotYet, ram_file
 
 _LAYOUT = abi.read_defines(
     abi.TRACE_RING,
@@ -26,10 +27,23 @@ _LAYOUT = abi.read_defines(
         "NOVA_TRACE_MAGIC",
         "NOVA_TRACE_VERSION",
         "NOVA_TRACE_HEADER_SIZE",
+        "NOVA_TRACE_MAGIC_OFF",
+        "NOVA_TRACE_VERSION_OFF",
+        "NOVA_TRACE_RECSIZE_OFF",
+        "NOVA_TRACE_STRIDE_OFF",
+        "NOVA_TRACE_RINGS_OFF",
+        "NOVA_TRACE_CAP_OFF",
+        "NOVA_TRACE_FREQ_OFF",
+        "NOVA_TRACE_EARLY_OFF",
         "NOVA_TRACE_HEAD_OFF",
         "NOVA_TRACE_RECORDS_OFF",
         "NOVA_TRACE_REC_SIZE",
         "NOVA_TRACE_TS_OFF",
+        "NOVA_TRACE_TYPE_OFF",
+        "NOVA_TRACE_CPU_OFF",
+        "NOVA_TRACE_A_OFF",
+        "NOVA_TRACE_B_OFF",
+        "NOVA_TRACE_C_OFF",
         "NOVA_TRACE_MAX_RINGS",
         "NOVA_TRACE_HORIZON_MS",
         "NOVA_TRACE_PAIR_SHIFT",
@@ -76,18 +90,35 @@ _RATE_SLICES = 10
 # rather than wraps.
 _MAX_COUNT = 0xFFFF_FFFF
 
-# Region header, then one record. Both fixed by the ABI header the
-# firmware compiles against; these strings only spell its fields.
-_HEADER = struct.Struct("<QIIIIIII")
-_RECORD = struct.Struct("<QHBBIQQ")
+# Region header, then one record, each field where the ABI header puts it.
+_HEADER = abi.struct_of(
+    _LAYOUT,
+    (
+        ("NOVA_TRACE_MAGIC_OFF", "Q"),
+        ("NOVA_TRACE_VERSION_OFF", "I"),
+        ("NOVA_TRACE_RECSIZE_OFF", "I"),
+        ("NOVA_TRACE_STRIDE_OFF", "I"),
+        ("NOVA_TRACE_RINGS_OFF", "I"),
+        ("NOVA_TRACE_CAP_OFF", "I"),
+        ("NOVA_TRACE_FREQ_OFF", "I"),
+        ("NOVA_TRACE_EARLY_OFF", "I"),
+    ),
+    _HEADER_SIZE,
+)
+_RECORD = abi.struct_of(
+    _LAYOUT,
+    (
+        ("NOVA_TRACE_TS_OFF", "Q"),
+        ("NOVA_TRACE_TYPE_OFF", "H"),
+        ("NOVA_TRACE_CPU_OFF", "B"),
+        ("NOVA_TRACE_A_OFF", "I"),
+        ("NOVA_TRACE_B_OFF", "Q"),
+        ("NOVA_TRACE_C_OFF", "Q"),
+    ),
+    REC_SIZE,
+)
 _TS = struct.Struct("<Q")
 _TS_OFF = _LAYOUT["NOVA_TRACE_TS_OFF"]
-# The spelling above and the size the ABI declares are two statements of
-# one layout, and untied they part silently — a field added to the
-# record would leave this reading each slot at the wrong stride and
-# decoding neighbours as events.
-if _RECORD.size != REC_SIZE:
-    raise SystemExit(f"trace record is {REC_SIZE} bytes; this reads {_RECORD.size}")
 
 
 def stride_for(capacity: int) -> int:
@@ -132,19 +163,6 @@ def format_region(
     )
 
 
-class NotFormatted(RuntimeError):
-    """The region carries no ring this reader understands.
-
-    Raised rather than papered over: a wrong version or geometry means
-    the firmware and this file disagree about the layout, and decoding
-    anyway would turn that into plausible-looking events.
-    """
-
-
-class NotYetFormatted(NotFormatted):
-    """Nothing placed here yet, or the backend is still short: a launch in progress, worth asking again."""
-
-
 # The image symbol that settles whether a build carries the ring writer.
 # One-sided: present means certainly yes, absent only means this reader
 # cannot tell, since an optimised image inlines every use.
@@ -174,7 +192,7 @@ class Record:
 def pack_into(buffer, offset: int, record: Record) -> None:
     """Write a record back in the firmware's own layout, the form every holder of many records keeps."""
     _RECORD.pack_into(
-        buffer, offset, record.ts, record.code, record.cpu, 0, record.a, record.b, record.c
+        buffer, offset, record.ts, record.code, record.cpu, record.a, record.b, record.c
     )
 
 
@@ -188,7 +206,7 @@ def timestamp_at(buffer, offset: int) -> int:
 
 
 def unpack_from(buffer, offset: int) -> Record:
-    ts, code, cpu, _flags, a, b, c = _RECORD.unpack_from(buffer, offset)
+    ts, code, cpu, a, b, c = _RECORD.unpack_from(buffer, offset)
     return Record(ts, code, cpu, a, b, c)
 
 
@@ -196,7 +214,7 @@ def unpack_all(packed: bytes) -> list[Record]:
     """Every record in a packed run, in the order it was written."""
     return [
         Record(ts, code, cpu, a, b, c)
-        for ts, code, cpu, _flags, a, b, c in _RECORD.iter_unpack(packed)
+        for ts, code, cpu, a, b, c in _RECORD.iter_unpack(packed)
     ]
 
 
@@ -366,13 +384,9 @@ class TraceReader:
     def __init__(self, ram_path: Path, ram_base: int, trace_pa: int, region_size: int):
         self._offset = trace_pa - ram_base
         self._region_size = region_size
-        with Path(ram_path).open("rb") as backing:
+        with ram_file(ram_path, self._offset + region_size) as backing:
             self._ram = mmap.mmap(backing.fileno(), 0, prot=mmap.PROT_READ)
         try:
-            if len(self._ram) < self._offset + region_size:
-                # QEMU sizes the backend as it comes up, so a short file
-                # is a launch in progress, not a machine without room.
-                raise NotYetFormatted("RAM backend is smaller than the trace region")
             self.geometry = self._read_geometry()
         except BaseException:
             self._ram.close()
@@ -394,28 +408,26 @@ class TraceReader:
             # The magic is written last, so its absence says only that
             # nobody has finished placing a region here. Stale bytes
             # from a previous boot read the same way and mean the same.
-            raise NotYetFormatted(f"no trace region at {self._offset:#x} (magic {magic:#x})")
+            raise NotYet(f"no trace region at {self._offset:#x} (magic {magic:#x})")
         if version != VERSION:
-            raise NotFormatted(f"trace region version {version}, expected {VERSION}")
+            raise LayoutMismatch(f"trace region version {version}, expected {VERSION}")
         if record_size != REC_SIZE:
-            raise NotFormatted(f"trace record is {record_size} bytes, expected {REC_SIZE}")
+            raise LayoutMismatch(f"trace record is {record_size} bytes, expected {REC_SIZE}")
         # The depth is the region divided by the ring count, so it
         # arrives here and nowhere else — there is no constant left to
         # check it against, which makes vetting it this reader's job.
         # Every number below is one it is about to index with.
         if not 1 <= rings <= MAX_RINGS:
-            raise NotFormatted(f"trace region declares {rings} rings, expected 1..{MAX_RINGS}")
+            raise LayoutMismatch(f"trace region declares {rings} rings, expected 1..{MAX_RINGS}")
         if capacity < 1 or capacity & (capacity - 1):
-            raise NotFormatted(f"trace ring capacity {capacity} is not a power of two")
+            raise LayoutMismatch(f"trace ring capacity {capacity} is not a power of two")
         if stride != stride_for(capacity):
-            raise NotFormatted(f"trace stride {stride} disagrees with capacity {capacity}")
+            raise LayoutMismatch(f"trace stride {stride} disagrees with capacity {capacity}")
         if _HEADER_SIZE + rings * stride > self._region_size:
-            raise NotFormatted(f"{rings} rings of {capacity} do not fit {self._region_size} bytes")
+            raise LayoutMismatch(f"{rings} rings of {capacity} do not fit {self._region_size} bytes")
         return Geometry(rings, capacity, stride, freq, early)
 
     def _record(self, at: int) -> Record:
-        # The reserved byte is unpacked and dropped: it belongs to the
-        # layout, not to the event.
         return unpack_from(self._ram, at)
 
     def _head(self, ring: int) -> int:
@@ -834,7 +846,7 @@ def window(
         "c": [],
     }
     count = 0
-    for ts, code, cpu, _flags, a, b, c in _RECORD.iter_unpack(packed):
+    for ts, code, cpu, a, b, c in _RECORD.iter_unpack(packed):
         entry = events.BY_CODE.get(code)
         if wanted and (entry is None or entry.id not in wanted):
             continue
@@ -920,7 +932,7 @@ def report(shm_path: Path, ram_base: int, trace_pa: int, region_size: int, limit
     """
     try:
         reader = TraceReader(shm_path, ram_base, trace_pa, region_size)
-    except (NotFormatted, OSError) as error:
+    except (NotYet, LayoutMismatch, OSError) as error:
         print(f"[workbench] trace: {error}", file=sys.stderr)
         return 1
     try:

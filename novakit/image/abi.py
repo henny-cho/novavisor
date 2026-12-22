@@ -9,7 +9,9 @@ from __future__ import annotations
 import ast
 import operator
 import re
+import struct
 import sys
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..core.config import REPO, component_dir
@@ -88,6 +90,26 @@ def read_defines(path: Path, wanted: list[str]) -> dict[str, int]:
     if missing:
         raise ValueError(f"{', '.join(missing)} not found in {path}")
     return {name: values[name] for name in wanted}
+
+
+def struct_of(
+    layout: Mapping[str, int], fields: Sequence[tuple[str, str]], size: int
+) -> struct.Struct:
+    """A little-endian struct with each `(offset name, format)` where `layout` puts it, padded to `size`.
+
+    The offsets are the header's and only the widths are spelled here; fields that overlap, leave the
+    order given or run past `size` raise ValueError.
+    """
+    spelled, at = "<", 0
+    for name, form in fields:
+        offset = layout[name]
+        if offset < at:
+            raise ValueError(f"{name} is at {offset:#x}; the field listed before it ends at {at:#x}")
+        spelled += f"{offset - at}x{form}"
+        at = offset + struct.calcsize("<" + form)
+    if at > size:
+        raise ValueError(f"the fields end at {at:#x}, past the {size:#x} bytes declared")
+    return struct.Struct(f"{spelled}{size - at}x")
 
 
 def read_define(path: Path, name: str) -> int:

@@ -11,7 +11,8 @@ from dataclasses import dataclass
 from ...image import abi, elfsym, observe
 from . import translation
 from .observations import EL1_BANKS, OBSERVATIONS
-from .snapshot import NOT_YET, Reading, settled
+from .regions import NOT_YET
+from .snapshot import Reading, settled
 
 # vCPU slots are flat: a VM owns a fixed stride of them, so a slot names
 # its VM by division rather than by a table this file would keep.

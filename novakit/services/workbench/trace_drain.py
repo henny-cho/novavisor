@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from . import trace
 from .protocol import Kind, LifeEvent, Phase, Src, Topic
+from .regions import LayoutMismatch, NotYet
 
 if TYPE_CHECKING:
     from .history import History
@@ -59,7 +60,9 @@ class TraceDrain:
         self._image_has_tracing = image_has_tracing_fn
 
         self.tracer: trace.TraceReader | None = None
+        # The run the history and the ledger hold, and the run whose rings broke.
         self.tracer_run: int | None = None
+        self.failed_run: int | None = None
         self.ledger = trace.RunLedger()
         self.budget: trace.Budget | None = None
         self.drain_limit = TRACE_DRAIN_FLOOR
@@ -70,12 +73,22 @@ class TraceDrain:
         return self._get_history()
 
     def drop(self) -> None:
+        """Let go of the rings; the records they gave stay until the next run."""
+        if self.tracer is not None:
+            self._close()
+            self.set_trace_state("inactive" if self.session.phase is Phase.RUNNING else "")
+
+    def fail(self, error: Exception) -> None:
+        """End this run's trace where its rings stopped reading."""
+        self.failed_run = self.session.run_id
+        self._close()
+        self.set_trace_state("failed", reason=str(error))
+
+    def _close(self) -> None:
         tracer, self.tracer = self.tracer, None
-        self.tracer_run = None
         self.budget = None
         if tracer is not None:
             tracer.close()
-            self.set_trace_state("inactive" if self.session.phase is Phase.RUNNING else "")
 
     def set_trace_state(self, state: str, **detail) -> None:
         if state == self.trace_state:
@@ -90,34 +103,28 @@ class TraceDrain:
             return False
         if self.tracer_run != session.run_id:
             self.drop()
-            # A new machine's timestamps are a new epoch. Only a run
-            # change clears the history: a read that failed mid-run must
-            # not cost that run its records.
+            # A new machine's timestamps are a new epoch.
             self.history.reset()
             self.ledger = trace.RunLedger()
             self.tracer_run = session.run_id
         if self.tracer is not None:
             return True
-        shm_path = session.surfaces.shm_path
-        if not shm_path.exists() or shm_path.stat().st_size == 0:
+        if self.failed_run == session.run_id:
             return False
         board = self._board_numbers()
         try:
             self.tracer = trace.TraceReader(
-                shm_path,
+                session.surfaces.shm_path,
                 board["NOVA_BOARD_PHYS_RAM_BASE"],
                 board["NOVA_BOARD_TRACE_PA"],
                 board["NOVA_BOARD_TRACE_SIZE"],
             )
-        except (FileNotFoundError, OSError) as error:
-            self.set_trace_state("none", reason=str(error))
-            return False
-        except trace.NotYetFormatted as error:
+        except NotYet as error:
             self.set_trace_state(
                 "waiting" if self._image_has_tracing() else "none", reason=str(error)
             )
             return False
-        except trace.NotFormatted as error:
+        except LayoutMismatch as error:
             self.set_trace_state("mismatch", reason=str(error))
             return False
 
@@ -193,6 +200,13 @@ class TraceDrain:
         """
         if not producer_dead:
             return self.ledger.seal(producer_dead=False, tail_drained=False)
+        try:
+            return self._drain_tail()
+        except (OSError, ValueError) as error:
+            self.fail(error)
+            return self.ledger.seal(producer_dead=True, tail_drained=False)
+
+    def _drain_tail(self) -> trace.RunTotals:
         if self.tracer is None and not self.attach():
             # No ring in the image is not a failed measurement; no ring
             # where one was expected is.
@@ -234,8 +248,8 @@ class TraceDrain:
                     continue
                 try:
                     behind = self.pump()
-                except (FileNotFoundError, ValueError):
+                except (OSError, ValueError) as error:
                     behind = False
-                    self.drop()
+                    self.fail(error)
         finally:
             self.drop()

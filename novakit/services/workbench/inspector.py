@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 from . import halt, snapshot
 from .dispatcher import Request
 from .protocol import MAX_STEPS, Kind, LifeEvent, Phase, Src, Topic
+from .regions import NotYet
 
 if TYPE_CHECKING:
     from .session import Session
@@ -119,6 +120,8 @@ class HaltController:
         poller = None
         try:
             poller = await self._ensure_poller()
+        except NotYet:
+            pass  # stopped at launch, ahead of the memory this reads
         except Exception as error:
             self._unavailable(error)
         self._require(inspector)

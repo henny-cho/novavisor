@@ -50,6 +50,7 @@ from .protocol import (
     encode,
     may_connect,
 )
+from .regions import NOT_YET
 from .session import Deps, Session, Target, initial_topology
 from .store import StateStore
 from .trace_drain import TraceDrain
@@ -468,12 +469,12 @@ class Bridge:
         return self._board
 
     def _image_has_tracing(self) -> bool:
-        """Whether this build carries the ring writer, per the S layer's symbol index; True while unknown.
+        """Whether this build carries the ring writer, per the image's symbols; True without an image.
 
         Asked of the image: inferring it from empty regions would tell a slow machine it has no tracing.
         """
-        symbols = snapshot.image_symbols(self._poller_service.provider)
-        return symbols is None or symbols.has(trace.WRITER_SYMBOL)
+        view = self.session.view
+        return view is None or view.symbols.has(trace.WRITER_SYMBOL)
 
     async def _answer_probe(self, request: Request) -> None:
         """Walk this run's page tables for one client and reply with the map, kept out of the connect backlog.
@@ -497,7 +498,7 @@ class Bridge:
         loop = asyncio.get_running_loop()
         try:
             answer = await loop.run_in_executor(None, build, *inputs)
-        except (KeyError, ValueError, *snapshot.NOT_YET) as error:
+        except (KeyError, ValueError, *NOT_YET) as error:
             if self.session.run_id != run:
                 raise QueryCancelled("the run changed while the answer was built") from error
             raise QueryRejected(str(error)) from error

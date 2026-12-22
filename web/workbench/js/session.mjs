@@ -34,6 +34,8 @@ function traceStateText(data) {
       return "트레이스 계층 없음 (이미지에 링 기록자 심볼이 없음)";
     case "mismatch":
       return `트레이스 레이아웃 불일치: ${data.reason || "?"}`;
+    case "failed":
+      return `트레이스 중단: ${data.reason || "?"} — 지금까지의 기록은 남아 있습니다`;
     default:
       return `트레이스 상태: ${data.state || "?"}`;
   }
@@ -317,12 +319,14 @@ export function createSession({ views, ask }) {
         break;
       /* Where the T layer stands, said once per transition rather than
          inferred from the absence of trace frames. */
-      case "trace":
+      case "trace": {
+        const broken = data.state === "mismatch" || data.state === "failed";
         events.addNotice(ts, traceStateText(data), {
-          dim: data.state !== "mismatch",
-          severity: data.state === "mismatch" ? "WARN" : undefined,
+          dim: !broken,
+          severity: broken ? "WARN" : undefined,
         });
         break;
+      }
       case "task-failed":
         events.addNotice(ts, `백그라운드 작업 실패: ${data.error || "원인 미상"}`, {
           severity: "CRIT",

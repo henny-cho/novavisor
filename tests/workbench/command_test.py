@@ -12,10 +12,11 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from novakit.image import abi
 from novakit.services.surfaces import Surfaces
-from novakit.services.workbench import commands, events, trace
+from novakit.services.workbench import commands, events, regions, trace
 from novakit.services.workbench.protocol import Phase
 from tests.support import bridge as support
 
@@ -152,13 +153,13 @@ class WriterTest(unittest.TestCase):
         # outgrew its page would put whatever follows it in the window.
         with tempfile.TemporaryDirectory() as directory:
             machine = Machine(directory)
-            with self.assertRaises(commands.NotFormatted):
+            with self.assertRaises(regions.LayoutMismatch):
                 machine.writer(page_bytes=commands.PAGE * 2)
 
     def test_an_unplaced_page_is_a_moment_not_a_verdict(self):
         with tempfile.TemporaryDirectory() as directory:
             machine = Machine(directory, placed=False)
-            with self.assertRaises(commands.NotYetFormatted):
+            with self.assertRaises(regions.NotYet):
                 machine.writer()
 
     def test_a_version_this_writer_does_not_know_stops_it(self):
@@ -166,9 +167,8 @@ class WriterTest(unittest.TestCase):
         # writing anyway would put rubbish where commands go.
         with tempfile.TemporaryDirectory() as directory:
             machine = Machine(directory, version=commands.VERSION + 1)
-            with self.assertRaises(commands.NotFormatted) as caught:
+            with self.assertRaises(regions.LayoutMismatch):
                 machine.writer()
-            self.assertNotIsInstance(caught.exception, commands.NotYetFormatted)
 
     def test_what_a_control_may_offer_is_read_from_the_machine(self):
         # EL2 owns the period and the bands it checks against, so every
@@ -224,7 +224,7 @@ class WriterTest(unittest.TestCase):
             raw = bytearray(machine.path.read_bytes())
             struct.pack_into("<I", raw, commands.PAGE + NROWS_OFF, commands.OPS_CAP + 1)
             machine.path.write_bytes(raw)
-            with self.assertRaises(commands.NotFormatted):
+            with self.assertRaises(regions.LayoutMismatch):
                 machine.writer()
 
     def test_a_command_lands_in_its_slot_before_the_index_moves(self):
@@ -306,7 +306,7 @@ class PublishedRingTest(unittest.TestCase):
         # Machine places the page one page into the aperture, which is
         # what the image would report having put it there.
         extent = (RAM_BASE + commands.PAGE, commands.PAGE) if carries_page else None
-        bridge._poller_service.provider = self.Resolved(extent)
+        bridge.session.view = self.Resolved(extent)
         bridge.store.drain()
         return bridge
 
@@ -350,6 +350,15 @@ class PublishedRingTest(unittest.TestCase):
             self.assertEqual(len(said), 1, said)
             self.assertIn("cmd:", said[0])
             self.assertNotIn("command", bridge.store.topology)
+
+    def test_a_page_that_may_not_be_written_costs_the_commands_and_nothing_else(self):
+        with tempfile.TemporaryDirectory() as directory:
+            bridge = self.bridge_at(directory)
+            with mock.patch.object(commands, "Writer", side_effect=PermissionError("read-only")) as opened:
+                for _ in range(3):
+                    self.assertIsNone(bridge._poller_service.ensure_writer())
+            self.assertEqual(opened.call_count, 1)
+            self.assertEqual(self.refusals(bridge), ["cmd: read-only"])
 
     def test_an_image_carrying_no_page_is_not_asked_again(self):
         """A build without the command component takes no commands, and

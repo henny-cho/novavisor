@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 from novakit.image import abi, elfsym
-from novakit.services.workbench import hardware, snapshot
+from novakit.services.workbench import hardware, regions, snapshot
 from novakit.services.workbench.observations import (
     OBSERVATIONS,
     PUBLISH_HZ,
@@ -58,6 +58,7 @@ class FakeProvider:
     def __init__(self):
         self.values: dict[str, object] = {}
         self.torn: set[str] = set()
+        self.unplaced: set[str] = set()
         self.unmoved: set[str] = set()
         self.reads: list[str] = []
         self.since: list[int | None] = []
@@ -69,6 +70,8 @@ class FakeProvider:
         self.since.append(since)
         if obs.topic in self.torn:
             raise elfsym.TornRead(obs.topic)
+        if obs.topic in self.unplaced:
+            raise regions.NotYet(obs.topic)
         if obs.topic in self.unmoved:
             raise snapshot.Unchanged(obs.topic)
         self.ticket += 1
@@ -224,10 +227,11 @@ class SweepTest(unittest.TestCase):
         self.now += 10.0
         self.assertEqual(self.poller.tick(), [])
 
-    def test_a_torn_value_is_skipped_not_faked(self):
-        self.provider.torn.add("slow")
-        swept = self.poller.sweep()
-        self.assertEqual([obs.topic for obs, _ in swept], ["fast"])
+    def test_a_value_not_there_yet_is_skipped_not_faked(self):
+        for missing in (self.provider.torn, self.provider.unplaced):
+            missing.add("slow")
+            self.assertEqual([obs.topic for obs, _ in self.poller.sweep()], ["fast"])
+            missing.clear()
 
 
 @unittest.skipUnless(ELF.is_file(), "debug ELF not built")
@@ -266,11 +270,11 @@ class ElfRamProviderTest(unittest.TestCase):
             {"since": 0, "fp": None, "fp_trap": False},
         )
 
-    def test_a_short_backend_is_rejected(self):
+    def test_a_short_backend_is_a_launch_in_progress(self):
         with tempfile.TemporaryDirectory() as directory:
             ram_path = Path(directory) / "guest-ram"
             ram_path.write_bytes(b"\0" * 4096)
-            with self.assertRaises(ValueError):
+            with self.assertRaises(regions.NotYet):
                 snapshot.ElfRamProvider(ELF, ram_path, RAM_BASE, shared_image.view())
 
     def test_raw_memory_comes_back_at_the_address_asked_for(self):
@@ -405,6 +409,15 @@ class Publisher:
         self._put(self._field(topic, _TLM["NOVA_TLM_DESC_SEQ_OFF"]), 8, 0)
         self.flush()
 
+    def word(self, field: str) -> int:
+        at = _TLM[field]
+        return int.from_bytes(self._region[at : at + 4], "little")
+
+    def header(self, field: str, value: int) -> None:
+        """Rewrite one word of the header, as a build with another idea of it would."""
+        self._put(_TLM[field], 4, value)
+        self.flush()
+
     def flush(self) -> None:
         with self._path.open("r+b") as ram:
             ram.seek(self.base - RAM_BASE)
@@ -428,10 +441,9 @@ class TelemetryProviderTest(unittest.TestCase):
         with ram_path.open("wb") as ram:
             ram.truncate(_observed_top() - RAM_BASE)  # sparse
         self.publisher = Publisher(self.view, ram_path)
-        self.provider = snapshot.TelemetryProvider(
-            snapshot.ElfRamProvider(ELF, ram_path, RAM_BASE, self.view), self.view
-        )
-        self.addCleanup(self.provider.close)
+        self.memory = snapshot.ElfRamProvider(ELF, ram_path, RAM_BASE, self.view)
+        self.addCleanup(self.memory.close)
+        self.provider = snapshot.TelemetryProvider(self.memory, self.view)
         self.obs = next(obs for obs in OBSERVATIONS if obs.topic == "sched.cpu")
 
     def test_a_reader_without_a_cursor_always_gets_the_value(self):
@@ -445,10 +457,24 @@ class TelemetryProviderTest(unittest.TestCase):
 
     def test_a_topic_never_copied_is_not_a_reading_of_zero(self):
         self.publisher.unvisit("sched.cpu")
-        with self.assertRaises(snapshot.NotPublishedYet):
+        with self.assertRaises(regions.NotYet):
             self.provider.read(self.obs)
         poller = snapshot.SnapshotPoller(self.provider)
         self.assertNotIn("sched.cpu", {obs.topic for obs, _ in poller.tick()})
+
+    def test_a_header_of_another_build_is_not_waited_for(self):
+        for field in (
+            "NOVA_TLM_VERSION_OFF",
+            "NOVA_TLM_DESCSIZE_OFF",
+            "NOVA_TLM_PERIOD_OFF",
+            "NOVA_TLM_BUDGET_OFF",
+            "NOVA_TLM_SLOTS_OFF",
+        ):
+            held = self.publisher.word(field)
+            with self.subTest(field=field), self.assertRaises(regions.LayoutMismatch):
+                self.publisher.header(field, 0)
+                snapshot.TelemetryProvider(self.memory, self.view)
+            self.publisher.header(field, held)
 
     def test_the_saving_is_the_cursor_the_caller_brings(self):
         taken = self.provider.read(self.obs)

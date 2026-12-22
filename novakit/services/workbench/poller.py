@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from ...image import observe
 from . import commands, observations, regimes, snapshot
 from .protocol import Kind, LifeEvent, Phase, Src
+from .regions import LayoutMismatch, NotYet
 
 if TYPE_CHECKING:
     from .session import Session
@@ -64,11 +65,11 @@ class ObservationPoller:
     def ensure_writer(self) -> commands.Writer | None:
         """Return this run's command writer, opened at the image's command-page symbol once EL2 formats it.
 
-        Opening publishes the command rows. A build without the page, or with a layout this cannot read,
-        settles the run with no writer.
+        Opening publishes the command rows. A build without the page, or with one that cannot be read or
+        opened, settles the run with no writer and leaves the snapshots alone.
         """
         session = self.session
-        if session.phase is not Phase.RUNNING or session.surfaces is None:
+        if session.phase is not Phase.RUNNING or session.surfaces is None or session.view is None:
             return None
         current = session.run_id
         if self.writer_run == current:
@@ -76,12 +77,7 @@ class ObservationPoller:
         if self.writer is not None:
             self.writer.close()
             self.writer = None
-        shm_path = session.surfaces.shm_path
-        if not shm_path.exists() or shm_path.stat().st_size == 0:
-            return None
-        symbols = snapshot.image_symbols(self.provider)
-        if symbols is None:
-            return None  # the S layer has not read the image yet
+        symbols = session.view.symbols
         if not symbols.has(observations.COMMAND_PAGE):
             # This build carries no command component. Settled for the
             # run: the absent block is how a reader is told so.
@@ -90,19 +86,17 @@ class ObservationPoller:
         page, size = symbols.extent_of(observations.COMMAND_PAGE)
         try:
             self.writer = commands.Writer(
-                shm_path, self._board_numbers()["NOVA_BOARD_PHYS_RAM_BASE"], page, size
+                session.surfaces.shm_path, self._board_numbers()["NOVA_BOARD_PHYS_RAM_BASE"], page, size
             )
-        except commands.NotYetFormatted:
+        except NotYet:
             # EL2 has not placed the page yet. Nothing is settled, so no
             # reason is given and the next tick looks again.
             return None
-        except commands.NotFormatted as error:
-            # A layout this build cannot read will not become readable by
-            # asking again: settle the run, and say why once.
+        except (LayoutMismatch, OSError) as error:
+            # Neither a layout this build cannot read nor a file it may not write
+            # changes by asking again: settle the run, and say why once.
             self.writer_run = current
             self._reject(f"cmd: {error}", None)
-            return None
-        except (FileNotFoundError, OSError):
             return None
         self.writer_run = current
         self.session.adopt_command_ring(self.writer.as_dict())
@@ -130,10 +124,7 @@ class ObservationPoller:
         if self.provider_failed == current:
             return None
         self.drop_provider()
-        shm_path = session.surfaces.shm_path
-        if not shm_path.exists() or shm_path.stat().st_size == 0:
-            return None
-        built = self._build_provider(session.elf_path, shm_path)
+        built = self._build_provider(session.elf_path, session.surfaces.shm_path)
         if session.run_id != current:
             built.close()
             return None
@@ -162,7 +153,7 @@ class ObservationPoller:
                         if stamp is not None:
                             payload["ts"] = stamp
                         self.store.publish(obs.topic, Kind.SNAPSHOT, payload, src=Src.SNAP)
-                except (FileNotFoundError, snapshot.NotPublishedYet):
+                except NotYet:
                     continue
                 except Exception as error:
                     self.store.announce(LifeEvent.SNAPSHOT_UNAVAILABLE, {"error": str(error)})

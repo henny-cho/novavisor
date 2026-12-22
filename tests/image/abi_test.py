@@ -148,3 +148,26 @@ class ConstexprReaderTest(unittest.TestCase):
             )
         )
         self.assertEqual(values, {"kReal": 2})
+
+
+class StructOfTest(unittest.TestCase):
+    """A struct whose field places come from the header: what moves there moves here, and what cannot is said."""
+
+    LAYOUT = {"TS": 0, "TYPE": 8, "CPU": 10, "A": 12}
+    FIELDS = (("TS", "Q"), ("TYPE", "H"), ("CPU", "B"), ("A", "I"))
+
+    def test_fields_land_where_the_header_puts_them(self):
+        packed = abi.struct_of(self.LAYOUT, self.FIELDS, 16)
+        self.assertEqual(packed.size, 16)
+        self.assertEqual(packed.pack(1, 2, 3, 4), bytes([1, *[0] * 7, 2, 0, 3, 0, 4, 0, 0, 0]))
+        moved = abi.struct_of(self.LAYOUT | {"A": 16}, self.FIELDS, 24)
+        self.assertEqual(moved.pack(0, 0, 0, 4)[16], 4)
+
+    def test_a_layout_the_widths_cannot_fill_is_refused(self):
+        for layout, size in (
+            (self.LAYOUT | {"CPU": 9}, 16),
+            (self.LAYOUT | {"TYPE": 10, "CPU": 8}, 16),
+            (self.LAYOUT, 12),
+        ):
+            with self.assertRaises(ValueError):
+                abi.struct_of(layout, self.FIELDS, size)

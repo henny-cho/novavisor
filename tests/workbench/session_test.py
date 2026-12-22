@@ -40,6 +40,7 @@ from novakit.services.workbench.protocol import (
     Kind,
     Topic,
 )
+from novakit.services.workbench.regions import NotYet
 from novakit.services.workbench.server import Bridge
 from novakit.services.workbench.session import (
     Deps,
@@ -635,10 +636,7 @@ class PollLoopTest(Draining):
     must end one run's polling, never the loop."""
 
     def bridge_with_run(self, directory: Path):
-        # A scripted run has no image, so nothing was resolved from one.
-        # The provider fake stands for both, and the sentinel is only
-        # there because "no view" is refused rather than polled.
-        return support.running(directory, shm=b"ram", view=object())
+        return support.running(directory, shm=b"ram", view=_image())
 
     async def test_provider_fault_ends_the_run_not_the_loop(self):
         from unittest import mock
@@ -745,8 +743,10 @@ class _Symbols:
     def __init__(self, names):
         self._names = set(names)
 
-    def has_function(self, name: str) -> bool:
+    def has(self, name: str) -> bool:
         return name in self._names
+
+    has_function = has
 
 
 def _image(*names: str) -> observe.View:
@@ -855,20 +855,17 @@ class TraceAttachTest(unittest.IsolatedAsyncioTestCase):
         has parsed it. A one-sided answer, so it changes what is said
         and not what is done."""
 
-        class NoWriter:
-            symbols = type("T", (), {"has": staticmethod(lambda _q: False)})()
-
         with tempfile.TemporaryDirectory() as name:
             directory = Path(name)
             bridge = self.bridge_at(directory)
             bridge.session.surfaces.shm_path.write_bytes(self.region_bytes(formatted=False))
 
-            # Before the index exists the answer is unknown, which is
-            # not the same as no.
+            # Without an image the answer is unknown, which is not the
+            # same as no.
             self.assertFalse(bridge._trace_service.attach())
             self.assertEqual(self.states(bridge), ["waiting"])
 
-            bridge._poller_service.provider = NoWriter()
+            bridge.session.view = _image()
             self.assertFalse(bridge._trace_service.attach())
             self.assertEqual(self.states(bridge), ["none"])
 
@@ -878,6 +875,38 @@ class TraceAttachTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(bridge._trace_service.attach())
             self.assertEqual(self.states(bridge), ["active"])
             bridge._trace_service.drop()
+
+    async def test_rings_that_stop_reading_end_the_trace_and_keep_what_it_gave(self):
+        with tempfile.TemporaryDirectory() as name:
+            bridge = self.bridge_at(Path(name))
+            bridge.session.surfaces.shm_path.write_bytes(self.region_bytes(formatted=True))
+            drain = bridge._trace_service
+            self.assertTrue(drain.attach())
+            drain.consume([trace.Record(ts=1_000, code=1, cpu=0, a=0, b=0, c=0)])
+
+            loop = asyncio.create_task(drain.loop())
+            with mock.patch.object(trace.TraceReader, "pending", side_effect=ValueError("mmap closed")):
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.05)
+            loop.cancel()
+
+            self.assertEqual(self.states(bridge), ["active", "failed"])
+            self.assertEqual(bridge._history.span().count, 1, "the run's records went with the reader")
+            self.assertFalse(drain.drain_to_head(producer_dead=True).complete)
+
+            bridge.session.run_id += 1
+            self.assertTrue(drain.attach())
+            drain.drop()
+
+    def test_a_tail_that_cannot_be_read_seals_the_run_incomplete(self):
+        with tempfile.TemporaryDirectory() as name:
+            bridge = self.bridge_at(Path(name))
+            bridge.session.surfaces.shm_path.write_bytes(self.region_bytes(formatted=True))
+            drain = bridge._trace_service
+            self.assertTrue(drain.attach())
+            with mock.patch.object(trace.TraceReader, "behind", side_effect=ValueError("mmap closed")):
+                self.assertFalse(drain.drain_to_head(producer_dead=True).complete)
+            self.assertEqual(self.states(bridge), ["active", "failed"])
 
     def test_a_layout_disagreement_is_loud_and_not_retried_away(self):
         """A version skew is the one refusal asking again cannot fix,
@@ -1565,6 +1594,15 @@ class StopFloorTest(unittest.IsolatedAsyncioTestCase):
                 snapshots = await self.stop(ring, slot)
                 self.assertEqual({frame["topic"] for frame in snapshots}, {"sysreg", "sched.cpu"})
                 self.assertEqual({frame["data"]["ts"] for frame in snapshots}, {expected})
+
+    async def test_a_stop_ahead_of_the_memory_it_reads_is_no_failure(self):
+        bridge = support.bridge()
+        held = Held()
+        service = holding(bridge, held)
+        service._newest_ts = lambda: None
+        service._ensure_poller = mock.AsyncMock(side_effect=NotYet("no RAM file"))
+        await service.sweep_to_panels(held)
+        self.assertEqual([frame["topic"] for frame in bridge.store.drain()], ["sysreg"])
 
     async def test_no_clock_means_no_stamp_rather_than_zero(self):
         snapshots = await self.stop(None, None)

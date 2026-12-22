@@ -10,9 +10,10 @@ from pathlib import Path
 
 from ...image import observe
 from .. import expect
-from . import commands, hardware, regimes, snapshot, trace
+from . import commands, hardware, regimes, trace
 from .observations import COMMAND_PAGE, OBSERVATIONS
-from .snapshot import image_symbols, open_provider
+from .regions import NOT_YET, LayoutMismatch
+from .snapshot import open_provider
 
 # A terminal waits at the same cadence a scenario does.
 _POLL_SECONDS = expect.POLL_SECONDS
@@ -113,9 +114,9 @@ class Machine:
 
     def writer(self) -> commands.Writer:
         if self._writer is None:
-            symbols = image_symbols(self.provider())
-            if symbols is None or not symbols.has(COMMAND_PAGE):
-                raise commands.NotFormatted("this image publishes no command page")
+            symbols = self.view().symbols
+            if not symbols.has(COMMAND_PAGE):
+                raise LayoutMismatch("this image publishes no command page")
             page, size = symbols.extent_of(COMMAND_PAGE)
             self._writer = commands.Writer(
                 self._shm, self.board["NOVA_BOARD_PHYS_RAM_BASE"], page, size
@@ -127,13 +128,6 @@ class Machine:
             close = getattr(holder, "close", None)
             if close is not None:
                 close()
-
-
-# Not ready yet, as against wrong: these mean "look again", and one tuple
-# because two handlers spelling it differently ended a run at 0.1s the
-# other waited out. observe.Stale is wrong, not early — all of them say
-# "rebuild" — so polling it only delayed the same answer by the wait.
-NOT_YET = (FileNotFoundError, *snapshot.NOT_YET)
 
 
 def _at(fields: dict, name: str) -> object:
@@ -186,8 +180,6 @@ def observe_handler(machine: Machine) -> expect.StepHandler:
                 # A topic this build does not publish is a manifest that
                 # cannot be satisfied by any run, not a slow boot.
                 return expect.step_failed(str(error))
-            except NOT_YET:
-                return expect.PENDING
             entry = _select(value, where)
             if entry is None:
                 return expect.step_pending(
@@ -217,7 +209,8 @@ def _walked(answer: dict) -> dict:
 def walk_handler(machine: Machine) -> expect.StepHandler:
     """Return a handler that walks one address in one regime and compares where it closes.
 
-    Anything a run is not ready for waits; only an address that does not parse fails outright.
+    Anything a run is not ready for waits; an address that does not parse, or a layout this build
+    does not read, fails outright.
     """
 
     def handler(step: dict):
@@ -233,8 +226,6 @@ def walk_handler(machine: Machine) -> expect.StepHandler:
         def poll() -> expect.StepOutcome:
             try:
                 answer = machine.walk(regime, address)
-            except NOT_YET:
-                return expect.PENDING
             except (KeyError, ValueError) as error:
                 # No such regime yet, or a half the guest has not enabled.
                 return expect.step_pending(str(error))
@@ -265,15 +256,12 @@ def event_handler(machine: Machine) -> expect.StepHandler:
 
         def poll() -> expect.StepOutcome:
             lost = 0
-            try:
-                for index, fields in machine.after_anchor():
-                    if fields["event"] == wanted_event and _matches(fields, where):
-                        machine.anchor_at(index + 1)
-                        return expect.CARRIED
-                    if fields["event"] == "trace.gap":
-                        lost += int(fields.get("count", 0))
-            except (FileNotFoundError, trace.NotFormatted):
-                return expect.PENDING
+            for index, fields in machine.after_anchor():
+                if fields["event"] == wanted_event and _matches(fields, where):
+                    machine.anchor_at(index + 1)
+                    return expect.CARRIED
+                if fields["event"] == "trace.gap":
+                    lost += int(fields.get("count", 0))
             if lost:
                 return expect.step_pending(
                     f"{lost} records were lost to a full ring while this step waited, "
@@ -325,12 +313,7 @@ def command_handler(machine: Machine) -> expect.StepHandler:
 
         def poll() -> expect.StepOutcome:
             if not state["issued"]:
-                try:
-                    refusal = issue(machine, text)
-                except (FileNotFoundError, commands.NotYetFormatted):
-                    return expect.PENDING  # EL2 has not published it yet
-                except commands.NotFormatted as error:
-                    return expect.step_failed(str(error))
+                refusal = issue(machine, text)
                 if refusal:
                     return expect.step_failed(refusal)
                 state["issued"] = True
@@ -347,12 +330,31 @@ def command_handler(machine: Machine) -> expect.StepHandler:
     return handler
 
 
+def _awaiting(handler: expect.StepHandler) -> expect.StepHandler:
+    """`handler`, whose step waits while the machine is not ready and fails on a layout no wait would change."""
+
+    def prepare(step: dict):
+        poll = handler(step)
+
+        def look() -> expect.StepOutcome:
+            try:
+                return poll()
+            except NOT_YET:
+                return expect.PENDING
+            except LayoutMismatch as error:
+                return expect.step_failed(str(error))
+
+        return look
+
+    return prepare
+
+
 def handlers_for(machine: Machine) -> dict[str, expect.StepHandler]:
     return {
-        "observe": observe_handler(machine),
-        "event": event_handler(machine),
-        "command": command_handler(machine),
-        "walk": walk_handler(machine),
+        "observe": _awaiting(observe_handler(machine)),
+        "event": _awaiting(event_handler(machine)),
+        "command": _awaiting(command_handler(machine)),
+        "walk": _awaiting(walk_handler(machine)),
     }
 
 
@@ -370,13 +372,10 @@ def carry_out(machine: Machine, text: str, seconds: float, sleep) -> tuple[str, 
     while True:
         try:
             refusal = issue(machine, text)
-        except commands.NotFormatted as error:
-            # NotYetFormatted is the ordinary case during a boot: EL2
-            # publishes the page in its last init action.
-            if not isinstance(error, commands.NotYetFormatted):
-                return "", str(error)
-        except FileNotFoundError:
-            pass  # the backing file is not there yet either
+        except LayoutMismatch as error:
+            return "", str(error)
+        except NOT_YET:
+            pass  # a boot in progress: EL2 places the page in its last init action
         else:
             if refusal:
                 return "", refusal
