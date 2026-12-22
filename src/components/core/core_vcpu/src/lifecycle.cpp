@@ -2,7 +2,6 @@
 // and publication that vm_power brackets around its device steps. Per-VM state keys on vm_of(slot) and
 // belongs to the boot vCPU's affinity core.
 
-#include "console_mux/console_mux.hpp"
 #include "contracts/telemetry.hpp"
 #include "contracts/vcpu_reset.hpp"
 #include "contracts/vm_fault.hpp"
@@ -116,8 +115,7 @@ void init() noexcept {
     }
   }
   g_slice_ticks.store(hyp_timer::ms_to_ticks(kSliceMs), std::memory_order_relaxed);
-  console_mux::set_liveness_probe(&vcpu_on); // focus cycling skips off VMs
-  seed_fp_trap(true);                        // no owner yet — first FP use claims the file
+  seed_fp_trap(true); // no owner yet — first FP use claims the file
 }
 
 auto reserve_start(VcpuSlot slot) noexcept -> bool {

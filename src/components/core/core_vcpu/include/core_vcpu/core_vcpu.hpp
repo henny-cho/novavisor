@@ -7,6 +7,7 @@
 
 #include "contracts/command.hpp"
 #include "contracts/telemetry.hpp"
+#include "contracts/vm_liveness.hpp"
 #include "core_vcpu/fp_model.hpp"
 #include "core_vcpu/power_model.hpp"
 #include "core_vcpu/sched_model.hpp"
@@ -152,6 +153,8 @@ struct core_vcpu_component {
   // Owner-local half of the reevaluate fan-out; reevaluate_virq already skips foreign and off slots.
   static void reevaluate_local(VirqReevaluateCall* call) noexcept { vcpu::reevaluate_virq(call->slot); }
 
+  static void answer_liveness(VmLivenessCall* call) noexcept { call->live = vcpu::vm_on(call->vm); }
+
   constexpr static auto INIT  = flow::action<"core_vcpu_init">([]() noexcept { vcpu::init(); });
   constexpr static auto ENTER = flow::action<"core_vcpu_enter">([]() noexcept { vcpu::enter_cpu(); });
 
@@ -165,6 +168,7 @@ struct core_vcpu_component {
   static void commands(CommandCall* call) noexcept;
 
   constexpr static auto config = cib::config(cib::extend<cib::RuntimeInit>(*INIT), cib::extend<cib::MainLoop>(*ENTER),
+                                             cib::extend<VmLivenessService>(&core_vcpu_component::answer_liveness),
                                              cib::extend<HvcRouteService>(&core_vcpu_component::hvc_routes),
                                              cib::extend<SysregRouteService>(&core_vcpu_component::sysreg_routes),
                                              cib::extend<VirqReevaluateService>(&core_vcpu_component::reevaluate_local),

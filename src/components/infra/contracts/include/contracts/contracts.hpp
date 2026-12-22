@@ -11,6 +11,7 @@
 #include "contracts/telemetry.hpp"
 #include "contracts/vcpu_reset.hpp"
 #include "contracts/vm_fault.hpp"
+#include "contracts/vm_liveness.hpp"
 #include "contracts/vm_reset.hpp"
 
 #include <cib/top.hpp>
@@ -19,8 +20,8 @@ namespace nova {
 
 struct contracts_component {
   constexpr static auto config = cib::config(
-      cib::exports<VmResetService, VcpuResetService, VmFaultService, HaltVetoService, HaltService, TelemetryService,
-                   CommandService, DmaFaultService, DmaQuiesceService, PerCpuInit, PerCpuOnline>,
+      cib::exports<VmResetService, VcpuResetService, VmLivenessService, VmFaultService, HaltVetoService, HaltService,
+                   TelemetryService, CommandService, DmaFaultService, DmaQuiesceService, PerCpuInit, PerCpuOnline>,
       cib::extend<cib::RuntimeStart>(*boot::kAnnounced >> *boot::kCoresOnline >> *boot::kObservable));
 };
 

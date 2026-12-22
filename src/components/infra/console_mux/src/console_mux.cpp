@@ -4,6 +4,7 @@
 #include "console_mux/console_mux.hpp"
 
 #include "console_mux/line_model.hpp"
+#include "contracts/vm_liveness.hpp"
 #include "hal/console.hpp"
 #include "hal/timer.hpp"
 #include "hal/trace.hpp"
@@ -17,8 +18,7 @@ namespace nova::console_mux {
 namespace {
 
 DomainArray<VcpuSlot, LineBuf> g_line;
-std::size_t                    g_focus = 0;       // VM receiving host input, always configured
-LivenessProbe                  g_live  = nullptr; // scheduler-injected
+std::size_t                    g_focus = 0; // VM receiving host input, always configured
 
 struct DiagState {
   sync::SpinLock lock; // a VM's vCPUs and its DMA faults report from several cores
@@ -37,11 +37,15 @@ void emit(VcpuSlot slot) noexcept {
   l.len = 0;
 }
 
-// A focus target must carry a vuart and still run its boot vCPU —
-// input to anything else would land in a void the guest can never read.
+// A focus target must carry a vuart and be on: input to anything else would land in a void no guest reads.
 [[nodiscard]] auto focus_valid(std::size_t raw) noexcept -> bool {
   const std::optional<VmId> vm = vm_id(raw);
-  return vm && guest_of(*vm).uart == UartKind::kVuart && (g_live == nullptr || g_live(boot_slot(*vm)));
+  if (!vm || guest_of(*vm).uart != UartKind::kVuart) {
+    return false;
+  }
+  VmLivenessCall call{.vm = *vm};
+  cib::service<VmLivenessService>(&call);
+  return call.live;
 }
 
 [[nodiscard]] auto cycle_focus(std::size_t from) noexcept -> std::size_t {
@@ -66,10 +70,6 @@ void flush(VcpuSlot slot) noexcept {
   if (g_line[slot].len != 0) {
     emit(slot);
   }
-}
-
-void set_liveness_probe(LivenessProbe probe) noexcept {
-  g_live = probe;
 }
 
 auto admit_diag(VmId vm) noexcept -> DiagVerdict {

@@ -26,13 +26,8 @@ void guest_putc(VcpuSlot slot, char c) noexcept;
 // otherwise be lost when the vCPU retires).
 void flush(VcpuSlot slot) noexcept;
 
-// Focus cycling skips VMs whose boot vCPU is off. The scheduler owns that state and writes into this
-// component, so it injects the predicate rather than being depended on. Unset means "all live".
-using LivenessProbe = bool (*)(VcpuSlot slot);
-void set_liveness_probe(LivenessProbe probe) noexcept;
-
-// Route one host RX byte to the focused VM; empty when the byte was the focus-switch control,
-// consumed here. Single caller: the physical UART IRQ is routed to one core.
+// Route one host RX byte to the focused VM, moving on from one that is off; empty when the byte was the
+// focus-switch control, consumed here. Single caller: the physical UART IRQ is routed to one core.
 inline constexpr char kFocusByte = 0x14; // Ctrl-T
 [[nodiscard]] auto    input_route(char c) noexcept -> std::optional<VmId>;
 
