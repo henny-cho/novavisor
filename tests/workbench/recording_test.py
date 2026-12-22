@@ -797,6 +797,15 @@ class SeekTest(unittest.TestCase):
         self.assertNotIn("topo", rec.at(1 << 40))
         self.assertEqual(rec.topics, ())
 
+    def test_an_answer_one_page_was_given_is_not_a_reading(self):
+        """Sought back to as one, a window somebody once asked for lands on the strip as the newest records."""
+        frames = self.stream(1)
+        frames.append({"seq": 9, "topic": "trace", "kind": "snapshot", "ts": 5, "src": "T",
+                       "reply_to": "wb:1", "data": {"window": {"from": 0, "to": 9}}})
+        rec = recording.Recording(directory=Path("."), meta={}, frames=frames)
+        self.assertEqual(list(rec.at(1 << 40)), ["sched.cpu"])
+        self.assertEqual(rec.topics, ("sched.cpu",))
+
     def test_a_record_is_placed_at_the_drain_that_took_it_in(self):
         """Two clocks. Records carry the machine's, frames the bridge's,
         and every drain summary carries both — so the pairs are already
