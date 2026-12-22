@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib.util
+import io
 import json
 import signal
 import socket
@@ -21,6 +23,7 @@ from novakit.services.workbench import (
     halt,
     hardware,
     paths,
+    recording,
     server,
     snapshot,
     trace,
@@ -32,7 +35,10 @@ from novakit.services.workbench.protocol import (
     MAX_STEPS,
     Clock,
     Envelopes,
+    Kind,
+    Topic,
 )
+from novakit.services.workbench.server import Bridge
 from novakit.services.workbench.session import (
     Deps,
     Phase,
@@ -979,6 +985,77 @@ class TraceSummaryTest(unittest.TestCase):
             ]
             self.assertEqual(event["data"]["span"]["n"], 3)
             self.assertNotIn("count", event["data"])
+
+
+class BackgroundLossTest(unittest.IsolatedAsyncioTestCase):
+    """Work nobody awaits ends with a reason, whichever loop it was."""
+
+    async def test_every_loop_that_dies_says_so(self):
+        bridge = support.bridge()
+
+        async def dies():
+            raise RuntimeError("gone")
+
+        with mock.patch.object(bridge, "_flush_loop", dies), contextlib.redirect_stderr(io.StringIO()) as terminal:
+            bridge._ensure_flusher()
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+        self.assertIn({"phase": "task-failed", "error": "gone"}, [f["data"] for f in bridge.store.drain()])
+        self.assertIn("gone", terminal.getvalue())
+
+    async def test_a_recording_that_fails_leaves_the_wire_running(self):
+        with tempfile.TemporaryDirectory() as directory:
+            recorder = recording.Recorder(Path(directory), {})
+            bridge = Bridge(ui_root=support.NOWHERE, recorder=recorder)
+            with (
+                mock.patch.object(recorder, "_wire") as full,
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                full.write.side_effect = OSError("disk full")
+                bridge.store.publish(Topic.CONSOLE, Kind.EVENT, {"vm": 0, "text": "a"})
+                recorder.flush()
+            said = [f["data"] for f in bridge.store.drain() if f["topic"] == "life"]
+            self.assertEqual(said, [{"phase": "recording-failed", "error": "disk full"}])
+            # A run boundary writes the meta: it must reach its phase with the disk gone.
+            self.assertIsNotNone(bridge.finalize_run(1, True))
+
+    async def test_a_recording_that_cannot_open_the_next_run_leaves_the_wire_in_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            recorder = recording.Recorder(Path(directory), {})
+            bridge = Bridge(ui_root=support.NOWHERE, recorder=recorder)
+            recorder.for_run(1)
+            with (
+                mock.patch.object(recorder, "_open", side_effect=OSError("disk full")),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                bridge.store.publish(Topic.LIFE, Kind.EVENT, {"phase": "building"})
+            frames = bridge.store.drain()
+            self.assertEqual([f["data"]["phase"] for f in frames], ["building", "recording-failed"])
+            self.assertEqual([f["seq"] for f in frames], sorted(f["seq"] for f in frames))
+
+
+class MeasureTest(unittest.TestCase):
+    def test_a_measurement_whose_recording_ended_early_fails(self):
+        async def starts(session, _target):
+            session.phase = Phase.RUNNING
+
+        async def ends_at_once(_session, _seconds):
+            pass
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(server, "make_surfaces"),
+            mock.patch.object(server, "initial_topology", return_value={}),
+            mock.patch.object(server, "_until_gone", ends_at_once),
+            mock.patch.object(Bridge, "watch_machine"),
+            mock.patch.object(Session, "select", starts),
+            mock.patch.object(recording.Recorder, "_flush", side_effect=OSError("disk full")),
+            contextlib.redirect_stderr(io.StringIO()),
+            contextlib.redirect_stdout(io.StringIO()) as said,
+        ):
+            with self.assertRaisesRegex(SystemExit, "disk full"):
+                server.measure(target=Target("any"), record=Path(directory), runs=1)
+        self.assertIn("ended early: disk full", said.getvalue())
 
 
 @unittest.skipUnless(importlib.util.find_spec("websockets"), "websockets is not installed")

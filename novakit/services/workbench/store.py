@@ -55,9 +55,9 @@ class StateStore:
         # Recent history replayed to late joiners, console included so a
         # fresh browser is not blank until the next event.
         self._backlog: deque[dict] = deque(maxlen=backlog_limit)
-        # An observer wanting every frame, called ahead of the window
-        # that may drop them. A callable rather than a recorder, so this
-        # file stays as free of the recording layer as it is of sockets.
+        # An observer wanting every frame, the ones the window drops
+        # included. A callable rather than a recorder, so this file
+        # stays as free of the recording layer as it is of sockets.
         self._on_frame = on_frame
 
     def publish(
@@ -76,13 +76,12 @@ class StateStore:
         `replay=False` keeps per-request noise out of the connect backlog; `ts` dates an earlier frame.
         """
         frame = self.stamp(topic, kind, data, src=src, ts=ts, reply_to=reply_to)
-        # Ahead of the window, which sheds console frames on overrun: an
-        # observer of everything must not be given a client's view.
-        if self._on_frame is not None:
-            self._on_frame(frame)
         self.window.add(frame)
         if replay:
             self._backlog.append(frame)
+        # Given the frame itself, whatever the window shed, and last: an observer that publishes takes a later number.
+        if self._on_frame is not None:
+            self._on_frame(frame)
         return frame
 
     def stamp(

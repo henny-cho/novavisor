@@ -217,9 +217,9 @@ def _said(run: recording.Recording, pattern: re.Pattern) -> int | None:
     that arrives at the gate has to be the one the guest sent.
     """
     for frame in run.frames:
-        if frame.get("topic") != protocol.Topic.CONSOLE:
+        if frame["topic"] != protocol.Topic.CONSOLE:
             continue
-        found = pattern.search(str((frame.get("data") or {}).get("text", "")))
+        found = pattern.search(str(frame["data"].get("text", "")))
         if found:
             return int(found.group(1))
     return None

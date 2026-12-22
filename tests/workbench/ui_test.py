@@ -51,7 +51,7 @@ class FailureVisibilityTest(unittest.TestCase):
         return found.group(1)
 
     def test_critical_failures_keep_their_error(self):
-        for phase in ("task-failed", "snapshot-unavailable"):
+        for phase in ("task-failed", "recording-failed", "snapshot-unavailable"):
             with self.subTest(phase=phase):
                 block = self.life_case(phase)
                 self.assertIn("data.error", block)

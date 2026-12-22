@@ -665,6 +665,9 @@ function onLife(ts, data) {
         severity: "CRIT",
       });
       break;
+    case "recording-failed":
+      events.addNotice(ts, `녹화 중단: ${data.error || "원인 미상"}`, { severity: "CRIT" });
+      break;
     case "snapshot-unavailable":
       events.addNotice(ts, `정지 스냅샷 실패: ${data.error || "원인 미상"}`, {
         severity: "CRIT",

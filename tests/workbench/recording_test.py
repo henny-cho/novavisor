@@ -13,6 +13,7 @@ import shutil
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from novakit.image import abi
 from novakit.services.workbench import events, recording, trace
@@ -34,11 +35,11 @@ def records(count: int, first: int = 100) -> list[trace.Record]:
 
 
 def life(seq: int, phase: str) -> dict:
-    return {"seq": seq, "topic": "life", "kind": "event", "ts": seq, "data": {"phase": phase}}
+    return {"seq": seq, "topic": "life", "kind": "event", "ts": seq, "src": "bridge", "data": {"phase": phase}}
 
 
 def topo(seq: int, demo: str, **data) -> dict:
-    return {"seq": seq, "topic": "topo", "kind": "snapshot", "ts": seq, "data": {"demo": demo, **data}}
+    return {"seq": seq, "topic": "topo", "kind": "snapshot", "ts": seq, "src": "bridge", "data": {"demo": demo, **data}}
 
 
 class Recorded(unittest.TestCase):
@@ -73,7 +74,7 @@ class RoundTripTest(Recorded):
         sent = []
         for index in range(5):
             frame = {"seq": index, "topic": "life", "kind": "event",
-                     "ts": index * 10, "data": {"phase": "x", "n": index}}
+                     "ts": index * 10, "src": "bridge", "data": {"phase": "x", "n": index}}
             if index == 2:
                 frame["reply_to"] = "recorded:2"
             sent.append(frame)
@@ -99,7 +100,7 @@ class RoundTripTest(Recorded):
         bridge's only thread, so the disk write belongs to the loop that
         was already waking every 50 ms."""
         recorder = self.recorder({})
-        recorder.frame({"seq": 1, "topic": "life", "kind": "event", "ts": 0, "data": {}})
+        recorder.frame({"seq": 1, "topic": "life", "kind": "event", "ts": 0, "src": "bridge", "data": {}})
         wire = recorder.directory / recording.WIRE
         self.assertEqual(wire.read_text(), "")
         recorder.flush()
@@ -111,7 +112,7 @@ class RoundTripTest(Recorded):
         file over its last half-written line would throw away the run
         that was worth recording."""
         recorder = self.recorder({})
-        recorder.frame({"seq": 1, "topic": "life", "kind": "event", "ts": 0, "data": {}})
+        recorder.frame({"seq": 1, "topic": "life", "kind": "event", "ts": 0, "src": "bridge", "data": {}})
         recorder.close()
         wire = recorder.directory / recording.WIRE
         wire.write_text(wire.read_text() + '{"seq": 2, "topic": "li')
@@ -119,10 +120,55 @@ class RoundTripTest(Recorded):
         back = recording.load(self.directory)
         self.assertEqual(len(back.frames), 1)
 
+    def test_a_guest_may_print_any_line_separator(self):
+        recorder = self.recorder({})
+        text = "a\u0085b\u2028c\u2029d\x1ce"
+        recorder.frame({"seq": 1, "topic": "console", "kind": "event", "ts": 0, "src": "serial",
+                        "data": {"vm": 0, "text": text}})
+        recorder.close()
+        (frame,) = recording.load(self.directory).frames
+        self.assertEqual(frame["data"]["text"], text)
+
+    def test_a_file_of_any_other_shape_is_unreadable_and_nothing_else(self):
+        envelope = {"seq": 1, "topic": "trace", "kind": "event", "ts": 0, "src": "T", "data": {}}
+        recorder = self.recorder({})
+        recorder.close()
+        wire, meta = recorder.directory / recording.WIRE, recorder.directory / recording.META
+        good = json.loads(meta.read_text())
+        for damage in (b"[]", b"7", b"\xff", b"[" * 100_000, *(
+            json.dumps(envelope | broken).encode()
+            for broken in ({"topic": 5}, {"ts": "0"}, {"ts": True}, {"data": None}, {"data": {"span": {"to": "x"}}})
+        )):
+            with self.subTest(wire=damage[:40]):
+                wire.write_bytes(damage + b"\n")
+                with self.assertRaises(recording.Unreadable):
+                    recording.load(self.directory)
+        wire.write_bytes(b"")
+        for damage in ([], None, good | {"freq_hz": "fast"}, good | {"run_id": {}}):
+            with self.subTest(meta=damage):
+                meta.write_text(json.dumps(damage))
+                with self.assertRaises(recording.Unreadable):
+                    recording.load(self.directory)
+
+    def test_a_disk_that_refuses_a_write_ends_the_recording_and_says_so_once(self):
+        recorder = self.recorder({})
+        said = []
+        recorder.on_failure = said.append
+        frame = {"seq": 1, "topic": "life", "kind": "event", "ts": 0, "src": "bridge", "data": {}}
+        with mock.patch.object(recorder, "_records") as full:
+            full.write.side_effect = OSError("No space left on device")
+            recorder.drained(records(2))
+            recorder.flush()
+        recorder.frame(frame)
+        recorder.note(freq_hz=1)
+        recorder.close()
+        self.assertEqual(said, ["No space left on device"])
+        self.assertFalse(recording.load(self.directory).meta["complete"])
+
     def test_damage_anywhere_but_the_end_is_refused(self):
         recorder = self.recorder({})
         for index in range(3):
-            recorder.frame({"seq": index, "topic": "life", "kind": "event", "ts": 0, "data": {}})
+            recorder.frame({"seq": index, "topic": "life", "kind": "event", "ts": 0, "src": "bridge", "data": {}})
         recorder.close()
         wire = recorder.directory / recording.WIRE
         lines = wire.read_text().splitlines()
@@ -193,7 +239,7 @@ class RoundTripTest(Recorded):
         recorder.frame(life(1, "building"))
         recorder.frame(topo(2, "01_hello", guests=[{"name": "hello"}]))
         recorder.for_run(1)
-        recorder.frame({"seq": 3, "topic": "console", "kind": "event", "ts": 3, "data": {}})
+        recorder.frame({"seq": 3, "topic": "console", "kind": "event", "ts": 3, "src": "bridge", "data": {}})
         recorder.frame(life(4, "exited"))
         # The reader picks a second demo: built, published, then launched.
         recorder.frame(life(5, "building"))
@@ -315,7 +361,7 @@ class KilledTest(Recorded):
         recorder.note(freq_hz=62_500_000)
         for index in range(3):
             recorder.frame({"seq": index, "topic": "console", "kind": "event",
-                            "ts": index, "data": {"line": index}})
+                            "ts": index, "src": "bridge", "data": {"line": index}})
         recorder.drained(records(4))
         recorder.flush()
         # What a SIGKILL leaves behind: everything flushed, nothing
@@ -509,7 +555,7 @@ class IdentityTest(Recorded):
         after the first topology), so the first copy draws the board before anything was proved."""
         recorder = self.recorder({"freq_hz": 1})
         for seq, grade in enumerate(("none", "direct"), start=1):
-            recorder.frame({"seq": seq, "topic": "topo", "kind": "snapshot", "ts": seq,
+            recorder.frame({"seq": seq, "topic": "topo", "kind": "snapshot", "ts": seq, "src": "bridge",
                             "data": {"board": {"edges": [{"id": "post", "grade": grade}]}}})
         recorder.close()
 
@@ -524,7 +570,7 @@ class IdentityTest(Recorded):
         the recorder tees it. Adopted, a replay would show a summary of
         the machine that made the file — it seals from its own frames."""
         recorder = self.recorder({"freq_hz": 1})
-        recorder.frame({"seq": 1, "topic": "topo", "kind": "snapshot", "ts": 1,
+        recorder.frame({"seq": 1, "topic": "topo", "kind": "snapshot", "ts": 1, "src": "bridge",
                         "data": {"image": "abc", "sealed": {"run_id": 3}, "phase": "running"}})
         recorder.close()
 

@@ -116,6 +116,8 @@ class Bridge:
         self.store = StateStore(
             Envelopes(Clock()), on_frame=None if recorder is None else recorder.frame
         )
+        if recorder is not None:
+            recorder.on_failure = self._recording_failed
         self.session = Session(self.store, deps, surfaces)
         self._ui_root = ui_root
         self._connections: set = set()
@@ -185,13 +187,13 @@ class Bridge:
         # Adopt the recording's world (catalogue, board map, request limits) from its
         # last topology frame: a run republishes it as what it can witness changes.
         for frame in reversed(rec.frames):
-            if frame.get("topic") == Topic.TOPO.value:
+            if frame["topic"] == Topic.TOPO.value:
                 # Drop the session state the run merged in: phase, pause, identity
                 # and seal describe a connection, and this one is to a file.
                 session_keys = set(self._live_state())
                 world = {
                     key: value
-                    for key, value in (frame.get("data") or {}).items()
+                    for key, value in frame["data"].items()
                     if key not in session_keys
                 }
                 self.store.adopt_topology(world)
@@ -199,7 +201,7 @@ class Bridge:
         # Everything but the topology, adopted above. A second one would
         # put the recorded run's phase over the replay's.
         self._replay_frames = [
-            frame for frame in rec.frames if frame.get("topic") != Topic.TOPO.value
+            frame for frame in rec.frames if frame["topic"] != Topic.TOPO.value
         ]
 
     async def open(self, host: str, port: int) -> None:
@@ -237,7 +239,7 @@ class Bridge:
         reason enough to run it.
         """
         if self._flusher is None:
-            self._flusher = asyncio.create_task(self._flush_loop())
+            self._flusher = self._start(self._flush_loop())
 
     def watch_machine(self) -> None:
         """Start the loops that follow the machine, socket or no socket.
@@ -250,7 +252,7 @@ class Bridge:
             return
         self._ensure_flusher()
         self.spawn(self._poll_loop())
-        self._trace_task = asyncio.create_task(self._trace_loop())
+        self._trace_task = self._start(self._trace_loop())
         self.session.on_run_end = self.finalize_run
 
     @property
@@ -259,9 +261,13 @@ class Bridge:
 
     def spawn(self, coroutine) -> None:
         """Run session work without dropping the task reference."""
+        self._tasks.add(self._start(coroutine))
+
+    def _start(self, coroutine) -> asyncio.Task:
+        """The one way this bridge starts a task, so none can end without saying why."""
         task = asyncio.create_task(coroutine)
-        self._tasks.add(task)
         task.add_done_callback(self._reap)
+        return task
 
     async def settled(self) -> None:
         """Wait for the work this bridge has spawned.
@@ -279,11 +285,15 @@ class Bridge:
             return
         error = task.exception()
         if error is not None:
-            # A worker that dies silently reads as a feature that just
-            # stopped; put the loss on the wire where the UI shows it.
-            self.store.publish(
-                Topic.LIFE, Kind.EVENT, {"phase": "task-failed", "error": str(error)}
-            )
+            self._report("task-failed", str(error))
+
+    def _recording_failed(self, reason: str) -> None:
+        self._report("recording-failed", reason)
+
+    def _report(self, phase: str, error: str) -> None:
+        """Say a loss on the wire, and to the terminal in case the loop that empties the wire is what was lost."""
+        self.store.publish(Topic.LIFE, Kind.EVENT, {"phase": phase, "error": error})
+        print(f"[workbench] {phase}: {error}", file=sys.stderr)
 
     async def close(self) -> None:
         self._closing = True
@@ -312,6 +322,7 @@ class Bridge:
             print(
                 f"[workbench] recorded {len(written)} run(s) to {self._recorder.root} "
                 f"({total / 1e6:.1f} MB): {', '.join(run.name for run in written)}"
+                + (f"; ended early: {self._recorder.failure}" if self._recorder.failure else "")
             )
 
     def finalize_run(self, run: int, producer_dead: bool) -> trace.RunTotals:
@@ -377,13 +388,7 @@ class Bridge:
         if self._replay is None:
             return frames
         return frames + [
-            self.store.stamp(
-                frame.get("topic", ""),
-                frame.get("kind", Kind.EVENT.value),
-                frame.get("data") or {},
-                src=frame.get("src", Src.BRIDGE.value),
-                ts=frame.get("ts"),
-            )
+            self.store.stamp(frame["topic"], frame["kind"], frame["data"], src=frame["src"], ts=frame["ts"])
             for frame in self._replay_frames
         ]
 
@@ -615,10 +620,10 @@ class Bridge:
             self.store.publish(
                 frame["topic"],
                 Kind.SNAPSHOT,
-                frame.get("data") or {},
-                src=frame.get("src", Src.BRIDGE.value),
+                frame["data"],
+                src=frame["src"],
                 replay=False,
-                ts=frame.get("ts"),
+                ts=frame["ts"],
                 reply_to=request.request_id,
             )
         # Both clocks: the client cuts its console by the wire's and
@@ -838,7 +843,7 @@ async def _until_gone(session: Session, seconds: float) -> None:
 async def _measure_forever(*, target: Target, record: Path, runs: int) -> None:
     """Run one demo `runs` times through one bridge's selects, recording each run, then stop.
 
-    Exits when a run does not start.
+    Exits when a run does not start, or when its recording ended early: that recording is all this is for.
     """
     surfaces = make_surfaces()
     _cancel_on_signals(asyncio.current_task())
@@ -858,8 +863,12 @@ async def _measure_forever(*, target: Target, record: Path, runs: int) -> None:
                 scenario = bridge.session.scenario
                 print(f"[measure] run {number}/{runs}: {target.demo}")
                 await _until_gone(bridge.session, scenario.timeout_seconds if scenario else 30.0)
+                if recorder.failure:
+                    break
         finally:
             await bridge.close()
+        if recorder.failure:
+            raise SystemExit(f"[measure] recording: {recorder.failure}")
     finally:
         surfaces.release()
 

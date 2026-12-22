@@ -29,6 +29,10 @@ WHOLE = {"producer_dead": True, "tail_drained": True, "absent": False}
 TORN = {"producer_dead": True, "tail_drained": False, "absent": False}
 
 
+def frame(topic: str, seq: int, data: dict, kind: str = "event") -> dict:
+    return {"topic": topic, "kind": kind, "src": "bridge", "seq": seq, "ts": seq, "data": data}
+
+
 def record(root: Path, runs: list[tuple[dict, list[trace.Record]]], *, image: str = "abc") -> None:
     """A set of runs on disk, written the way a measurement writes one.
 
@@ -38,11 +42,9 @@ def record(root: Path, runs: list[tuple[dict, list[trace.Record]]], *, image: st
     """
     recorder = recording.Recorder(root, {"demo": "test", "board": "qemu_virt"})
     for index, (sealed, records) in enumerate(runs, 1):
-        recorder.frame({"topic": "life", "seq": index, "ts": index, "data": {"phase": "building"}})
+        recorder.frame(frame("life", index, {"phase": "building"}))
         recorder.for_run(index)
-        recorder.frame(
-            {"topic": "topo", "seq": index, "ts": index, "data": {"demo": "test", "image": image}}
-        )
+        recorder.frame(frame("topo", index, {"demo": "test", "image": image}, kind="snapshot"))
         recorder.drained(records)
         recorder.note(**sealed)
     recorder.close()
@@ -316,9 +318,9 @@ class VerifyTest(Recorded):
     def written(self, *, sealed: dict = WHOLE, rows=(), said: str | None = None):
         recorder = recording.Recorder(self.root, {"demo": "test", "board": "qemu_virt"})
         recorder.for_run(1)
-        recorder.frame({"topic": "topo", "seq": 1, "ts": 1, "data": {"demo": "test", "image": "abc"}})
+        recorder.frame(frame("topo", 1, {"demo": "test", "image": "abc"}, kind="snapshot"))
         if said is not None:
-            recorder.frame({"topic": "console", "seq": 2, "ts": 2, "data": {"vm": 0, "text": said}})
+            recorder.frame(frame("console", 2, {"vm": 0, "text": said}))
         recorder.drained(list(rows))
         recorder.note(**sealed)
         recorder.close()

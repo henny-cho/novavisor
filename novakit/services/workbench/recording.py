@@ -16,7 +16,11 @@ Nothing derived is stored: `fold()` rebuilds the seek index at load and `len()` 
 from __future__ import annotations
 
 import bisect
+import contextlib
+import functools
 import json
+import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -58,12 +62,32 @@ def _named(world: dict | None) -> dict:
     return {"demo": data["demo"], "variant": data.get("variant")} if data.get("demo") else {}
 
 
+def _writes(method):
+    """Mark a call that reaches the disk: the first one to fail ends the recording and the run goes on without it."""
+
+    @functools.wraps(method)
+    def guarded(self: Recorder, *args, **kwargs) -> None:
+        if self.failure:
+            return
+        try:
+            method(self, *args, **kwargs)
+        except OSError as error:
+            self._abandon(str(error))
+
+    return guarded
+
+
 class Recorder:
     """A run being written down, one directory per machine run.
 
     `publish()` runs on the bridge's only thread, so frames and records are buffered for the flush loop to
     write. The meta is written at open and at close, so the directory loads at every instant.
     """
+
+    # Why this recording ended early, or "" while it is being written.
+    failure = ""
+    # Set by the bridge: what to tell when the disk refuses a write.
+    on_failure: Callable[[str], None] | None = None
 
     def __init__(self, root: Path, meta: dict | None = None):
         self.root = Path(root)
@@ -91,7 +115,19 @@ class Recorder:
         self._meta = dict(self._base)
         self._started = datetime.now(UTC).isoformat(timespec="seconds")
         self._write_meta(complete=False)
+        self.written.append(self.directory)
 
+    def _abandon(self, reason: str) -> None:
+        self.failure = reason
+        self._pending.clear()
+        self._bytes.clear()
+        for held in (self._wire, self._records):
+            with contextlib.suppress(OSError):
+                held.close()  # flushes what it buffered, which is what just failed
+        if self.on_failure is not None:
+            self.on_failure(reason)
+
+    @_writes
     def for_run(self, run_id: int) -> None:
         """Name the run this file follows, once the launch has numbered it.
         The roll happened at the run's opening, so by the time the id
@@ -99,34 +135,44 @@ class Recorder:
         if run_id == self._run:
             return
         self._run = run_id
-        self.note(run_id=run_id, **_named(self._world))
+        self._note(run_id=run_id, **_named(self._world))
 
+    @_writes
     def note(self, **fields) -> None:
         """Merge facts learned after the run started into the meta, written through at once.
 
         The counter frequency is the one that matters: a killed run still carries the clock it was stamped in.
         """
+        self._note(**fields)
+
+    def _note(self, **fields) -> None:
         self._meta.update(fields)
         self._write_meta(complete=False)
 
+    @_writes
     def frame(self, frame: dict) -> None:
         # A run opens with its build, ahead of the topology it publishes
         # and the launch that numbers it — so a file holding a run already
         # rolls here, and the new run's opening lands in its own file.
         if self._run and frame.get("topic") == LIFE and _phase(frame) == "building":
-            self.close()
+            self._finish()
             self._open()
         self._pending.append(json.dumps(frame, ensure_ascii=False))
         if frame.get("topic") == TOPO:
             self._world = frame
 
+    @_writes
     def drained(self, records: list[trace.Record]) -> None:
         at = len(self._bytes)
         self._bytes.extend(bytes(len(records) * trace.REC_SIZE))
         for index, record in enumerate(records):
             trace.pack_into(self._bytes, at + index * trace.REC_SIZE, record)
 
+    @_writes
     def flush(self) -> None:
+        self._flush()
+
+    def _flush(self) -> None:
         if self._pending:
             self._wire.write("\n".join(self._pending) + "\n")
             self._wire.flush()
@@ -136,7 +182,7 @@ class Recorder:
             self._records.flush()
             self._bytes.clear()
 
-    def _write_meta(self, *, complete: bool) -> dict:
+    def _write_meta(self, *, complete: bool) -> None:
         """Write the meta as of now; `complete` stays False until `close()`.
 
         `complete` is about the file, not the run: whether the trace is whole has fields of its own.
@@ -147,16 +193,21 @@ class Recorder:
             "complete": complete,
             **self._meta,
         }
-        (self.directory / META).write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
-        return meta
+        # Replaced whole: a write cut short would leave no meta where a loadable one stood.
+        fresh = self.directory / f"{META}.new"
+        fresh.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(fresh, self.directory / META)
 
-    def close(self) -> dict:
+    @_writes
+    def close(self) -> None:
         """Finish the files and mark the run as one that ended."""
-        self.flush()
+        self._finish()
+
+    def _finish(self) -> None:
+        self._flush()
         self._wire.close()
         self._records.close()
-        self.written.append(self.directory)
-        return self._write_meta(complete=True)
+        self._write_meta(complete=True)
 
     def sizes(self) -> dict[str, int]:
         """Bytes on disk, across every run this recorder has written."""
@@ -189,7 +240,7 @@ def _readings(frame: dict) -> bool:
     The topology is excluded: it is the world, answered from the store,
     and folding it in would put the session's phase in a panel's table.
     """
-    return frame.get("kind") == "snapshot" and frame.get("topic") != "topo"
+    return frame["kind"] == "snapshot" and frame["topic"] != "topo"
 
 
 def _topics_of(frames: list[dict]) -> tuple[str, ...]:
@@ -210,9 +261,9 @@ def _drains_of(frames: list[dict]) -> tuple[tuple[int, int], ...]:
     are already in the stream and this only collects them.
     """
     pairs = [
-        (((frame.get("data") or {}).get("span") or {}).get("to", 0), frame.get("ts", 0))
+        ((frame["data"].get("span") or {}).get("to", 0), frame["ts"])
         for frame in frames
-        if frame.get("topic") == "trace" and frame.get("kind") == "event"
+        if frame["topic"] == "trace" and frame["kind"] == "event"
     ]
     return tuple(sorted(pairs))
 
@@ -261,8 +312,8 @@ class Recording:
         the identity and the world it describes cannot come apart.
         """
         for frame in reversed(self.frames):
-            if frame.get("topic") == TOPO:
-                return (frame.get("data") or {}).get("image") or ""
+            if frame["topic"] == TOPO:
+                return frame["data"].get("image") or ""
         return ""
 
     def totals(self) -> trace.RunTotals:
@@ -285,7 +336,7 @@ class Recording:
         if at < len(self.drains):
             return self.drains[at][1]
         # Newer than every drain: the end of the run.
-        return self.frames[-1].get("ts", 0) if self.frames else 0
+        return self.frames[-1]["ts"] if self.frames else 0
 
     def at(self, ts: int) -> dict[str, dict]:
         """Every topic's latest reading as of `ts`.
@@ -301,7 +352,7 @@ class Recording:
             state, start = dict(mark.topics), mark.at
         for index in range(start, len(self.frames)):
             frame = self.frames[index]
-            if frame.get("ts", 0) > ts:
+            if frame["ts"] > ts:
                 break
             if _readings(frame):
                 state[frame["topic"]] = frame
@@ -319,7 +370,7 @@ def fold(frames: list[dict], every: int = CHECKPOINT_EVERY) -> list[Checkpoint]:
     state: dict[str, dict] = {}
     for index, frame in enumerate(frames):
         if index % every == 0:
-            marks.append(Checkpoint(at=index, ts=frame.get("ts", 0), topics=dict(state)))
+            marks.append(Checkpoint(at=index, ts=frame["ts"], topics=dict(state)))
         if _readings(frame):
             state[frame["topic"]] = frame
     return marks
@@ -354,10 +405,39 @@ def load_all(directory: Path) -> list[Recording]:
     return runs
 
 
+# What parsing or checking a line of somebody's file can raise.
+_MALFORMED = (ValueError, TypeError, RecursionError)
+
+
+def _checked_meta(path: Path) -> dict:
+    try:
+        meta = json.loads(path.read_bytes())
+    except _MALFORMED as error:
+        raise Unreadable(f"{path}: {error}") from error
+    version = meta.get("v") if isinstance(meta, dict) else None
+    if version != VERSION:
+        raise Unreadable(f"recording version {version}, expected {VERSION}")
+    for name in ("run_id", "freq_hz"):
+        if type(meta.get(name, 0)) is not int:
+            raise Unreadable(f"{path}: {name} is {meta[name]!r}, not a whole number")
+    return meta
+
+
+def _checked_frame(frame: object) -> dict:
+    """One envelope as the recorder wrote it; everything past `load()` trusts these shapes. Raises `ValueError`."""
+    shape = {"topic": str, "kind": str, "src": str, "ts": int, "data": dict}
+    if not isinstance(frame, dict) or any(type(frame.get(name)) is not kind for name, kind in shape.items()):
+        raise ValueError("not an envelope")
+    span = frame["data"].get("span", {}) if frame["topic"] == Topic.TRACE else {}
+    if not isinstance(span, dict) or type(span.get("to", 0)) is not int:
+        raise ValueError("a trace summary without a span")
+    return frame
+
+
 def load(directory: Path) -> Recording:
     """Read a recording whole, or the newest run under a `--record` root.
 
-    Raises `Unreadable` for a bad meta, another version, or a corrupt line before the last.
+    Raises `Unreadable` for a bad meta, another version, or a line that is no envelope.
     """
     directory = Path(directory)
     meta_path = directory / META
@@ -366,26 +446,17 @@ def load(directory: Path) -> Recording:
         # a reader has in hand is as often the root as a single run. The
         # newest is the one a replay wants.
         return load_all(directory)[-1]
-    try:
-        meta = json.loads(meta_path.read_text())
-    except json.JSONDecodeError as error:
-        raise Unreadable(f"{meta_path}: {error}") from error
-    if meta.get("v") != VERSION:
-        raise Unreadable(f"recording version {meta.get('v')}, expected {VERSION}")
-
+    meta = _checked_meta(meta_path)
     frames = []
     wire_path = directory / WIRE
-    lines = wire_path.read_text(encoding="utf-8").splitlines() if wire_path.is_file() else []
+    # Cut at the byte the recorder joins lines with: text the guest printed may hold any other line separator.
+    # What follows the last one is a write a killed run never finished, which the meta already reports.
+    lines = wire_path.read_bytes().split(b"\n")[:-1] if wire_path.is_file() else []
     for number, line in enumerate(lines, 1):
-        if not line.strip():
-            continue
         try:
-            frames.append(json.loads(line))
-        except json.JSONDecodeError as error:
-            # A half-written last line is a killed run, which the meta
-            # already reports. The same damage earlier is a corrupt file.
-            if number != len(lines):
-                raise Unreadable(f"{wire_path}:{number}: {error}") from error
+            frames.append(_checked_frame(json.loads(line)))
+        except _MALFORMED as error:
+            raise Unreadable(f"{wire_path}:{number}: {error}") from error
 
     blob = (directory / RECORDS).read_bytes() if (directory / RECORDS).is_file() else b""
     records = [
