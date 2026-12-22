@@ -118,6 +118,19 @@ class CaptureTest(unittest.TestCase):
         self.assertEqual(int(cpu["root"], 16), l1)
         self.assertEqual((cpu["kind"], cpu["vm"], cpu["role"]), ("stage2", 0, "cpu"))
 
+    def test_each_vm_is_read_from_its_own_entry_of_the_per_vm_arrays(self):
+        """An entry is padded to a cache line, so the next VM's is not one value further on."""
+        l1, _ = self.build_guest_tables()
+        vttbr = self.symbols[observe.VTTBR]
+        contexts = self.symbols[observe.DMA_CONTEXTS]
+        second = l1 + self.symbols[observe.STAGE2_SETS].type.element.size
+        self.assertGreater(vttbr.type.element.step, vttbr.type.element.size)
+        self.poke(vttbr.address + vttbr.type.element.step, second | (2 << 48))
+        self.poke(contexts.address + contexts.type.element.step + self.field(observe.DMA_CONTEXTS, "root_pa"), second)
+        roots = {entry["id"]: int(entry["root"], 16) for entry in self.capture(self.provider())["regimes"]
+                 if entry["vm"] == 1}
+        self.assertEqual(roots, {"vm1.cpu": second, "vm1.dma": second})
+
     def test_the_walk_budget_is_the_pool_the_tables_were_built_from(self):
         self.build_guest_tables()
         captured = self.capture(self.provider())
@@ -133,9 +146,7 @@ class CaptureTest(unittest.TestCase):
         tables = self.symbols[observe.DMA_TABLES]
         root = tables.address + self.field(observe.DMA_TABLES, "l1")
         entry = contexts.address
-        self.poke(entry + self.field(observe.DMA_CONTEXTS, "owner_vm"), 0)
         self.poke(entry + self.field(observe.DMA_CONTEXTS, "root_pa"), root)
-        self.poke(self.symbols[observe.DMA_CONTEXT_COUNT].address, 1)
 
         captured = self.capture(self.provider())
         dma = next(entry for entry in captured["regimes"] if entry["id"] == "vm0.dma")

@@ -110,9 +110,8 @@ def _stage2_regimes(reader, resolved: dict[str, elfsym.ResolvedSymbol]) -> list[
     fmt = translation.STAGE2_FORMAT
     regimes = []
     for vm in range(vttbr.type.count):
-        # Zero is a guest whose tables were never built, not a root at
-        # address zero: the array is cleared and filled per live guest.
-        value = _word(reader, vttbr.address + vm * vttbr.type.element.size)
+        # Zero is a guest whose tables were never built, not a root at address zero.
+        value = _word(reader, vttbr.address + vm * vttbr.type.element.step)
         if value:
             regimes.append(_regime("cpu", vm, fmt.geometry.name, value & fmt.output_mask, _limit(pool, fmt)))
     return regimes
@@ -126,17 +125,13 @@ def _dma_regimes(reader, resolved: dict[str, elfsym.ResolvedSymbol]) -> list[dic
     contexts = resolved[observe.DMA_CONTEXTS]
     pool = resolved[observe.DMA_TABLES].type.element.size
     entry = contexts.type.element
-    owner = _field(entry, "owner_vm")
     root = _field(entry, "root_pa")
     fmt = translation.STAGE2_FORMAT
-    count = min(_word(reader, resolved[observe.DMA_CONTEXT_COUNT].address), contexts.type.count)
     regimes = []
-    for index in range(count):
-        at = contexts.address + index * entry.size
-        vm = int.from_bytes(reader.read_bytes(at + owner.offset, owner.type.size), "little")
-        regimes.append(
-            _regime("dma", vm, fmt.geometry.name, _word(reader, at + root.offset), _limit(pool, fmt))
-        )
+    for vm in range(contexts.type.count):
+        value = _word(reader, contexts.address + vm * entry.step + root.offset)
+        if value:
+            regimes.append(_regime("dma", vm, fmt.geometry.name, value, _limit(pool, fmt)))
     return regimes
 
 

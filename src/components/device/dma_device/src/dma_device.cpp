@@ -242,7 +242,7 @@ void init() noexcept {
   bool valid = false;
   {
     sync::Guard guard{g_lock}; // every registry mutation takes the lock, init included
-    valid            = g_registry.load(dma::assignment_table(), device::kDmaDeviceId, vm_id);
+    valid            = g_registry.load(dma::assignment_table(), device::kDmaDeviceId);
     g_registry_valid = valid;
   }
   if (!valid) {
@@ -260,7 +260,7 @@ void init() noexcept {
 
 auto begin_quiesce(VmId vm) noexcept -> QuiesceResult {
   for (const dma::Assignment& assignment : dma::assignment_table()) {
-    if (assignment.vm == vm.raw()) {
+    if (assignment.vm == vm) {
       mask_interrupt(assignment.device_id);
     }
   }

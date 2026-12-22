@@ -6,7 +6,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 
 namespace nova::dma_device {
@@ -144,15 +143,11 @@ class Registry {
 public:
   void reset() noexcept { entries_.clear(); }
 
-  // Assignments are raw config: `parse` (vm_id() in EL2) names each owner, only `board_device` (the one
-  // device the board drives) may be assigned, and one refusal rejects the whole table.
-  template <typename Parse>
-  [[nodiscard]] auto load(std::span<const dma::Assignment> assignments, dma::DeviceId board_device,
-                          Parse parse) noexcept -> bool {
+  // Only `board_device` (the one device the board drives) may be assigned; one refusal rejects the whole table.
+  [[nodiscard]] auto load(std::span<const dma::Assignment> assignments, dma::DeviceId board_device) noexcept -> bool {
     reset();
     for (const dma::Assignment& assignment : assignments) {
-      const std::optional<VmId> owner = parse(assignment.vm);
-      if (!owner || assignment.device_id != board_device || !add(assignment.device_id, *owner)) {
+      if (assignment.device_id != board_device || !add(assignment.device_id, assignment.vm)) {
         reset();
         return false;
       }

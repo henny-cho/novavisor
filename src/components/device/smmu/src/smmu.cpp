@@ -26,7 +26,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <span>
 #include <string_view>
 
 namespace nova::smmu {
@@ -76,10 +75,10 @@ struct HalHw {
 alignas(kStreamTableAlign) std::array<StreamTableEntry, kStreamCount> g_stream_table{};
 alignas(kCommandQueueAlign) std::array<CommandEntry, kCommandCount> g_command_queue{};
 alignas(kEventQueueAlign) std::array<EventRecord, kEventCount> g_event_queue{};
-alignas(arch::kPageSize) std::array<DmaTableSet, kMaxGuests> g_dma_tables{};
 
-std::array<TranslationContext, kMaxGuests> g_contexts{};
-std::array<StreamBinding, kStreamCount>    g_bindings{};
+DomainArray<VmId, DmaTableSet>          g_dma_tables;
+DomainArray<VmId, TranslationContext>   g_contexts;
+std::array<StreamBinding, kStreamCount> g_bindings{};
 // Owner assignment is fixed at init, so the per-VM stream lists are built
 // once and every domain operation walks only its own streams.
 StreamIndex<kStreamCount> g_vm_streams{};
@@ -89,9 +88,8 @@ StreamIndex<kStreamCount> g_vm_streams{};
 // this lock would corrupt the ring producer silently.
 sync::SpinLock g_domain_lock;
 sync::SpinLock g_event_lock;
-std::size_t    g_context_count = 0;
-bool           g_enabled       = false;
-std::uint32_t  g_event_cons    = 0;
+bool           g_enabled    = false;
+std::uint32_t  g_event_cons = 0;
 
 CommandRing<HalHw> g_commands{
     .entries    = g_command_queue,
@@ -136,21 +134,17 @@ CommandRing<HalHw> g_commands{
   return "unknown"sv;
 }
 
-[[nodiscard]] auto build_dma_contexts(const Capabilities& caps) noexcept -> bool {
-  const auto guests      = guest_table();
-  const auto assignments = dma::assignment_table();
-  g_contexts.fill(TranslationContext{});
-  g_bindings.fill(StreamBinding{});
-  g_vm_streams = {};
-  for (std::size_t vm = 0; vm < guests.size(); ++vm) {
-    DmaTableSet& set = g_dma_tables[vm];
+// Every guest's DMA tables and context, and the owner of every assigned stream, which starts out refused.
+[[nodiscard]] auto build_dma_contexts() noexcept -> bool {
+  for (std::size_t i = 0; const auto vm = vm_id(i); ++i) {
+    DmaTableSet& set = g_dma_tables[*vm];
 
     const std::array<std::uint64_t, 1> l2_pas{
         reinterpret_cast<std::uint64_t>(&set.l2_pool[0]),
     };
     std::array<std::uint64_t, kDmaL3PoolSize> l3_pas{};
-    for (std::size_t i = 0; i < kDmaL3PoolSize; ++i) {
-      l3_pas[i] = reinterpret_cast<std::uint64_t>(&set.l3_pool[i]);
+    for (std::size_t page = 0; page < kDmaL3PoolSize; ++page) {
+      l3_pas[page] = reinterpret_cast<std::uint64_t>(&set.l3_pool[page]);
     }
     mmu::Stage2Tables tables{
         .l1          = &set.l1,
@@ -159,27 +153,15 @@ CommandRing<HalHw> g_commands{
         .l3_pool     = set.l3_pool,
         .l3_pool_pas = l3_pas,
     };
-    if (!build_dma_table(tables, guests[vm])) {
+    if (!build_dma_table(tables, guest_of(*vm))) {
       return false;
     }
-    g_contexts[vm] = {
-        .owner_vm = vm,
-        .vmid     = guests[vm].vmid,
-        .root_pa  = reinterpret_cast<std::uint64_t>(&set.l1),
-    };
-  }
-  g_context_count = guests.size();
-  if (validate_contexts(std::span{g_contexts}.first(g_context_count), guests, caps.vmid16) != ContextError::kNone) {
-    return false;
+    g_contexts[*vm] = {.vmid = guest_of(*vm).vmid, .root_pa = reinterpret_cast<std::uint64_t>(&set.l1)};
   }
 
-  for (const dma::Assignment& assignment : assignments) {
-    const std::optional<VmId> owner = vm_id(assignment.vm);
-    if (!owner || assignment.stream_id >= g_bindings.size() ||
-        !configure_binding(g_bindings[assignment.stream_id], *owner)) {
-      return false;
-    }
-    g_stream_table[assignment.stream_id] = make_abort_ste();
+  for (const dma::Assignment& assignment : dma::assignment_table()) {
+    g_bindings[assignment.stream_id].owner_vm = assignment.vm;
+    g_stream_table[assignment.stream_id]      = make_abort_ste();
   }
   g_vm_streams = build_stream_index<kStreamCount>(g_bindings);
   hw::publish_memory();
@@ -232,7 +214,7 @@ CommandRing<HalHw> g_commands{
       continue;
     }
     if (binding.state == DomainState::kAttached &&
-        !abort_stream(static_cast<std::uint32_t>(sid), g_contexts[vm.raw()].vmid)) {
+        !abort_stream(static_cast<std::uint32_t>(sid), g_contexts[vm].vmid)) {
       return false;
     }
     if (!mark_quarantined(binding)) {
@@ -361,7 +343,7 @@ void init() noexcept {
   g_commands.queue.producer = 0;
   g_enabled                 = false;
   g_event_cons              = 0;
-  if (!build_dma_contexts(caps)) {
+  if (!build_dma_contexts()) {
     fail_init("DMA contexts");
   }
   hw::publish_memory();
@@ -399,7 +381,7 @@ auto attach_vm(VmId vm, std::uint64_t generation) noexcept -> bool {
     if (binding.state == DomainState::kAttached) {
       continue;
     }
-    if (!install_stream(sid, g_contexts[vm.raw()]) || !mark_attached(binding, generation)) {
+    if (!install_stream(sid, g_contexts[vm]) || !mark_attached(binding, generation)) {
       fail_runtime("attach");
     }
   }
@@ -417,7 +399,7 @@ auto detach_vm(VmId vm) noexcept -> bool {
     if (binding.state != DomainState::kAttached) {
       continue;
     }
-    if (!abort_stream(sid, g_contexts[vm.raw()].vmid) || !mark_detached(binding)) {
+    if (!abort_stream(sid, g_contexts[vm].vmid) || !mark_detached(binding)) {
       fail_runtime("detach");
     }
   }

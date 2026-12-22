@@ -103,14 +103,9 @@ void run() noexcept {
   if (device_assignment == nullptr) {
     return;
   }
-  ProbeResources            resources{};
-  const std::optional<VmId> owner = vm_id(device_assignment->vm);
-  if (!owner) {
-    fail("guest configuration", resources);
-  }
-  const VmId vm                      = *owner;
-  resources.owner_vm                 = vm;
-  const GuestDescriptor& guest       = guest_table()[vm.raw()];
+  const VmId             vm = device_assignment->vm;
+  ProbeResources         resources{.owner_vm = vm};
+  const GuestDescriptor& guest       = guest_of(vm);
   const std::uint64_t    generation  = vcpu::mint_generation(vm); // its own: no guest instance runs yet
   const std::uint64_t    source_ipa  = guest.entry_pc;
   const std::uint64_t    scratch_ipa = guest.dtb_ipa - kTransferBytes;
@@ -167,7 +162,7 @@ auto inject_runtime_fault(VmId vm, std::uint64_t generation) noexcept -> bool {
   if (!device::present()) {
     return false;
   }
-  const GuestDescriptor& guest = guest_table()[vm.raw()];
+  const GuestDescriptor& guest = guest_of(vm);
   if (!dma_device::start_dma(device::kDmaDeviceId, vm, generation, device::kInternalBuffer,
                              guest.ipa_base + guest.ipa_size, kTransferBytes, true)) {
     return false;

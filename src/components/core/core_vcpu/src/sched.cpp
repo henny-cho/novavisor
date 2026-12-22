@@ -162,7 +162,7 @@ void switch_to(TrapContext* frame, VcpuSlot next_slot) noexcept {
   *frame = next.ctx;
   el1::write_bank(next.el1);
   vgic::load(next_slot);
-  mmu::switch_vm(vm_of(next_slot).raw());
+  mmu::switch_vm(vm_of(next_slot));
   cpu::write_vmpidr(vcpu_of(next_slot));
   hyp_timer::write_cntvoff(cntvoff(vm_of(next_slot)));
 
@@ -341,7 +341,7 @@ auto set_slice_us(std::uint64_t microseconds) noexcept -> bool {
     if (const std::optional<VcpuSlot> next = pick_next()) {
       CpuSched& cs = g_sched.local();
       Vcpu&     v  = g_vcpus[*next];
-      mmu::switch_vm(vm_of(*next).raw());
+      mmu::switch_vm(vm_of(*next));
       cpu::write_vmpidr(vcpu_of(*next));
       hyp_timer::write_cntvoff(cntvoff(vm_of(*next)));
       el1::write_bank(v.el1);

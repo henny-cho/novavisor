@@ -17,7 +17,6 @@ struct Capabilities {
   bool         stage2          = false;
   bool         aarch64_tables  = false;
   bool         coherent_access = false;
-  bool         vmid16          = false;
   bool         queues_preset   = false;
   bool         tables_preset   = false;
   bool         granule4k       = false;
@@ -102,7 +101,6 @@ static_assert(kCr1Cacheable == 0x0D75 &&  // write-back inner+outer, inner share
       .stage2          = (idr0 & regs::kIdr0S2p) != 0U,
       .aarch64_tables  = (idr0 & regs::kIdr0TtfMask) >= regs::kIdr0TtfAarch64,
       .coherent_access = (idr0 & regs::kIdr0Coherent) != 0U,
-      .vmid16          = (idr0 & regs::kIdr0Vmid16) != 0U,
       .queues_preset   = (idr1 & regs::kIdr1QueuePreset) != 0U,
       .tables_preset   = (idr1 & regs::kIdr1TablePreset) != 0U,
       .granule4k       = (idr5 & regs::kIdr5Granule4k) != 0U,

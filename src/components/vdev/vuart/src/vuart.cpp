@@ -84,7 +84,7 @@ void vuart_component::mmio_routes(RouteCall<MmioRoutes>* call) noexcept {
 auto vuart_component::handle_mmio(MmioCall& call) noexcept -> Emulation {
   const VcpuSlot slot = call.self;
   const VmId     vm   = vm_of(slot);
-  if (guest_table()[vm.raw()].uart != UartKind::kVuart) {
+  if (guest_of(vm).uart != UartKind::kVuart) {
     return Emulation::kUnclaimed; // no device behind this frame for this VM
   }
 

@@ -5,9 +5,9 @@
 // with guest debug and PMU access trapped.
 
 #include "contracts/phase.hpp"
+#include "nova/abi/guest.hpp"
 
 #include <cib/top.hpp>
-#include <cstddef>
 #include <flow/flow.hpp>
 
 namespace nova::mmu {
@@ -19,10 +19,8 @@ void build() noexcept;
 // invalidate its TLB; nothing translates until control transfers to EL1.
 void activate_cpu() noexcept;
 
-// Retarget VTTBR_EL2 to another guest's table set (index into
-// guest_table()). VMID tagging keeps the TLB coherent — no invalidation
-// on the switch path. Called by the VCPU scheduler with a valid index.
-void switch_vm(std::size_t guest_index) noexcept;
+// Retarget VTTBR_EL2 to another guest's table set. VMID tagging keeps the TLB coherent, so nothing is invalidated.
+void switch_vm(VmId vm) noexcept;
 
 } // namespace nova::mmu
 

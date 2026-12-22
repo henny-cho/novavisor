@@ -486,7 +486,7 @@ void cpu_off(VcpuSlot self) noexcept {
 
 void autostart() noexcept {
   for (std::size_t i = 0; const auto vm = vm_id(i); ++i) {
-    if (guest_table()[i].auto_start && !start(*vm)) {
+    if (guest_of(*vm).auto_start && !start(*vm)) {
       console::line("[vm_power] VM ", console::Dec{i}, " autostart failed\n");
     }
   }
@@ -563,7 +563,7 @@ void vm_power_component::hvc_routes(RouteCall<HvcRoutes>* call) noexcept {
 // Ungranted, invalid and running all read -1: a caller without authority learns nothing about the VM.
 void vm_power_component::handle_hvc(const HvcCall& call) noexcept {
   const std::optional<VmId> target = vm_id(call.ctx->x[1]); // guest-controlled
-  const bool started = target && guest_table()[vm_of(call.self).raw()].may_start(*target) && vm_power::start(*target);
+  const bool started = target && guest_of(vm_of(call.self)).may_start(*target) && vm_power::start(*target);
   call.ctx->x[0]     = started ? 0 : kSmcccNotSupported;
 }
 

@@ -202,7 +202,7 @@ else()
     nova_add_test(queue_model_test)     # CMDQ/EVTQ phase transitions
     nova_add_test(fault_model_test)     # SID/address fault records
     nova_add_test(runtime_model_test PEERS core_mmu) # runtime capabilities and layout
-    nova_add_test(domain_model_test PEERS core_mmu) # guest DMA context lifecycle
+    nova_add_test(domain_model_test) # guest DMA context lifecycle
     nova_add_test(hw_driver_test PEERS core_mmu) # register protocol vs. fake device
     nova_add_test(dma_table_model_test PEERS core_mmu) # DMA-only Stage-2 mappings
 

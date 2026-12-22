@@ -7,14 +7,14 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <optional>
 #include <span>
 
 namespace nova::dma {
 
 using DeviceId = std::uint16_t;
 
-inline constexpr std::size_t kNoVm     = std::numeric_limits<std::size_t>::max();
-inline constexpr DeviceId    kNoDevice = std::numeric_limits<DeviceId>::max();
+inline constexpr DeviceId kNoDevice = std::numeric_limits<DeviceId>::max();
 
 // How many devices the runtime registry holds. The device component
 // sizes its tables from this and the image generator rejects a board
@@ -29,7 +29,7 @@ inline constexpr std::uint8_t kStreamIdBits = 5;
 struct Assignment {
   DeviceId      device_id = kNoDevice;
   std::uint32_t stream_id = 0;
-  std::size_t   vm        = kNoVm;
+  VmId          vm;
 };
 
 // An isolated translation fault as the VM owner hears it: VM, stream, and the VM generation live at quarantine.
@@ -73,19 +73,15 @@ auto assignment_table() noexcept -> std::span<const Assignment>;
 auto device_region_table() noexcept -> std::span<const DeviceRegion>;
 auto device_interrupt_table() noexcept -> std::span<const DeviceInterrupt>;
 
+// The generator gives a device one owner, so its first assignment names it.
 [[nodiscard]] constexpr auto owner_of(std::span<const Assignment> assignments, DeviceId device_id) noexcept
-    -> std::size_t {
-  std::size_t owner = kNoVm;
+    -> std::optional<VmId> {
   for (const Assignment& assignment : assignments) {
-    if (assignment.device_id != device_id) {
-      continue;
+    if (assignment.device_id == device_id) {
+      return assignment.vm;
     }
-    if (owner != kNoVm && owner != assignment.vm) {
-      return kNoVm;
-    }
-    owner = assignment.vm;
   }
-  return owner;
+  return std::nullopt;
 }
 
 } // namespace nova::dma

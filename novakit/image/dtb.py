@@ -704,7 +704,7 @@ def _guest(index: int, guest: dict, blob: bytes, payload: dict | None, layout: d
 def emit_tables(guests: list[dict], blobs: list[bytes], payloads: list[dict | None], assigned: list[dict],
                 layout: dict[str, int]) -> str:
     assignments = [
-        ("nova::dma::Assignment{.device_id = %d, .stream_id = 0x%XU, .vm = %d}"
+        ("nova::dma::Assignment{.device_id = %d, .stream_id = 0x%XU, .vm = nova::VmId::at<%d>()}"
          % (device["device_id"], stream, device["owner"]))
         for device in assigned for stream in device["streams"]
     ]

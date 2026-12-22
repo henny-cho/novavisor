@@ -59,7 +59,7 @@ void load() noexcept {
 }
 
 auto restore_until(VmId vm, std::uint64_t deadline) noexcept -> std::optional<RestoreTotals> {
-  const GuestDescriptor& guest  = guest_table()[vm.raw()];
+  const GuestDescriptor& guest  = guest_of(vm);
   RestoreCursor&         cursor = g_restore[vm];
   for (;;) {
     const RestoreBlock  block   = cursor.next(guest.ipa_size);

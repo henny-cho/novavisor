@@ -108,6 +108,11 @@ class TypeInfo:
     stride: int = 0  # bytes one array element occupies, when padding makes it more than `size`
     enumerators: tuple[tuple[int, str], ...] = ()  # enum
 
+    @property
+    def step(self) -> int:
+        """Bytes from one array element of this type to the next."""
+        return self.stride or self.size
+
 
 @dataclass(frozen=True)
 class Field:
@@ -140,7 +145,7 @@ def decode(info: TypeInfo, view: bytes | memoryview, *, fields: tuple[str, ...] 
         raise TornRead(f"{info.name}: {value} is not an enumerator")
     if info.kind == "array":
         element = info.element
-        step = element.stride or element.size
+        step = element.step
         return [
             decode(element, view[index * step : index * step + element.size], fields=fields)
             for index in range(info.count)
@@ -154,7 +159,7 @@ def decode(info: TypeInfo, view: bytes | memoryview, *, fields: tuple[str, ...] 
         items, count = info.fields
         filled = decode(count.type, view[count.offset : count.offset + count.type.size])
         element = items.type.element
-        step = element.stride or element.size
+        step = element.step
         end = items.offset + min(filled, items.type.count) * step
         return {
             "count": filled,
@@ -224,7 +229,7 @@ class ElfIndex:
             if info in wanted:
                 found[address] = name
             elif info.kind == "array" and replace(info.element, stride=0) in wanted:
-                step = info.element.stride or info.element.size
+                step = info.element.step
                 found |= {address + index * step: f"{name}[{index}]" for index in range(info.count)}
         return found
 
@@ -339,7 +344,7 @@ class ElfIndex:
                     count = child.attributes["DW_AT_count"].value
                 elif "DW_AT_upper_bound" in child.attributes:
                     count = child.attributes["DW_AT_upper_bound"].value + 1
-            return TypeInfo("array", (element.stride or element.size) * count, element=element, count=count)
+            return TypeInfo("array", element.step * count, element=element, count=count)
         if tag in ("DW_TAG_structure_type", "DW_TAG_class_type", "DW_TAG_union_type"):
             return self._build_struct(die)
         raise ValueError(f"unsupported DWARF type tag: {tag}")
@@ -349,7 +354,7 @@ class ElfIndex:
         element_die, capacity = _template_args(die)
         element = self._resolve_type(element_die)
         by_name = {member.name: member for member in members}
-        items = TypeInfo("array", (element.stride or element.size) * capacity, element=element, count=capacity)
+        items = TypeInfo("array", element.step * capacity, element=element, count=capacity)
         count = by_name["count_"]
         return TypeInfo(
             "bounded",

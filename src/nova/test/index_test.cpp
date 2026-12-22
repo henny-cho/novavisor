@@ -69,3 +69,10 @@ TEST(DomainArray, GivesEveryEntryItsOwnCacheLine) {
   static_assert(alignof(DomainArray<Small, char>) == nova::sync::kCacheLine);
   static_assert(sizeof(DomainArray<Small, char>) == Small::kBound * nova::sync::kCacheLine);
 }
+
+TEST(DomainArray, KeepsTheAlignmentItsEntriesAskFor) {
+  struct alignas(4096) Page {
+    char first = 0;
+  };
+  static_assert(alignof(DomainArray<Small, Page>) == alignof(Page));
+}

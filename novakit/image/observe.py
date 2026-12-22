@@ -97,8 +97,7 @@ TABLES = (STAGE2_SETS, DMA_TABLES, EL2_ROOT, EL2_POOL)
 # would describe a machine that was intended rather than one that booted.
 VTTBR = "nova::(anonymous)::g_vttbr"
 DMA_CONTEXTS = "nova::smmu::(anonymous)::g_contexts"
-DMA_CONTEXT_COUNT = "nova::smmu::(anonymous)::g_context_count"
-ROOTS = (VTTBR, DMA_CONTEXTS, DMA_CONTEXT_COUNT)
+ROOTS = (VTTBR, DMA_CONTEXTS)
 
 WALK = TABLES + ROOTS
 

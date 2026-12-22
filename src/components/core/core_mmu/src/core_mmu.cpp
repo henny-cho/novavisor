@@ -29,28 +29,23 @@ namespace {
 inline constexpr std::size_t kL2PoolSize = 2;
 inline constexpr std::size_t kL3PoolSize = 3;
 
-struct TableSet {
+struct alignas(arch::kPageSize) TableSet {
   mmu::Table                          l1;
   std::array<mmu::Table, kL2PoolSize> l2_pool;
   std::array<mmu::Table, kL3PoolSize> l3_pool;
 };
 
-alignas(arch::kPageSize) std::array<TableSet, kMaxGuests> g_stage2_sets;
+DomainArray<VmId, TableSet> g_stage2_sets;
 
-// VTTBR_EL2 value per guest, precomputed at build time for the switch
-// path. Index parallels guest_table().
-std::array<std::uint64_t, kMaxGuests> g_vttbr{};
+// VTTBR_EL2 value per guest, made once for the switch path.
+DomainArray<VmId, std::uint64_t> g_vttbr;
 
 // The Stage 2 geometry every core activates; HCR_EL2 and MDCR_EL2 take the guest values.
 inline constexpr std::uint64_t kVtcrEl2 =
     arch::vtcr::encode(mmu::kStage2T0sz, mmu::kStage2Sl0, mmu::kStage2Granule4k, mmu::kStage2PaSize);
 
-[[noreturn]] void panic_stage2(std::size_t guest_index) noexcept {
-  panic::fail("Stage 2 map failed for guest ", console::Dec{guest_index}, " (range/pool constraints)");
-}
-
-[[noreturn]] void panic_vmid(std::size_t guest_index) noexcept {
-  panic::fail("guest vmid exceeds the 8-bit VMID space (VTCR_EL2.VS=0) at guest ", console::Dec{guest_index});
+[[noreturn]] void panic_stage2(VmId vm) noexcept {
+  panic::fail("Stage 2 map failed for guest ", console::Dec{vm.raw()}, " (range/pool constraints)");
 }
 
 // Refuse to program VTCR_EL2 with parameters the silicon does not
@@ -65,8 +60,8 @@ void enforce_cpu_contract() noexcept {
 
 // Populate one guest's table set: its window (IPA → PA slot) plus, when the config places it on the IVC page,
 // that shared page (same IPA wherever mapped, RW non-executable).
-void build_guest_tables(std::size_t index, const GuestDescriptor& guest) noexcept {
-  TableSet& set = g_stage2_sets[index];
+void build_guest_tables(VmId vm, const GuestDescriptor& guest) noexcept {
+  TableSet& set = g_stage2_sets[vm];
 
   std::array<std::uint64_t, kL2PoolSize> l2_pas{};
   for (std::size_t i = 0; i < kL2PoolSize; ++i) {
@@ -84,16 +79,16 @@ void build_guest_tables(std::size_t index, const GuestDescriptor& guest) noexcep
   if (!mmu::map_range(tables, guest.ipa_base, guest.load_pa, guest.ipa_size, mmu::desc::kAttrNormalRwx) ||
       (guest.maps_ivc() &&
        !mmu::map_range(tables, NOVA_IVC_SHM_IPA, memory::kIvcShmPa, NOVA_IVC_SHM_SIZE, mmu::desc::kAttrNormalRwData))) {
-    panic_stage2(index);
+    panic_stage2(vm);
   }
   for (const dma::DeviceRegion& region : dma::device_region_table()) {
-    if (dma::owner_of(dma::assignment_table(), region.device_id) == index &&
+    if (dma::owner_of(dma::assignment_table(), region.device_id) == vm &&
         !mmu::map_range(tables, region.ipa_base, region.pa_base, region.size, mmu::desc::kAttrDeviceRw)) {
-      panic_stage2(index);
+      panic_stage2(vm);
     }
   }
 
-  g_vttbr[index] =
+  g_vttbr[vm] =
       reinterpret_cast<std::uint64_t>(&set.l1) | (static_cast<std::uint64_t>(guest.vmid) << arch::vttbr::kVmidShift);
 }
 
@@ -103,32 +98,23 @@ namespace mmu {
 
 void build() noexcept {
   enforce_cpu_contract();
-  const auto guests = guest_table();
-  if (guests.empty() || guests.size() > kMaxGuests) {
-    panic::fail("guest_table size out of range");
-  }
-  for (std::size_t i = 0; i < guests.size(); ++i) {
-    if (guests[i].vmid > 0xFFU) {
-      panic_vmid(i); // bits above VTTBR[55:48] are RES0 — two VMs would alias one VMID
-    }
-    build_guest_tables(i, guests[i]);
-  }
-
-  // Rendered from the descriptors, so the status line cannot drift from the installed mappings.
-  for (std::size_t i = 0; i < guests.size(); ++i) {
-    console::line("Stage 2: VMID=", console::Dec{guests[i].vmid}, " IPA=0x", console::Hex{guests[i].ipa_base}, "..0x",
-                  console::Hex{guests[i].ipa_base + guests[i].ipa_size}, " PA=0x", console::Hex{guests[i].load_pa},
+  for (std::size_t i = 0; const auto vm = vm_id(i); ++i) {
+    const GuestDescriptor& guest = guest_of(*vm);
+    build_guest_tables(*vm, guest);
+    // Rendered from the descriptor, so the status line cannot drift from the installed mapping.
+    console::line("Stage 2: VMID=", console::Dec{guest.vmid}, " IPA=0x", console::Hex{guest.ipa_base}, "..0x",
+                  console::Hex{guest.ipa_base + guest.ipa_size}, " PA=0x", console::Hex{guest.load_pa},
                   i == 0 ? " (active)\n" : "\n");
   }
 }
 
 void activate_cpu() noexcept {
   // The initial VTTBR is a placeholder; the first switch_vm retargets it.
-  stage2::activate(g_vttbr[0], kVtcrEl2, arch::hcr::kGuest, arch::mdcr::kGuest);
+  stage2::activate(g_vttbr[VmId::at<0>()], kVtcrEl2, arch::hcr::kGuest, arch::mdcr::kGuest);
 }
 
-void switch_vm(std::size_t guest_index) noexcept {
-  stage2::switch_to(g_vttbr[guest_index]);
+void switch_vm(VmId vm) noexcept {
+  stage2::switch_to(g_vttbr[vm]);
 }
 
 } // namespace mmu

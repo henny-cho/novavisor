@@ -17,76 +17,8 @@ constexpr VmId kVm0 = VmId::at<0>();
 constexpr VmId kVm1 = VmId::at<1>();
 constexpr VmId kVm2 = VmId::at<2>();
 
-constexpr std::array<GuestDescriptor, 2> kGuests{{
-    {.ipa_base = 0x5000'0000, .ipa_size = 0x20'0000, .load_pa = 0x5000'0000, .vmid = 1},
-    {.ipa_base = 0x5000'0000, .ipa_size = 0x20'0000, .load_pa = 0x5020'0000, .vmid = 2},
-}};
-
-constexpr std::array<TranslationContext, 2> kContexts{{
-    {.owner_vm = 0, .vmid = 1, .root_pa = 0x4000},
-    {.owner_vm = 1, .vmid = 2, .root_pa = 0x8000},
-}};
-
-TEST(SmmuDomain, AcceptsDedicatedGuestContexts) {
-  EXPECT_EQ(validate_contexts(kContexts, kGuests, false), ContextError::kNone);
-}
-
-TEST(SmmuDomain, RejectsInvalidOwnershipAndIdentity) {
-  auto contexts        = kContexts;
-  contexts[1].owner_vm = 0;
-  EXPECT_EQ(validate_contexts(contexts, kGuests, false), ContextError::kInvalidOwner);
-
-  contexts         = kContexts;
-  contexts[1].vmid = 1;
-  EXPECT_EQ(validate_contexts(contexts, kGuests, false), ContextError::kInvalidVmid);
-
-  auto guests      = kGuests;
-  guests[1].vmid   = 1;
-  contexts         = kContexts;
-  contexts[1].vmid = 1;
-  EXPECT_EQ(validate_contexts(contexts, guests, false), ContextError::kDuplicateVmid);
-}
-
-TEST(SmmuDomain, RejectsInvalidOrSharedRoots) {
-  auto contexts = kContexts;
-  contexts[1].root_pa += 8;
-  EXPECT_EQ(validate_contexts(contexts, kGuests, false), ContextError::kUnalignedRoot);
-
-  contexts            = kContexts;
-  contexts[1].root_pa = mmu::kStage2PaLimit;
-  EXPECT_EQ(validate_contexts(contexts, kGuests, false), ContextError::kRootOutOfRange);
-
-  auto guests       = kGuests;
-  guests[1].load_pa = mmu::kStage2PaLimit - 0x10'0000;
-  EXPECT_EQ(validate_contexts(kContexts, guests, false), ContextError::kGuestPaOutOfRange);
-
-  // An empty window fits inside every address space, so containment
-  // alone would admit it — the range has to be a range first.
-  guests             = kGuests;
-  guests[1].ipa_size = 0;
-  EXPECT_EQ(validate_contexts(kContexts, guests, false), ContextError::kGuestPaOutOfRange);
-
-  contexts            = kContexts;
-  contexts[1].root_pa = contexts[0].root_pa;
-  EXPECT_EQ(validate_contexts(contexts, kGuests, false), ContextError::kDuplicateRoot);
-}
-
-TEST(SmmuDomain, EnforcesEightBitVmidCapability) {
-  auto guests      = kGuests;
-  guests[1].vmid   = 0x100;
-  auto contexts    = kContexts;
-  contexts[1].vmid = 0x100;
-
-  EXPECT_EQ(validate_contexts(contexts, guests, false), ContextError::kInvalidVmid);
-  EXPECT_EQ(validate_contexts(contexts, guests, true), ContextError::kNone);
-}
-
 TEST(SmmuDomain, TracksAttachDetachAndQuarantine) {
-  StreamBinding binding{};
-  EXPECT_TRUE(configure_binding(binding, kVm1));
-  EXPECT_EQ(binding.owner_vm, kVm1);
-  EXPECT_EQ(binding.state, DomainState::kDetached);
-
+  StreamBinding binding{.owner_vm = kVm1};
   EXPECT_TRUE(mark_attached(binding, 1));
   EXPECT_TRUE(attachment_matches(binding, 1));
   const std::optional<FaultNotice> attached = snapshot_fault(binding, 0x10);
@@ -113,8 +45,7 @@ TEST(SmmuDomain, UnconfiguredBindingHasNoFaultOwner) {
 }
 
 TEST(SmmuDomain, CoalescesRepeatedStreamFaultsBeforeRecovery) {
-  StreamBinding binding{};
-  ASSERT_TRUE(configure_binding(binding, kVm0));
+  StreamBinding binding{.owner_vm = kVm0};
   ASSERT_TRUE(mark_attached(binding, 2));
   nova::BoundedVec<std::uint32_t, 2> streams;
   ASSERT_TRUE(streams.push(0x10));
@@ -135,20 +66,11 @@ TEST(SmmuDomain, CoalescesRepeatedStreamFaultsBeforeRecovery) {
   EXPECT_EQ(binding.state, DomainState::kQuarantined);
 }
 
-TEST(SmmuDomain, RefusesAClaimedBinding) {
-  StreamBinding binding{};
-  EXPECT_TRUE(configure_binding(binding, kVm0));
-  EXPECT_FALSE(configure_binding(binding, kVm0));
-  EXPECT_FALSE(configure_binding(binding, kVm1));
-  EXPECT_EQ(binding.owner_vm, kVm0);
-}
-
 // --- Per-VM stream index ----------------------------------------------------
 
 constexpr std::size_t kTestStreams = 8;
 
-// An owner is a parsed VM: a raw config value reaches neither a binding nor the stream index.
-static_assert(!std::is_invocable_v<decltype(&configure_binding), StreamBinding&, std::size_t>);
+// An owner is a VM: a raw value does not reach the stream index.
 static_assert(!std::is_invocable_v<decltype(&StreamIndex<kTestStreams>::streams_of), const StreamIndex<kTestStreams>&,
                                    std::size_t>);
 
@@ -158,7 +80,7 @@ static_assert(!std::is_invocable_v<decltype(&StreamIndex<kTestStreams>::streams_
   constexpr std::array<std::pair<std::size_t, VmId>, 4> kOwners{{{1, kVm1}, {2, kVm0}, {5, kVm1}, {7, kVm0}}};
   std::array<StreamBinding, kTestStreams>               bindings{};
   for (const auto& [sid, vm] : kOwners) {
-    EXPECT_TRUE(configure_binding(bindings[sid], vm));
+    bindings[sid].owner_vm = vm;
   }
   return bindings;
 }
@@ -186,7 +108,7 @@ TEST(SmmuStreamIndex, IgnoresUnconfiguredBindings) {
   std::array<StreamBinding, kTestStreams> bindings{};
   bindings[0].generation = 4; // state alone does not make an owner
   bindings[1].state      = DomainState::kAttached;
-  ASSERT_TRUE(configure_binding(bindings[3], kVm0));
+  bindings[3].owner_vm   = kVm0;
 
   const auto index = build_stream_index<kTestStreams>(bindings);
   ASSERT_EQ(index.streams_of(kVm0).size(), 1);

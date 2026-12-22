@@ -25,7 +25,7 @@ void guest_console_component::handle_puts(const HvcCall& call) noexcept {
   const auto        req_len = call.ctx->x[2];
   const std::size_t len     = (req_len > kMaxPutsLen) ? kMaxPutsLen : static_cast<std::size_t>(req_len);
 
-  const GuestDescriptor& guest = guest_table()[vm_of(call.self).raw()];
+  const GuestDescriptor& guest = guest_of(vm_of(call.self));
   if (!guest.contains(ipa, len)) {
     console_mux::guest_diag(vm_of(call.self), "guest_console", "PUTS rejected: buffer outside guest window");
     return;

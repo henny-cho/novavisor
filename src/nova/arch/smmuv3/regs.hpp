@@ -30,7 +30,6 @@ inline constexpr std::uint32_t kIdr0S2p         = 1U << 0;
 inline constexpr std::uint32_t kIdr0TtfMask     = 3U << 2;
 inline constexpr std::uint32_t kIdr0TtfAarch64  = 2U << 2;
 inline constexpr std::uint32_t kIdr0Coherent    = 1U << 4;
-inline constexpr std::uint32_t kIdr0Vmid16      = 1U << 18;
 inline constexpr std::uint32_t kIdr1SidSizeMask = 0x3FU;
 inline constexpr std::uint32_t kIdr1EvtqsShift  = 16U;
 inline constexpr std::uint32_t kIdr1CmdqsShift  = 21U;

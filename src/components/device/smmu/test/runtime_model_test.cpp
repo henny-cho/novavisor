@@ -25,7 +25,6 @@ TEST(SmmuRuntime, DecodesQemuCapabilities) {
   EXPECT_TRUE(caps.stage2);
   EXPECT_TRUE(caps.aarch64_tables);
   EXPECT_TRUE(caps.coherent_access);
-  EXPECT_TRUE(caps.vmid16);
   EXPECT_FALSE(caps.queues_preset);
   EXPECT_FALSE(caps.tables_preset);
   EXPECT_TRUE(caps.granule4k);

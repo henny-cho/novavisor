@@ -159,12 +159,17 @@ static_assert(
 // it is started, and its secondary vCPUs until the guest's PSCI CPU_ON.
 auto guest_table() noexcept -> std::span<const GuestDescriptor>;
 
+// One configured guest's entry.
+[[nodiscard]] inline auto guest_of(VmId vm) noexcept -> const GuestDescriptor& {
+  return guest_table()[vm.raw()];
+}
+
 // Trust-boundary parsers: a raw value names a VM or vCPU only if this run configured it.
 [[nodiscard]] inline auto vm_id(std::uint64_t raw) noexcept -> std::optional<VmId> {
   return raw < guest_table().size() ? VmId::from(static_cast<std::size_t>(raw)) : std::nullopt;
 }
 [[nodiscard]] inline auto vcpu_slot(VmId vm, std::uint64_t vcpu) noexcept -> std::optional<VcpuSlot> {
-  if (vcpu >= guest_table()[vm.raw()].vcpus) {
+  if (vcpu >= guest_of(vm).vcpus) {
     return std::nullopt;
   }
   return VcpuSlot::from(vm.raw() * kMaxVcpusPerVm + static_cast<std::size_t>(vcpu));

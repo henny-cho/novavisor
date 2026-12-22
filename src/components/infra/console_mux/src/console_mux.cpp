@@ -41,7 +41,7 @@ void emit(VcpuSlot slot) noexcept {
 // input to anything else would land in a void the guest can never read.
 [[nodiscard]] auto focus_valid(std::size_t raw) noexcept -> bool {
   const std::optional<VmId> vm = vm_id(raw);
-  return vm && guest_table()[raw].uart == UartKind::kVuart && (g_live == nullptr || g_live(boot_slot(*vm)));
+  return vm && guest_of(*vm).uart == UartKind::kVuart && (g_live == nullptr || g_live(boot_slot(*vm)));
 }
 
 [[nodiscard]] auto cycle_focus(std::size_t from) noexcept -> std::size_t {

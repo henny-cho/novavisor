@@ -139,7 +139,7 @@ auto reseed_boot(VmId vm) noexcept -> std::uint64_t {
   publish_cntvoff(vm, hyp_timer::now());
   // x0 = the guest's DTB IPA, the Linux boot protocol, and the stack grows down from below that blob; a CPU_ON
   // seeds its own entry and context_id instead.
-  const GuestDescriptor& guest = guest_table()[vm.raw()];
+  const GuestDescriptor& guest = guest_of(vm);
   seed(slot, guest.entry_pc, /*sp=*/guest.dtb_ipa, guest.dtb_size != 0 ? guest.dtb_ipa : 0);
   return mint_generation(vm);
 }

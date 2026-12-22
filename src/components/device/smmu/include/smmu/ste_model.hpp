@@ -52,8 +52,7 @@ inline constexpr std::uint64_t kPhysicalSize   = mmu::kStage2PaSize;
   return entry;
 }
 
-// Encodes a context validate_contexts accepted: its root is page-aligned, below the PA limit, and belongs
-// to a DMA-only table set rather than a CPU table with shared mappings.
+// The root is a DMA-only table set's: page-aligned, and never a CPU table with shared mappings.
 [[nodiscard]] constexpr auto make_stage2_ste(const TranslationContext& context) noexcept -> StreamTableEntry {
   StreamTableEntry entry{};
   entry[0] = ste::kValid | (ste::kStage2Only << ste::kConfigShift);
@@ -75,7 +74,7 @@ static_assert(
     [] {
       const std::uint64_t    root    = 0x0000'0000'1234'5000;
       const std::uint16_t    vmid    = 0x1234;
-      const StreamTableEntry ste_out = make_stage2_ste({.owner_vm = 0, .vmid = vmid, .root_pa = root});
+      const StreamTableEntry ste_out = make_stage2_ste({.vmid = vmid, .root_pa = root});
       const std::uint64_t    cfg     = ste_out[2];
       return ste_out[0] == 0xDULL && // V = 1, Config = 0b110 (Stage 2 only)
              (cfg & ste::kVmidMask) == vmid && ((cfg >> ste::kT0szShift) & 0x3FULL) == ste::kT0sz &&

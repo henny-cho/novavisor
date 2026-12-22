@@ -99,8 +99,8 @@ void flush(VcpuSlot index) noexcept {
   {
     const VmId  vm = vm_of(index);
     sync::Guard guard{g_vm_lock[vm]}; // refill claims `pending` bits — races sibling-frame MMIO
-    overflow = refill(cpu, g_lr_count, &g_dist[vm], static_cast<std::uint32_t>(vcpu_of(index)),
-                      guest_table()[vm.raw()].vcpus, &g_spi_tokens[vm]);
+    overflow = refill(cpu, g_lr_count, &g_dist[vm], static_cast<std::uint32_t>(vcpu_of(index)), guest_of(vm).vcpus,
+                      &g_spi_tokens[vm]);
   }
   for (std::size_t i = 0; i < g_lr_count; ++i) {
     if (cpu.lr[i] != before[i] && (cpu.lr[i] & kLrStatePending) != 0U) {
@@ -172,7 +172,7 @@ auto has_deliverable(VcpuSlot index) noexcept -> bool {
   const VmId  vm = vm_of(index);
   sync::Guard guard{g_vm_lock[vm]};
   return deliverable(cpu.redist) != 0U ||
-         spi_deliverable(g_dist[vm], static_cast<std::uint32_t>(vcpu_of(index)), guest_table()[vm.raw()].vcpus) != 0U;
+         spi_deliverable(g_dist[vm], static_cast<std::uint32_t>(vcpu_of(index)), guest_of(vm).vcpus) != 0U;
 }
 
 void log_raz_wi(VmId vm, const char* frame, std::uint64_t off) noexcept {
@@ -228,7 +228,7 @@ auto dist_mmio(MmioCall& call) noexcept -> Emulation {
 auto redist_mmio(MmioCall& call) noexcept -> Emulation {
   const std::uint64_t           off   = call.ipa - kGicrIpaBase;
   const VmId                    vm    = vm_of(call.self);
-  const RedistFrameRef          frame = decode_redist_frame(off, guest_table()[vm.raw()].vcpus);
+  const RedistFrameRef          frame = decode_redist_frame(off, guest_of(vm).vcpus);
   const std::optional<VcpuSlot> slot  = frame.valid ? vcpu_slot(vm, frame.vcpu) : std::nullopt;
   if (!slot) {
     log_raz_wi(vm, "GICR", off); // a read keeps the zero the dispatcher preloads
@@ -278,7 +278,7 @@ inline constexpr std::uint16_t kIccCtlr   = esr::sysreg_key(3, 0, 12, 12, 4);
 void post_sgi(VcpuSlot self, std::uint64_t value) noexcept {
   const VmId               vm      = vm_of(self);
   const arch::gicv3::Sgi1r sgi     = arch::gicv3::decode_sgi1r(value);
-  std::uint32_t            targets = sgi1r_targets(sgi, vcpu_of(self), guest_table()[vm.raw()].vcpus);
+  std::uint32_t            targets = sgi1r_targets(sgi, vcpu_of(self), guest_of(vm).vcpus);
   for (std::size_t v = 0; targets != 0U; ++v, targets >>= 1U) {
     if ((targets & 1U) == 0U) {
       continue;
@@ -413,7 +413,7 @@ auto post_spi(VmId vm, std::uint32_t vintid) noexcept -> PostResult {
     // Pending and route in one critical section: an injector-side route snapshot could go stale against a
     // concurrent IROUTER write.
     sync::Guard guard{g_vm_lock[vm]};
-    route = pend_spi(g_dist[vm], vintid, guest_table()[vm.raw()].vcpus);
+    route = pend_spi(g_dist[vm], vintid, guest_of(vm).vcpus);
   }
   if (!route) {
     return PostResult::kInvalid;
@@ -440,7 +440,7 @@ auto post_spi_tracked(VmId vm, std::uint32_t vintid, std::uint32_t physical_inti
                                                                                       : PostResult::kConflict;
     }
     token = {.virtual_intid = vintid, .physical_intid = physical_intid, .generation = generation};
-    route = pend_spi(g_dist[vm], vintid, guest_table()[vm.raw()].vcpus);
+    route = pend_spi(g_dist[vm], vintid, guest_of(vm).vcpus);
   }
   // Both INTIDs in one word, physical in the high half: the binding is the whole content of this event.
   trace_emit(NOVA_TRACE_EV_VGIC_BIND, static_cast<std::uint32_t>(vm.raw()),

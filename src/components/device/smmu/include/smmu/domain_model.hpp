@@ -2,13 +2,10 @@
 
 // Stream ownership and translation-context lifecycle.
 
-#include "core_mmu/stage2_descriptor.hpp"
 #include "nova/abi/dma.hpp"
 #include "nova/abi/guest.hpp"
-#include "nova/arch/granule.hpp"
 #include "nova/bounded_vec.hpp"
 #include "nova/index.hpp"
-#include "nova/range.hpp"
 
 #include <array>
 #include <cstddef>
@@ -24,21 +21,10 @@ enum class DomainState : std::uint8_t {
   kQuarantined,
 };
 
+// What a stream of the VM translates through.
 struct TranslationContext {
-  std::size_t   owner_vm = dma::kNoVm;
-  std::uint16_t vmid     = 0;
-  std::uint64_t root_pa  = 0;
-};
-
-enum class ContextError : std::uint8_t {
-  kNone,
-  kInvalidOwner,
-  kInvalidVmid,
-  kDuplicateVmid,
-  kUnalignedRoot,
-  kRootOutOfRange,
-  kGuestPaOutOfRange,
-  kDuplicateRoot,
+  std::uint16_t vmid    = 0;
+  std::uint64_t root_pa = 0;
 };
 
 struct StreamBinding {
@@ -100,57 +86,6 @@ template <std::size_t Capacity, typename Quarantine>
     return std::nullopt;
   }
   return FaultNotice{.owner_vm = *binding.owner_vm, .stream_id = stream_id, .generation = binding.generation};
-}
-
-// The one check of the DMA contexts: make_stage2_ste encodes only what passes here.
-[[nodiscard]] constexpr auto validate_contexts(std::span<const TranslationContext> contexts,
-                                               std::span<const GuestDescriptor> guests, bool vmid16) noexcept
-    -> ContextError {
-  if (contexts.size() != guests.size()) {
-    return ContextError::kInvalidOwner;
-  }
-  for (std::size_t i = 0; i < contexts.size(); ++i) {
-    const TranslationContext& context = contexts[i];
-    if (context.owner_vm != i) {
-      return ContextError::kInvalidOwner;
-    }
-    if (context.vmid == 0U || context.vmid != guests[i].vmid || (!vmid16 && context.vmid > 0xFFU)) {
-      return ContextError::kInvalidVmid;
-    }
-    if ((context.root_pa & arch::kPageMask) != 0U) {
-      return ContextError::kUnalignedRoot;
-    }
-    if (context.root_pa >= mmu::kStage2PaLimit) {
-      return ContextError::kRootOutOfRange;
-    }
-    // The window must be a range at all before it can fit inside the
-    // output space: an empty one is contained by every address, so the
-    // contract states it here rather than inheriting it from the DMA
-    // policy having run first.
-    if (!range_well_formed(guests[i].load_pa, guests[i].ipa_size) ||
-        !range_contains(0, mmu::kStage2PaLimit, guests[i].load_pa, guests[i].ipa_size)) {
-      return ContextError::kGuestPaOutOfRange;
-    }
-    for (std::size_t j = 0; j < i; ++j) {
-      if (context.vmid == contexts[j].vmid) {
-        return ContextError::kDuplicateVmid;
-      }
-      if (context.root_pa == contexts[j].root_pa) {
-        return ContextError::kDuplicateRoot;
-      }
-    }
-  }
-  return ContextError::kNone;
-}
-
-// A stream has one owner for the whole run: a binding already claimed refuses another.
-[[nodiscard]] constexpr auto configure_binding(StreamBinding& binding, VmId owner) noexcept -> bool {
-  if (binding.configured()) {
-    return false;
-  }
-  binding.owner_vm = owner;
-  binding.state    = DomainState::kDetached;
-  return true;
 }
 
 [[nodiscard]] constexpr auto can_attach(const StreamBinding& binding, std::uint64_t generation) noexcept -> bool {

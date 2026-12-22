@@ -2,6 +2,7 @@
 
 #include "nova/sync.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <optional>
@@ -54,7 +55,7 @@ public:
   [[nodiscard]] constexpr auto operator[](Key key) const noexcept -> const T& { return cells_[key.raw()].value; }
 
 private:
-  struct alignas(sync::kCacheLine) Cell {
+  struct alignas(std::max(sync::kCacheLine, alignof(T))) Cell {
     T value{};
   };
   std::array<Cell, Key::kBound> cells_{};

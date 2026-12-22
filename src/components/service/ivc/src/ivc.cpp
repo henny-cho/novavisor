@@ -19,7 +19,7 @@ void ivc_component::handle_hvc(const HvcCall& call) noexcept {
   // Only a declared peer, or the caller itself; the doorbell pends on the target's boot vCPU from here.
   const VmId                caller = vm_of(call.self);
   const std::optional<VmId> target = vm_id(call.ctx->x[1]); // guest-controlled
-  if (!target || (*target != caller && !guest_table()[caller.raw()].may_ring(*target))) {
+  if (!target || (*target != caller && !guest_of(caller).may_ring(*target))) {
     call.ctx->x[0] = kSmcccNotSupported;
     return;
   }
