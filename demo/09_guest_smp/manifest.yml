@@ -11,10 +11,8 @@ guests:
   - name: "guest_smp"
     binary: "guest_smp.bin"
     load_addr:   0x50000000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00100000
-    vcpus: 2
 
 # Order is deterministic: secondaries come online in RuntimeStart, before any guest output, and the boot vCPU
 # waits on READY before the round trips. A second "vcpu1 online" follows only the quiesce ACK and pristine

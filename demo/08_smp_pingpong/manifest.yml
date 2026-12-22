@@ -11,17 +11,13 @@ guests:
   - name: "ping"
     binary: "smp_ping.bin"
     load_addr:   0x50000000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00100000
-    vcpus: 1
   - name: "pong"
     binary: "smp_pong.bin"
     load_addr:   0x50400000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00100000
-    vcpus: 1
 
 # Ping's shared run counter survives each reset. Pong remains live on
 # core 1 until the fourth run, then retires before ping consumes its

@@ -8,17 +8,13 @@ guests:
   - name: "busy"
     binary: "busy.bin"
     load_addr:   0x50000000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00100000
-    vcpus: 1
   - name: "sleeper"
     binary: "sleeper.bin"
     load_addr:   0x50200000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00100000
-    vcpus: 1
 
 # Both guests run off one virtual clock, so the order is deterministic: sleeper tick 2 (0.8 s) precedes busy
 # done (1.0 s) only under preemption; ticks 3-5 (through 2.0 s) need wake-from-EL2-idle. Budgets are wall-clock

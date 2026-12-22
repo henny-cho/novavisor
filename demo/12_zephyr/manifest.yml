@@ -13,11 +13,8 @@ guests:
   - name: "zephyr"
     binary: "zephyr.bin"
     load_addr:   0x50000000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00800000
-    vcpus: 1
-    uart: vuart
 
 # A guest that never exits is the only place a stream stands still long
 # enough to be stopped and started on purpose, so this demo runs twice:

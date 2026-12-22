@@ -5,25 +5,19 @@ enabled: true
 timeout_seconds: 40
 
 # vm2 loads at slot 2 (0x50400000): guest_table gives slots 2/3 core-1
-# affinity, so the two guests print truly in parallel. Both carry the
-# emulated PL011 ('uart: vuart', validated like 'vcpus').
+# affinity, so the two guests print truly in parallel. The default config
+# gives both the emulated PL011.
 guests:
   - name: "vm0"
     binary: "mux_vm0.bin"
     load_addr:   0x50000000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00100000
-    vcpus: 1
-    uart: vuart
   - name: "vm2"
     binary: "mux_vm2.bin"
     load_addr:   0x50400000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00100000
-    vcpus: 1
-    uart: vuart
 
 # vm0 prints its banner before starting vm2, so the banners cannot race; only vm2's ticks are asserted. "ping"
 # goes to the initial focus vm0; after it exits, Ctrl-T (\x14) skips the retired VM to vm2 for "pong".

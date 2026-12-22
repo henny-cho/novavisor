@@ -8,17 +8,13 @@ guests:
   - name: "manager"
     binary: "restart_manager.bin"
     load_addr:   0x50000000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00100000
-    vcpus: 1
   - name: "worker"
     binary: "restart_worker.bin"
     load_addr:   0x50200000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00100000
-    vcpus: 1
 
 steps:
   - pattern: "W: life 1"

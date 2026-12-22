@@ -14,11 +14,8 @@ guests:
   - name: "linux"
     binary: "Image"
     load_addr:   0x50000000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x08000000
-    vcpus: 1
-    uart: vuart
 
 # The guest never exits: the shell prompt, flushed by the wfi console drain, is the pass condition, and TCG plus
 # trap-driven earlycon stretch the boot to minutes. "aarch64 GNU/Linux" pins the `uname -a` line from /init; a

@@ -18,15 +18,12 @@ phase: 7                         # required, roadmap phase number
 enabled: true                    # required; CI skips a demo that says false
 timeout_seconds: 30              # required, the whole run's budget
 
-guests:                          # what to load, and where
+guests:                          # what to load, and where; vCPUs and UART are the config's
   - name: "ping"
     binary: "ping.bin"           # under build/demo/<demo>/, or external/cache/guests/<demo>/
     load_addr: 0x50000000        # PA slot QEMU places it at
-    ipa_base:  0x50000000        # IPA the hypervisor maps it to
     entry:     0x50000000        # EL1 entry PC
     memory_size: 0x00100000      # IPA window size
-    vcpus: 1
-    uart: vuart                  # optional: none (default) | vuart
 
 steps: [...]                     # what the run must show — see below
 ```

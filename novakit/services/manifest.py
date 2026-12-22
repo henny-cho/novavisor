@@ -11,7 +11,6 @@ import sys
 from pathlib import Path
 
 from ..core import config
-from ..image import abi
 
 
 def _require_yaml():
@@ -150,11 +149,3 @@ def payload_mode(manifest: dict) -> str:
     if mode not in ("loader", "embedded"):
         raise SystemExit("[nova demo] payload_mode must be 'loader' or 'embedded'")
     return mode
-
-
-def validate(demo_name: str, manifest: dict) -> None:
-    """Reject manifests the guest ABI cannot honour."""
-    for guest in manifest.get("guests", []):
-        abi.validate_guest(
-            f"[nova demo] {demo_name}: guest '{guest.get('name')}'", guest
-        )

@@ -13,10 +13,8 @@ guests:
   - name: "edu_passthrough"
     binary: "edu_passthrough.bin"
     load_addr:   0x50000000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00100000
-    vcpus: 1
 
 # The diagnostic build probes the device before the guest's instance; a product build of the same tier
 # has no probe, so the instance core_vcpu booted is the one VM power attaches the device to.

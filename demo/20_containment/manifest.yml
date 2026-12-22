@@ -7,10 +7,8 @@ guests:
   - name: "containment"
     binary: "containment.bin"
     load_addr:   0x50000000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00100000
-    vcpus: 1
 
 forbid: ["containment: debug or pmu leaked", "containment: fault resumed", "unclaimed guest sysreg trap"]
 

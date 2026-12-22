@@ -8,17 +8,13 @@ guests:
   - name: "mmu_fp"
     binary: "mmu_fp.bin"
     load_addr:   0x50000000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00100000
-    vcpus: 1
   - name: "fp_only"
     binary: "fp_only.bin"
     load_addr:   0x50200000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00100000
-    vcpus: 1
 
 # A enables its MMU and prints before starting B; B has exactly twice
 # A's FP workload, so A finishes first under any fair slicing. Both

@@ -8,10 +8,8 @@ guests:
   - name: "native_gic"
     binary: "native_gic.bin"
     load_addr:   0x50000000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00100000
-    vcpus: 1
 
 variants:
   - name: "default"

@@ -9,10 +9,8 @@ guests:
   - name: "panic_smoke"
     binary: "panic_smoke.bin"
     load_addr:   0x50000000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00100000
-    vcpus: 1
 
 # The same guest on both tiers: the full profile composes the diagnostic hypercall and panics;
 # the standard tier leaves it unclaimed, so the guest's request is refused and EL2 keeps running.

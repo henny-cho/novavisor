@@ -107,7 +107,6 @@ def build_qemu_cmd(
     manifest: dict,
     guest_config: Path,
 ) -> list[str]:
-    manifests.validate(demo_name, manifest)
     cmd = board.command(kernel=elf, cpu_model=runtime_cpu(elf), guest_config=guest_config)
     if manifests.payload_mode(manifest) == "embedded":
         # The payloads travel inside the ELF; QEMU loads nothing extra.

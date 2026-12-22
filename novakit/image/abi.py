@@ -254,11 +254,7 @@ DEMO_EXIT_LOG = read_string_define(HVC_ABI, "NOVA_HVC_EXIT_LOG")
 
 
 def validate_guest(where: str, spec: dict) -> int:
-    """Reject a guest spec the ABI cannot honour; return its vCPU count.
-
-    `where` names the offending source for the diagnostic (a manifest and
-    a guest config reach this from different directions).
-    """
+    """Reject a guest spec the ABI cannot honour; return its vCPU count. `where` names it in the diagnostic."""
     requested = spec.get("vcpus", 1)
     try:
         vcpus = int(requested)

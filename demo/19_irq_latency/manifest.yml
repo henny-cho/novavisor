@@ -14,10 +14,8 @@ guests:
   - name: "irq_latency"
     binary: "irq_latency.bin"
     load_addr:   0x50000000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00100000
-    vcpus: 1
 
 steps:
   - pattern: "irq_latency: 100000"

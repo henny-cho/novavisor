@@ -5,16 +5,13 @@ enabled: true
 timeout_seconds: 40
 
 # Each variant rebuilds the hypervisor with its config and checks the guest's DTB report against it. The
-# memory_size/vcpus below describe the large variant and are only ABI-checked; the guest reports the DTB.
+# memory_size below is the large variant's; what the guest reports is the DTB.
 guests:
   - name: "vm0"
     binary: "configurable.bin"
     load_addr:   0x50000000
-    ipa_base:    0x50000000
     entry:       0x50000000
     memory_size: 0x00800000
-    vcpus: 2
-    uart: vuart
 
 # The whole SMCCC Arch range is claimed, so nothing in it may reach the
 # console as an unclaimed call — including the workaround IDs, whose
