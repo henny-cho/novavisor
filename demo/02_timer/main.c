@@ -3,16 +3,17 @@
 
 #include "demo_hvc.h"
 #include "gic_el1.h"
+#include "timer_el1.h"
 
 #include <stdint.h>
 
-extern char       _demo_vectors[]; // vectors.S
-volatile uint64_t g_irq_count = 0; // bumped by the IRQ handler
+extern char _demo_vectors[]; // common/irq_vectors.S
 
-static inline uint64_t read_cntfrq(void) {
-  uint64_t v;
-  __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(v));
-  return v;
+static volatile uint64_t g_irq_count;
+
+void demo_irq(uint32_t intid) {
+  (void)intid; // the timer's is the only one enabled
+  ++g_irq_count;
 }
 
 int main(void) {

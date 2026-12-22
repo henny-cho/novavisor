@@ -19,7 +19,7 @@ static unsigned     g_len;
 
 // RX interrupt: drain the FIFO completely (the level re-arms per
 // FIFO-empty edge, so leftovers would wait for the next byte).
-void demo_irq(uint64_t intid) {
+void demo_irq(uint32_t intid) {
   if (intid != NOVA_VUART_SPI) {
     return;
   }

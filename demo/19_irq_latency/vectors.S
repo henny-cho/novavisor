@@ -1,4 +1,4 @@
-// The native GIC demo's table plus one read: cntvct at entry, ahead of the ack, is the sample's far endpoint,
+// The shared IRQ table plus one read: cntvct at entry, ahead of the ack, is the sample's far endpoint,
 // so the ack, the C call and its hypercall stay outside the reported latency.
 
 .macro VEC_HANG

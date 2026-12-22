@@ -9,8 +9,14 @@
 #define PONG_VM   1
 #define FLAG_LAST 1
 
-extern char       _demo_vectors[]; // vectors.S
-volatile uint64_t g_irq_count = 0; // bumped by the doorbell vIRQ handler
+extern char _demo_vectors[]; // common/irq_vectors.S
+
+static volatile uint64_t g_irq_count;
+
+void demo_irq(uint32_t intid) {
+  (void)intid; // a doorbell is only counted; main() polls the mailbox
+  ++g_irq_count;
+}
 
 int main(void) {
   __asm__ volatile("msr vbar_el1, %0" ::"r"(_demo_vectors));

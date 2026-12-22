@@ -1,1 +1,1 @@
-add_demo_guest(timer main.c vectors.S)
+add_demo_guest(timer main.c ../common/irq_vectors.S)

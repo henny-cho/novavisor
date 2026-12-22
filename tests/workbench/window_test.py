@@ -31,19 +31,22 @@ def packed(records_: list[trace.Record]) -> bytes:
     return bytes(out)
 
 
-class HistogramTest(unittest.TestCase):
+def density(records_: list[trace.Record], first: int, last: int, buckets: int) -> dict:
+    return trace.window(packed(records_), first, last, buckets, set())[1]
+
+
+class DensityTest(unittest.TestCase):
     def test_every_record_lands_in_a_column(self):
         """A wide window is answered by summarising all of it. Returning
         the first N and a count of the rest is honest arithmetic about a
         question the reader did not ask."""
-        found = records(range(0, 1000))
-        hist = trace.histogram(found, 0, 999, 10)
+        hist = density(records(range(0, 1000)), 0, 999, 10)
         self.assertEqual(sum(hist["trap"]), 1000)
         self.assertEqual(len(hist["trap"]), 10)
         self.assertEqual(hist["trap"], [100] * 10)
 
     def test_the_last_instant_belongs_to_the_last_column(self):
-        hist = trace.histogram(records([0, 99]), 0, 99, 10)
+        hist = density(records([0, 99]), 0, 99, 10)
         self.assertEqual(hist["trap"][0], 1)
         self.assertEqual(hist["trap"][-1], 1)
 
@@ -51,14 +54,14 @@ class HistogramTest(unittest.TestCase):
         """Three events share the `post` edge; a lane per path would sum
         them into one column that no longer says which fired."""
         found = records([1], BIND) + records([2], events.BY_ID["vgic.spi"].code)
-        hist = trace.histogram(found, 0, 10, 4)
+        hist = density(found, 0, 10, 4)
         self.assertEqual(set(hist), {"vgic.bind", "vgic.spi"})
 
     def test_an_unknown_code_is_skipped_rather_than_charted(self):
-        self.assertEqual(trace.histogram(records([1], 999), 0, 10, 4), {})
+        self.assertEqual(density(records([1], 999), 0, 10, 4), {})
 
     def test_a_single_instant_window_does_not_divide_by_zero(self):
-        hist = trace.histogram(records([5, 5]), 5, 5, 4)
+        hist = density(records([5, 5]), 5, 5, 4)
         self.assertEqual(sum(hist["trap"]), 2)
 
 

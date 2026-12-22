@@ -3,6 +3,7 @@
 
 #include "demo_hvc.h"
 #include "gic_el1.h"
+#include "timer_el1.h"
 
 #include <stdint.h>
 
@@ -18,18 +19,6 @@ extern char _demo_vectors[]; // vectors.S
 static uint64_t g_deadline; // the comparator value the next sample starts at
 static uint64_t g_period;
 static uint64_t g_count;
-
-static inline uint64_t read_cntfrq(void) {
-  uint64_t v;
-  __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(v));
-  return v;
-}
-
-static inline uint64_t read_cntvct(void) {
-  uint64_t v;
-  __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(v));
-  return v;
-}
 
 // An absolute deadline, not a countdown: the value reported as the
 // sample's start has to be the one the comparator held. Writing CTL

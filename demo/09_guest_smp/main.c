@@ -5,6 +5,7 @@
 #include "gic_el1.h"
 #include "guest_psci.h"
 #include "nova/abi/guest_layout.h"
+#include "timer_el1.h"
 
 #include <stdint.h>
 
@@ -24,7 +25,7 @@
 // restore while g_ready/g_done/g_pongs below return to zero.
 #define RUN_COUNT ((volatile uint64_t*)(NOVA_IVC_SHM_IPA + 0xF80))
 
-extern char _demo_vectors[];    // vectors.S
+extern char _demo_vectors[];    // common/irq_vectors.S
 extern char _secondary_start[]; // common/secondary.S
 extern char __stack_top[];      // linker script (boot vCPU's stack)
 
@@ -48,26 +49,7 @@ static inline void irq_unmask(void) {
   __asm__ volatile("msr daifclr, #2");
 }
 
-static inline uint64_t read_cntfrq(void) {
-  uint64_t value;
-  __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(value));
-  return value;
-}
-
-static inline uint64_t read_cntvct(void) {
-  uint64_t value;
-  __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(value));
-  return value;
-}
-
-static void spin_ms(uint64_t ms) {
-  const uint64_t deadline = read_cntvct() + read_cntfrq() * ms / 1000U;
-  while (read_cntvct() < deadline) {
-  }
-}
-
-// Called from vectors.S with the vINTID already acked (x0). Both vCPUs
-// share the vector table; the INTID says which side is running.
+// Called with the vINTID already acked. Both vCPUs share the vector table; the INTID says which side is running.
 void demo_irq(uint32_t intid) {
   if (intid == SGI_PING) {
     icc_send_sgi(1U << 0, SGI_PONG); // echo back to the boot vCPU

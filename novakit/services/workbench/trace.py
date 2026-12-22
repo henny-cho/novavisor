@@ -812,22 +812,6 @@ def summarise(records: list[Record]) -> dict:
     return summary if answered is None else summary | {"command": answered}
 
 
-def histogram(records: list[Record], first: int, last: int, buckets: int) -> dict[str, list[int]]:
-    """Count each event per column of a window, over the whole window, keyed by event id."""
-    span = max(1, last - first + 1)
-    out: dict[str, list[int]] = {}
-    for record in records:
-        entry = events.BY_CODE.get(record.code)
-        if entry is None:
-            continue
-        column = min(buckets - 1, (record.ts - first) * buckets // span)
-        lane = out.get(entry.id)
-        if lane is None:
-            lane = out[entry.id] = [0] * buckets
-        lane[max(0, column)] += 1
-    return out
-
-
 def window(
     packed: bytes,
     first: int,

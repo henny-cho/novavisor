@@ -296,10 +296,6 @@ class CommandTest(unittest.TestCase):
         measured.assert_not_called()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class VerifyTest(Recorded):
     """The measurement gate: what a run must show before its table counts.
 
@@ -392,3 +388,7 @@ class VerifyTest(Recorded):
             said="irq_latency: 2",
         )
         self.assertIn("begin at nothing", self.refused(runs))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -17,15 +17,15 @@ _demo_vectors:
     VEC_HANG                    // +0x100 FIQ
     VEC_HANG                    // +0x180 SError
 
-    // --- Current EL with SP_ELx (EL1h — the demo's mode) ---
+    // --- Current EL with SP_ELx (EL1h — the guests' mode) ---
     VEC_HANG                    // +0x200 Synchronous
-    .align 7                    // +0x280 IRQ ← the SGIs land here
+    .align 7                    // +0x280 IRQ → demo_irq
     b _demo_irq_handler
 
     VEC_HANG                    // +0x300 FIQ
     VEC_HANG                    // +0x380 SError
 
-    // --- Lower EL (AArch64) — no EL0 in this demo ---
+    // --- Lower EL (AArch64) — no EL0 in these guests ---
     VEC_HANG                    // +0x400 Synchronous
     VEC_HANG                    // +0x480 IRQ
     VEC_HANG                    // +0x500 FIQ

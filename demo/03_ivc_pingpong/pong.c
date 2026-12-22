@@ -8,8 +8,11 @@
 
 #define PING_VM 0
 
-extern char       _demo_vectors[]; // vectors.S
-volatile uint64_t g_irq_count = 0; // bumped by the doorbell vIRQ handler
+extern char _demo_vectors[]; // common/irq_vectors.S
+
+void demo_irq(uint32_t intid) {
+  (void)intid; // the doorbell only has to be taken; main() polls the mailbox
+}
 
 int main(void) {
   __asm__ volatile("msr vbar_el1, %0" ::"r"(_demo_vectors));

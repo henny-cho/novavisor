@@ -4,20 +4,15 @@
 
 #include "demo_hvc.h"
 #include "gic_el1.h"
+#include "timer_el1.h"
 
 #include <stdint.h>
 
 #define VTIMER_INTID NOVA_TIMER_VINTID
 #define TICKS        5
 
-extern char       _demo_vectors[]; // vectors.S
+extern char       _demo_vectors[]; // common/irq_vectors.S
 volatile uint64_t g_tick = 0;      // bumped by the IRQ handler
-
-static inline uint64_t read_cntfrq(void) {
-  uint64_t v;
-  __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(v));
-  return v;
-}
 
 // Arm the virtual timer ~8 ms out (frequency / 128). Writing CTL=ENABLE
 // also clears IMASK, which the hypervisor sets when it forwards an
@@ -36,8 +31,8 @@ static inline void cntv_disarm(void) {
   __asm__ volatile("isb");
 }
 
-// Called from vectors.S with the vINTID already acked. Re-arming is a
-// decision, not a reflex: a handler that always re-arms is never last.
+// Called with the vINTID already acked. Re-arming is a decision, not a reflex: a handler that always re-arms is
+// never last.
 void demo_irq(uint32_t intid) {
   (void)intid;
   g_tick = g_tick + 1;

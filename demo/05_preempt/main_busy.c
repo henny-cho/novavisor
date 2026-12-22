@@ -2,22 +2,11 @@
 // five 200 ms intervals of the virtual time the sibling's CNTV deadlines use. Only a slice lets the sibling tick.
 
 #include "demo_hvc.h"
+#include "timer_el1.h"
 
 #include <stdint.h>
 
 #define INTERVALS 5
-
-static inline uint64_t read_cntfrq(void) {
-  uint64_t v;
-  __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(v));
-  return v;
-}
-
-static inline uint64_t read_cntvct(void) {
-  uint64_t v;
-  __asm__ volatile("isb; mrs %0, cntvct_el0" : "=r"(v));
-  return v;
-}
 
 int main(void) {
   hvc_vm_start(1); // wake the sleeper, then stop cooperating

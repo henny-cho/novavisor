@@ -3,6 +3,7 @@
 
 #include "demo_hvc.h"
 #include "gic_el1.h"
+#include "timer_el1.h"
 
 #include <stdint.h>
 
@@ -13,12 +14,6 @@ volatile uint64_t g_tick = 0;      // bumped by the IRQ handler
 
 // Read by the IRQ handler to re-arm the next period.
 uint64_t g_period_ticks = 0;
-
-static inline uint64_t read_cntfrq(void) {
-  uint64_t v;
-  __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(v));
-  return v;
-}
 
 static inline void cntv_arm(uint64_t ticks) {
   __asm__ volatile("msr cntv_tval_el0, %0" ::"r"(ticks));
