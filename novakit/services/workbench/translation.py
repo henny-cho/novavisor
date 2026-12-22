@@ -97,36 +97,45 @@ def _geometry(
     fill: int = 0,
     tagged: bool = False,
 ) -> Geometry:
-    """Build one regime's geometry, checking its declarations agree.
+    """Build one regime's geometry; `ValueError` when its declarations disagree.
 
-    The finest level indexes the granule, so its shift is the granule
-    and the coarser levels count down from there.
+    The finest level indexes the granule, so its shift is the granule and the coarser levels count down from there.
     """
+    if not shifts:
+        raise ValueError(f"{name}: a {address_bits}-bit input leaves no level to index")
     index_bits = entries.bit_length() - 1
     if 1 << index_bits != entries:
-        raise SystemExit(f"nova workbench: {name} has {entries} entries per table, not a power of two")
+        raise ValueError(f"{name} has {entries} entries per table, not a power of two")
     levels = tuple(_GRANULE_LEVEL - (shift - shifts[-1]) // index_bits for shift in shifts)
     # The top level's index has to reach the top of the input address and
     # no further; one bit either way starts the walk at a different level
     # than the tables were built for.
     if not shifts[0] < address_bits <= shifts[0] + index_bits:
-        raise SystemExit(
-            f"nova workbench: {name} indexes from bit {shifts[0]} but its input is {address_bits} bits"
+        raise ValueError(
+            f"{name} indexes from bit {shifts[0]} but its input is {address_bits} bits"
         )
     if starts_at is not None and starts_at != levels[0]:
-        raise SystemExit(
-            f"nova workbench: {name} is configured to walk from L{starts_at}, "
+        raise ValueError(
+            f"{name} is configured to walk from L{starts_at}, "
             f"but a {address_bits}-bit input starts at L{levels[0]}"
         )
     built = Geometry(name, shifts, levels, entries, address_bits, fill, tagged)
     # The bits above the input are what says which half an address is in,
     # so a regime that reads none of them can answer neither half.
     if built.top <= address_bits:
-        raise SystemExit(f"nova workbench: {name} reads {built.top} bits but indexes {address_bits} of them")
+        raise ValueError(f"{name} reads {built.top} bits but indexes {address_bits} of them")
     return built
 
 
-STAGE2 = _geometry(
+def _declared(name: str, *shape, **bits) -> Geometry:
+    """A geometry this build's headers declare: one that contradicts itself is a broken build and ends the program."""
+    try:
+        return _geometry(name, *shape, **bits)
+    except ValueError as error:
+        raise SystemExit(f"nova workbench: {error}") from error
+
+
+STAGE2 = _declared(
     "stage2",
     (_S2["kL1Shift"], _S2["kL2Shift"], _S2["kL3Shift"]),
     _S2["kTableEntries"],
@@ -136,7 +145,7 @@ STAGE2 = _geometry(
 
 # The EL2 builder names its levels by what one entry covers rather than
 # by where the index sits, so the shifts come back out of the sizes.
-STAGE1 = _geometry(
+STAGE1 = _declared(
     "el2-stage1",
     tuple(
         block.bit_length() - 1 for block in (_S1["kBlockL1"], _S1["kBlockL2"], _GRANULE["kPageSize"])
@@ -155,14 +164,12 @@ _TG1_GRANULE = {0b01: 14, 0b10: 12, 0b11: 16}
 def guest_geometry(tcr: int, high: bool) -> Geometry:
     """Build one half of a guest's Stage 1 geometry from its live TCR_EL1.
 
-    Raises `ValueError` for a reserved granule; whether the half is enabled at all is the caller's question.
+    Raises `ValueError` for a reserved granule, or a size that leaves no level to index or no bit to tell the halves
+    apart: the guest wrote it, so it is an input. Whether the half is enabled at all is the caller's question.
     """
     table = _TG1_GRANULE if high else _TG0_GRANULE
     field = (tcr >> (30 if high else 14)) & 0b11
     if field not in table:
-        # A guest writes TCR_EL1, so a reserved granule is a thing that
-        # happens rather than a build fault. Named, because the caller
-        # turns it into "this regime cannot be walked".
         raise ValueError(f"TCR_EL1.TG{int(high)} = {field:#04b} is reserved")
     granule = table[field]
     address_bits = _ADDRESS_BITS - (((tcr >> 16) if high else tcr) & 0b111111)

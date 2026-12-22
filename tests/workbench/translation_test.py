@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import unittest
 
 from novakit.image import abi
@@ -45,11 +46,11 @@ class GeometryTest(unittest.TestCase):
         believes the second. A build that changed one alone would walk
         tables built for the other — a fault with no message."""
         with self.assertRaises(SystemExit):
-            translation._geometry("bad", (30, 21, 12), 512, 39, starts_at=2)
+            translation._declared("bad", (30, 21, 12), 512, 39, starts_at=2)
 
     def test_an_address_wider_than_the_top_level_is_rejected(self):
         with self.assertRaises(SystemExit):
-            translation._geometry("bad", (30, 21, 12), 512, 48)
+            translation._declared("bad", (30, 21, 12), 512, 48)
 
 
 # TCR_EL1 as two real guests programmed it, read off the hardware while
@@ -117,6 +118,15 @@ class GuestGeometryTest(unittest.TestCase):
         reserved = LINUX_TCR | (0b11 << 14)
         with self.assertRaises(ValueError):
             translation.guest_geometry(reserved, high=False)
+
+    def test_no_value_a_guest_can_write_is_more_than_a_refusal(self):
+        for size, granule, high, tagged in itertools.product(range(64), range(4), (False, True), (False, True)):
+            tcr = (size | granule << 14) << (16 if high else 0) | tagged << (38 if high else 37)
+            with self.subTest(size=size, granule=granule, high=high, tagged=tagged):
+                try:
+                    translation.guest_geometry(tcr, high)
+                except ValueError:
+                    pass
 
 
 class DescriptorTest(unittest.TestCase):

@@ -146,7 +146,7 @@ def _el2_regime(resolved: dict[str, elfsym.ResolvedSymbol]) -> dict:
 def _guest_stage1_regimes(reader) -> list[dict]:
     """List every guest Stage 1 half translating right now, as `live` regimes without a root.
 
-    A half counts only with the guest's MMU on, the half enabled and a defined granule.
+    A half counts only with the guest's MMU on, the half enabled and a geometry a walk can use.
     """
     listed = []
     for slot, bank in enumerate(reader.read(_BANKS).value or []):
@@ -179,9 +179,7 @@ def _guest_geometry_of(held: dict, high: bool) -> translation.Geometry | None:
     try:
         return translation.guest_geometry(tcr, high)
     except ValueError:
-        # A granule the architecture reserves. The guest wrote it, so
-        # this is an input rather than a fault: there is no regime to
-        # describe, which is what an absent entry says.
+        # The guest wrote it, so it is an input: there is no regime to describe, which is what an absent entry says.
         return None
 
 
