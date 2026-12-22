@@ -33,13 +33,12 @@ namespace {
 
 using namespace std::literals;
 
-inline constexpr std::uint8_t  kCommandQueueLog2 = 4;
-inline constexpr std::uint8_t  kEventQueueLog2   = 4;
-inline constexpr std::size_t   kStreamCount      = std::size_t{1} << dma::kStreamIdBits;
-inline constexpr std::size_t   kCommandCount     = std::size_t{1} << kCommandQueueLog2;
-inline constexpr std::size_t   kEventCount       = std::size_t{1} << kEventQueueLog2;
-inline constexpr std::size_t   kDmaL3PoolSize    = 2;
-inline constexpr std::uint32_t kPollLimit        = 1'000'000;
+inline constexpr std::uint8_t kCommandQueueLog2 = 4;
+inline constexpr std::uint8_t kEventQueueLog2   = 4;
+inline constexpr std::size_t  kStreamCount      = std::size_t{1} << dma::kStreamIdBits;
+inline constexpr std::size_t  kCommandCount     = std::size_t{1} << kCommandQueueLog2;
+inline constexpr std::size_t  kEventCount       = std::size_t{1} << kEventQueueLog2;
+inline constexpr std::size_t  kDmaL3PoolSize    = 2;
 
 // The ring pointers carry one wrap bit above the index; past that depth
 // producer and consumer stop being distinguishable and every queue
@@ -63,15 +62,6 @@ struct FaultBatch {
   std::size_t                            processed = 0;
 };
 
-// Binds the templated register protocol to the board's SMMU frame.
-struct HalHw {
-  [[nodiscard]] static auto read32(std::uint32_t offset) noexcept -> std::uint32_t { return hw::read32(offset); }
-  static void               write32(std::uint32_t offset, std::uint32_t value) noexcept { hw::write32(offset, value); }
-  static void               write64(std::uint32_t offset, std::uint64_t value) noexcept { hw::write64(offset, value); }
-  static void               publish_memory() noexcept { hw::publish_memory(); }
-  static void               acquire_memory() noexcept { hw::acquire_memory(); }
-};
-
 alignas(kStreamTableAlign) std::array<StreamTableEntry, kStreamCount> g_stream_table{};
 alignas(kCommandQueueAlign) std::array<CommandEntry, kCommandCount> g_command_queue{};
 alignas(kEventQueueAlign) std::array<EventRecord, kEventCount> g_event_queue{};
@@ -91,10 +81,9 @@ sync::SpinLock g_event_lock;
 bool           g_enabled    = false;
 std::uint32_t  g_event_cons = 0;
 
-CommandRing<HalHw> g_commands{
-    .entries    = g_command_queue,
-    .queue      = {.log2_entries = kCommandQueueLog2},
-    .poll_limit = kPollLimit,
+CommandRing<hw::Frame> g_commands{
+    .entries = g_command_queue,
+    .queue   = {.log2_entries = kCommandQueueLog2},
 };
 
 [[noreturn]] void fail_init(RuntimeError error, std::uint32_t idr0, std::uint32_t idr1, std::uint32_t idr5) noexcept {
@@ -164,7 +153,7 @@ CommandRing<HalHw> g_commands{
     g_stream_table[assignment.stream_id]      = make_abort_ste();
   }
   g_vm_streams = build_stream_index<kStreamCount>(g_bindings);
-  hw::publish_memory();
+  hw::Frame::publish_memory();
   return true;
 }
 
@@ -175,7 +164,7 @@ CommandRing<HalHw> g_commands{
   trace_emit(NOVA_TRACE_EV_SMMU_ABORT, stream_id, vmid);
 
   g_stream_table[stream_id][0] = make_abort_ste()[0];
-  hw::publish_memory();
+  hw::Frame::publish_memory();
   const std::array commands{make_cfgi_ste(stream_id), make_tlbi_s12_vmall(vmid)};
   return g_commands.submit(commands);
 }
@@ -190,7 +179,7 @@ CommandRing<HalHw> g_commands{
   trace_emit(NOVA_TRACE_EV_SMMU_ATTACH, stream_id, context.root_pa, context.vmid);
 
   g_stream_table[stream_id][0] = 0; // V=0
-  hw::publish_memory();
+  hw::Frame::publish_memory();
   const std::array<CommandEntry, 1> invalidate{make_cfgi_ste(stream_id)};
   if (!g_commands.submit(invalidate)) {
     return false;
@@ -199,9 +188,9 @@ CommandRing<HalHw> g_commands{
   for (std::size_t i = 1; i < entry.size(); ++i) {
     g_stream_table[stream_id][i] = entry[i];
   }
-  hw::publish_memory();
+  hw::Frame::publish_memory();
   g_stream_table[stream_id][0] = entry[0];
-  hw::publish_memory();
+  hw::Frame::publish_memory();
 
   const std::array commands{make_cfgi_ste(stream_id), make_tlbi_s12_vmall(context.vmid)};
   return g_commands.submit(commands);
@@ -267,8 +256,8 @@ void log_fault(const DecodedEvent& event) noexcept {
 
 [[nodiscard]] auto drain_event_queue() noexcept -> FaultBatch {
   FaultBatch       batch{};
-  const DrainStats stats =
-      drain_events<HalHw>(g_event_queue, kEventQueueLog2, g_event_cons, [&batch](const EventRecord& record) noexcept {
+  const DrainStats stats = drain_events<hw::Frame>(
+      g_event_queue, kEventQueueLog2, g_event_cons, [&batch](const EventRecord& record) noexcept {
         const DecodedEvent event = decode_event(record);
         log_fault(event);
         if (requires_quarantine(event)) {
@@ -301,9 +290,9 @@ void dispatch_faults(const FaultBatch& batch) noexcept {
 }
 
 void acknowledge_global_error() noexcept {
-  const std::uint32_t error  = hw::read32(regs::kGerror);
-  const std::uint32_t active = error ^ hw::read32(regs::kGerrorN);
-  hw::write32(regs::kGerrorN, error);
+  const std::uint32_t error  = hw::Frame::read32(regs::kGerror);
+  const std::uint32_t active = error ^ hw::Frame::read32(regs::kGerrorN);
+  hw::Frame::write32(regs::kGerrorN, error);
 
   console::line("[smmu] global error=0x", console::Hex{active}, "\n");
 }
@@ -311,14 +300,14 @@ void acknowledge_global_error() noexcept {
 } // namespace
 
 void init() noexcept {
-  const std::uint32_t idr0 = hw::read32(regs::kIdr0);
-  const std::uint32_t idr1 = hw::read32(regs::kIdr1);
-  const std::uint32_t idr5 = hw::read32(regs::kIdr5);
+  const std::uint32_t idr0 = hw::Frame::read32(regs::kIdr0);
+  const std::uint32_t idr1 = hw::Frame::read32(regs::kIdr1);
+  const std::uint32_t idr5 = hw::Frame::read32(regs::kIdr5);
   if (idr0 == 0U && idr1 == 0U && idr5 == 0U) {
     fail_init("device unavailable");
   }
 
-  if (const BringUpStep step = shut_down<HalHw>(kPollLimit); step != BringUpStep::kNone) {
+  if (const BringUpStep step = shut_down<hw::Frame>(); step != BringUpStep::kNone) {
     fail_init(bring_up_reason(step));
   }
 
@@ -346,7 +335,7 @@ void init() noexcept {
   if (!build_dma_contexts()) {
     fail_init("DMA contexts");
   }
-  hw::publish_memory();
+  hw::Frame::publish_memory();
 
   if (const BringUpStep step = bring_up_translation(g_commands, layout, static_cast<std::uint32_t>(kStreamCount));
       step != BringUpStep::kNone) {
@@ -359,7 +348,7 @@ void init() noexcept {
     fail_init("interrupt routing");
   }
 
-  if (const BringUpStep step = enable_faults<HalHw>(kPollLimit); step != BringUpStep::kNone) {
+  if (const BringUpStep step = enable_faults<hw::Frame>(); step != BringUpStep::kNone) {
     fail_init(bring_up_reason(step));
   }
 

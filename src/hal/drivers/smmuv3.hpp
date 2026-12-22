@@ -3,12 +3,16 @@
 // SMMUv3 register-frame accessor on a board-supplied base; the command and event protocol lives in the smmu
 // component.
 
+#include "hal/timer.hpp"
+
 #include <cstdint>
 
 namespace nova::drivers {
 
 template <std::uintptr_t Base>
 struct Smmuv3 {
+  using Budget = timer::Budget;
+
   [[nodiscard]] static auto read32(std::uint32_t offset) noexcept -> std::uint32_t {
     return *reinterpret_cast<volatile std::uint32_t*>(Base + offset);
   }

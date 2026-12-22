@@ -22,43 +22,44 @@ namespace nova::smmu {
 // deeper than this trades a few extra syncs for a bounded init frame.
 inline constexpr std::size_t kMaxCommandBatch = 32;
 
-// Spin until `offset` reads back `expected`; the SMMU acks control writes
-// asynchronously, so every handshake is bounded by the caller's poll limit.
-template <typename Hw>
-[[nodiscard]] auto wait_for(std::uint32_t offset, std::uint32_t expected, std::uint32_t poll_limit) noexcept -> bool {
-  for (std::uint32_t poll = 0; poll < poll_limit; ++poll) {
-    if (Hw::read32(offset) == expected) {
+// Every register step is acked asynchronously. A device silent for this long is not coming back, and each caller
+// treats that as fatal.
+inline constexpr std::uint64_t kAckTimeoutUs = 1'000'000;
+
+template <typename Hw, typename Done>
+[[nodiscard]] auto poll_until(Done&& done) noexcept -> bool {
+  typename Hw::Budget budget{kAckTimeoutUs};
+  for (;;) { // read before judging the budget: an ack already there must not cost a poll
+    if (done()) {
       return true;
     }
+    if (budget.expired()) {
+      return false;
+    }
   }
-  return false;
 }
 
 template <typename Hw>
-[[nodiscard]] auto write_synced(std::uint32_t offset, std::uint32_t ack_offset, std::uint32_t value,
-                                std::uint32_t poll_limit) noexcept -> bool {
+[[nodiscard]] auto write_synced(std::uint32_t offset, std::uint32_t ack_offset, std::uint32_t value) noexcept -> bool {
   Hw::write32(offset, value);
-  return wait_for<Hw>(ack_offset, value, poll_limit);
+  return poll_until<Hw>([&] { return Hw::read32(ack_offset) == value; });
 }
 
 // Force unmatched streams to abort instead of bypassing translation. GBPA
 // takes an update only while its UPDATE bit is clear, and the write is
 // applied asynchronously, so both edges are polled.
 template <typename Hw>
-[[nodiscard]] auto block_bypass(std::uint32_t poll_limit) noexcept -> bool {
-  for (std::uint32_t poll = 0; poll < poll_limit; ++poll) {
-    const std::uint32_t current = Hw::read32(regs::kGbpa);
-    if ((current & regs::kGbpaUpdate) == 0U) {
-      Hw::write32(regs::kGbpa, current | regs::kGbpaUpdate | regs::kGbpaAbort);
-      for (std::uint32_t update_poll = 0; update_poll < poll_limit; ++update_poll) {
-        if ((Hw::read32(regs::kGbpa) & regs::kGbpaUpdate) == 0U) {
-          return true;
-        }
-      }
-      return false;
-    }
+[[nodiscard]] auto block_bypass() noexcept -> bool {
+  std::uint32_t current = 0;
+  const auto    settled = [&] {
+    current = Hw::read32(regs::kGbpa);
+    return (current & regs::kGbpaUpdate) == 0U;
+  };
+  if (!poll_until<Hw>(settled)) {
+    return false;
   }
-  return false;
+  Hw::write32(regs::kGbpa, current | regs::kGbpaUpdate | regs::kGbpaAbort);
+  return poll_until<Hw>(settled);
 }
 
 // Producer side of the device-shared command queue: `entries` is the ring (1 << queue.log2_entries) and `queue`
@@ -67,24 +68,21 @@ template <typename Hw>
 struct CommandRing {
   std::span<CommandEntry> entries;
   QueueState              queue{};
-  std::uint32_t           poll_limit = 0;
-  bool                    ready      = false;
+  bool                    ready = false;
 
   // Wait for the device to consume everything published so far. A consumer
   // error latches the queue, so it is a failure rather than a retry.
   [[nodiscard]] auto wait_idle() noexcept -> bool {
-    const std::uint32_t mask = queue.pointer_mask();
-    for (std::uint32_t poll = 0; poll < poll_limit; ++poll) {
-      const std::uint32_t consumer = Hw::read32(regs::kCmdqCons);
-      if ((consumer & regs::kCmdqConsErrorMask) != 0U) {
-        return false;
-      }
-      if ((consumer & mask) == queue.producer) {
-        Hw::acquire_memory();
-        return true;
-      }
+    std::uint32_t consumer = 0;
+    const bool    answered = poll_until<Hw>([&] {
+      consumer = Hw::read32(regs::kCmdqCons);
+      return (consumer & regs::kCmdqConsErrorMask) != 0U || (consumer & queue.pointer_mask()) == queue.producer;
+    });
+    if (!answered || (consumer & regs::kCmdqConsErrorMask) != 0U) {
+      return false;
     }
-    return false;
+    Hw::acquire_memory();
+    return true;
   }
 
   // Append `commands` plus a trailing CMD_SYNC and wait for completion, so
@@ -132,12 +130,11 @@ enum class BringUpStep : std::uint8_t {
 // Park the device before its structures are (re)built: no bypass, no
 // interrupts, translation off.
 template <typename Hw>
-[[nodiscard]] auto shut_down(std::uint32_t poll_limit) noexcept -> BringUpStep {
-  if (!block_bypass<Hw>(poll_limit)) {
+[[nodiscard]] auto shut_down() noexcept -> BringUpStep {
+  if (!block_bypass<Hw>()) {
     return BringUpStep::kGbpa;
   }
-  if (!write_synced<Hw>(regs::kIrqCtrl, regs::kIrqAck, 0, poll_limit) ||
-      !write_synced<Hw>(regs::kCr0, regs::kCr0Ack, 0, poll_limit)) {
+  if (!write_synced<Hw>(regs::kIrqCtrl, regs::kIrqAck, 0) || !write_synced<Hw>(regs::kCr0, regs::kCr0Ack, 0)) {
     return BringUpStep::kDisable;
   }
   return BringUpStep::kNone;
@@ -158,7 +155,7 @@ template <typename Hw>
   Hw::write32(regs::kCmdqCons, 0);
 
   std::uint32_t enables = regs::kCr0CmdqEnable;
-  if (!write_synced<Hw>(regs::kCr0, regs::kCr0Ack, enables, ring.poll_limit)) {
+  if (!write_synced<Hw>(regs::kCr0, regs::kCr0Ack, enables)) {
     return BringUpStep::kCommandQueue;
   }
   ring.ready = true;
@@ -185,8 +182,7 @@ template <typename Hw>
   Hw::write32(regs::kEvtqProd, 0);
   Hw::write32(regs::kEvtqCons, 0);
   enables |= regs::kCr0EvtqEnable;
-  if (!write_synced<Hw>(regs::kCr0, regs::kCr0Ack, enables, ring.poll_limit) ||
-      !write_synced<Hw>(regs::kIrqCtrl, regs::kIrqAck, 0, ring.poll_limit)) {
+  if (!write_synced<Hw>(regs::kCr0, regs::kCr0Ack, enables) || !write_synced<Hw>(regs::kIrqCtrl, regs::kIrqAck, 0)) {
     return BringUpStep::kEventQueue;
   }
 
@@ -199,11 +195,11 @@ template <typename Hw>
 
 // Final step: arm the fault interrupts and turn translation on.
 template <typename Hw>
-[[nodiscard]] auto enable_faults(std::uint32_t poll_limit) noexcept -> BringUpStep {
-  if (!write_synced<Hw>(regs::kIrqCtrl, regs::kIrqAck, kFaultIrqs, poll_limit)) {
+[[nodiscard]] auto enable_faults() noexcept -> BringUpStep {
+  if (!write_synced<Hw>(regs::kIrqCtrl, regs::kIrqAck, kFaultIrqs)) {
     return BringUpStep::kIrqEnable;
   }
-  if (!write_synced<Hw>(regs::kCr0, regs::kCr0Ack, kEnabledCr0, poll_limit)) {
+  if (!write_synced<Hw>(regs::kCr0, regs::kCr0Ack, kEnabledCr0)) {
     return BringUpStep::kEnable;
   }
   return BringUpStep::kNone;

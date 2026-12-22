@@ -77,6 +77,14 @@ struct AckRegister {
 // Static register model of an SMMUv3 frame: the Hw seam is a set of static
 // functions, so the device state it drives has to be static too.
 struct FakeSmmu {
+  // Time is counted in polls: a wait expires after this many reads.
+  static constexpr std::uint32_t kPolls = 16;
+  struct Budget {
+    explicit Budget(std::uint64_t /*microseconds*/) {}
+    [[nodiscard]] auto expired() noexcept -> bool { return --left == 0U; }
+    std::uint32_t      left = kPolls;
+  };
+
   static inline std::vector<Access>                    log{};
   static inline std::map<std::uint32_t, std::uint64_t> storage{};
   static inline AckRegister                            cr0{};
@@ -297,12 +305,11 @@ inline constexpr std::size_t kMissing = static_cast<std::size_t>(-1);
 
 class SmmuHwDriver : public ::testing::Test {
 protected:
-  static constexpr std::uint8_t  kLog2      = 3;
-  static constexpr std::size_t   kEntries   = std::size_t{1} << kLog2;
-  static constexpr std::uint64_t kStrtabPa  = 0x8000'0000ULL;
-  static constexpr std::uint64_t kCmdqPa    = 0x8010'0000ULL;
-  static constexpr std::uint64_t kEvtqPa    = 0x8020'0000ULL;
-  static constexpr std::uint32_t kPollLimit = 16;
+  static constexpr std::uint8_t  kLog2     = 3;
+  static constexpr std::size_t   kEntries  = std::size_t{1} << kLog2;
+  static constexpr std::uint64_t kStrtabPa = 0x8000'0000ULL;
+  static constexpr std::uint64_t kCmdqPa   = 0x8010'0000ULL;
+  static constexpr std::uint64_t kEvtqPa   = 0x8020'0000ULL;
 
   void SetUp() override { FakeSmmu::reset(); }
 
@@ -310,10 +317,9 @@ protected:
   [[nodiscard]] auto make_ring() -> CommandRing<FakeSmmu> {
     FakeSmmu::ring_view = ring_memory;
     return CommandRing<FakeSmmu>{
-        .entries    = ring_memory,
-        .queue      = {.log2_entries = kLog2, .producer = 0},
-        .poll_limit = kPollLimit,
-        .ready      = true,
+        .entries = ring_memory,
+        .queue   = {.log2_entries = kLog2, .producer = 0},
+        .ready   = true,
     };
   }
 
@@ -335,42 +341,42 @@ protected:
 // --- write_synced ---------------------------------------------------------
 
 TEST_F(SmmuHwDriver, WriteSyncedReturnsOnImmediateAck) {
-  EXPECT_TRUE(nova::smmu::write_synced<FakeSmmu>(regs::kCr0, regs::kCr0Ack, 0x5, kPollLimit));
+  EXPECT_TRUE(nova::smmu::write_synced<FakeSmmu>(regs::kCr0, regs::kCr0Ack, 0x5));
   EXPECT_EQ(write_index(regs::kCr0, 0x5), 0U);
   EXPECT_EQ(read_count(regs::kCr0Ack), 1U);
 }
 
 TEST_F(SmmuHwDriver, WriteSyncedPollsUntilDelayedAck) {
   FakeSmmu::cr0.delay = 3;
-  EXPECT_TRUE(nova::smmu::write_synced<FakeSmmu>(regs::kCr0, regs::kCr0Ack, 0x5, kPollLimit));
+  EXPECT_TRUE(nova::smmu::write_synced<FakeSmmu>(regs::kCr0, regs::kCr0Ack, 0x5));
   EXPECT_EQ(read_count(regs::kCr0Ack), 4U);
 }
 
-TEST_F(SmmuHwDriver, WriteSyncedGivesUpAfterPollLimit) {
+TEST_F(SmmuHwDriver, WriteSyncedGivesUpOnceTheBudgetExpires) {
   FakeSmmu::cr0.delay = kNever;
-  EXPECT_FALSE(nova::smmu::write_synced<FakeSmmu>(regs::kCr0, regs::kCr0Ack, 0x5, 5));
-  EXPECT_EQ(read_count(regs::kCr0Ack), 5U);
+  EXPECT_FALSE(nova::smmu::write_synced<FakeSmmu>(regs::kCr0, regs::kCr0Ack, 0x5));
+  EXPECT_EQ(read_count(regs::kCr0Ack), FakeSmmu::kPolls);
 }
 
 // --- block_bypass --------------------------------------------------------
 
 TEST_F(SmmuHwDriver, BlockBypassRequestsAbortWhileIdle) {
   FakeSmmu::gbpa_value = 0x2;
-  EXPECT_TRUE(nova::smmu::block_bypass<FakeSmmu>(kPollLimit));
+  EXPECT_TRUE(nova::smmu::block_bypass<FakeSmmu>());
   EXPECT_NE(write_index(regs::kGbpa, 0x2 | regs::kGbpaUpdate | regs::kGbpaAbort), kMissing);
   EXPECT_EQ(write_count(regs::kGbpa), 1U);
 }
 
 TEST_F(SmmuHwDriver, BlockBypassWaitsForAnInFlightUpdate) {
   FakeSmmu::gbpa_busy = 3;
-  EXPECT_TRUE(nova::smmu::block_bypass<FakeSmmu>(kPollLimit));
+  EXPECT_TRUE(nova::smmu::block_bypass<FakeSmmu>());
   // Three busy polls, one idle poll, then the abort write.
   EXPECT_EQ(write_index(regs::kGbpa), 4U);
 }
 
 TEST_F(SmmuHwDriver, BlockBypassFailsWhenUpdateNeverCompletes) {
   FakeSmmu::gbpa_updating = kNever;
-  EXPECT_FALSE(nova::smmu::block_bypass<FakeSmmu>(4));
+  EXPECT_FALSE(nova::smmu::block_bypass<FakeSmmu>());
   EXPECT_EQ(write_count(regs::kGbpa), 1U);
 }
 
@@ -463,7 +469,7 @@ TEST_F(SmmuHwDriver, ShutDownBlocksBypassThenDisables) {
   FakeSmmu::irq.value = nova::smmu::kFaultIrqs;
   FakeSmmu::cr0.value = nova::smmu::kEnabledCr0;
 
-  EXPECT_EQ(nova::smmu::shut_down<FakeSmmu>(kPollLimit), BringUpStep::kNone);
+  EXPECT_EQ(nova::smmu::shut_down<FakeSmmu>(), BringUpStep::kNone);
 
   const std::size_t gbpa = write_index(regs::kGbpa);
   const std::size_t irq  = write_index(regs::kIrqCtrl, 0);
@@ -475,21 +481,21 @@ TEST_F(SmmuHwDriver, ShutDownBlocksBypassThenDisables) {
 
 TEST_F(SmmuHwDriver, ShutDownReportsGbpaFailure) {
   FakeSmmu::gbpa_updating = kNever;
-  EXPECT_EQ(nova::smmu::shut_down<FakeSmmu>(4), BringUpStep::kGbpa);
+  EXPECT_EQ(nova::smmu::shut_down<FakeSmmu>(), BringUpStep::kGbpa);
   EXPECT_EQ(write_count(regs::kIrqCtrl), 0U);
 }
 
 TEST_F(SmmuHwDriver, ShutDownReportsIrqDisableFailure) {
   FakeSmmu::irq.value = nova::smmu::kFaultIrqs;
   FakeSmmu::irq.delay = kNever;
-  EXPECT_EQ(nova::smmu::shut_down<FakeSmmu>(4), BringUpStep::kDisable);
+  EXPECT_EQ(nova::smmu::shut_down<FakeSmmu>(), BringUpStep::kDisable);
   EXPECT_EQ(write_count(regs::kCr0), 0U);
 }
 
 TEST_F(SmmuHwDriver, ShutDownReportsTranslationDisableFailure) {
   FakeSmmu::cr0.value = nova::smmu::kEnabledCr0;
   FakeSmmu::cr0.delay = kNever;
-  EXPECT_EQ(nova::smmu::shut_down<FakeSmmu>(4), BringUpStep::kDisable);
+  EXPECT_EQ(nova::smmu::shut_down<FakeSmmu>(), BringUpStep::kDisable);
   EXPECT_EQ(write_count(regs::kCr0), 1U);
 }
 
@@ -603,7 +609,7 @@ TEST_F(SmmuHwDriver, BringUpReportsEventQueueIrqTimeout) {
 // --- enable_faults -------------------------------------------------------
 
 TEST_F(SmmuHwDriver, EnableFaultsArmsInterruptsBeforeTranslation) {
-  EXPECT_EQ(nova::smmu::enable_faults<FakeSmmu>(kPollLimit), BringUpStep::kNone);
+  EXPECT_EQ(nova::smmu::enable_faults<FakeSmmu>(), BringUpStep::kNone);
 
   const std::size_t irq = write_index(regs::kIrqCtrl, nova::smmu::kFaultIrqs);
   const std::size_t cr0 = write_index(regs::kCr0, nova::smmu::kEnabledCr0);
@@ -613,13 +619,13 @@ TEST_F(SmmuHwDriver, EnableFaultsArmsInterruptsBeforeTranslation) {
 
 TEST_F(SmmuHwDriver, EnableFaultsReportsIrqFailure) {
   FakeSmmu::irq.delay = kNever;
-  EXPECT_EQ(nova::smmu::enable_faults<FakeSmmu>(4), BringUpStep::kIrqEnable);
+  EXPECT_EQ(nova::smmu::enable_faults<FakeSmmu>(), BringUpStep::kIrqEnable);
   EXPECT_EQ(write_count(regs::kCr0), 0U);
 }
 
 TEST_F(SmmuHwDriver, EnableFaultsReportsTranslationEnableFailure) {
   FakeSmmu::cr0.delay = kNever;
-  EXPECT_EQ(nova::smmu::enable_faults<FakeSmmu>(4), BringUpStep::kEnable);
+  EXPECT_EQ(nova::smmu::enable_faults<FakeSmmu>(), BringUpStep::kEnable);
   EXPECT_NE(write_index(regs::kCr0, nova::smmu::kEnabledCr0), kMissing);
 }
 
