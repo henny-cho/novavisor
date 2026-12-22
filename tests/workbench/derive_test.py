@@ -85,15 +85,19 @@ class TimerHeadsTest(unittest.TestCase):
 
 
 class ClaimWordsTest(unittest.TestCase):
-    """A VM's lifecycle claim word as the three facts it packs."""
+    """A VM's power-state word as the four facts it packs."""
 
     WORDS = elfsym.TypeInfo("array", 0, element=U64, count=2)
 
-    def test_phase_stop_and_epoch_come_apart(self):
-        active_stop = (2 << 62) | (1 << 61) | 7  # active, stop marked, epoch 7
+    def test_its_fields_come_apart(self):
+        running = (1 << 59) | 3  # idle, on, epoch 3
+        stopping = (2 << 61) | (1 << 60) | 7  # quiescing, stop marked, epoch 7
         self.assertEqual(
-            derive.claim_words([0, active_stop], self.WORDS),
-            [{"phase": 0, "stop": False, "epoch": 0}, {"phase": 2, "stop": True, "epoch": 7}],
+            derive.claim_words([running, stopping], self.WORDS),
+            [
+                {"phase": 0, "stop": False, "on": True, "epoch": 3},
+                {"phase": 2, "stop": True, "on": False, "epoch": 7},
+            ],
         )
 
 

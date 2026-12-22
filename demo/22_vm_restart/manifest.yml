@@ -1,0 +1,33 @@
+name: "22_vm_restart"
+description: "A VM stopped and started again boots from its image, not from the memory its last life left."
+enabled: true
+timeout_seconds: 20
+config: "configs/restart.yml"
+
+guests:
+  - name: "manager"
+    binary: "restart_manager.bin"
+    load_addr:   0x50000000
+    ipa_base:    0x50000000
+    entry:       0x50000000
+    memory_size: 0x00100000
+    vcpus: 1
+  - name: "worker"
+    binary: "restart_worker.bin"
+    load_addr:   0x50200000
+    ipa_base:    0x50000000
+    entry:       0x50000000
+    memory_size: 0x00100000
+    vcpus: 1
+
+steps:
+  - pattern: "W: life 1"
+    within_seconds: 10
+  # The same line again: initialised data is back to what the image was linked with.
+  - pattern: "W: life 1"
+    within_seconds: 12
+  - event: "vm.lifecycle"
+    where: { vm: 1, outcome: "started" }
+    within_seconds: 12
+  - pattern: "all VCPUs off"
+    within_seconds: 15

@@ -104,10 +104,10 @@
  * wrote the record, which is after both, so the ring stays sorted. */
 #define NOVA_TRACE_EV_IRQ_LATENCY 19
 
-/* A VM lifecycle that ended. `a` is the VM, `b` is when the transition
- * began — so the record is a span whose width is how long the VM was
- * out — and `c` pairs how it ended with the generation it left behind.
- * What began the lifecycle is already a record of its own. */
+/* A VM lifecycle that ended. `a` is the VM and `b` when it began, so the
+ * record is a span: how long a reset or stop kept the VM out, or how long
+ * a start took. `c` pairs how it ended with the generation it left behind.
+ * What began it has a record of its own, except the start at boot. */
 #define NOVA_TRACE_EV_VM_LIFECYCLE 20
 
 /* How a lifecycle ended, read as a name family by its prefix the way
@@ -117,6 +117,7 @@
 #define NOVA_TRACE_LC_LEFT_STOPPED 2
 #define NOVA_TRACE_LC_DMA_FAILED   3
 #define NOVA_TRACE_LC_ISOLATED     4
+#define NOVA_TRACE_LC_STARTED      5
 
 /* A stream's STE set to abort: quarantined after a fault, or detached.
  * The counterpart of SMMU_ATTACH, and the other runtime writer of the

@@ -214,10 +214,10 @@ EVENTS: tuple[Event, ...] = (
     Event("irq.latency", "nova::diag_hvc_component::record_irq_sample", "", (),
           "게스트 IRQ 진입 지연", code=_CODES["NOVA_TRACE_EV_IRQ_LATENCY"],
           fields=("vintid", "deadline", "entry"), span="entry", group="vintid"),
-    # How a VM lifecycle ended, its width the time the VM was out. The
-    # five things that begin one already have records (psci.call,
-    # command, trap, smmu.fault, timer.late on a watchdog timer); this
-    # is the end, one per lifecycle. No edge: a terminal lights no path.
+    # How a VM lifecycle ended; its width is how long a reset or stop
+    # kept the VM out, or how long a start took. What begins one after
+    # boot has a record already (psci.call, command, trap, smmu.fault,
+    # timer.late on a watchdog timer). No edge: a terminal lights no path.
     Event("vm.lifecycle", "nova::vm_power::(anonymous)::record_lifecycle_end", "", ("vm", "outcome"),
           "VM 수명주기 종결", code=_CODES["NOVA_TRACE_EV_VM_LIFECYCLE"],
           fields=("vm", "since", "outcome|generation"), span="ts", group="vm",

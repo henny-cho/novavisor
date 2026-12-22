@@ -1,8 +1,9 @@
 #pragma once
 
 // VM power: cold start, warm reset, stop and vCPU power transitions. Each runs on the VM boot vCPU's owner
-// core, serialized by that VM's claim word; reset and stop retire every live vCPU and drain the VM's DMA
-// before memory is restored. core_vcpu keeps the per-vCPU primitives, smp the cross-core transport.
+// core, serialized by that VM's claim word; reset and stop retire every live vCPU and drain the VM's DMA, and
+// a window an earlier instance ran in is restored before the next one boots. core_vcpu keeps the per-vCPU
+// primitives, smp the cross-core transport.
 
 #include "contracts/command.hpp"
 #include "contracts/dma_fault.hpp"
@@ -19,17 +20,18 @@
 
 namespace nova::vm_power {
 
-// How a VM-wide reset or stop request ended.
+// How a claim on a VM's lifecycle ended.
 enum class LifecycleResult : std::uint8_t {
-  kAccepted, // this request owns the VM's lifecycle now
+  kAccepted, // the claimant owns the VM's lifecycle now
   kBusy,     // another lifecycle owns the VM; nothing changed
-  kOff,      // the VM is not running; nothing to do
+  kMoot,     // the VM is off already, or on for a start; nothing to do
 };
 
-// VM_START and CPU_ON; kAccepted is final for a target on this core and "queued" for one elsewhere.
+// CPU_ON; kAccepted is final for a target on this core and "queued" for one elsewhere.
 enum class StartResult : std::uint8_t { kAccepted, kAlreadyOn, kOnPending, kDenied, kFailed };
 
-[[nodiscard]] auto start(VmId vm) noexcept -> StartResult;
+// Start a VM that is off, on the boot image. True once queued; a boot that then fails is reported on the console.
+[[nodiscard]] auto start(VmId vm) noexcept -> bool;
 // Watchdog, DMA fault, SYSTEM_RESET, host command. A caller resident in `vm` retires; its exit switches.
 [[nodiscard]] auto reset(VmId vm) noexcept -> LifecycleResult;
 // SYSTEM_OFF and EXIT: the calling vCPU retires and never resumes; a lifecycle in flight ends as a stop.
@@ -54,7 +56,7 @@ struct vm_power_component {
   // Host START, STOP and RESET.
   static void commands(CommandCall* call) noexcept;
   static void telemetry(TelemetryCall* call) noexcept;
-  // A claimed VM may have every vCPU off while its restart is still coming.
+  // A VM with every vCPU off may still be about to boot.
   static void veto_halt(HaltCall* call) noexcept;
 
   constexpr static auto AUTOSTART = flow::action<"vm_power_autostart">([]() noexcept { vm_power::autostart(); });

@@ -1,0 +1,11 @@
+# A manager and the worker it may start: demo 22.
+guests:
+  - name: manager
+    memory_size: 0x00100000
+    vcpus: 1
+    uart: none
+    manages: [1]
+  - name: worker
+    memory_size: 0x00100000
+    vcpus: 1
+    uart: none

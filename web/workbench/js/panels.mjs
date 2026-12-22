@@ -300,7 +300,7 @@ export function createPanels({ tabs, host }) {
         body.append(section("VM 라이프사이클"));
         body.append(
           table(
-            ["vm", "phase", "stop", "epoch", "pending", "budget"],
+            ["vm", "phase", "on", "stop", "epoch", "pending", "budget"],
             at("smp.lifecycle")
               .rows()
               /* The quiesce tracker is its pending mask alone, so it decodes as the number. */
@@ -311,6 +311,7 @@ export function createPanels({ tabs, host }) {
                   plain(index),
                   /* The firmware's own enum names the phase, published once in the topology. */
                   new Cell(enumName(taxonomy, "lifecycle_phase", phase.shown), phase.moved),
+                  word.get("on"),
                   word.get("stop"),
                   word.get("epoch"),
                   /* Rendered as bits, so the cell is the reading in

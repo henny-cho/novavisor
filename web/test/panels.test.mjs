@@ -255,7 +255,10 @@ describe("drawers from the manifest", () => {
     const { panels, host } = harness(["smp"]);
     panels.setTopology(TOPO({ "smp.lifecycle": {}, "smp.claim": {}, "smp.online": {}, "smp.budget": {} }));
     panels.apply(snapshot("smp.online", [true, true]));
-    panels.apply(snapshot("smp.claim", [{ phase: 2, stop: false, epoch: 3 }, { phase: 0, stop: false, epoch: 0 }]));
+    panels.apply(snapshot("smp.claim", [
+      { phase: 2, stop: false, on: true, epoch: 3 },
+      { phase: 0, stop: false, on: true, epoch: 0 },
+    ]));
     panels.apply(snapshot("smp.budget", [1, 3]));
     panels.apply(snapshot("smp.lifecycle", [2, 0]));
     panels.settle();
@@ -263,7 +266,7 @@ describe("drawers from the manifest", () => {
     /* The tracker holds only the mask, so the image decodes each VM's as
        the number itself; a field lookup would draw every VM as idle. */
     assert.deepEqual(
-      rowsOf(findAll(host, "ptable")[0]).map((row) => row[4]),
+      rowsOf(findAll(host, "ptable")[0]).map((row) => row[5]),
       ["0b10", "0b00"],
     );
   });

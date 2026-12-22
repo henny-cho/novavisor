@@ -87,11 +87,11 @@ enum class FinishAction : std::uint8_t { kWait, kStop, kRestore, kIsolate };
   return stop || !budget_left ? FinishAction::kStop : FinishAction::kRestore;
 }
 
-// What the coordinator does with the lifecycle a claim word names: wait until it is active and may end.
+// What the coordinator does with the lifecycle a claim word names: wait until it quiesces and may end.
 [[nodiscard]] constexpr auto finish_verdict(std::uint64_t claim, bool all_acked, DmaGate dma, bool budget_left) noexcept
     -> FinishAction {
-  return phase_of(claim) == Phase::kActive ? finish_action(all_acked, stop_of(claim), dma, budget_left)
-                                           : FinishAction::kWait;
+  return phase_of(claim) == Phase::kQuiescing ? finish_action(all_acked, stop_of(claim), dma, budget_left)
+                                              : FinishAction::kWait;
 }
 
 } // namespace nova::lifecycle

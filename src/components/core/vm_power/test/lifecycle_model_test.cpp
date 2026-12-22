@@ -92,14 +92,16 @@ TEST(FinishAction, ADeviceThatWouldNotStopIsolatesWhateverElseHolds) {
   }
 }
 
-TEST(FinishVerdict, OnlyAnActiveLifecycleEnds) {
+TEST(FinishVerdict, OnlyAQuiescingLifecycleEnds) {
   using namespace nova::lifecycle;
-  const std::uint64_t reserved = *claim_idle(0, false);
-  EXPECT_EQ(finish_verdict(reserved, true, DmaGate::kNone, true), FinishAction::kWait); // begin has not run
-  EXPECT_EQ(finish_verdict(activate(reserved), true, DmaGate::kNone, true), FinishAction::kRestore);
-  EXPECT_EQ(finish_verdict(isolate(activate(reserved)), true, DmaGate::kNone, true), FinishAction::kWait);
-  EXPECT_EQ(finish_verdict(settle(activate(reserved)), true, DmaGate::kNone, true), FinishAction::kWait);
-  EXPECT_EQ(finish_verdict(claim_or_mark_stop(activate(reserved)), true, DmaGate::kNone, true), FinishAction::kStop);
+  const std::uint64_t reserved  = *claim_idle(kOnBit, Lifecycle::kReset);
+  const std::uint64_t quiescing = enter(reserved, Phase::kQuiescing);
+  EXPECT_EQ(finish_verdict(quiescing, true, DmaGate::kNone, true), FinishAction::kRestore);
+  EXPECT_EQ(finish_verdict(claim_or_mark_stop(quiescing), true, DmaGate::kNone, true), FinishAction::kStop);
+  for (const std::uint64_t other :
+       {reserved, enter(quiescing, Phase::kBooting), enter(quiescing, Phase::kIsolated), settle(quiescing, true)}) {
+    EXPECT_EQ(finish_verdict(other, true, DmaGate::kNone, true), FinishAction::kWait);
+  }
 }
 
 TEST(FinishAction, ADrainedVmRestoresOnlyWithoutAStopAndWithARestartLeft) {

@@ -149,7 +149,7 @@ all and **Devices** without the DMA registry.
 | **Timer** | per-CPU programmed deadline and the soft timer it fires next, named as the image names its holder (`nova::vcpu::g_slice[0]`, `nova::g_heartbeat[1]`, …); per-VM CNTVOFF |
 | **Context** | one vCPU slot at a time (picker `s0…s7`): the trap frame `x0–x30, sp, elr, spsr, esr, far` from the last EL2 entry, why it was taken as one line (`EC` and its name, `IL`, `ISS`, `FAR`, `ELR`), and the saved EL1 register bank |
 | **IVC** | both shared-memory rings at PA `0x6000_0000`: write/read indices and a 16-cell occupancy strip |
-| **PSCI·SMP** | per-VM lifecycle (claim phase, stop, epoch, pending core mask, restart budget) and per-core online/mailbox state |
+| **PSCI·SMP** | per-VM lifecycle (claim phase, stop, on, epoch, pending core mask, restart budget) and per-core online/mailbox state |
 | **Devices** | vUART FIFO head/count/IMSC, DMA registry entries (owner, state, generation, deadline, bus-master block), watchdog update sequences |
 | **Sysreg** | H-layer ground truth captured by the pause button (see below) |
 | **smmu** | the stream table entries a run configured: translating through a VM's own Stage 2 root, or aborted so every transaction is refused |
@@ -321,9 +321,10 @@ record kinds, 21 of which are also places the machine can be stopped.
 Five cover a stretch rather than an instant — `sched.switch` is the
 outgoing vCPU's residency, `timer.late` how late a timer was serviced,
 `irq.latency` a guest's IRQ entry delay, `vm.lifecycle` how long a VM was
-out, and `trace.gap` the part of the axis nothing was watching. The strip
-draws those as bands, one sub-lane per core, so stretches that overlap in
-time read as a gantt of who held which core rather than as a solid block.
+out or took to start, and `trace.gap` the part of the axis nothing was
+watching. The strip draws those as bands, one sub-lane per core, so
+stretches that overlap in time read as a gantt of who held which core
+rather than as a solid block.
 
 The two that are not stop points are the two with no instruction to break
 on. `panic` is the first EL2 failure and the caller that raised it:
@@ -331,7 +332,7 @@ console text and the ring cannot be ordered against each other, so this
 is what says which records the machine wrote before it died. `trace.gap`
 the reader writes itself, where records it could not recover would have
 been. Of the rest, `vm.lifecycle` names how a VM's lifecycle ended —
-`stopped`, `restarted`, `left_stopped`, `dma_failed`, `isolated` —
+`stopped`, `restarted`, `left_stopped`, `dma_failed`, `isolated`, `started` —
 whichever of the things that begin one did, and `smmu.abort` is a stream
 being shut into a blocking STE by a fault or a detach.
 

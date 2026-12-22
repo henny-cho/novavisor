@@ -218,5 +218,5 @@ class AgainstTheImageTest(unittest.TestCase):
         self.assertEqual(labels[0x24], "kDataAbortLower")
         # The lifecycle claim's phases, which the PSCI·SMP drawer names.
         self.assertEqual(
-            view.enums[observe.PHASE_ENUM], {0: "kIdle", 1: "kReserved", 2: "kActive", 3: "kIsolated"}
+            view.enums[observe.PHASE_ENUM], {0: "kIdle", 1: "kReserved", 2: "kQuiescing", 3: "kBooting", 4: "kIsolated"}
         )
