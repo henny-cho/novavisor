@@ -34,7 +34,7 @@ function harness({ sends = true, fresh = true } = {}) {
   };
   const sent = [];
   const notices = [];
-  const state = { phase: "idle", paused: false, pending: null, halt: null };
+  const state = { phase: "idle", rest: null, pending: null, hold: null };
 
   const view = createStepper({
     ...nodes,
@@ -99,17 +99,17 @@ describe("stepper", () => {
     kit.pick.value = "bind";
 
     for (const phase of PHASES) {
-      for (const paused of [false, true]) {
+      for (const rest of [null, ""]) {
         for (const pending of [null, "advance"]) {
-          for (const halt of [null, { cmd: "run" }]) {
-            kit.view.setState({ phase, paused, pending, halt });
+          for (const hold of [null, "run"]) {
+            kit.view.setState({ phase, rest, pending, hold });
             /* A paused machine is a running one stopped where the reader
                asked, which is exactly when stepping is wanted; one the
                bridge holds for a command is refused a second. */
-            const live = phase === "running" && !pending && !halt;
-            const where = `${phase} paused=${paused} pending=${pending} halt=${Boolean(halt)}`;
+            const live = phase === "running" && !pending && !hold;
+            const where = `${phase} rest=${rest} pending=${pending} hold=${hold}`;
             for (const name of DRIVERS) assert.equal(kit[name].disabled, !live, `${name} ${where}`);
-            assert.equal(kit.abortButton.hidden, !halt, `abort ${where}`);
+            assert.equal(kit.abortButton.hidden, !hold, `abort ${where}`);
           }
         }
       }
@@ -165,7 +165,7 @@ describe("stepper", () => {
     assert.equal(kit.sent.length, 1);
 
     /* The machine stopped: the request has been answered. */
-    kit.at({ phase: "running", paused: true });
+    kit.at({ phase: "running", rest: "" });
     fire(kit.advanceButton, "click");
     assert.equal(kit.sent.length, 2);
   });
@@ -218,7 +218,7 @@ describe("stepper", () => {
     assert.deepEqual(kit.sent.at(-1), ["halt", { cmd: "step", count: 5000 }]);
     assert.equal(kit.countInput.value, "5000");
 
-    kit.at({ phase: "running", paused: true });
+    kit.at({ phase: "running", rest: "" });
     kit.countInput.value = "";
     fire(kit.stepButton, "click");
     assert.deepEqual(kit.sent.at(-1), ["halt", { cmd: "step", count: 40 }]);
@@ -257,7 +257,7 @@ describe("stepper", () => {
     for (const name of DRIVERS) assert.equal(kit[name].disabled, true, name);
     assert.match(kit.note.textContent, /5000 명령/u);
 
-    kit.at({ phase: "running", paused: true });
+    kit.at({ phase: "running", rest: "" });
     for (const name of DRIVERS) assert.equal(kit[name].disabled, false, name);
   });
 
@@ -272,7 +272,7 @@ describe("stepper", () => {
        and from then on 중지 is the one thing left to press. */
     fire(kit.advanceButton, "click");
     assert.equal(kit.abortButton.hidden, true);
-    kit.at({ halt: { cmd: "run" } });
+    kit.at({ hold: "run" });
     assert.equal(kit.abortButton.hidden, false);
     for (const name of DRIVERS) assert.equal(kit[name].disabled, true, name);
 
@@ -280,7 +280,7 @@ describe("stepper", () => {
     fire(kit.abortButton, "click");
     assert.deepEqual(kit.sent.at(-1), ["halt", { cmd: "abort" }]);
     assert.equal(kit.abortButton.hidden, false);
-    kit.at({ paused: true, halt: null });
+    kit.at({ rest: "", hold: null });
     assert.equal(kit.abortButton.hidden, true);
     assert.equal(kit.advanceButton.disabled, false);
   });
@@ -293,7 +293,7 @@ describe("stepper", () => {
     /* A stop armed at launch, or a page reloaded mid-run: the connect
        topology carries the hold, and the reader can still take the
        machine back. */
-    kit.at({ phase: "running", halt: { cmd: "run" } });
+    kit.at({ phase: "running", hold: "run" });
     assert.equal(kit.abortButton.hidden, false);
     for (const name of DRIVERS) assert.equal(kit[name].disabled, true, name);
   });
@@ -307,24 +307,24 @@ describe("stepper", () => {
     fire(kit.autoButton, "click");
     assert.deepEqual(kit.sent, [["halt", { cmd: "run", stops: ["bind"], repeat: 50, period: 1 }]]);
     assert.equal(kit.autoButton.getAttribute("aria-pressed"), "true");
-    kit.at({ halt: { cmd: "run" } });
+    kit.at({ hold: "run" });
     /* Each stop of the run answers, and the run is not over: the bridge
        still holds the machine for the next repeat. */
-    kit.at({ paused: true });
+    kit.at({ rest: "" });
     assert.equal(kit.autoButton.getAttribute("aria-pressed"), "true");
     assert.equal(kit.autoButton.disabled, false);
     assert.equal(kit.advanceButton.disabled, true);
     assert.equal(kit.abortButton.hidden, false);
 
     /* The fiftieth stop, or an abort: the bridge lets go and 자동 is over. */
-    kit.at({ halt: null });
+    kit.at({ hold: null });
     assert.equal(kit.autoButton.getAttribute("aria-pressed"), "false");
     assert.equal(kit.abortButton.hidden, true);
   });
 
   it("knows when an arming only repeats the hold's last one", () => {
     const kit = harness();
-    kit.at({ phase: "running", halt: { cmd: "run" } });
+    kit.at({ phase: "running", hold: "run" });
 
     /* The first arming of a hold is news; the repeats of an 자동 run
        restate it; a different stop set is news again. */
@@ -333,8 +333,8 @@ describe("stepper", () => {
     assert.equal(kit.view.armed(["inject"]), false);
 
     /* A new hold starts afresh, even for the same stops. */
-    kit.at({ halt: null });
-    kit.at({ halt: { cmd: "run" } });
+    kit.at({ hold: null });
+    kit.at({ hold: "run" });
     assert.equal(kit.view.armed(["inject"]), false);
   });
 

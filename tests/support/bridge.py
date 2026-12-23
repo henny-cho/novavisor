@@ -12,6 +12,7 @@ from pathlib import Path
 from novakit.services.surfaces import Surfaces
 from novakit.services.workbench.protocol import Phase
 from novakit.services.workbench.server import Bridge
+from novakit.services.workbench.state import Machine, SessionState
 
 # A UI root for the socket-side tests: they never serve a file, and a
 # real directory would suggest they might.
@@ -42,14 +43,18 @@ def running(directory: Path, *, run_id: int = 1, board: dict[str, int] | None = 
     if shm is not None:
         surfaces.shm_path.write_bytes(shm)
     made = bridge(ui_root=directory if ui_root is None else ui_root, surfaces=surfaces)
-    made.session.phase = Phase.RUNNING
+    stand_running(made, run_id)
     made.session.elf_path = directory / "novavisor.elf"
-    made.session.run_id = run_id
     made.session.view = view
     if board is not None:
         made._board = board
     made.store.drain()
     return made
+
+
+def stand_running(made: Bridge, run_id: int = 1) -> None:
+    """Put the session where a launch leaves it, with nothing launched."""
+    made.session.state = SessionState(Phase.RUNNING, machine=Machine(run_id=run_id))
 
 
 # The one page behind every question a test asks without naming a connection.
@@ -64,7 +69,6 @@ def ask(made: Bridge, message: str | bytes) -> None:
 
 def relaunch(made: Bridge) -> None:
     """Another machine in the last one's place, announced in the phase the session announces it in."""
-    made.session.phase = Phase.BUILDING
-    made.session.run_id += 1
+    made.session.state = made.session.state.entered(Phase.BUILDING)
     made.session.on_run_start()
-    made.session.phase = Phase.RUNNING
+    made.session.state = made.session.state.launched(Phase.RUNNING)

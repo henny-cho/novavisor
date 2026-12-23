@@ -164,7 +164,7 @@ class SpanSampleTest(unittest.TestCase):
 
 
 class SealedWireTest(unittest.TestCase):
-    """What a sealed run says on the wire, and where a late joiner reads it."""
+    """What a sealed run says on the wire, to whoever was there and to a page that joins later."""
 
     def totals(self) -> trace.RunTotals:
         book = trace.RunLedger()
@@ -177,25 +177,15 @@ class SealedWireTest(unittest.TestCase):
         """Ticks alone would need a second frame joined against them."""
         made = support.bridge()
         made._history.freq_hz = 1_000_000
-        data = made._sealed_data(4, self.totals())
+        with mock.patch.object(made._trace_service, "drain_to_head", return_value=self.totals()):
+            made.finalize_run(4, True)
+        (said,) = made.store.drain()
+        self.assertIn(said, made._connect_payload())
+        data = said["data"]
         self.assertEqual(data["run_id"], 4)
         self.assertEqual(data["freq_hz"], 1_000_000)
         self.assertEqual(data["latency"], {f"{LATE}:1": 20})
         self.assertEqual(data["events"], {f"{LATE}:1": 2})
-
-    def test_the_last_seal_rides_the_connect_topology(self):
-        """The life event is not replayed and a frame window evicts, so a
-        browser that reloads after a run ended has nowhere else to read
-        the summary."""
-        made = support.bridge()
-        made._sealed[4] = self.totals()
-        topo = made.store.connect_frames(made._live_state())[0]
-        self.assertEqual(topo["data"]["sealed"], made._sealed_data(4, self.totals()))
-
-    def test_a_bridge_with_nothing_sealed_says_so_rather_than_omitting_it(self):
-        state = support.bridge()._live_state()
-        self.assertIn("sealed", state)
-        self.assertIsNone(state["sealed"])
 
 
 class CountingDimensionTest(unittest.TestCase):
@@ -445,20 +435,20 @@ class RunBoundaryTest(unittest.IsolatedAsyncioTestCase):
         live = FakeLive()
         session, ended = await self.running(live)
         self.assertTrue(await session.stop())
-        self.assertEqual(ended, [(session.run_id, True)])
+        self.assertEqual(ended, [(session.state.machine.run_id, True)])
 
     async def test_replacing_the_target_reports_the_run_it_ended(self):
         session, ended, _ = self.fresh_machines()
         await session.select(Target(demo="10_console_mux"))
-        first = session.run_id
+        first = session.state.machine.run_id
         await session.select(Target(demo="01_hello"))
         self.assertIn((first, True), ended)
-        self.assertNotEqual(session.run_id, first)
+        self.assertNotEqual(session.state.machine.run_id, first)
 
     async def test_a_machine_exiting_on_its_own_reports_the_end(self):
         live = FakeLive()
         session, ended = await self.running(live)
-        run = session.run_id
+        run = session.state.machine.run_id
         live.peer.close()  # EOF on the pty: the natural-exit path
         for _ in range(200):
             if ended:
@@ -476,7 +466,7 @@ class RunBoundaryTest(unittest.IsolatedAsyncioTestCase):
         live.terminate = lambda: False  # SIGKILL did not take
         session, ended = await self.running(live)
         self.assertFalse(await session.stop())
-        self.assertEqual(ended, [(session.run_id, False)])
+        self.assertEqual(ended, [(session.state.machine.run_id, False)])
 
 
 class SealOnceTest(unittest.TestCase):
@@ -493,7 +483,6 @@ class SealOnceTest(unittest.TestCase):
             self.drains = 0
 
         finalize_run = server.Bridge.finalize_run
-        _sealed_data = server.Bridge._sealed_data
 
         @property
         def _trace_service(self):

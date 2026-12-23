@@ -28,6 +28,7 @@ from .inspector import HaltController
 from .poller import ObservationPoller
 from .protocol import (
     MAX_BUCKETS,
+    OWN,
     Clock,
     Envelopes,
     Kind,
@@ -135,7 +136,7 @@ class Bridge:
         )
         self._dispatcher = Dispatcher(
             self._handlers(),
-            phase=lambda: self.session.phase,
+            phase=lambda: self.session.state.phase,
             is_live=self._is_live,
             reject=self._reject,
             cancel=self._cancel_publication,
@@ -154,7 +155,7 @@ class Bridge:
     def load_replay(self, rec: recording.Recording) -> None:
         """Serve a recorded run by filling the history and topology the live bridge answers from."""
         self._replay = rec
-        self.session.enter_replay(rec.run_id)
+        self.session.enter_replay(rec.last_state())
         # Nothing in a replay reads a region header, so the clock the
         # timestamps are in comes from the meta.
         self._history.freq_hz = int(rec.meta.get("freq_hz", 0))
@@ -169,7 +170,7 @@ class Bridge:
         self._replay_frames = [
             self.store.number(frame)
             for frame in rec.frames
-            if frame["topic"] != Topic.TOPO.value and not recording.is_answer(frame)
+            if frame["topic"] not in OWN and not recording.is_answer(frame)
         ]
         # A summary's span says what may be asked for. The recorded ones name what the recording bridge still
         # held, so the last, which is the one a page keeps, names what this bridge does.
@@ -252,6 +253,7 @@ class Bridge:
         """
         while self._tasks:
             await asyncio.gather(*tuple(self._tasks), return_exceptions=True)
+            await asyncio.sleep(0)  # a gather of finished tasks does not yield, and they leave the set by a callback
 
     def _reap(self, task: asyncio.Task) -> None:
         self._tasks.discard(task)
@@ -319,39 +321,19 @@ class Bridge:
             # records the file already holds, so a stored total is one
             # more thing free to disagree with the stream.
             self._recorder.note(**totals.raw())
+        # `freq_hz` travels with it so sealed ticks read as durations.
         self.store.announce(
-            LifeEvent.RUN_SEALED,
-            self._sealed_data(run, totals),
+            LifeEvent.RUN_SEALED, {"run_id": run, "freq_hz": self._history.freq_hz, **totals.as_dict()}
         )
         return totals
 
-    def _sealed_data(self, run: int, totals: trace.RunTotals) -> dict:
-        """One run's summary as the wire states it.
-
-        Spelled once for the life event and the connect topology alike;
-        `freq_hz` travels with it so sealed ticks read as durations."""
-        return {
-            "run_id": run,
-            "freq_hz": self._history.freq_hz,
-            **totals.as_dict(),
-        }
-
-    def _live_state(self) -> dict:
-        """What a late joiner cannot recover from evictable life events: session, phase, pause, halt, run, seal."""
-        last = next(reversed(self._sealed.items()), None)
-        return {
-            "session": self._token,
-            "phase": self.session.phase.value,
-            "paused": self.session.paused,
-            "halt": self._halt_service.flight,
-            "run_id": self.session.run_id,
-            "sealed": self._sealed_data(*last) if last else None,
-        }
-
     def _connect_payload(self) -> list[dict]:
-        """A joining client's start: the world, the whole run in a replay, then what this session has said since."""
-        topology, *kept = self.store.connect_frames(self._live_state())
-        return [topology, *self._replay_frames, *kept]
+        """A joining client's start: the world and the session, the whole run in a replay, then what this session has
+        said since."""
+        opening, *kept = self.store.connect_frames(
+            {"bridge": self._token, "session": self.session.state.as_dict()}
+        )
+        return [opening, *self._replay_frames, *kept]
 
     async def _handler(self, connection) -> None:
         *_, closed = _require_websockets()
@@ -402,11 +384,10 @@ class Bridge:
         if not demo:
             self._reject("target: missing demo", request.request_id)
             return
-        if self.session.phase in (Phase.BUILDING, Phase.VERIFYING):
+        phase = self.session.state.phase
+        if phase in (Phase.BUILDING, Phase.VERIFYING):
             # Neither is cut short for a select, so one accepted now would sit unanswered until it ends.
-            self._reject(
-                f"target: session is {self.session.phase.value}", request.request_id
-            )
+            self._reject(f"target: session is {phase.value}", request.request_id)
             return
         variant = data.get("variant")
         stops = [str(name) for name in data.get("stops", [])]
@@ -466,15 +447,15 @@ class Bridge:
 
         Raises `QueryCancelled` when the run changed meanwhile, otherwise `QueryRejected` for a build error.
         """
-        run = self.session.run_id
+        run = self.session.state.machine.run_id
         loop = asyncio.get_running_loop()
         try:
             answer = await loop.run_in_executor(None, build, *inputs)
         except (KeyError, ValueError, *NOT_YET) as error:
-            if self.session.run_id != run:
+            if self.session.state.machine.run_id != run:
                 raise QueryCancelled("the run changed while the answer was built") from error
             raise QueryRejected(str(error)) from error
-        if self.session.run_id != run:
+        if self.session.state.machine.run_id != run:
             raise QueryCancelled("the run changed while the answer was built")
         return answer
 
@@ -725,7 +706,7 @@ async def _until_gone(session: Session, seconds: float) -> None:
     are both measured for exactly as long as the demo says it takes.
     """
     deadline = time.monotonic() + seconds
-    while session.phase is Phase.RUNNING and time.monotonic() < deadline:
+    while session.state.phase is Phase.RUNNING and time.monotonic() < deadline:
         await asyncio.sleep(_MEASURE_POLL_SECONDS)
 
 
@@ -746,7 +727,7 @@ async def _measure_forever(*, target: Target, record: Path, runs: int) -> None:
             bridge.watch_machine()
             for number in range(1, runs + 1):
                 await bridge.session.select(target)
-                if bridge.session.phase is not Phase.RUNNING:
+                if bridge.session.state.phase is not Phase.RUNNING:
                     raise SystemExit(f"[measure] run {number} did not start")
                 scenario = bridge.session.scenario
                 print(f"[measure] run {number}/{runs}: {target.demo}")

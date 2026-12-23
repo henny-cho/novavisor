@@ -46,7 +46,7 @@ const again = (over = {}) => ({
 
 /* The control state session.mjs hands every control module; a machine is
    running unless a test is about the states where none is. */
-const RUNNING = { phase: "running", paused: false, pending: null, halt: null };
+const RUNNING = { phase: "running", rest: null, pending: null, hold: null };
 
 function harness({ live = true } = {}) {
   installDom();

@@ -184,7 +184,7 @@ export function createConsole({ tabs, logs, banner, form, input, focusButton, se
      paused one would buffer them into the guest on resume. */
   let live = false;
   function setState(state) {
-    live = String(state.phase) === "running" && !state.paused;
+    live = state.phase === "running" && state.rest === null;
     input.disabled = !live;
     focusButton.disabled = !live;
   }
@@ -217,6 +217,6 @@ export function createConsole({ tabs, logs, banner, form, input, focusButton, se
 
   merged();
   activate(MERGED);
-  setState({ phase: "", paused: false, pending: null, halt: null });
+  setState({ phase: "", rest: null });
   return { setState, setGuests, append, note, mark, setBanner, settle, newRun, newSession, cutAt };
 }

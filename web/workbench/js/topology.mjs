@@ -48,6 +48,7 @@ export function createTopology({
      made or saw. Held here for the picker, stored for the next reload. */
   let held = stored();
   let adoptedRun; /* the run whose launch the picker last took as its own */
+  let shown = null; /* the launch the world on screen describes, as 실행 would send it */
   const variants = new Map();
   verifyBox.checked = Boolean(held.verify);
 
@@ -146,25 +147,21 @@ export function createTopology({
     const data = topo && typeof topo === "object" ? topo : {};
     fillPicker(data.catalog);
     describe(data, data.catalog);
-    /* A run boundary: whoever launched the machine — this page, another,
-       the CLI — its launch is what 실행 sends next. Once per run, and only
-       a target the catalogue offers, so a republish within a run leaves
-       the reader's pick alone. Only a running machine is a launch to repeat:
-       not a verify run, nor one read back from a file. */
     const demo = data.demo ? String(data.demo) : "";
-    const launched = data.run_id !== undefined && (data.phase ?? "running") === "running";
-    if (launched && data.run_id !== adoptedRun && demo && variants.has(demo)) {
-      adoptedRun = data.run_id;
-      adopt({ demo, variant: data.variant ? String(data.variant) : null, verify: false });
-    }
+    shown = variants.has(demo) ? { demo, variant: data.variant ? String(data.variant) : null, verify: false } : null;
   }
 
-  /* The machine's launch, taken as the reader's next one: a run that
-     happened was not a verify, so the box follows. */
-  function adopt(choice) {
-    remember(choice);
-    select.value = choice.demo;
-    fillVariants(choice.demo, choice.variant || "");
+  /* Whoever launched the machine — this page, another, the CLI — its
+     launch is what 실행 sends next. Once per run, and only a target the
+     catalogue offers, so the reader's later pick stands. Only a running
+     machine is a launch to repeat: not a verify run, nor one read back
+     from a file. */
+  function adoptLaunch({ phase, run_id }) {
+    if (phase !== "running" || run_id === adoptedRun || !shown) return;
+    adoptedRun = run_id;
+    remember(shown);
+    select.value = shown.demo;
+    fillVariants(shown.demo, shown.variant || "");
     verifyBox.checked = false;
   }
 
@@ -204,11 +201,12 @@ export function createTopology({
      whole of it stands down. Re-arming the two buttons waits for the
      wire to answer the request in flight, so a click storm is one. */
   function setState(state) {
-    const phase = String(state.phase);
+    const { phase } = state;
+    adoptLaunch(state);
     replaying = phase === "replay";
     active = ACTIVE.has(phase);
     building = phase === "building";
-    paused = Boolean(state.paused);
+    paused = state.rest !== null;
     const busy = replaying || Boolean(state.pending);
     select.disabled = replaying;
     variantSelect.disabled = replaying;
@@ -220,7 +218,7 @@ export function createTopology({
        bridge already holds for a command is refused a second. */
     pauseButton.hidden = phase !== "running";
     pauseButton.textContent = paused ? "재개" : "일시정지";
-    pauseButton.disabled = busy || Boolean(state.halt);
+    pauseButton.disabled = busy || state.hold !== null;
   }
 
   select.addEventListener("change", () => fillVariants(select.value));

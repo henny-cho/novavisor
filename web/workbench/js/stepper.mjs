@@ -58,8 +58,8 @@ export function createStepper({
      screen exactly while there is one; a pressed 자동 is the one request
      the hold does not stand down, since pressing it again is 중지. */
   function setState(state) {
-    const live = String(state.phase) === "running";
-    const held = Boolean(state.halt);
+    const live = state.phase === "running";
+    const held = state.hold !== null;
     if (!held) lastArmed = null;
     /* 자동 ends with the hold it asked for — or with a machine that is
        gone, or a request the bridge refused before any hold began. */
@@ -199,7 +199,7 @@ export function createStepper({
      and nothing to say about either. The count a reader last chose is a
      reading habit, so it opens where they left it. */
   released();
-  setState({ phase: "", paused: false, pending: null, halt: null });
+  setState({ phase: "", hold: null, pending: null });
   countInput.value = load(STEP_KEY) || "";
   count();
 

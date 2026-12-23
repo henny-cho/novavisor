@@ -33,7 +33,7 @@ function harness({ stops = () => [], storage = null } = {}) {
   const notices = [];
   /* The control state session.mjs owns, driven here the way the wire drives
      it: a request stands until the next thing the bridge reports. */
-  const state = { phase: "idle", paused: false, pending: null, halt: null };
+  const state = { phase: "idle", rest: null, pending: null, hold: null };
 
   const view = createTopology({
     select,
@@ -157,8 +157,9 @@ describe("target picker", () => {
   });
 
   it("takes the machine's launch as what 실행 sends next, once per run", () => {
-    const { view, select, variantSelect, verifyBox } = harness();
-    view.render(topo({ demo: "12_zephyr", variant: "dma", run_id: 1 }));
+    const { view, at, select, variantSelect, verifyBox } = harness();
+    view.render(topo({ demo: "12_zephyr", variant: "dma" }));
+    at({ phase: "running", run_id: 1 });
     assert.equal(select.value, "12_zephyr");
     assert.equal(variantSelect.value, "dma");
     assert.equal(verifyBox.checked, false);
@@ -167,16 +168,16 @@ describe("target picker", () => {
        — page tables landed, an edge regraded — is not a launch. */
     select.value = "02_timer";
     fire(select, "change");
-    view.render(topo({ demo: "12_zephyr", variant: "dma", run_id: 1, description: "Zephyr" }));
+    view.render(topo({ demo: "12_zephyr", variant: "dma", description: "Zephyr" }));
+    at({ rest: "trap" });
     assert.equal(select.value, "02_timer");
   });
 
   it("relaunches the machine it saw stopped, whoever launched it", () => {
     const { view, at, runButton, sent } = harness();
-    view.render(topo({ demo: "12_zephyr", variant: "heartbeat", run_id: 3 }));
-    at({ phase: "running" });
+    view.render(topo({ demo: "12_zephyr", variant: "heartbeat" }));
+    at({ phase: "running", run_id: 3 });
     /* The stop: no machine, the same run number. */
-    view.render(topo({ demo: null, run_id: 3 }));
     at({ phase: "idle" });
 
     fire(runButton, "click");
@@ -184,34 +185,38 @@ describe("target picker", () => {
   });
 
   it("takes a relaunch of the same demo as a boundary too", () => {
-    const { view, select } = harness();
-    view.render(topo({ demo: "12_zephyr", variant: "dma", run_id: 1 }));
-    view.render(topo({ demo: null, run_id: 1 }));
+    const { view, at, select } = harness();
+    view.render(topo({ demo: "12_zephyr", variant: "dma" }));
+    at({ phase: "running", run_id: 1 });
+    at({ phase: "idle" });
     select.value = "02_timer";
     fire(select, "change");
 
-    view.render(topo({ demo: "12_zephyr", variant: "dma", run_id: 2 }));
+    view.render(topo({ demo: "12_zephyr", variant: "dma" }));
+    at({ phase: "running", run_id: 2 });
     assert.equal(select.value, "12_zephyr");
   });
 
   it("leaves the pick alone for a run that is no launch to repeat", () => {
     for (const phase of ["replay", "verifying", "exited"]) {
-      const { view, select, verifyBox } = harness();
+      const { view, at, select, verifyBox } = harness();
       verifyBox.checked = true;
-      view.render(topo({ demo: "12_zephyr", variant: "dma", run_id: 3, phase }));
+      view.render(topo({ demo: "12_zephyr", variant: "dma" }));
+      at({ phase, run_id: 3 });
       assert.equal(select.value, "02_timer", phase);
       assert.equal(verifyBox.checked, true, phase);
     }
   });
 
   it("leaves the pick alone for a machine the catalogue does not offer", () => {
-    const { view, select } = harness();
+    const { view, at, select } = harness();
     view.render(topo());
     select.value = "02_timer";
     fire(select, "change");
 
     /* A measurement-only demo runs from the CLI: 실행 could not send it. */
-    view.render(topo({ demo: "19_irq_latency", run_id: 1 }));
+    view.render(topo({ demo: "19_irq_latency" }));
+    at({ phase: "running", run_id: 1 });
     assert.equal(select.value, "02_timer");
   });
 
@@ -227,7 +232,8 @@ describe("target picker", () => {
        over what this browser launched yesterday, and the run that
        happened was not a verify. */
     const again = harness({ storage: globalThis.localStorage });
-    again.view.render(topo({ demo: "12_zephyr", variant: "dma", run_id: 7 }));
+    again.view.render(topo({ demo: "12_zephyr", variant: "dma" }));
+    again.at({ phase: "running", run_id: 7 });
     assert.equal(again.select.value, "12_zephyr");
     assert.equal(again.variantSelect.value, "dma");
     assert.equal(again.verifyBox.checked, false);
@@ -291,7 +297,7 @@ describe("target picker", () => {
     assert.deepEqual(sent, [["stop", {}]]);
     /* The launch beat the stop to it. A phase that re-armed the button
        here would let a second stop go out. */
-    view.setState({ phase: "running", paused: false, pending: "stop" });
+    view.setState({ phase: "running", rest: null, pending: "stop" });
     assert.equal(runButton.disabled, true);
     fire(runButton, "click");
     assert.equal(sent.length, 1);
@@ -322,7 +328,7 @@ describe("target picker", () => {
     assert.equal(pauseButton.textContent, "일시정지");
     /* The wire reports the pause; the label follows that, not the click
        that asked for it. */
-    at({ phase: "running", paused: true });
+    at({ phase: "running", rest: "" });
     assert.equal(pauseButton.textContent, "재개");
 
     for (const phase of ["idle", "building", "verifying", "exited", "failed"]) {
@@ -340,10 +346,10 @@ describe("target picker", () => {
     /* A run toward a stop is an inspection in flight; a pause asked for
        meanwhile could only be refused. Stopping the session is not: the
        machine can be taken away from under a hold. */
-    at({ halt: { cmd: "run" } });
+    at({ hold: "run" });
     assert.equal(pauseButton.disabled, true);
     assert.equal(runButton.disabled, false);
-    at({ halt: null });
+    at({ hold: null });
     assert.equal(pauseButton.disabled, false);
   });
 
@@ -355,7 +361,7 @@ describe("target picker", () => {
     fire(pauseButton, "click");
     assert.deepEqual(sent, [["halt", { cmd: "stop" }]]);
 
-    at({ phase: "running", paused: true });
+    at({ phase: "running", rest: "" });
     fire(pauseButton, "click");
     assert.deepEqual(sent[1], ["halt", { cmd: "cont" }]);
   });

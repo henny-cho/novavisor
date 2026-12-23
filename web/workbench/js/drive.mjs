@@ -106,7 +106,7 @@ export function createDrive({ root, note, send }) {
     /* The shared control state: the rows stay readable in a replay, the
        buttons that would ask the machine for something do not. */
     setState(state) {
-      live = String(state.phase) === "running";
+      live = state.phase === "running";
       for (const control of buttons) control.disabled = !live;
     },
 

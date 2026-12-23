@@ -72,7 +72,7 @@ class ObservationPoller:
         opened, settles the run with no writer and leaves the snapshots alone.
         """
         session = self.session
-        if session.phase is not Phase.RUNNING or session.surfaces is None or session.view is None:
+        if session.state.phase is not Phase.RUNNING or session.surfaces is None or session.view is None:
             return None
         if self.writer is not None or self.undriveable:
             return self.writer
@@ -112,7 +112,7 @@ class ObservationPoller:
     async def ensure_poller(self) -> snapshot.SnapshotPoller | None:
         """The S reader for this run, built once and shared."""
         session = self.session
-        if session.phase is not Phase.RUNNING or session.elf_path is None:
+        if session.state.phase is not Phase.RUNNING or session.elf_path is None:
             return None
         if session.surfaces is None:
             return None
@@ -135,7 +135,7 @@ class ObservationPoller:
                         continue
                     self.refresh_memory_map()
                     self.ensure_writer()
-                    if self.session.paused:
+                    if self.session.state.machine.rest is not None:
                         continue
                     for obs, value in poller.tick():
                         payload = {"values": value}

@@ -680,11 +680,11 @@ class BridgeProbeTest(Walkable, unittest.IsolatedAsyncioTestCase):
         hold = threading.Event()
         live = self.live(hold=hold)
         bridge = self.bridge(live, self.topology())
-        bridge.session.run_id = 1
+        support.stand_running(bridge)
         self._ask(bridge, regime="vm0.v0.el1.low", address="0x1000")
         loop = asyncio.get_running_loop()
         await loop.run_in_executor(None, live.reading.wait, 5)
-        bridge.session.run_id = 2
+        support.stand_running(bridge, 2)
         hold.set()
         await bridge.settled()
         self.assertEqual([f for f in bridge.store.drain() if f["topic"] == "probe"], [])

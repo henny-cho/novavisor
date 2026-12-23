@@ -2,7 +2,7 @@
    Downlink messages are arrays of envelopes; uplinks are single objects. */
 
 const WS_PATH = "/ws";
-const PROTOCOL_VERSION = 4;
+const PROTOCOL_VERSION = 5;
 const BACKOFF_MIN_MS = 500;
 const BACKOFF_MAX_MS = 5000;
 const SEEN_LIMIT = 8192;
@@ -152,7 +152,7 @@ export function createReceiver(callbacks = {}, options = {}) {
   /* The frame a connection opens with: the world as it stands, made for this socket alone. Another token is
      another bridge, whose numbers say nothing about this one's. */
   function opening(frame) {
-    const token = frame.data?.session ?? null;
+    const token = frame.data?.bridge ?? null;
     if (sessionToken !== null && token !== sessionToken) {
       debug("new bridge", { token });
       reset();

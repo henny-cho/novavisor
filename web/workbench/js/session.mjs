@@ -1,6 +1,7 @@
 /* What the wire means to this page: one run on screen at a time, and the
-   facts every control follows. The views draw; which of them hears what,
-   and when they start over, is decided here and nowhere else. */
+   session's state as the bridge says it, which every control follows. The
+   views draw; which of them hears what, and when they start over, is
+   decided here and nowhere else. */
 
 import { describeStep, sealedFields } from "./format.mjs";
 import { setGuestSlots, setObservations } from "./world.mjs";
@@ -59,19 +60,13 @@ export function createSession({ views, ask }) {
   const batched = [terminal, events, panels, board, cards, memory];
   const readers = [panels, board, memory];
 
-  /* `pending` is the request this page sent and has not heard back on;
-     `halt` is the command the bridge holds the machine for, which can
-     outlast a click by minutes and answer many times before it ends — so
-     it is the bridge's to report, not ours. */
-  const state = { phase: "idle", paused: false, pending: null, halt: null };
+  /* The session as the bridge last stated it, taken whole: nothing here is worked out from events. `pending`
+     alone is this page's own: the request it sent and has not heard back on. */
+  const state = { phase: "idle", run_id: null, rest: null, hold: null, pending: null };
   /* The world the bridge published this run: the catalogue a path is
      turned into recorded moments with, and the vocabularies a run's
      summary is named with. */
   let world = {};
-  let currentRun = null;
-  /* Runs whose seal has been logged. The summary arrives as a life event
-     and again on every opening topology, and it is one fact. */
-  const sealedRuns = new Set();
   let latestTs = 0;
   let wireFault = null;
 
@@ -85,18 +80,11 @@ export function createSession({ views, ask }) {
   }
 
   /* Anything said about the machine answers whatever request was in flight. */
-  function adopt(patch, badge) {
-    Object.assign(state, patch, { pending: null });
-    if (patch.phase !== undefined) header.setPhase(state.phase);
-    if (badge) header.detail(badge);
+  function adopt(next) {
+    Object.assign(state, next, { pending: null });
+    header.setState(state);
+    terminal.setBanner(state.panic);
     tellControls();
-  }
-
-  /* A recording replays its own lifecycle — started, ran, exited — and
-     those are history to look at, not transitions to obey: there is no
-     machine behind this page for them to be about. */
-  function report(patch, badge) {
-    if (state.phase !== "replay") adopt(patch, badge);
   }
 
   /* A control sent a request; it stands down until the wire answers. */
@@ -109,11 +97,13 @@ export function createSession({ views, ask }) {
 
   /* A new machine restarts its counters and its clock, so nothing measured
      on the last one may stay beside this one's. A view that starts over has
-     let go of the world too, so telling it that is the other half. */
+     let go of the world too, so telling it that is the other half. Returns
+     whether the run was another one. */
   function enterRun(run) {
-    currentRun = run;
-    header.setBooted(false);
+    if (run === state.run_id) return false;
+    state.run_id = run;
     for (const view of runViews) view.newRun();
+    return true;
   }
 
   function tellWorld(topo) {
@@ -137,60 +127,49 @@ export function createSession({ views, ask }) {
     timeline.setBoard(topo.board);
   }
 
-  /* What a run added up to, once per run: how many of each event, whether
-     that is all of them, and the quantile its span samples support. */
+  /* What a run added up to: how many of each event, whether that is all of
+     them, and the quantile its span samples support. */
   function noteSealed(ts, sealed) {
-    const run = sealed.run_id;
-    if (sealedRuns.has(run)) return;
-    sealedRuns.add(run);
-    events.addNotice(ts, `런 ${run} 봉인`, {
+    events.addNotice(ts, `런 ${sealed.run_id} 봉인`, {
       severity: sealed.complete ? "INFO" : "WARN",
       fields: sealedFields(sealed, stopsOf(), world.taxonomy, world.timers),
     });
   }
 
-  function onTopo(ts, topo) {
-    /* Before the views hear of its world: a run that began while this page
-       was away is entered here, or not at all. */
-    if (topo.run_id !== undefined && topo.run_id !== currentRun) enterRun(topo.run_id);
+  /* Only the topology a connection opens with carries the session. A run that began while this page was away is
+     entered before the views hear of its world. */
+  function onTopo({ session, ...topo }) {
     world = topo;
+    if (session) enterRun(session.run_id);
     tellWorld(world);
-    /* Only the topology a connection opens with carries the session: the
-       life events that built this picture may be gone from the log. */
-    if (topo.phase !== undefined) {
-      const paused = topo.phase === "running" && Boolean(topo.paused);
-      adopt({ phase: topo.phase, paused, halt: topo.halt || null }, paused ? "일시정지 (H)" : "");
-    }
-    if (topo.sealed) noteSealed(ts, topo.sealed);
+    if (session) adopt(session);
   }
 
-  /* The session's own phase: one holds at a time, and the badge says which. */
+  function onSession(next) {
+    if (enterRun(next.run_id)) tellWorld(world);
+    adopt(next);
+  }
+
+  /* A life frame is the log of what happened: a line, a divider, a pulse, a note. What is true now is the state's
+     to say, so a recording's own lifecycle reads the same way and moves no control. */
   function onPhase(ts, data) {
     const demo = data.demo ? ` — ${data.demo}` : "";
-    report({ phase: data.phase, paused: false });
     switch (data.phase) {
       case "idle":
         events.addNotice(ts, "세션 대기");
         break;
       case "building":
-        header.setBooted(false);
         events.addNotice(ts, `빌드 중${demo}`);
         break;
       case "running":
-        enterRun(data.run_id);
-        /* The world as published names no run: the picker learns here of a launch made elsewhere. */
-        tellWorld({ ...world, phase: state.phase, run_id: data.run_id });
         terminal.mark(`── ${data.demo || "?"} ──`);
         events.addNotice(ts, `실행 중${demo}`);
         break;
       case "verifying":
-        enterRun(data.run_id);
-        tellWorld({ ...world, phase: state.phase, run_id: data.run_id });
         terminal.mark("── verify ──");
         events.addNotice(ts, "검증 중");
         break;
       case "exited":
-        report({}, `종료 (code=${data.code ?? "?"})`);
         events.addNotice(ts, `세션 종료 code=${data.code ?? "?"}`, {
           severity: exitSeverity(data.code),
         });
@@ -208,15 +187,11 @@ export function createSession({ views, ask }) {
     switch (data.event) {
       /* H layer: the machine (and its virtual clock) is stopped. */
       case "paused":
-        report({ paused: true }, "일시정지 (H)");
         events.addNotice(ts, "머신 정지 — sysreg 실측 갱신");
         break;
       case "resumed":
-        report({ phase: "running", paused: false });
         stepper.released();
-        /* A delta is only true of the pair of stops it was measured
-           across; a running machine has moved past both. */
-        panels.clearMoved();
+        panels.clearMoved(); /* a delta is true only of the stops it was measured across */
         events.addNotice(ts, "머신 재개");
         break;
       /* Stopped *at* something, rather than wherever the reader clicked.
@@ -225,7 +200,6 @@ export function createSession({ views, ask }) {
       case "stopped": {
         const stop = data.stop || {};
         const where = stop.event ? `정지 · ${stop.event}` : "정지";
-        report({ paused: true }, where);
         board.stopped(ts, stop);
         const args = stop.args && typeof stop.args === "object" ? stop.args : {};
         const named = Object.keys(args).map((key) => `${key}=${args[key]}`).join(" ");
@@ -240,25 +214,16 @@ export function createSession({ views, ask }) {
         break;
       }
       /* The machine is running toward the stops, at launch and again at
-         every repeat of an 자동 run: the pause a stop reported is over. A
-         repeat restates the hold's last arming, so the log says it dimly. */
+         every repeat of an 자동 run. A repeat restates the hold's last
+         arming, so the log says it dimly. */
       case "armed": {
         const stops = Array.isArray(data.stops) ? data.stops : [];
         const again = stepper.armed(stops);
-        report({ phase: "running", paused: false });
+        panels.clearMoved();
         stepper.say(`무장 · ${stops.join(", ")}`);
         events.addNotice(ts, `정지 지점 무장 — ${stops.join(", ")}`, { dim: again });
         break;
       }
-      /* The bridge holds the machine for one command, from the click until
-         it lets go — after the sweep, and after every repeat. What the
-         drive controls may do follows this, not the request they sent. */
-      case "halt-begin":
-        report({ halt: { cmd: String(data.cmd || "") } });
-        break;
-      case "halt-end":
-        report({ halt: null });
-        break;
       /* The chosen event may be rare, or may not happen on this demo at
          all. Saying so is the difference between waiting and looking
          broken. */
@@ -266,7 +231,6 @@ export function createSession({ views, ask }) {
         stepper.say(`대기 · ${(data.stops || []).join(", ")}`);
         break;
       case "stepped":
-        report({ paused: true }, "일시정지 (H)");
         /* A step at `wfi` does not retire until an interrupt arrives, and
            the hypervisor idles there between events — so this is the
            ordinary answer, not a fault. */
@@ -281,7 +245,6 @@ export function createSession({ views, ask }) {
         );
         break;
       case "booted":
-        header.setBooted(true);
         events.addNotice(ts, "부팅 완료");
         break;
       /* Not terminal: a demo may report its exit code more than once. */
@@ -292,15 +255,10 @@ export function createSession({ views, ask }) {
         break;
       case "panic": {
         const message = data.message ? String(data.message) : "EL2 패닉";
-        terminal.setBanner(message);
         events.addNotice(ts, message, { severity: "CRIT" });
         break;
       }
-      /* Terminal in practice — QEMU never exits this wfi loop — but the
-         session is still RUNNING to the bridge, so the badge has to say
-         so itself rather than let "실행 중" stand for a parked machine. */
       case "halted":
-        report({}, "게스트 종료 — 머신 유지");
         events.addNotice(ts, "모든 vCPU 정지", { severity: "WARN" });
         break;
       case "verify-pass":
@@ -346,7 +304,7 @@ export function createSession({ views, ask }) {
         });
         break;
       case "uplink-rejected":
-        report({}); /* a rejected request ends its attempt */
+        pending(null); /* a rejected request ends its attempt */
         events.addNotice(ts, `업링크 거부: ${data.reason || "?"}`, { severity: "WARN" });
         break;
       case "query-cancelled":
@@ -397,7 +355,10 @@ export function createSession({ views, ask }) {
     const data = objectOr(frame.data, {});
     switch (frame.topic) {
       case "topo":
-        onTopo(frame.ts, data);
+        onTopo(data);
+        break;
+      case "session":
+        onSession(data);
         break;
       case "console":
         terminal.append(data, frame.ts);
@@ -520,10 +481,8 @@ export function createSession({ views, ask }) {
     onReset() {
       enterRun(null);
       for (const view of [terminal, cards, events, header]) view.newSession();
-      sealedRuns.clear();
       latestTs = 0;
       header.setClock(0);
-      adopt({ phase: "idle", paused: false, halt: null });
       events.addNotice(0, "브리지 세션이 새로 시작되어 화면을 초기화했습니다", { dim: true });
     },
     onLoss: (count) => header.noteLoss(count),

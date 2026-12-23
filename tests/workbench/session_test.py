@@ -52,6 +52,7 @@ from novakit.services.workbench.session import (
     _catalog,
     run_guests,
 )
+from novakit.services.workbench.state import SessionState
 from novakit.services.workbench.store import StateStore
 from novakit.services.workbench.trace_drain import (
     TRACE_DRAIN_FLOOR,
@@ -207,10 +208,10 @@ class SessionTest(Draining):
         session = Session(store(), deps_for(live))
         await session.select(Target(demo="10_console_mux"))
 
-        session.paused = True
+        session.rest("trap")
         self.assertEqual(session.send_bytes(b"x"), "machine is paused")
 
-        session.paused = False
+        session.rest(None)
         self.assertIsNone(session.send_bytes(b"x"))
 
     async def test_child_eof_publishes_the_exit_code(self):
@@ -433,12 +434,12 @@ class VerifyStreamTest(unittest.IsolatedAsyncioTestCase):
             return spawn.Run(expect.VerificationResult(), spawn.OutputCapture(None))
 
         bridge = Bridge(ui_root=support.NOWHERE, deps=self.deps_with(run_verify))
-        bridge.session.run_id = 4
+        support.stand_running(bridge, 4)
         bridge.store.publish(Topic.CONSOLE, Kind.EVENT, {"vm": 0, "text": "the run before"})
         await bridge.session.select(Target(demo="10_console_mux", verify=True))
 
         opening, *told = bridge._connect_payload()
-        self.assertEqual(opening["data"]["run_id"], 5)
+        self.assertEqual(opening["data"]["session"]["run_id"], 5)
         self.assertEqual(told[0]["data"], {"phase": "verifying", "demo": "10_console_mux", "run_id": 5})
         self.assertEqual([f["data"]["text"] for f in told if f["topic"] == "console"], ["judged"])
 
@@ -1043,14 +1044,14 @@ class NewestRequestTest(unittest.IsolatedAsyncioTestCase):
         launched, building = [], threading.Event()
         session = self.session(launched, building=building)
         selecting = asyncio.create_task(session.select(Target(demo="one")))
-        while session.phase is not session_module.Phase.BUILDING:
+        while session.state.phase is not session_module.Phase.BUILDING:
             await asyncio.sleep(0)
         stopping = asyncio.create_task(session.stop())
         await asyncio.sleep(0)
         building.set()
         await asyncio.gather(selecting, stopping)
         self.assertEqual(launched, [])
-        self.assertIs(session.phase, session_module.Phase.IDLE)
+        self.assertIs(session.state.phase, session_module.Phase.IDLE)
 
     async def test_selects_queued_on_a_teardown_launch_only_the_last(self):
         launched, built = [], []
@@ -1071,7 +1072,7 @@ class NewestRequestTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
             self.assertEqual(await session.select(Target(demo="newer")), 1)
             self.assertFalse(await stopping)
-        self.assertIs(session.phase, session_module.Phase.RUNNING)
+        self.assertIs(session.state.phase, session_module.Phase.RUNNING)
         await session.stop()
 
     async def test_a_launch_it_cannot_read_leaves_the_machine_alone(self):
@@ -1088,22 +1089,22 @@ class NewestRequestTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_machine_that_ended_is_not_a_paused_one(self):
         session = self.session([])
         await session.select(Target(demo="one"))
-        session.paused = True
+        session.rest("")
         session._live.peer.close()
-        while session.phase is session_module.Phase.RUNNING:
+        while session.state.phase is session_module.Phase.RUNNING:
             await asyncio.sleep(0.01)
-        self.assertFalse(session.paused)
+        self.assertIsNone(session.state.machine.rest)
 
     async def test_a_machine_that_ended_by_itself_is_torn_down_before_the_next(self):
         session, torn = self.session([]), []
 
         async def teardown():
-            torn.append(session.phase)
+            torn.append(session.state.phase)
 
         session.on_teardown = teardown
         await session.select(Target(demo="one"))
         session._live.peer.close()
-        while session.phase is session_module.Phase.RUNNING:
+        while session.state.phase is session_module.Phase.RUNNING:
             await asyncio.sleep(0.01)
         torn.clear()
         await session.select(Target(demo="two"))
@@ -1174,7 +1175,7 @@ class BackgroundLossTest(unittest.IsolatedAsyncioTestCase):
 class MeasureTest(unittest.TestCase):
     def test_a_measurement_whose_recording_ended_early_fails(self):
         async def starts(session, _target):
-            session.phase = Phase.RUNNING
+            session.state = SessionState(Phase.RUNNING)
 
         async def ends_at_once(_session, _seconds):
             pass
@@ -1268,17 +1269,15 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
         putting it behind the busy guard rejects it exactly when it is
         needed — and the advance then waits forever with no way out."""
         bridge = support.bridge()
-        bridge._halt_service.flight = {"cmd": "run"}
+        held = Held()
+        holding(bridge, held)
 
-        await bridge._halt_service.halt_command("abort", {})
+        ask_halt(bridge, "run", stops=["vgic.bind"])
+        ask_halt(bridge, "abort")  # in the same turn, before the run has begun
+        await asyncio.wait_for(bridge.settled(), 5)
 
-        self.assertTrue(bridge._halt_service.abort)
-        rejections = [
-            frame["data"]
-            for frame in bridge.store.drain()
-            if frame["data"].get("event") == "uplink-rejected"
-        ]
-        self.assertEqual(rejections, [])
+        self.assertNotIn("uplink-rejected", named(life_of(bridge)))
+        self.assertIsNone(bridge.session.state.machine.hold)
 
     async def test_a_machine_gone_before_it_is_armed_ends_the_wait(self):
         bridge = support.bridge()
@@ -1325,18 +1324,18 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
             [],
         )
 
-    async def test_every_other_command_still_waits_its_turn(self):
+    async def test_of_two_commands_in_one_turn_one_has_the_machine(self):
         bridge = support.bridge()
-        bridge._halt_service.flight = {"cmd": "run"}
+        held = Held()
+        holding(bridge, held)
 
-        await bridge._halt_service.halt_command("run", {})
+        ask_halt(bridge, "stop")
+        ask_halt(bridge, "step")
+        await bridge.settled()
 
-        reasons = [
-            frame["data"].get("reason")
-            for frame in bridge.store.drain()
-            if frame["data"].get("event") == "uplink-rejected"
-        ]
-        self.assertEqual(reasons, ["halt: inspection in progress"])
+        self.assertFalse(held.stepping)
+        reasons = [said.get("reason") for said in life_of(bridge) if said.get("event") == "uplink-rejected"]
+        self.assertEqual(reasons, ["halt: inspection in progress: stop"])
 
     async def test_a_halt_command_that_is_not_one_is_refused_by_name(self):
         """The H layer's vocabulary is closed. An unknown command must be
@@ -1344,7 +1343,7 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
         that reached the inspector would take the machine for a stop
         nobody asked for."""
         bridge = support.bridge()
-        bridge.session.phase = Phase.RUNNING
+        support.stand_running(bridge)
         bridge.session.surfaces = Surfaces(Path("/nonexistent"))
 
         support.ask(bridge, '{"topic":"halt","data":{"cmd":"invalid_cmd"},"request_id":"halt:1"}')
@@ -1421,7 +1420,7 @@ class Held:
         self.stepping = True
         while not cancelled():
             time.sleep(0.001)
-        return {}
+        return {"steps": 0, "stalled": False, "stop": halt.Stop(pc=0x1004, thread="01").payload()}
 
     def interrupt(self) -> halt.Stop:
         self.interrupts += 1
@@ -1449,10 +1448,20 @@ def named(entries: list[dict]) -> list[str]:
 
 
 def holding(bridge, held):
-    """A bridge whose H layer already holds this run's machine."""
+    """A bridge whose H layer already has a stub open on this run's machine."""
+    support.stand_running(bridge)
     service = bridge._halt_service
     service.inspector = held
     return service
+
+
+def ask_halt(bridge, cmd: str, **data) -> None:
+    support.ask(bridge, json.dumps({"topic": "halt", "data": {"cmd": cmd, **data}, "request_id": f"halt:{cmd}"}))
+
+
+def states_of(frames: list[dict]) -> list[tuple]:
+    """Where the machine stood, by each state the session published: what it rested on and what held it."""
+    return [(f["data"]["rest"], f["data"]["hold"]) for f in frames if f["topic"] == "session"]
 
 
 class HaltFlightTest(unittest.IsolatedAsyncioTestCase):
@@ -1462,55 +1471,89 @@ class HaltFlightTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_an_inspection_is_reported_at_both_ends(self):
         bridge = support.bridge()
-        service = holding(bridge, Held())
+        holding(bridge, Held())
 
-        await service.halt_command("stop", {})
+        ask_halt(bridge, "stop")
+        await bridge.settled()
 
-        life = life_of(bridge)
-        self.assertEqual(life[0], {"event": "halt-begin", "cmd": "stop"})
-        self.assertEqual(named(life[1:]), ["paused", "halt-end"])
-        self.assertIsNone(service.flight)
+        frames = bridge.store.drain()
+        self.assertEqual(states_of(frames), [(None, "stop"), ("", "stop"), ("", None)])
+        self.assertEqual([f["data"]["event"] for f in frames if f["topic"] == "life"], ["paused"])
 
     async def test_a_run_says_when_the_machine_runs_again_and_ends_on_abort(self):
         bridge = support.bridge()
         held = Held()
-        service = holding(bridge, held)
+        holding(bridge, held)
 
-        running = asyncio.create_task(
-            service.halt_command("run", {"stops": ["vgic.bind"], "repeat": 2})
-        )
+        ask_halt(bridge, "run", stops=["vgic.bind"], repeat=2)
         while not held.armed:
             await asyncio.sleep(0.01)
-        await service.halt_command("abort", {})
-        await running
+        ask_halt(bridge, "abort")
+        await bridge.settled()
 
-        life = life_of(bridge)
-        phases = named(life)
-        self.assertEqual(life[0], {"event": "halt-begin", "cmd": "run"})
-        # The resume is on the wire, with what it is armed for.
-        self.assertEqual(life[phases.index("armed")]["stops"], ["vgic.bind"])
-        self.assertEqual(phases[-2:], ["stopped", "halt-end"])
-        # Aborted after the first repeat: the second never began.
-        self.assertEqual(phases.count("armed"), 1)
+        frames = bridge.store.drain()
+        # The resume is on the wire, with what it is armed for. Aborted after the first repeat: the second never began.
+        life = [frame["data"] for frame in frames if frame["topic"] == "life"]
+        self.assertEqual([said["event"] for said in life if said["event"] != "waiting"], ["armed", "stopped"])
+        self.assertEqual(life[0]["stops"], ["vgic.bind"])
+        self.assertEqual(
+            states_of(frames), [(None, "run"), ("", "run"), (None, "run"), ("", "run"), ("", None)]
+        )
         self.assertEqual(held.interrupts, 1)
-        self.assertIsNone(service.flight)
+
+    async def test_a_machine_at_rest_is_named_by_the_event_it_is_on(self):
+        bridge = support.bridge()
+        held = Held()
+        held.wait = lambda _timeout: halt.Stop(pc=0x1004, thread="01", event="vgic.bind")
+        holding(bridge, held)
+
+        ask_halt(bridge, "run", stops=["vgic.bind"])
+        await bridge.settled()
+        self.assertEqual(bridge.session.state.machine.rest, "vgic.bind")
+        for landed in ("trap", ""):
+            stop = halt.Stop(pc=0x1008, thread="01", event=landed).payload()
+            held.step = lambda _count, _cancelled, stop=stop: {"steps": 1, "stalled": False, "stop": stop}
+            ask_halt(bridge, "step")
+            await bridge.settled()
+            self.assertEqual(bridge.session.state.machine.rest, landed)
+
+    async def test_the_last_runs_repeats_cannot_cost_the_next_run_its_stop(self):
+        """An 자동 run rests between repeats with its machine gone under it; the next run takes its own hold."""
+        bridge = support.bridge()
+        first = Held()
+        first.wait = lambda _timeout: halt.Stop(pc=0x1004, thread="01", event="vgic.bind")
+        service = holding(bridge, first)
+        ask_halt(bridge, "run", stops=["vgic.bind"], repeat=2, period=10)
+        while bridge.session.state.machine.rest != "vgic.bind":
+            await asyncio.sleep(0.01)
+
+        await service.release()
+        support.relaunch(bridge)
+        second = service.inspector = Held()
+        arming = asyncio.create_task(service.arm_at_launch(2, ["vgic.arm"]))
+        while not second.armed:
+            await asyncio.sleep(0.01)
+        self.assertEqual(second.armed, ["vgic.arm"])
+        self.assertEqual(bridge.session.state.machine.hold.cmd, "run", "the first run's end let the second one go")
+        ask_halt(bridge, "abort")
+        await asyncio.wait_for(asyncio.gather(arming, bridge.settled()), 5)
+        self.assertNotIn("uplink-rejected", named(life_of(bridge)))
 
     async def test_a_teardown_ends_a_wait_without_a_second_reader_or_a_complaint(self):
         bridge = support.bridge()
         held = Held()
         service = holding(bridge, held)
-        running = asyncio.create_task(service.halt_command("run", {"stops": ["vgic.bind"]}))
+        ask_halt(bridge, "run", stops=["vgic.bind"])
         while not held.armed:
             await asyncio.sleep(0.01)
 
         await service.release()
-        await running
+        await bridge.settled()
 
         self.assertEqual(len(held.threads), 1, "two threads read one stub")
         self.assertEqual(held.interrupts, 0)
-        phases = named(life_of(bridge))
-        self.assertEqual(phases[-1], "halt-end")
-        self.assertNotIn("uplink-rejected", phases)
+        self.assertIsNone(bridge.session.state.machine.hold)
+        self.assertNotIn("uplink-rejected", named(life_of(bridge)))
 
     async def test_a_machine_given_back_mid_step_is_not_stopped_again(self):
         """Its teardown is under way: a stub held now leaves QEMU frozen mid-exit."""
@@ -1518,49 +1561,45 @@ class HaltFlightTest(unittest.IsolatedAsyncioTestCase):
         held = Held()
         held.paused = True
         service = holding(bridge, held)
-        stepping = asyncio.create_task(service.halt_command("step", {"count": 5000}))
+        ask_halt(bridge, "step", count=5000)
         while not held.stepping:
             await asyncio.sleep(0.01)
 
         await service.release()
-        await stepping
+        await bridge.settled()
 
         self.assertFalse(held.paused)
-        self.assertEqual(named(life_of(bridge)), ["halt-begin", "halt-end"])
+        self.assertEqual(life_of(bridge), [])
 
-        await service.halt_command("stop", {})
+        ask_halt(bridge, "stop")
+        await bridge.settled()
         self.assertIsNone(service.inspector)
-        self.assertIn("the machine is being stopped", life_of(bridge)[1]["reason"])
+        self.assertIn("the machine is being stopped", life_of(bridge)[0]["reason"])
 
     async def test_a_refused_run_hands_back_the_machine_it_stopped(self):
         """Arming needs the machine stopped, so a refusal after that would
         strand it stopped while the reader still sees it running."""
         bridge = support.bridge()
         held = Refusing()
-        service = holding(bridge, held)
+        holding(bridge, held)
 
-        await service.halt_command("run", {"stops": ["nope"]})
+        ask_halt(bridge, "run", stops=["nope"])
+        await bridge.settled()
 
-        phases = named(life_of(bridge))
-        self.assertEqual(phases, ["halt-begin", "resumed", "uplink-rejected", "halt-end"])
+        self.assertEqual(named(life_of(bridge)), ["resumed", "uplink-rejected"])
         self.assertFalse(held.paused)
-        self.assertFalse(bridge.session.paused)
+        self.assertIsNone(bridge.session.state.machine.rest)
 
     async def test_a_hold_that_fails_still_lets_go_on_the_wire(self):
         bridge = support.bridge()
-        service = bridge._halt_service  # and no surfaces to open a stub on
-        await service.halt_command("stop", {})
+        support.stand_running(bridge)  # and no surfaces to open a stub on
+        ask_halt(bridge, "stop")
+        self.assertEqual(bridge._connect_payload()[0]["data"]["session"]["hold"], "stop")
+        await bridge.settled()
 
-        phases = named(life_of(bridge))
-        self.assertEqual(phases, ["halt-begin", "uplink-rejected", "halt-end"])
-        self.assertIsNone(service.flight)
-
-    async def test_connect_state_carries_the_hold(self):
-        bridge = support.bridge()
-        self.assertIsNone(bridge._live_state()["halt"])
-
-        bridge._halt_service.flight = {"cmd": "run"}
-        self.assertEqual(bridge._live_state()["halt"], {"cmd": "run"})
+        frames = bridge.store.drain()
+        self.assertEqual(states_of(frames), [(None, "stop"), (None, None)])
+        self.assertEqual([f["data"]["event"] for f in frames if f["topic"] == "life"], ["uplink-rejected"])
 
 
 class SignalTeardownTest(unittest.IsolatedAsyncioTestCase):
@@ -1612,7 +1651,7 @@ class StopFloorTest(unittest.IsolatedAsyncioTestCase):
 
         service._ensure_poller = poller
         await service.sweep_to_panels(held)
-        return [frame for frame in bridge.store.drain() if frame["kind"] == "snapshot"]
+        return [frame for frame in bridge.store.drain() if frame["topic"] in ("sysreg", "sched.cpu")]
 
     async def test_every_reading_of_a_stop_carries_the_same_floor(self):
         for ring, slot, expected in ((70, 40, 70), (30, 40, 40), (None, 40, 40), (70, None, 70)):
@@ -1628,7 +1667,7 @@ class StopFloorTest(unittest.IsolatedAsyncioTestCase):
         service._newest_ts = lambda: None
         service._ensure_poller = mock.AsyncMock(side_effect=NotYet("no RAM file"))
         await service.sweep_to_panels(held)
-        self.assertEqual([frame["topic"] for frame in bridge.store.drain()], ["sysreg"])
+        self.assertEqual([frame["topic"] for frame in bridge.store.drain()], ["session", "sysreg"])
 
     async def test_no_clock_means_no_stamp_rather_than_zero(self):
         snapshots = await self.stop(None, None)
@@ -1700,11 +1739,8 @@ class ServerSmokeTest(unittest.IsolatedAsyncioTestCase):
                     self.assertIsInstance(replay, list)
                     self.assertEqual(replay[0]["topic"], "topo")
                     # Connect-time session state rides the fresh topo.
-                    state = replay[0]["data"]
-                    self.assertEqual(state["phase"], "idle")
-                    self.assertFalse(state["paused"])
-                    self.assertEqual(state["run_id"], 0)
-                    self.assertTrue(state["session"])
+                    self.assertTrue(replay[0]["data"]["bridge"])
+                    self.assertEqual(replay[0]["data"]["session"], SessionState().as_dict())
 
                     # A flush may put other frames ahead of the answer, so it is found, not indexed.
                     await connection.send(

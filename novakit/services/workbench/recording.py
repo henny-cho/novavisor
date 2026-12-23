@@ -26,16 +26,15 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from . import trace
-from .protocol import Phase, Topic
+from .protocol import OWN, Phase, Topic
+from .state import RECORDED
 
 # Bumped whenever a recorded shape changes; load() refuses any other version
 # rather than misdraw an old file.
-VERSION = 8
+VERSION = 9
 META = "meta.json"
 WIRE = "wire.jsonl"
 RECORDS = "trace.bin"
-# The topic carrying the world, spelled once. This file distinguishes
-# readings from the world in three places.
 TOPO = Topic.TOPO.value
 LIFE = Topic.LIFE.value
 
@@ -98,7 +97,6 @@ class Recorder:
         # What the recording as a whole knows; each run's file starts from
         # it and learns its own id, clock and seal as the run goes.
         self._base = dict(meta or {})
-        self._run = 0  # the machine being recorded; 0 is "none yet"
         self._index = 0
         self._world: dict | None = None  # the last topology frame seen
         self.written: list[Path] = []
@@ -113,6 +111,7 @@ class Recorder:
         self._pending: list[str] = []
         self._bytes = bytearray()
         self._meta = dict(self._base)
+        self._launched = False  # whether a machine, a verify's included, has run into this file
         self._started = datetime.now(UTC).isoformat(timespec="seconds")
         self._write_meta(complete=False)
         self.written.append(self.directory)
@@ -145,15 +144,16 @@ class Recorder:
         # and the launch that numbers it — so a file holding a run already
         # rolls here, and the new run's opening lands in its own file.
         phase = _phase(frame) if frame.get("topic") == LIFE else None
-        if self._run and phase == Phase.BUILDING:
+        if self._launched and phase == Phase.BUILDING:
             self._finish()
             self._open()
         self._pending.append(json.dumps(frame, ensure_ascii=False))
         if frame.get("topic") == TOPO:
             self._world = frame
-        elif phase == Phase.RUNNING:
-            self._run = frame["data"]["run_id"]
-            self._note(run_id=self._run, **_named(self._world))
+        elif phase in (Phase.RUNNING, Phase.VERIFYING):
+            self._launched = True
+            if phase == Phase.RUNNING:
+                self._note(run_id=frame["data"]["run_id"], **_named(self._world))
 
     @_writes
     def drained(self, records: list[trace.Record]) -> None:
@@ -234,11 +234,8 @@ def is_answer(frame: dict) -> bool:
 
 
 def _readings(frame: dict) -> bool:
-    """Whether a frame carries a topic's reading.
-
-    The topology is excluded: it is the world, answered from the store.
-    """
-    return frame["kind"] == "snapshot" and frame["topic"] != TOPO and not is_answer(frame)
+    """Whether a frame carries a topic's reading, which what a bridge says of itself is not."""
+    return frame["kind"] == "snapshot" and frame["topic"] not in OWN and not is_answer(frame)
 
 
 def _topics_of(frames: list[dict]) -> tuple[str, ...]:
@@ -314,12 +311,12 @@ class Recording:
                 return frame["data"].get("image") or ""
         return ""
 
-    @property
-    def run_id(self) -> int:
-        """The number its launch gave this file's machine, a verify run's included, or 0 where none was launched."""
-        numbers = (frame["data"]["run_id"] for frame in reversed(self.frames)
-                   if frame["topic"] == LIFE and "run_id" in frame["data"])
-        return next(numbers, 0)
+    def last_state(self) -> dict:
+        """What the session last said it was, or nothing where this file launched no machine: it opens on the last
+        run's state."""
+        launched = any(frame["topic"] == LIFE and "run_id" in frame["data"] for frame in self.frames)
+        said = (frame["data"] for frame in reversed(self.frames) if frame["topic"] == Topic.SESSION)
+        return next(said, {}) if launched else {}
 
     def totals(self) -> trace.RunTotals:
         """What this run's records add up to, sealed on load."""
@@ -436,6 +433,10 @@ def _checked_frame(frame: object) -> dict:
     span = frame["data"].get("span", {}) if frame["topic"] == Topic.TRACE else {}
     if not isinstance(span, dict) or type(span.get("to", 0)) is not int:
         raise ValueError("a trace summary without a span")
+    if frame["topic"] == Topic.SESSION and any(
+        type(frame["data"].get(name)) is not kind for name, kind in RECORDED.items()
+    ):
+        raise ValueError("a session without its state")
     return frame
 
 

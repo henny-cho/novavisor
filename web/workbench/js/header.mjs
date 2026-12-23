@@ -1,5 +1,5 @@
-/* The top bar: what the session is doing, whether the page still hears it,
-   how much it missed, and the machine's clock. */
+/* The top bar: what the session is, whether the page still hears it, how
+   much it missed, and the machine's clock. */
 
 import { clockLabel } from "./format.mjs";
 
@@ -16,6 +16,17 @@ const PHASES = {
      of those two it is looking at. */
   replay: { text: "리플레이", tone: "idle" },
 };
+/* The machine that booted is not the one these are about. */
+const BETWEEN = new Set(["building", "failed"]);
+
+/* What the badge says: the phase, or more than it where the state knows more. A phase this build has no word
+   for shows the bridge's own. */
+function phaseLabel({ phase, code, rest, halted }) {
+  if (phase === "exited") return `종료 (code=${code ?? "?"})`;
+  if (phase !== "running") return PHASES[phase]?.text ?? phase;
+  if (rest !== null) return rest ? `정지 · ${rest}` : "일시정지 (H)";
+  return halted ? "게스트 종료 — 머신 유지" : PHASES.running.text;
+}
 
 export function createHeader({
   phase, phaseText, boot, conn, connText, loss, lossNumber, clock,
@@ -31,18 +42,10 @@ export function createHeader({
   }
 
   return {
-    /* A phase this build has no word for shows the bridge's own. */
-    setPhase(name) {
-      const info = PHASES[name];
-      phase.dataset.tone = info ? info.tone : "idle";
-      phaseText.textContent = info ? info.text : name || "—";
-    },
-    /* More about the phase the badge already shows, in its place. */
-    detail(text) {
-      phaseText.textContent = text;
-    },
-    setBooted(on) {
-      boot.hidden = !on;
+    setState(state) {
+      phase.dataset.tone = PHASES[state.phase]?.tone ?? "idle";
+      phaseText.textContent = phaseLabel(state);
+      boot.hidden = !state.booted || BETWEEN.has(state.phase);
     },
     setLink(tone, text) {
       conn.dataset.tone = tone;
@@ -57,7 +60,6 @@ export function createHeader({
     },
     newSession() {
       setLost(0);
-      boot.hidden = true;
     },
   };
 }

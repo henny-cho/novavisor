@@ -232,7 +232,7 @@ class TraceDrain:
                     await asyncio.sleep(
                         TRACE_DRAIN_SECONDS if hurry else POLL_INTERVAL_SECONDS
                     )
-                if self.session.phase is not Phase.RUNNING:
+                if self.session.state.phase is not Phase.RUNNING:
                     behind = False
                     continue
                 try:

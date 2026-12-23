@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import deque
 from operator import itemgetter
 
-from .protocol import LASTING, LOGS, Envelopes, Kind, LifeEvent, Src, Topic
+from .protocol import LASTING, LOGS, OWN, Envelopes, Kind, LifeEvent, Src, Topic
 
 
 class FrameWindow:
@@ -81,8 +81,8 @@ class StateStore:
 
     def _retain(self, frame: dict) -> None:
         """Keep a frame for later joiners as its kind asks: a reading replaces the last one, an event joins its log."""
-        if "reply_to" in frame or frame["topic"] == Topic.TOPO:
-            return  # one page's answer, or the world, which a joiner is handed whole
+        if "reply_to" in frame or frame["topic"] in OWN:
+            return  # one page's answer, or what the opening frame states whole
         if frame["kind"] == Kind.SNAPSHOT:
             self._latest[frame["topic"]] = frame
         elif (log := self._logs.get(frame["topic"])) is not None:
@@ -145,11 +145,9 @@ class StateStore:
             self.window.dropped = 0
         return frames
 
-    def connect_frames(self, live_state: dict | None = None) -> list[dict]:
-        """A new connection's start, for that socket alone: the world with `live_state` in it, then what was kept,
-        in the order it was said."""
-        topology = self._envelopes.private(
-            Topic.TOPO, Kind.SNAPSHOT, {**self._topology, **(live_state or {})}
-        )
+    def connect_frames(self, own: dict | None = None) -> list[dict]:
+        """A new connection's start, for that socket alone: the world with the bridge's `own` state in it, then what
+        was kept, in the order it was said."""
+        topology = self._envelopes.private(Topic.TOPO, Kind.SNAPSHOT, {**self._topology, **(own or {})})
         kept = [*self._latest.values(), *(frame for log in self._logs.values() for frame in log)]
         return [topology, *sorted(kept, key=itemgetter("seq"))]

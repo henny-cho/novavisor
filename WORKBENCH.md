@@ -213,8 +213,8 @@ something instead:
 
 Every one of them needs a machine that is running and one the bridge is not
 already holding for a command — it holds one inspection at a time, so a
-second click could only be rejected. The hold is the bridge's fact, reported
-at both ends (`halt-begin` with the command, `halt-end` once the machine is
+second click could only be rejected. The hold is the bridge's fact, part of
+the session state it publishes (`hold` names the command until the machine is
 let go, after the sweep) rather than remembered from the click: a 다음 사건
 run can outlast its click by minutes, and an 자동 run answers fifty times
 before it ends. 중지 is on screen exactly while there is a hold, whatever
@@ -343,8 +343,8 @@ how many of each kind, broken down where the kind alone is too coarse to
 act on (traps by EC, `timer.late` by timer, `vm.lifecycle` by VM), whether
 the trace is whole, and for each counted span row the p99.9 its own
 samples support. A quantile is claimed only for a complete run, because
-a lost record is a lost sample. The same summary also rides the connect
-topology, so a browser that joined after the seal still reads it.
+a lost record is a lost sample. The row is part of the run's log, so a
+browser that joined after the seal still reads it.
 
 Things worth knowing:
 
@@ -422,7 +422,8 @@ Bridge modules (`novakit/services/workbench/`):
 | `anchors.py` | pty chunks → lines → classified events (pure functions) |
 | `protocol.py` | envelope construction, uplink validation, session clock |
 | `store.py` | frame batching window, what a late joiner is told again |
-| `session.py` | QEMU child lifecycle, `Surfaces`, verify streaming |
+| `state.py` | **what the session is**: its phase, and the machine it launched — booted, ended, panicked, at rest, held — as one value (pure) |
+| `session.py` | QEMU child lifecycle, `Surfaces`, verify streaming; the one owner of that state |
 | `server.py` | the only socket owner: WS serving, static files, the loops it drives, the handler table every uplink is admitted by |
 | `dispatcher.py` | uplink parsing, per-topic preconditions, query slotting and cancellation |
 | `static.py` | pure static-file resolution for the UI |
@@ -516,7 +517,7 @@ Every frame is one envelope; a WebSocket message is a **batch** (JSON array)
 flushed every 50 ms:
 
 ```json
-{"v": 4, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
+{"v": 5, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
  "ts": 3417000000, "src": "S", "data": {"values": [...]}}
 ```
 
@@ -532,22 +533,28 @@ flushed every 50 ms:
   snapshot, and the events of each stream up to that stream's own limit
   (`LOGS` in `protocol.py`), so a busy stream never empties a quiet one. A new
   machine, a verify run included, starts from nothing. An answer to one page's
-  request is not kept. The connect topo also carries live session state an
-  evictable log cannot guarantee:
-  `session` (a per-bridge token — a change means the bridge restarted),
-  `phase`, `paused`, `halt` (the command the bridge holds the machine for,
-  or null), and `run_id` (a change is a run boundary; the client clears
-  panel values and counters).
-- A `life` frame carries the session's `phase` — exactly one holds at a time —
-  or an `event` that happened within it, never both. `stopped` puts where the
-  machine came to rest under `stop`.
-- H-layer life events: `halt-begin` (`cmd`) and `halt-end` bracket every
-  inspection the bridge holds the machine for, and `armed` (`stops`) is
-  published each time a run lets the machine go again — at launch and at
-  every repeat — so a client's pause state follows the machine rather than
-  the last stop it saw.
-- Structural downlink topics are fixed (`topo, console, ev, life, verify,
-  sysreg, trace`); **S-layer topics are plain strings taken from the manifest
+  request is not kept. The connect topo also carries `bridge` (a per-bridge
+  token — a change means the bridge restarted) and `session`, the state below.
+- **What is true now** is the `session` snapshot, published whole each time any
+  of it changes, so a page that watched and one that just joined hold the same:
+
+  | Field | Meaning |
+  |---|---|
+  | `phase` | `idle`, `building`, `running`, `verifying`, `exited`, `failed` or `replay` |
+  | `code` | how an `exited` session ended, else null |
+  | `run_id` | which machine this is about; a change is a run boundary, where a client clears panel values and counters |
+  | `booted`, `halted` | the firmware said it booted; every vCPU has ended |
+  | `panic` | the panic line, or empty |
+  | `rest` | null while the machine runs, else the event it is stopped on, empty when it stopped on none |
+  | `hold` | the halt command the bridge holds the machine for, or null |
+
+- **What happened** is the log. A `life` frame carries the `phase` a session
+  entered or an `event` that happened within it, never both, and no client
+  works out the state from either. `stopped` puts where the machine came to
+  rest under `stop`; `armed` (`stops`) is published each time a run lets the
+  machine go again, at launch and at every repeat.
+- Structural downlink topics are fixed (`topo, session, console, ev, life,
+  verify, sysreg, trace`); **S-layer topics are plain strings taken from the manifest
   this run's image answers**, so adding an observation adds a topic without
   touching the protocol.
 - Every panel-consumed snapshot (S topics and `sysreg`) carries its payload
@@ -656,10 +663,11 @@ The result is published as one `sysreg` snapshot (`src: "H"`) followed by a
 between the two — pausing is an inspection state, not a transient.
 
 Every command the controller takes — `stop`, `cont`, `step`, `run`, and the
-arm at launch — runs inside one hold, published as `halt-begin`/`halt-end`
-around it and carried on the connect topo as `halt`. `abort` is the one
-command taken during a hold; a run's wait loop asks for it between slices
-and a step's instruction loop between instructions.
+arm at launch — runs inside one hold, which is the state's `hold` from the
+moment the command is accepted until the machine is let go. `abort` is the one
+command taken during a hold, and it ends only the command it was sent to: a
+run's wait loop asks for it between slices and a step's instruction loop
+between instructions.
 
 The sweep after a stop reads raw addresses (`SnapshotPoller.sweep`, no
 stamp), so the controller stamps every reading of the stop with one floor

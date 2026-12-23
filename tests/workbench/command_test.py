@@ -17,7 +17,6 @@ from unittest import mock
 from novakit.image import abi
 from novakit.services.surfaces import Surfaces
 from novakit.services.workbench import commands, events, regions, trace
-from novakit.services.workbench.protocol import Phase
 from tests.support import bridge as support
 from tests.support.regions import command_page
 
@@ -301,8 +300,7 @@ class PublishedRingTest(unittest.TestCase):
     def bridge_at(self, directory: str, *, carries_page: bool = True, **machine):
         Machine(directory, **machine)
         bridge = support.bridge(surfaces=Surfaces(Path(directory)))
-        bridge.session.phase = Phase.RUNNING
-        bridge.session.run_id = 1
+        support.stand_running(bridge)
         bridge._board = {"NOVA_BOARD_PHYS_RAM_BASE": RAM_BASE}
         # Machine places the page one page into the aperture, which is
         # what the image would report having put it there.

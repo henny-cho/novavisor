@@ -364,7 +364,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         bridge = self.bridge()
 
         def changes_run(*_args):
-            bridge.session.run_id += 1
+            support.relaunch(bridge)
             return {"window": {}, "cols": {}}
 
         with mock.patch.object(server, "_window_payload", side_effect=changes_run):

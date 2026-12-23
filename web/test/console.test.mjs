@@ -19,7 +19,7 @@ const showing = (row) => !row.hidden && !row.parentNode.hidden;
 
 /* The control state session.mjs hands every control module; a machine is
    running unless a test is about the states where none is. */
-const RUNNING = { phase: "running", paused: false, pending: null, halt: null };
+const RUNNING = { phase: "running", rest: null, pending: null, hold: null };
 
 function harness({ live = true } = {}) {
   installDom();
@@ -87,7 +87,7 @@ describe("console multiplexer", () => {
     /* A paused machine's pty would buffer the bytes and replay them into
        the guest on resume — the bridge refuses them, so the line does
        not offer to send them. */
-    consoleView.setState({ ...RUNNING, paused: true });
+    consoleView.setState({ ...RUNNING, rest: "" });
     assert.equal(input.disabled, true);
     assert.equal(focusButton.disabled, true);
     input.value = "ls";

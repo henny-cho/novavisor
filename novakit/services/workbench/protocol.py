@@ -15,9 +15,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from urllib.parse import urlsplit
 
-# 4: a life frame carries a session `phase` or an `event`, never both, and a
-#    frame made for one socket carries `as_of` in place of `seq`.
-PROTOCOL_VERSION = 4
+# 5: `session` says what the session is, whole; a life frame is the log of it.
+PROTOCOL_VERSION = 5
 REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}\Z")
 
 # A limit on a request field is part of the contract, not an
@@ -30,6 +29,7 @@ MAX_STEPS = 5000  # instructions one step request may advance, ~700us each
 class Topic(StrEnum):
     # downlink
     TOPO = "topo"
+    SESSION = "session"
     CONSOLE = "console"
     EV = "ev"
     LIFE = "life"
@@ -51,6 +51,9 @@ class Topic(StrEnum):
     CMD = "cmd"
     PROBE = "probe"
 
+
+# What a bridge says of itself: handed to a joiner whole, never kept as a reading, never taken from a recording.
+OWN = frozenset({Topic.TOPO, Topic.SESSION})
 
 # Events kept for a page that joins late, per stream, so a busy one cannot push out a quiet one. The newest
 # trace summary names the span a page may ask for; the records themselves are in the history.
@@ -90,8 +93,6 @@ class LifeEvent(StrEnum):
     STOP_FAILED = "stop-failed"
     RUN_SEALED = "run-sealed"
     # the H layer holding the machine
-    HALT_BEGIN = "halt-begin"
-    HALT_END = "halt-end"
     ARMED = "armed"
     WAITING = "waiting"
     STOPPED = "stopped"

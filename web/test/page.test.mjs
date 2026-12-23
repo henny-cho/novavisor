@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { beforeEach, describe, it, mock } from "node:test";
 
 import { readings, snapshot } from "../perf/session.mjs";
-import { bubble, fire, gesture, installPage, layoutReads, walk } from "./dom.mjs";
+import { bubble, findAll, fire, gesture, installPage, layoutReads, walk } from "./dom.mjs";
 
 const HTML = readFileSync(new URL("../workbench/index.html", import.meta.url), "utf8");
 
@@ -31,8 +31,9 @@ class Socket {
 Socket.OPEN = 1;
 
 const EDGE = { id: "trap", from: "band:el1", to: "band:el2", label: "trap", grade: "console", badges: ["TRAP"] };
+/* The session as the bridge states it, whole, with nothing launched. */
+const IDLE = { phase: "idle", code: null, run_id: 0, booted: false, halted: false, panic: "", rest: null, hold: null };
 const WORLD = {
-  session: "one", run_id: 0, phase: "idle", paused: false, halt: null, sealed: null,
   board: { name: "qemu-virt", cpus: 1, max_guests: 4, vcpu_stride: 4, blocks: [], edges: [EDGE], regions: { pa: [], ipa: [] } },
   observations: Object.fromEntries(Object.keys(readings()).map((topic) => [topic, { rate: 10 }])),
   guests: [{ slot: 0, name: "linux", vcpus: 1 }],
@@ -44,14 +45,14 @@ const WORLD = {
 
 let loads = 0;
 
-/* One fresh page, connected, and the bridge's hand on its socket. */
-async function page(opening = {}) {
+/* One fresh page, connected, and the bridge's hand on its socket. `now` is the session it opens on. */
+async function page(now = {}, world = {}) {
   const document = installPage(HTML);
   globalThis.WebSocket = Socket;
   await import(`../workbench/js/main.mjs?load=${(loads += 1)}`);
   let seq = 0;
   let ts = 0;
-  const stamp = (frame) => ({ v: 4, ts: (ts += 1000), kind: "event", src: "bridge", ...frame });
+  const stamp = (frame) => ({ v: 5, ts: (ts += 1000), kind: "event", src: "bridge", ...frame });
   const ref = (id) => document.getElementById(id);
   const deliver = (...frames) => {
     Socket.last.listeners.message({ data: JSON.stringify(frames.map(stamp)) });
@@ -59,26 +60,38 @@ async function page(opening = {}) {
        on the page and would hide the fault here. */
     assert.notEqual(ref("conn").dataset.tone, "crit", ref("elog").textContent);
   };
+  let session = IDLE;
   const bridge = {
-    opens: (world = {}) => deliver({ as_of: seq, topic: "topo", kind: "snapshot", data: { ...WORLD, ...world } }),
+    opens: (next = {}, restated = {}, token = "one") => {
+      session = { ...IDLE, ...next };
+      deliver({
+        as_of: seq, topic: "topo", kind: "snapshot", data: { ...WORLD, ...restated, bridge: token, session },
+      });
+    },
     says: (topic, data, extra = {}) => deliver({ seq: (seq += 1), topic, data, ...extra }),
-    world: (world) => {
-      const { session, run_id, phase, paused, halt, sealed, ...rest } = { ...WORLD, ...world };
-      bridge.says("topo", rest, { kind: "snapshot" });
+    world: (restated) => bridge.says("topo", { ...WORLD, ...restated }, { kind: "snapshot" }),
+    /* What changed, said the way the bridge does: the whole of it. */
+    is: (changed) => {
+      session = { ...session, ...changed };
+      bridge.says("session", session, { kind: "snapshot" });
+    },
+    launches: (run, phase = "running") => {
+      bridge.says("life", { phase, run_id: run, demo: "one" });
+      bridge.is({ ...IDLE, phase, run_id: run });
     },
     sent: Socket.last.sent,
   };
   Socket.last.listeners.open?.();
-  bridge.opens(opening);
+  bridge.opens(now, world);
   return { bridge, ref, log: () => ref("elog").textContent };
 }
 
-const running = (run) => ({ phase: "running", run_id: run, demo: "one" });
+const running = (run) => ({ phase: "running", run_id: run });
 
 /* Everything one run can leave on screen. */
 function fill(bridge) {
   bridge.says("console", { vm: 0, text: "[VM 0] hello" });
-  bridge.says("life", { event: "panic", message: "PANIC here" });
+  bridge.is({ panic: "PANIC here" });
   bridge.says("life", { event: "waiting", stops: ["bind"] });
   bridge.says("trace", {
     span: { n: 7, from: 1, to: 9, freq_hz: 1000 }, command: { op: "mark", a: 7, b: 0, result: "full" },
@@ -113,14 +126,14 @@ describe("workbench page", () => {
 
   it("starts over with every run, however it learns of one", async () => {
     const ways = {
-      "a launch it saw": ({ bridge }) => bridge.says("life", running(2)),
-      "a launch it was away for": ({ bridge }) => bridge.opens({ ...running(2) }),
-      "a new bridge": ({ bridge }) => bridge.opens({ session: "two" }),
-      "a verify run": ({ bridge }) => bridge.says("life", { phase: "verifying", run_id: 2, demo: "one" }),
+      "a launch it saw": ({ bridge }) => bridge.launches(2),
+      "a launch it was away for": ({ bridge }) => bridge.opens(running(2)),
+      "a new bridge": ({ bridge }) => bridge.opens(running(1), {}, "two"),
+      "a verify run": ({ bridge }) => bridge.launches(2, "verifying"),
     };
     for (const [how, happens] of Object.entries(ways)) {
       const kit = await page();
-      kit.bridge.says("life", running(1));
+      kit.bridge.launches(1);
       fill(kit.bridge);
       assert.notDeepEqual(left(kit), FRESH, "nothing was on screen to clear");
       happens(kit);
@@ -130,29 +143,69 @@ describe("workbench page", () => {
 
   it("keeps the run on screen while its world is restated or its link drops", async () => {
     const kit = await page();
-    kit.bridge.says("life", running(1));
+    kit.bridge.launches(1);
     fill(kit.bridge);
     const before = left(kit);
     kit.bridge.world({ memory: { regimes: [] } });
-    kit.bridge.opens(running(1));
+    kit.bridge.opens({ ...running(1), panic: "PANIC here" });
     assert.deepEqual(left(kit), before);
   });
 
   it("keeps the memory map a page was opened with when the log restates the launch", async () => {
     const memory = { regimes: [{ id: "el2", label: "EL2 S1", role: "self", ground: "tables" }] };
     for (const phase of ["running", "replay"]) {
-      const kit = await page({ phase, run_id: 3, memory });
-      kit.bridge.says("life", running(3));
+      const kit = await page({ phase, run_id: 3 }, { memory });
+      kit.bridge.says("life", { ...running(3), demo: "one" });
       assert.match(kit.ref("mmap-pick").textContent, /EL2 S1/u, phase);
     }
   });
 
-  it("calls a machine booted only on that machine's own word", async () => {
+  /* What a page shows and offers, however it came to hear of it. */
+  const facts = ({ ref }) => ({
+    badge: ref("phase-text").textContent, tone: ref("phase").dataset.tone, booted: !ref("boot").hidden,
+    banner: ref("banner").hidden ? "" : ref("banner").textContent,
+    controls: ["run", "pause", "step", "abort", "cin-text"].map((id) => [id, ref(id).textContent, ref(id).disabled, ref(id).hidden]),
+  });
+
+  it("says the same to a page that watched and to one that just joined", async () => {
+    const seen = {
+      "실행 중": {},
+      "정지 · bind": { booted: true, rest: "bind" },
+      "일시정지 (H)": { rest: "", hold: "step" },
+      "게스트 종료 — 머신 유지": { booted: true, halted: true },
+      "종료 (code=3)": { phase: "exited", code: 3, panic: "PANIC here" },
+      "빌드 중": { phase: "building", booted: true },
+    };
+    for (const [badge, now] of Object.entries(seen)) {
+      const watched = await page();
+      watched.bridge.launches(1);
+      watched.bridge.is(now);
+      const shown = facts(watched);
+      assert.equal(shown.badge, badge);
+      assert.equal(shown.booted, Boolean(now.booted) && now.phase !== "building", badge);
+      assert.deepEqual(facts(await page({ ...running(1), ...now })), shown, badge);
+    }
+  });
+
+  it("shows what a stop moved only until the machine runs again, joined late or not", async () => {
     const { bridge, ref } = await page(running(1));
-    bridge.says("life", { event: "booted" });
-    assert.equal(ref("boot").hidden, false);
-    bridge.opens(running(2));
-    assert.equal(ref("boot").hidden, true);
+    const moved = () => findAll(ref("panel-tabs"), "moved").length;
+    const stop = () => bridge.says("sysreg", { values: { 0: { pc: "0x1004" } }, changed: { 0: { pc: true } } }, { kind: "snapshot" });
+    stop();
+    assert.ok(moved() > 0, "nothing on screen says what moved");
+    for (const event of [{ event: "resumed" }, { event: "armed", stops: ["bind"] }]) {
+      stop();
+      bridge.says("life", event);
+      assert.equal(moved(), 0, event.event);
+    }
+  });
+
+  it("still says the guests ended after a pause over them", async () => {
+    const { bridge, ref } = await page(running(1));
+    bridge.is({ halted: true });
+    bridge.is({ rest: "" });
+    bridge.is({ rest: null });
+    assert.equal(ref("phase-text").textContent, "게스트 종료 — 머신 유지");
   });
 
   it("holds a request down until something answers it", async () => {
@@ -169,26 +222,28 @@ describe("workbench page", () => {
 
   it("offers next the machine another page launched", async () => {
     const catalog = ["one", "two"].map((name) => ({ id: name, name, variants: [] }));
-    const kit = await page({ catalog });
+    const kit = await page({}, { catalog });
     kit.bridge.world({ catalog, demo: "two" });
-    kit.bridge.says("life", { ...running(1), demo: "two" });
+    kit.bridge.launches(1);
     assert.equal(kit.ref("target").value, "two");
   });
 
   it("shows a recording's lifecycle without obeying it", async () => {
     const catalog = ["one", "two"].map((name) => ({ id: name, name, variants: [] }));
-    const kit = await page({ phase: "replay", run_id: 3, catalog, demo: "two" });
+    const kit = await page({ phase: "replay", run_id: 3, panic: "PANIC here" }, { catalog, demo: "two" });
     kit.bridge.says("life", { ...running(3), demo: "two" });
     kit.bridge.says("life", { event: "paused" });
     assert.equal(kit.ref("target").value, "one", "a run read back is no launch to repeat");
     assert.equal(kit.ref("phase-text").textContent, "리플레이");
+    assert.match(kit.ref("banner").textContent, /PANIC here/u);
     assert.equal(kit.ref("step").disabled, true);
     assert.match(kit.log(), /실행 중 — two/u);
   });
 
   it("puts what the stop measured on the badge, the log and the stepper", async () => {
     const kit = await page();
-    kit.bridge.says("life", running(1));
+    kit.bridge.launches(1);
+    kit.bridge.is({ rest: "bind" });
     kit.bridge.says("life", {
       event: "stopped",
       stop: { event: "bind", edge: EDGE.id, pc: "0x10", thread: "02", args: { lr: "0x3" } },
@@ -235,7 +290,7 @@ describe("workbench page", () => {
   const chips = (ref) => walk(ref("filters")).filter((node) => node.classes.has("narrowed"));
 
   it("focuses a path, tours it, and lets go of both", async () => {
-    const { bridge, ref } = await page({ taxonomy: { badges: { TRAP: "trap", GIC: "gic" } } });
+    const { bridge, ref } = await page({}, { taxonomy: { badges: { TRAP: "trap", GIC: "gic" } } });
     bridge.says("trace", { span: { n: 3, from: 1, to: 9, freq_hz: 1000 } });
     bubble(wire(ref), "click");
     assert.ok(ref("bands").classes.has("focusing"), "the click that focused the path let it go again");
@@ -255,13 +310,13 @@ describe("workbench page", () => {
   it("keeps the strip's buttons saying what the strip does", async () => {
     const { bridge, ref } = await page();
     const on = (id) => ref(id).getAttribute("aria-pressed") === "true";
-    bridge.says("life", running(1));
+    bridge.launches(1);
     fire(ref("tl-play"), "click");
     assert.deepEqual([on("tl-play"), on("tl-follow")], [true, false]);
     fire(ref("tl-follow"), "click");
     assert.deepEqual([on("tl-play"), on("tl-follow")], [false, true]);
     fire(ref("tl-play"), "click");
-    bridge.says("life", running(2));
+    bridge.launches(2);
     assert.deepEqual([on("tl-play"), on("tl-follow")], [false, true]);
   });
 
@@ -269,7 +324,7 @@ describe("workbench page", () => {
     const waiting = [];
     mock.method(globalThis, "setTimeout", (act) => waiting.push(act));
     const { bridge, ref } = await page({ phase: "replay", run_id: 3 });
-    bridge.says("life", running(3));
+    bridge.says("life", { ...running(3), demo: "one" });
     bridge.says("trace", { span: { n: 7, from: 1, to: 9, freq_hz: 1000 } });
     for (const act of waiting.splice(0)) act();
     const asked = bridge.sent.filter(({ topic }) => topic === "trace").map(({ data }) => data);
@@ -279,7 +334,7 @@ describe("workbench page", () => {
 
   it("returns every view to the moment a replay is pointed at", async () => {
     const memory = { regimes: [{ id: "el2", label: "EL2 S1", role: "self", ground: "live", root: "0x1000" }] };
-    const { bridge, ref } = await page({ phase: "replay", run_id: 3, memory });
+    const { bridge, ref } = await page({ phase: "replay", run_id: 3 }, { memory });
     for (const tab of ref("panel-tabs").children) {
       if (tab.getAttribute("aria-pressed") === "false") fire(tab, "click");
     }

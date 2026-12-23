@@ -22,8 +22,10 @@ from novakit.services.workbench.protocol import (
     Clock,
     Envelopes,
     Kind,
+    Phase,
     Topic,
 )
+from novakit.services.workbench.state import Machine, SessionState
 from novakit.services.workbench.store import FrameWindow, StateStore
 from tests.support import bridge as support
 from tests.support.regions import trace_region
@@ -43,6 +45,12 @@ def life(seq: int, phase: str, **data) -> dict:
 def launched(run_id: int, seq: int = 0) -> dict:
     """The frame that numbers a run, as the session says it."""
     return life(seq, "running", run_id=run_id)
+
+
+def state(seq: int, run_id: int, **said) -> dict:
+    """What the session says of itself, as `Session._become` publishes it."""
+    data = SessionState(Phase.RUNNING, machine=Machine(run_id=run_id, **said)).as_dict()
+    return {"seq": seq, "topic": "session", "kind": "snapshot", "ts": seq, "src": "bridge", "data": data}
 
 
 def topo(seq: int, demo: str, **data) -> dict:
@@ -297,6 +305,18 @@ class RoundTripTest(Recorded):
         # Named directly, the file still opens: it is evidence of the build.
         self.assertEqual(len(recording.load(self.directory / "run-2").frames), 2)
 
+    def test_a_run_after_a_verify_opens_its_own_file(self):
+        """Two machines in one file would be drawn as one."""
+        recorder = recording.Recorder(self.directory, {})
+        recorder.frame(life(1, "building"))
+        recorder.frame(life(2, "verifying", run_id=1))
+        recorder.frame(life(3, "building"))
+        recorder.frame(launched(2, seq=4))
+        recorder.close()
+
+        (run,) = recording.load_all(self.directory)
+        self.assertEqual((run.directory.name, len(run.frames), run.meta["run_id"]), ("run-2", 2, 2))
+
     def test_a_root_where_no_machine_ran_says_so(self):
         recorder = recording.Recorder(self.directory, {})
         recorder.frame(life(1, "building"))
@@ -541,8 +561,7 @@ class IdentityTest(Recorded):
         payload = bridge._connect_payload()
 
         self.assertEqual(len(payload), 9_001)  # the run, plus this connect's topo
-        self.assertEqual(bridge.store.window.dropped, 0)
-        self.assertEqual(bridge.store.drain(), [])
+        self.assertEqual([frame["topic"] for frame in bridge.store.drain()], ["session"])
 
     def test_a_kind_or_src_this_build_never_heard_of_survives(self):
         """A kind or src this build does not know is kept, not coerced:
@@ -588,14 +607,15 @@ class IdentityTest(Recorded):
 
     def test_a_reconnect_to_a_replay_is_the_same_run_again(self):
         recorder = self.recorder({"freq_hz": 1})
-        recorder.frame(life(6, "verifying", run_id=4))
+        recorder.frame(life(5, "verifying", run_id=4))
+        recorder.frame(state(6, run_id=4))
         recorder.frame({"seq": 7, "topic": "console", "kind": "event", "ts": 7, "src": "serial", "data": {"line": "a"}})
         recorder.close()
         bridge = support.bridge(ui_root=self.ui)
         bridge.load_replay(recording.load(self.directory))
         first, again = bridge._connect_payload(), bridge._connect_payload()
         self.assertEqual(first[1:], again[1:])
-        self.assertEqual(first[0]["data"]["run_id"], 4, "the run its frames name, verify runs included")
+        self.assertEqual(first[0]["data"]["session"]["run_id"], 4, "the run its frames name, verify runs included")
         answer = bridge.store.publish(Topic.CONSOLE, Kind.EVENT, {"line": "b"})
         self.assertEqual(answer["seq"], first[0]["as_of"] + 1, "a second reader made the first one count a loss")
 
@@ -613,15 +633,29 @@ class IdentityTest(Recorded):
             payload = bridge._connect_payload()
         self.assertEqual([frame["topic"] for frame in payload].count("topo"), 1)
 
-    def test_a_replay_says_it_is_one(self):
-        from novakit.services.workbench.protocol import Phase
-
+    def test_a_replay_says_it_is_one_and_what_became_of_its_machine(self):
         recorder = self.recorder({"freq_hz": 1})
+        recorder.frame(state(1, run_id=0, halted=True))  # the machine before it, seen as the run's build began
+        recorder.frame(launched(1, seq=2))
+        recorder.frame(state(3, run_id=1, booted=True, panic="PANIC here", rest="trap"))
         recorder.close()
         bridge = support.bridge(ui_root=self.ui)
         bridge.load_replay(recording.load(self.directory))
-        self.assertIs(bridge.session.phase, Phase.REPLAY)
-        self.assertEqual(bridge._live_state()["phase"], "replay")
+        opening, *run = bridge._connect_payload()
+        self.assertEqual(opening["data"]["session"], {
+            "phase": "replay", "code": None, "run_id": 1, "booted": True, "halted": False, "panic": "PANIC here",
+            "rest": None, "hold": None,
+        })
+        self.assertEqual([frame["topic"] for frame in run], ["life"], "a recorded state would turn the controls on")
+        self.assertEqual(bridge._replay.at(1 << 40), {}, "a move of the cursor would bring it back")
+
+    def test_a_state_that_is_no_state_is_refused_at_the_door(self):
+        recorder = self.recorder({"freq_hz": 1})
+        said = state(1, run_id=1)
+        recorder.frame(said | {"data": said["data"] | {"panic": None}})
+        recorder.close()
+        with self.assertRaisesRegex(recording.Unreadable, "a session without its state"):
+            recording.load(self.directory)
 
     def test_a_recording_cannot_be_driven(self):
         """Every handler that drives a machine refuses a replay with a reason, not silence.
@@ -679,9 +713,9 @@ class IdentityTest(Recorded):
         self.assertTrue(topos)
         for frame in topos:
             self.assertEqual(frame["data"]["stops"], [{"id": "trap"}])
-        # Exactly one carries a phase, and it is this connection's.
-        phased = [frame["data"]["phase"] for frame in topos if "phase" in frame["data"]]
-        self.assertEqual(phased, ["replay"])
+        # Exactly one carries a session, and it is this connection's.
+        said = [frame["data"]["session"]["phase"] for frame in topos if "session" in frame["data"]]
+        self.assertEqual(said, ["replay"])
         # The recorded moment, not this process's clock: a replay
         # wearing "now" puts yesterday on screen as if it were live.
         console = [frame for frame in payload if frame["topic"] == "console"]

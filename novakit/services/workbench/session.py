@@ -1,7 +1,7 @@
 """QEMU session lifecycle: one live child, one owner, one text path.
 
-Firmware output enters through `_on_readable` and leaves as store frames; every phase change is a
-`life` event. Blocking work (builds, child teardown) runs in the default executor.
+Firmware output enters through `_on_readable` and leaves as store frames. `Session.state` is what the
+session is, and `_become` the one place it changes. Blocking work (builds, child teardown) runs in the default executor.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from ..surfaces import Surfaces
 from . import anchors, derive, events, hardware, paths, steps
 from .observations import observation_rates
 from .protocol import MAX_BUCKETS, MAX_STEPS, Kind, LifeEvent, Phase, Src, Topic
+from .state import Hold, Refused, SessionState
 from .store import StateStore
 from .taxonomy import vocabulary
 
@@ -234,17 +235,12 @@ class Session:
         self._live: spawn.LiveSession | None = None
         self._verify_child = None
         self._fd: int | None = None
-        self.phase = Phase.IDLE
+        self.state = SessionState()
         self.scenario: expect.Scenario | None = None
         self.surfaces = surfaces
         self.elf_path: Path | None = None
         # What the build resolved about this run's image.
         self.view: observe.View | None = None
-        # H-layer machine state: the halt controller sets it while it holds
-        # the gdb stop, and a machine that is not running is not paused either.
-        self.paused = False
-        # Names the machine: an answer built for one run is not given in another.
-        self.run_id = 0
         # The newest request about the machine. A select or a stop acts on what it finds after a wait only while it
         # is still this one.
         self._intent = object()
@@ -258,10 +254,9 @@ class Session:
         # about the machine it owns, and its answer is discarded here.
         self.on_run_end: Callable[[int, bool], object] | None = None
 
-    def enter_replay(self, run_id: int) -> None:
-        """Stand for a recorded run: no machine, and the number its frames name, so a page that reconnects is still
-        on the one it shows."""
-        self.phase, self.run_id = Phase.REPLAY, run_id
+    def enter_replay(self, said: dict) -> None:
+        """Stand for a recorded run, by the last state it published."""
+        self._become(SessionState.replaying(said))
 
     def regrade_paths(self, tracing: bool) -> None:
         """Republish the board's edges as graded for this run's image and `tracing`, if that changed them."""
@@ -291,17 +286,47 @@ class Session:
         if run is not None and self.on_run_end is not None:
             self.on_run_end(run, producer_dead)
 
-    def _new_machine(self) -> None:
+    def _become(self, state: SessionState) -> None:
+        """The one place the session's state changes, said whole each time it does."""
+        if state != self.state:
+            self.state = state
+            self._store.publish(Topic.SESSION, Kind.SNAPSHOT, state.as_dict())
+
+    def _log_phase(self, phase: Phase, **said) -> None:
+        self._store.publish(Topic.LIFE, Kind.EVENT, {"phase": phase.value, **said})
+
+    def _enter(self, phase: Phase, **said) -> None:
+        # The log first: a recorder opens the next run's file on it, and the state belongs in that file.
+        self._log_phase(phase, **said)
+        self._become(self.state.entered(phase, said.get("code")))
+
+    def _launched(self, phase: Phase, demo: str) -> int:
         """Another machine stands where the last one did, whether a run or a verify launched it."""
-        self.run_id += 1
         if self.on_run_start is not None:
             self.on_run_start()
+        state = self.state.launched(phase)
+        self._log_phase(phase, demo=demo, run_id=state.machine.run_id)
+        self._become(state)
+        return state.machine.run_id
 
-    def _set_phase(self, phase: Phase, **data) -> None:
-        self.phase = phase
-        if phase is not Phase.RUNNING:
-            self.paused = False
-        self._store.publish(Topic.LIFE, Kind.EVENT, {"phase": phase.value, **data})
+    def begin_hold(self, cmd: str) -> Hold:
+        """Take the machine for one halt command, checked and taken in one step. Raises `Refused`."""
+        if self.state.phase is not Phase.RUNNING:
+            raise Refused(f"session is {self.state.phase.value}")
+        if (held := self.state.machine.hold) is not None:
+            raise Refused(f"inspection in progress: {held.cmd}")
+        hold = Hold(cmd)
+        self._become(self.state.held(hold))
+        return hold
+
+    def end_hold(self, hold: Hold) -> None:
+        """Let the machine go, unless it is already another command's or gone."""
+        if self.state.machine.hold is hold:
+            self._become(self.state.held(None))
+
+    def rest(self, at: str | None) -> None:
+        """The halt layer's word on the machine: stopped, on the event `at` names or on none, or running again."""
+        self._become(self.state.resting(at))
 
     async def select(self, target: Target) -> int | None:
         """Replace the machine with `target`'s, unless a newer select or stop arrives before it launches.
@@ -313,15 +338,15 @@ class Session:
             await self._stop_locked()  # whatever came since wants this machine gone too
             if self._intent is not mine:
                 return None
-            self._set_phase(Phase.BUILDING, demo=target.demo)
+            self._enter(Phase.BUILDING, demo=target.demo)
             loop = asyncio.get_running_loop()
             try:
                 prepared = await loop.run_in_executor(None, self._deps.prepare, target)
             except (Exception, SystemExit) as error:
-                self._set_phase(Phase.FAILED, error=str(error))
+                self._enter(Phase.FAILED, error=str(error))
                 return None
             if self._intent is not mine:
-                self._set_phase(Phase.IDLE)
+                self._enter(Phase.IDLE)
                 return None
             self.scenario = prepared.scenario
             self._store.set_topology(prepared.topology)
@@ -345,14 +370,12 @@ class Session:
             try:
                 self._live = self._deps.launch(tuple(command))
             except (Exception, SystemExit) as error:
-                self._set_phase(Phase.FAILED, error=str(error))
+                self._enter(Phase.FAILED, error=str(error))
                 return None
             self._assembler = anchors.LineAssembler()
             self._fd = self._live.fileno()
             loop.add_reader(self._fd, self._on_readable)
-            self._new_machine()
-            self._set_phase(Phase.RUNNING, demo=target.demo, run_id=self.run_id)
-            return self.run_id
+            return self._launched(Phase.RUNNING, target.demo)
 
     async def _verify_locked(self, target: Target, prepared: Prepared) -> None:
         """Run the demo's verification scenario in its own child.
@@ -361,8 +384,7 @@ class Session:
         shares the interactive pty; its console text still flows through
         the same assembler and anchor pipeline.
         """
-        self._new_machine()
-        self._set_phase(Phase.VERIFYING, demo=target.demo, run_id=self.run_id)
+        self._launched(Phase.VERIFYING, target.demo)
         loop = asyncio.get_running_loop()
         self._assembler = anchors.LineAssembler()
         writer = _LoopWriter(loop, self._ingest_text)
@@ -392,7 +414,7 @@ class Session:
                     ),
                 )
             except SystemExit as error:
-                self._set_phase(Phase.FAILED, error=str(error))
+                self._enter(Phase.FAILED, error=str(error))
                 return
 
         try:
@@ -402,7 +424,7 @@ class Session:
             )
         except (Exception, SystemExit) as error:
             self._verify_child = None
-            self._set_phase(Phase.FAILED, error=str(error))
+            self._enter(Phase.FAILED, error=str(error))
             return
         finally:
             if machine is not None:
@@ -427,7 +449,7 @@ class Session:
                 data["step"] = result.step
         outcome = LifeEvent.VERIFY_PASS if result.ok else LifeEvent.VERIFY_FAIL
         self._store.announce(outcome, data, src=Src.SERIAL)
-        self._set_phase(Phase.EXITED, code=0 if result.ok else 1)
+        self._enter(Phase.EXITED, code=0 if result.ok else 1)
 
     def _publish_reading(self, topic: str, value: object) -> None:
         """Publish a value a verify step read on its own topic, exactly as the poller would."""
@@ -474,8 +496,8 @@ class Session:
             # A verify run holds the lock to its end and publishes its
             # own outcome, so the stop's IDLE has to be said here or the
             # last phase a reader sees is that outcome.
-            if self.phase is not Phase.IDLE:
-                self._set_phase(Phase.IDLE)
+            if self.state.phase is not Phase.IDLE:
+                self._enter(Phase.IDLE)
             return dead
 
     async def _stop_locked(self) -> bool:
@@ -485,7 +507,7 @@ class Session:
             await self.on_teardown()
         if self._live is None:
             return True  # nothing running: no writer to outlive the reader
-        run = self.run_id
+        run = self.state.machine.run_id
         self._detach_reader()
         live, self._live = self._live, None
         # terminate() blocks on the child's demise; keep the loop alive.
@@ -496,14 +518,14 @@ class Session:
             # in tmpfs; say so instead of pretending the slate is clean.
             target = self._store.topology.get("demo") or "current machine"
             self._store.announce(LifeEvent.STOP_FAILED, {"target": target})
-        self._set_phase(Phase.IDLE)
+        self._enter(Phase.IDLE)
         return dead
 
     def send_bytes(self, data: bytes) -> str | None:
         """Forward console input; the rejection reason is the reply."""
-        if self.phase is not Phase.RUNNING or self._live is None:
-            return f"session is {self.phase.value}"
-        if self.paused:
+        if self.state.phase is not Phase.RUNNING or self._live is None:
+            return f"session is {self.state.phase.value}"
+        if self.state.machine.rest is not None:
             # The pty would buffer the bytes and replay them into the
             # guest on resume — accepted input that acts later is worse
             # than a visible rejection.
@@ -540,8 +562,8 @@ class Session:
                 future.add_done_callback(lambda done: done.exception())
             # A reaped exit code is the confirmation; a pty error with the
             # child still alive is not, and the run seals as incomplete.
-            self._end_run(self.run_id, code is not None)
-            self._set_phase(Phase.EXITED, code=code)
+            self._end_run(self.state.machine.run_id, code is not None)
+            self._enter(Phase.EXITED, code=code)
             return
         for raw in self._assembler.feed(chunk):
             self._ingest(raw)
@@ -570,3 +592,4 @@ class Session:
         if outcome is not None:
             event, data = outcome
             self._store.announce(event, data, src=Src.SERIAL)
+            self._become(self.state.heard(event, data))

@@ -6,7 +6,7 @@ const US = 1_000;
 let seq = 0;
 
 const frame = (topic, data, kind = "event", src = "B") => ({
-  v: 4,
+  v: 5,
   seq: (seq += 1),
   ts: seq * US * 1000,
   topic,
@@ -39,9 +39,13 @@ export function install(machine) {
 export const topics = () => Object.keys(world.observations);
 export const rate = (topic) => world.observations[topic]?.rate;
 
+const RUNNING = {
+  phase: "running", code: null, run_id: 1, booted: true, halted: false, panic: "", rest: null, hold: null,
+};
+
 export function topology() {
   const { seq: _, ...opening } = frame("topo", {
-    session: "perf", run_id: 1, phase: "running", demo: "07-shm", variant: null,
+    bridge: "perf", session: RUNNING, demo: "07-shm", variant: null,
     description: "공유 메모리 부트 카운터",
     /* The machine, from the bridge; the run's own placement, from here. */
     ...world,
