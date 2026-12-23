@@ -1156,7 +1156,7 @@ class MeasureTest(unittest.TestCase):
 
         with (
             tempfile.TemporaryDirectory() as directory,
-            mock.patch.object(server, "make_surfaces"),
+            mock.patch.object(server, "open_surfaces"),
             mock.patch.object(server, "initial_topology", return_value={}),
             mock.patch.object(server, "_until_gone", ends_at_once),
             mock.patch.object(Bridge, "watch_machine"),

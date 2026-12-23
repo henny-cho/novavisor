@@ -91,18 +91,15 @@ def run(name: str, *, debug: bool = False) -> int:
     *_, command = _launch(name)
     # A watched run gets the surfaces a scenario asks for, so `nova workbench command`
     # can drive it and a CI failure reproduces by hand through the same start.
-    opened = surfaces.make_surfaces()
-    command = board.attach_workbench(
-        list(command),
-        shm_path=opened.shm_path,
-        qmp_path=opened.qmp_path,
-        gdb_path=opened.gdb_path,
-    )
-    print(f"[{suite.SCOPE}] Press Ctrl-A x to exit QEMU.")
-    try:
+    with surfaces.open_surfaces() as opened:
+        command = board.attach_workbench(
+            list(command),
+            shm_path=opened.shm_path,
+            qmp_path=opened.qmp_path,
+            gdb_path=opened.gdb_path,
+        )
+        print(f"[{suite.SCOPE}] Press Ctrl-A x to exit QEMU.")
         return proc.call(command)
-    finally:
-        opened.release()
 
 
 def verify_one(name: str, artifact_dir: Path | None = None) -> int:

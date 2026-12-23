@@ -14,7 +14,7 @@ import uuid
 from pathlib import Path
 
 from ...core import config
-from ..surfaces import Surfaces, make_surfaces
+from ..surfaces import Surfaces, open_surfaces
 from . import commands, hardware, history, recording, regimes, static, trace
 from .dispatcher import (
     Dispatcher,
@@ -685,39 +685,38 @@ async def _serve_forever(
 ) -> None:
     if not ui_root.is_dir():
         raise SystemExit(f"[workbench] UI root missing: {ui_root}")
-    surfaces = make_surfaces()
-    recorder = None
-    if record is not None:
+    with open_surfaces() as surfaces:
+        recorder = None
+        if record is not None:
+            try:
+                recorder = recording.Recorder(
+                    record,
+                    {
+                        "demo": target.demo if target else None,
+                        "variant": target.variant if target else None,
+                        "board": hardware.DEFAULT_BOARD,
+                    },
+                )
+            except OSError as error:
+                # Including a directory that already holds one: somebody's
+                # evidence is not something to open with "w".
+                raise SystemExit(f"[workbench] {error}") from error
+            print(f"[workbench] recording to {recorder.directory}")
+        bridge = Bridge(
+            ui_root=ui_root, surfaces=surfaces, trace_history=trace_history, recorder=recorder
+        )
+        _cancel_on_signals(asyncio.current_task())
         try:
-            recorder = recording.Recorder(
-                record,
-                {
-                    "demo": target.demo if target else None,
-                    "variant": target.variant if target else None,
-                    "board": hardware.DEFAULT_BOARD,
-                },
-            )
-        except OSError as error:
-            # Including a directory that already holds one: somebody's
-            # evidence is not something to open with "w".
-            raise SystemExit(f"[workbench] {error}") from error
-        print(f"[workbench] recording to {recorder.directory}")
-    bridge = Bridge(
-        ui_root=ui_root, surfaces=surfaces, trace_history=trace_history, recorder=recorder
-    )
-    _cancel_on_signals(asyncio.current_task())
-    try:
-        # Topology first: a client racing the startup must never replay
-        # an empty world.
-        bridge.store.adopt_topology(initial_topology())
-        await bridge.open(host, port)
-        print(f"[workbench] serving http://{host}:{bridge.port}/ (WebSocket on {WS_PATH})")
-        if target is not None:
-            bridge.spawn(bridge.session.select(target))
-        await asyncio.Future()
-    finally:
-        await bridge.close()
-        surfaces.release()
+            # Topology first: a client racing the startup must never replay
+            # an empty world.
+            bridge.store.adopt_topology(initial_topology())
+            await bridge.open(host, port)
+            print(f"[workbench] serving http://{host}:{bridge.port}/ (WebSocket on {WS_PATH})")
+            if target is not None:
+                bridge.spawn(bridge.session.select(target))
+            await asyncio.Future()
+        finally:
+            await bridge.close()
 
 
 # How often the measurement looks to see whether the machine has ended
@@ -743,9 +742,8 @@ async def _measure_forever(*, target: Target, record: Path, runs: int) -> None:
 
     Exits when a run does not start, or when its recording ended early: that recording is all this is for.
     """
-    surfaces = make_surfaces()
-    _cancel_on_signals(asyncio.current_task())
-    try:
+    with open_surfaces() as surfaces:
+        _cancel_on_signals(asyncio.current_task())
         recorder = recording.Recorder(
             record,
             {"demo": target.demo, "variant": target.variant, "board": hardware.DEFAULT_BOARD},
@@ -767,8 +765,6 @@ async def _measure_forever(*, target: Target, record: Path, runs: int) -> None:
             await bridge.close()
         if recorder.failure:
             raise SystemExit(f"[measure] recording: {recorder.failure}")
-    finally:
-        surfaces.release()
 
 
 def measure(*, target: Target, record: Path, runs: int) -> int:

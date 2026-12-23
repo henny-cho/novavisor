@@ -6,12 +6,13 @@ Reading them is the workbench package's job; this module only says where they ar
 
 from __future__ import annotations
 
+import contextlib
 import shutil
 import socket
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,10 +23,9 @@ _PREFIX = "nova-wb-"
 
 @dataclass(frozen=True)
 class Surfaces:
-    """Where one run's observation surfaces live.
+    """Where one run's observation surfaces live, for as long as `open_surfaces()` holds them.
 
-    Whoever opened them releases them; a session resets them between
-    runs so a restart never reads the previous run's RAM.
+    A session resets them between runs so a restart never reads the previous run's RAM.
     """
 
     directory: Path
@@ -53,14 +53,6 @@ class Surfaces:
         self.shm_path.unlink(missing_ok=True)
         self.qmp_path.unlink(missing_ok=True)
         self.gdb_path.unlink(missing_ok=True)
-
-    def release(self) -> None:
-        self.reset()
-        self.port_path.unlink(missing_ok=True)
-        try:
-            self.directory.rmdir()
-        except OSError:
-            pass
 
 
 def _latest(holds: Callable[[Surfaces], bool]) -> Surfaces | None:
@@ -106,8 +98,9 @@ def sweep_stale_surfaces(base: Path, min_age_seconds: float = 60.0) -> None:
             continue
 
 
-def make_surfaces(need_bytes: int = 0) -> Surfaces:
-    """Where one run's surfaces live: tmpfs when it can hold `need_bytes`, else disk.
+@contextlib.contextmanager
+def open_surfaces(need_bytes: int = 0) -> Iterator[Surfaces]:
+    """A run's surfaces, removed when the block ends however it ends: on tmpfs when it can hold `need_bytes`, else disk.
 
     Sweeps dead bridges first. `need_bytes` is zero for a caller that does not yet know its
     machine; the attach then refuses what does not fit.
@@ -125,5 +118,11 @@ def make_surfaces(need_bytes: int = 0) -> Surfaces:
             base = None
     else:
         base = None
-    root = tempfile.mkdtemp(prefix=_PREFIX, dir=base)
-    return Surfaces(Path(root))
+    surfaces = Surfaces(Path(tempfile.mkdtemp(prefix=_PREFIX, dir=base)))
+    try:
+        yield surfaces
+    finally:
+        surfaces.reset()
+        surfaces.port_path.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            surfaces.directory.rmdir()

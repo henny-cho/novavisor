@@ -6,9 +6,10 @@ place.
 
 from __future__ import annotations
 
+import contextlib
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Callable
 
 from ..core import board
 from . import expect, report, spawn, surfaces
@@ -74,6 +75,22 @@ def observable(
     return attached, steps.Machine(attached.elf, opened.shm_path, on_reading=on_reading)
 
 
+@contextlib.contextmanager
+def _launchable(scenario: expect.Scenario, *, scope: str) -> Iterator[tuple[expect.Scenario, steps.Machine | None]]:
+    """The scenario to launch and, when its steps observe, the machine they read; both are gone with the block.
+
+    Opened per run: the soak builds every variant's scenario first, and surfaces opened there would pin a
+    guest's RAM in tmpfs for all of it.
+    """
+    if not expect.needs_observation(scenario.steps):
+        yield scenario, None
+        return
+    with surfaces.open_surfaces(board.aperture_bytes(scenario.command)) as opened:
+        attached, machine = observable(scenario, opened, scope=scope)
+        with contextlib.closing(machine):
+            yield attached, machine
+
+
 def run_scenario(scenario: expect.Scenario, sink: Sink, *, scope: str) -> int:
     """0 when the run showed everything it promised, 1 otherwise."""
     print(f"[{scope}] --- {scenario.label} (phase {scenario.phase}) "
@@ -86,32 +103,17 @@ def run_scenario(scenario: expect.Scenario, sink: Sink, *, scope: str) -> int:
         if diagnostics is not None:
             report.write_diagnostics(diagnostics, scenario.label, result)
 
-    # Surfaces live for this one run. The soak builds every variant's scenario first,
-    # so a surface opened there would pin a guest's RAM in tmpfs for the whole soak.
-    opened = (
-        surfaces.make_surfaces(board.aperture_bytes(scenario.command))
-        if expect.needs_observation(scenario.steps)
-        else None
-    )
-    machine = None
-    if opened is not None:
-        scenario, machine = observable(scenario, opened, scope=scope)
-
     try:
-        run = spawn.observe(
-            scenario,
-            stream=sink.stream,
-            on_step=announce(scope, scenario),
-            handlers=None if machine is None else steps.handlers_for(machine),
-        )
+        with _launchable(scenario, scope=scope) as (launched, machine):
+            run = spawn.observe(
+                launched,
+                stream=sink.stream,
+                on_step=announce(scope, launched),
+                handlers=None if machine is None else steps.handlers_for(machine),
+            )
     except expect.Interrupted as interrupted:
         persist(interrupted.capture, interrupted.result)
         raise interrupted.cause.with_traceback(interrupted.cause.__traceback__) from None
-    finally:
-        if machine is not None:
-            machine.close()
-        if opened is not None:
-            opened.release()
 
     if not run.result.ok:
         persist(run.capture, run.result)

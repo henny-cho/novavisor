@@ -499,9 +499,10 @@ lookup rather than a second table.
 `board.attach_workbench(command, *, shm_path, qmp_path, gdb_path=None)` extends
 a composed QEMU command **additively** — the frozen `MACHINE_ARGS` are never
 edited. Guest RAM becomes a shareable file (`memory-backend-file`, `share=on`),
-and QMP/gdb listen on unix sockets. `session.Surfaces` owns the endpoints under
+and QMP/gdb listen on unix sockets. `open_surfaces()` holds the endpoints under
 a short `/dev/shm/nova-wb-*` directory (unix socket paths are limited to ~108
-bytes) and resets them between runs so a restart never reads stale RAM.
+bytes) and removes it when its `with` block ends; the session resets them
+between runs so a restart never reads stale RAM.
 
 Address translation is one constant: the image is identity-mapped from
 `RAM_BASE = 0x4000_0000`, so `file_offset = address − RAM_BASE`.

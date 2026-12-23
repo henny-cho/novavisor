@@ -842,33 +842,39 @@ class RunSurfacesTest(ScenarioHarness):
     """A run is made observable only when its steps ask a question the
     console cannot answer, and the surfaces close with the run."""
 
-    def run_with(self, steps):
-        opened = []
+    def setUp(self):
+        super().setUp()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.shm = Path(directory.name)
+        patched = mock.patch.object(surfaces, "_SHM", self.shm)
+        patched.start()
+        self.addCleanup(patched.stop)
 
-        def make():
-            surface = surfaces.make_surfaces()
-            opened.append(surface)
-            return surface
-
-        with mock.patch.object(verify.surfaces, "make_surfaces", side_effect=make):
-            ran = self.observe(
-                FakeChild(FakeClock(), actions=[0.0] * len(steps)),
-                label="surfaces",
-                steps=steps,
-            )
-        return ran, opened
+    def open_now(self) -> list[Path]:
+        return list(self.shm.iterdir())
 
     def test_a_console_only_run_opens_no_surfaces(self):
-        _ran, opened = self.run_with([{"pattern": "ready"}])
+        seen = []
 
-        self.assertEqual(opened, [])
+        def launch(*_args, **_kwargs):
+            seen.append(self.open_now())
+            raise RuntimeError("stop here: the launch is what this test wants")
+
+        console = expect.Scenario(
+            label="console", phase=0, command=("qemu",), timeout_seconds=10, steps=({"pattern": "ready"},),
+        )
+        with mock.patch.object(spawn, "observe", side_effect=launch), self.assertRaises(RuntimeError):
+            verify.run_scenario(console, verify.Sink(), scope="test")
+
+        self.assertEqual(seen, [[]])
 
     @staticmethod
     def observing(elf=Path("/built/novavisor.elf")) -> expect.Scenario:
         return expect.Scenario(
             label="observing",
             phase=0,
-            command=("qemu", "-machine", "virt", "-m", "512"),
+            command=("qemu", "-machine", "virt", "-m", "1"),
             timeout_seconds=10,
             steps=({"observe": "smmu.stream"},),
             elf=elf,
@@ -878,6 +884,7 @@ class RunSurfacesTest(ScenarioHarness):
         seen = {}
 
         def remember(scenario, **kwargs):
+            seen["open"] = len(self.open_now())
             seen["command"] = scenario.command
             seen["handlers"] = kwargs.get("handlers")
             raise RuntimeError("stop here: the launch is what this test wants")
@@ -892,6 +899,7 @@ class RunSurfacesTest(ScenarioHarness):
         self.assertIn("memory-backend-file", joined)
         self.assertIn("memory-backend=wbram", joined)
         self.assertEqual(sorted(seen["handlers"]), ["command", "event", "observe", "walk"])
+        self.assertEqual((seen["open"], self.open_now()), (1, []), "the surfaces close even when the run raises")
 
     def test_observing_without_a_built_image_stops_the_run(self):
         """A step that reads the machine needs the image that describes
@@ -900,17 +908,7 @@ class RunSurfacesTest(ScenarioHarness):
             verify.run_scenario(
                 self.observing(elf=None), verify.Sink(), scope="test"
             )
-
-    def test_the_surfaces_close_even_when_the_run_raises(self):
-        surface = surfaces.make_surfaces()
-        with (
-            mock.patch.object(verify.surfaces, "make_surfaces", return_value=surface),
-            mock.patch.object(spawn, "observe", side_effect=RuntimeError("boom")),
-            self.assertRaises(RuntimeError),
-        ):
-            verify.run_scenario(self.observing(), verify.Sink(), scope="test")
-
-        self.assertFalse(surface.directory.exists())
+        self.assertEqual(self.open_now(), [])
 
 
 class StepAnchorTest(unittest.TestCase):
