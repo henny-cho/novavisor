@@ -19,7 +19,6 @@ from . import commands, hardware, history, recording, regimes, static, trace
 from .dispatcher import (
     Dispatcher,
     Handler,
-    Needs,
     QueryCancelled,
     QueryRejected,
     Request,
@@ -43,12 +42,17 @@ from .protocol import (
 )
 from .regions import NOT_YET
 from .session import Deps, Session, Target, initial_topology
+from .state import Act, Refused
 from .store import StateStore
 from .trace_drain import TraceDrain
 
 # How often the downlink is flushed to every connection. The H and T
 # loops keep their own cadences beside the state they pace.
 FLUSH_INTERVAL_SECONDS = 0.05
+# How long the machine may run without EL2 taking a command before the bridge says so. Far past the wait
+# the firmware declares, which is milliseconds, so a slow host is not taken for a machine that drains nothing.
+COMMAND_PATIENCE_SECONDS = 0.5
+COMMAND_POLL_SECONDS = 0.05
 WS_PATH = "/ws"
 # Columns a window request is answered in, when it does not say. A
 # resolution, not a cap on data: the density always covers the whole
@@ -136,7 +140,7 @@ class Bridge:
         )
         self._dispatcher = Dispatcher(
             self._handlers(),
-            phase=lambda: self.session.state.phase,
+            require=self.session.require,
             is_live=self._is_live,
             reject=self._reject,
             cancel=self._cancel_publication,
@@ -353,19 +357,19 @@ class Bridge:
             self._dispatcher.forget(connection)
 
     def _handlers(self) -> tuple[Handler, ...]:
-        """What a client may send: the topic, what answers it, and what the session must be for that to mean anything.
+        """What a client may send: the topic, what answers it, and what it asks of the session.
 
         `trace` and `probe` travel both ways; the Kind tells a request from an unasked send.
         """
         return (
-            Handler(Topic.UART, self._send_uart),
+            Handler(Topic.UART, self._send_uart, Act.INPUT),
             Handler(Topic.TRACE, self._answer_window, query=True),
             Handler(Topic.PROBE, self._answer_probe, query=True),
-            Handler(Topic.CURSOR, self._answer_cursor, Needs.REPLAY, query=True),
-            Handler(Topic.CMD, self._issue_command, Needs.MACHINE),
-            Handler(Topic.TARGET, self._select_target, Needs.MACHINE),
-            Handler(Topic.STOP, self._stop_machine, Needs.MACHINE),
-            Handler(Topic.HALT, self._halt_service.take_halt, Needs.RUNNING),
+            Handler(Topic.CURSOR, self._answer_cursor, Act.SEEK, query=True),
+            Handler(Topic.CMD, self._issue_command, Act.INPUT),
+            Handler(Topic.TARGET, self._select_target, Act.LAUNCH),
+            Handler(Topic.STOP, self._stop_machine, Act.STOP),
+            Handler(Topic.HALT, self._halt_service.take_halt),  # each command asks for its own act
         )
 
     def _is_live(self, request: Request) -> bool:
@@ -373,22 +377,14 @@ class Bridge:
         return not self._closing and request.connection in self._connections
 
     def _send_uart(self, request: Request) -> None:
-        reason = self.session.send_bytes(decode_bytes(str(request.data.get("bytes", ""))))
-        if reason is not None:
-            self._reject(f"uart: {reason}", request.request_id)
+        self.session.send_bytes(decode_bytes(str(request.data.get("bytes", ""))))
 
     def _select_target(self, request: Request) -> None:
         """Point the session at a demo, and arm before it can run away."""
         data = request.data
         demo = data.get("demo")
         if not demo:
-            self._reject("target: missing demo", request.request_id)
-            return
-        phase = self.session.state.phase
-        if phase in (Phase.BUILDING, Phase.VERIFYING):
-            # Neither is cut short for a select, so one accepted now would sit unanswered until it ends.
-            self._reject(f"target: session is {phase.value}", request.request_id)
-            return
+            raise ValueError("missing demo")
         variant = data.get("variant")
         stops = [str(name) for name in data.get("stops", [])]
         target = Target(
@@ -485,30 +481,35 @@ class Bridge:
         return value
 
     def _issue_command(self, request: Request) -> None:
-        """Put one command in this run's ring; only a refusal is published.
+        """Put one command in this run's ring.
 
-        Success is acknowledged by EL2's trace record, on the same axis as the effects it caused.
+        EL2's trace record answers it, on the same axis as the effects it caused, so only a refusal or a command
+        nobody took is published here.
         """
         data = request.data
         name = str(data.get("op", ""))
         if name not in commands.OPS:
-            self._reject(f"cmd: unknown op {name!r}", request.request_id)
-            return
-        try:
-            a, b = self._word(data.get("a", 0)), self._word(data.get("b", 0))
-        except ValueError as error:
-            self._reject(f"cmd: {error}", request.request_id)
-            return
+            raise ValueError(f"unknown op {name!r}")
+        a, b = self._word(data.get("a", 0)), self._word(data.get("b", 0))
         writer = self._poller_service.ensure_writer()
         if writer is None:
-            self._reject(
-                "cmd: this run has published no command ring", request.request_id
-            )
-            return
-        try:
-            writer.issue(commands.OPS[name], a, b)
-        except (commands.Full, ValueError, OSError) as error:
-            self._reject(f"cmd: {error}", request.request_id)
+            raise Refused("this run has published no command ring")
+        index = writer.issue(commands.OPS[name], a, b)
+        self.spawn(self._await_taken(writer, index, self.session.state.machine.run_id, request.request_id))
+
+    async def _await_taken(self, writer: commands.Writer, index: int, run: int, reply_to: str) -> None:
+        """Say so when EL2 leaves a command in the ring. Time at rest does not count: nothing drains then."""
+        waited = 0.0
+        while waited < COMMAND_PATIENCE_SECONDS:
+            await asyncio.sleep(COMMAND_POLL_SECONDS)
+            state = self.session.state
+            if state.phase is not Phase.RUNNING or state.machine.run_id != run:
+                return  # the writer lives as long as its run
+            if writer.taken(index):
+                return
+            if state.machine.rest is None:
+                waited += COMMAND_POLL_SECONDS
+        self._reject(f"cmd: EL2 took nothing for {COMMAND_PATIENCE_SECONDS} s", reply_to)
 
     async def _answer_cursor(self, request: Request) -> None:
         """Seek a replay to `ts`: republish each topic's reading as of then, then a `cursor` frame."""

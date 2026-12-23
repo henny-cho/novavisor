@@ -74,6 +74,10 @@ export function createReadout({ held, picked, stopButton, onStop }) {
       mark(record.stop ? record.id : null);
     },
     clear,
+    /* Stopping at the mark is a run toward it, so it is offered as one. */
+    setState({ can, pending }) {
+      stopButton.disabled = !can.includes("advance") || Boolean(pending);
+    },
     newRun() {
       holds(WAITING);
       clear();

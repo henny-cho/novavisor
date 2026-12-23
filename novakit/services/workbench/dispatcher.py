@@ -8,39 +8,21 @@ from __future__ import annotations
 
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
-from enum import StrEnum
 
-from .protocol import Phase, ProtocolError, Topic, UplinkError, parse_uplink
-
-
-class Needs(StrEnum):
-    """What a handler must be given before it can act, and what the
-    reader is told when it is not there.
-    """
-
-    NOTHING = ""
-    MACHINE = "this is a replay; there is no machine to drive"
-    RUNNING = "session is {phase}"
-    REPLAY = "only a replay can be moved in time"
-
-    def unmet(self, phase: Phase) -> str | None:
-        """Why a handler that needs this cannot act on a session in `phase`, or None."""
-        met = {
-            Needs.NOTHING: True,
-            Needs.MACHINE: phase is not Phase.REPLAY,
-            Needs.RUNNING: phase is Phase.RUNNING,
-            Needs.REPLAY: phase is Phase.REPLAY,
-        }[self]
-        return None if met else self.value.format(phase=phase.value)
+from .protocol import ProtocolError, Topic, UplinkError, parse_uplink
+from .state import Act
 
 
 @dataclass(frozen=True)
 class Handler:
-    """One uplink topic: what answers it, and what it needs to."""
+    """One uplink topic: what answers it, or raises why not, and what it asks of the session.
+
+    `act` is None for a question about what is already held, and where the request's own data says which act it is.
+    """
 
     topic: Topic
     call: Callable[[Request], object]
-    needs: Needs = Needs.NOTHING
+    act: Act | None = None
     query: bool = False
 
 
@@ -77,14 +59,14 @@ class Dispatcher:
         self,
         handlers: tuple[Handler, ...],
         *,
-        phase: Callable[[], Phase],
+        require: Callable[[Act], None],
         is_live: Callable[[Request], bool],
         reject: Callable[[str, str | None], None],
         cancel: Callable[[Request, str], None],
         spawn: Callable[[Coroutine], None],
     ) -> None:
         self._handlers = {handler.topic: handler for handler in handlers}
-        self._phase = phase
+        self._require = require
         self._is_live = is_live
         self._reject = reject
         self._cancel = cancel
@@ -110,16 +92,15 @@ class Dispatcher:
             return
         handler = self._handlers[uplink.topic]
         request = Request(connection, uplink.topic, uplink.data, uplink.request_id)
-        reason = handler.needs.unmet(self._phase())
-        if reason is not None:
-            self._refuse(request, reason)
-        elif handler.query:
-            self._schedule(handler, request)
-        else:
-            try:
+        try:
+            if handler.act is not None:
+                self._require(handler.act)
+            if handler.query:
+                self._schedule(handler, request)
+            else:
                 handler.call(request)
-            except Exception as error:
-                self._refuse(request, str(error))
+        except Exception as error:
+            self._refuse(request, str(error))
 
     def _refuse(self, request: Request, reason: str) -> None:
         self._reject(f"{request.topic.value}: {reason}", request.request_id)

@@ -41,6 +41,7 @@ export const rate = (topic) => world.observations[topic]?.rate;
 
 const RUNNING = {
   phase: "running", code: null, run_id: 1, booted: true, halted: false, panic: "", rest: null, hold: null,
+  can: ["launch", "stop", "input", "inspect", "advance"],
 };
 
 export function topology() {

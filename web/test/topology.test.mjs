@@ -13,6 +13,12 @@ import { element, fire, installDom } from "./dom.mjs";
    all of them at once. */
 const OWNED = ["select", "variantSelect", "verifyBox", "runButton", "pauseButton"];
 
+/* What the bridge would take in each phase, said beside it as the wire does. */
+const CAN = {
+  idle: ["launch", "stop"], exited: ["launch", "stop"], failed: ["launch", "stop"], replay: ["seek"],
+  building: ["stop"], verifying: ["stop"], running: ["launch", "stop", "inspect"],
+};
+
 const CATALOG = [
   { id: "02", name: "02_timer", variants: [] },
   { id: "12", name: "12_zephyr", variants: ["heartbeat", "dma"] },
@@ -33,7 +39,7 @@ function harness({ stops = () => [], storage = null } = {}) {
   const notices = [];
   /* The control state session.mjs owns, driven here the way the wire drives
      it: a request stands until the next thing the bridge reports. */
-  const state = { phase: "idle", rest: null, pending: null, hold: null };
+  const state = { phase: "idle", rest: null, can: CAN.idle, pending: null };
 
   const view = createTopology({
     select,
@@ -57,6 +63,7 @@ function harness({ stops = () => [], storage = null } = {}) {
 
   const at = (patch) => {
     Object.assign(state, patch, { pending: null });
+    state.can = patch.can ?? CAN[state.phase];
     view.setState(state);
   };
 
@@ -297,7 +304,7 @@ describe("target picker", () => {
     assert.deepEqual(sent, [["stop", {}]]);
     /* The launch beat the stop to it. A phase that re-armed the button
        here would let a second stop go out. */
-    view.setState({ phase: "running", rest: null, pending: "stop" });
+    view.setState({ phase: "running", rest: null, can: CAN.running, pending: "stop" });
     assert.equal(runButton.disabled, true);
     fire(runButton, "click");
     assert.equal(sent.length, 1);
@@ -346,10 +353,10 @@ describe("target picker", () => {
     /* A run toward a stop is an inspection in flight; a pause asked for
        meanwhile could only be refused. Stopping the session is not: the
        machine can be taken away from under a hold. */
-    at({ hold: "run" });
+    at({ can: ["launch", "stop", "abort"] });
     assert.equal(pauseButton.disabled, true);
     assert.equal(runButton.disabled, false);
-    at({ hold: null });
+    at({ can: CAN.running });
     assert.equal(pauseButton.disabled, false);
   });
 

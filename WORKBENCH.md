@@ -104,7 +104,12 @@ client — the bridge and QEMU keep running for the next connection.
   bytes to the focused guest (`Enter` to send; the `Ctrl-T` button, or the key
   itself, sends `0x14` to rotate console focus between VMs). It stands down
   wherever the bridge would refuse the bytes — no running machine, a paused
-  one, or a replay — as do the command panel's buttons. A dot marks the tab
+  one, or a replay — and so do the command panel's buttons, for the same
+  reason: what a paused machine is handed, it acts on at the resume. A command
+  EL2 has not taken within half a second of running time is reported in the
+  event log, because no trace record has come to answer it: a machine never
+  sent a command halts as its last guest ends, and may drain none after that.
+  A dot marks the tab
   the last observed switch named — not a live reading: the firmware re-routes
   focus by itself when the focused VM dies without printing a line. Each run
   boundary clears it.
@@ -184,8 +189,8 @@ The `일시정지` (pause) button appears while a session runs:
    to the **Sysreg** panel — and then the whole observation manifest.
 3. The machine **stays stopped** until you press `재개` (resume).
 
-While paused, the console input line stands down (the pty would buffer the
-bytes and replay them into the guest on resume). If the register sweep fails after the attach
+While paused, the console input line and the command panel stand down (the pty
+and the command ring would hold what they were given until the resume). If the register sweep fails after the attach
 already landed — say the gdb socket is taken by an external debugger — the
 bridge lets go of the machine before reporting, so a failed pause never
 leaves a silently frozen one. Reloading the page while paused is safe:
@@ -422,10 +427,10 @@ Bridge modules (`novakit/services/workbench/`):
 | `anchors.py` | pty chunks → lines → classified events (pure functions) |
 | `protocol.py` | envelope construction, uplink validation, session clock |
 | `store.py` | frame batching window, what a late joiner is told again |
-| `state.py` | **what the session is**: its phase, and the machine it launched — booted, ended, panicked, at rest, held — as one value (pure) |
+| `state.py` | **what the session is**: its phase, and the machine it launched — booted, ended, panicked, at rest, held — as one value, and what each state lets a client ask for (pure) |
 | `session.py` | QEMU child lifecycle, `Surfaces`, verify streaming; the one owner of that state |
 | `server.py` | the only socket owner: WS serving, static files, the loops it drives, the handler table every uplink is admitted by |
-| `dispatcher.py` | uplink parsing, per-topic preconditions, query slotting and cancellation |
+| `dispatcher.py` | uplink parsing, asking the session before a handler acts, query slotting and cancellation |
 | `static.py` | pure static-file resolution for the UI |
 | `observations.py` | **half the observation manifest**: how each topic is sampled and spelled (see below) |
 | `derive.py` | firmware bit encodings turned into what they mean, once, before the wire |
@@ -547,6 +552,7 @@ flushed every 50 ms:
   | `panic` | the panic line, or empty |
   | `rest` | null while the machine runs, else the event it is stopped on, empty when it stopped on none |
   | `hold` | the halt command the bridge holds the machine for, or null |
+  | `can` | what the bridge would take now: any of `launch`, `stop`, `input` (console bytes and commands), `inspect` (pause, resume), `advance` (to an event, by instructions), `abort`, `seek`. It refuses by the same rule, so a client enables its controls by this and nothing else |
 
 - **What happened** is the log. A `life` frame carries the `phase` a session
   entered or an `event` that happened within it, never both, and no client
@@ -574,9 +580,9 @@ flushed every 50 ms:
   second topic for asking would say the same word twice.
 - Every uplink carries a `request_id`, and the frame answering it reflects it
   as `reply_to`, so readers sharing one broadcast never consume one another's
-  answers. A topic with no handler, or one whose precondition this session
-  does not meet, is refused by name in an `uplink-rejected` life event rather
-  than ignored.
+  answers. A topic with no handler, or one asking for what the state's `can`
+  does not list, is refused by name in an `uplink-rejected` life event rather
+  than ignored. So is a `cmd` that EL2 leaves in the ring.
 
 ### The observation manifest (S layer)
 

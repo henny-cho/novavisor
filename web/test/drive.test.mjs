@@ -44,9 +44,9 @@ const again = (over = {}) => ({
   command: { ...structuredClone(RUN.command), ...over },
 });
 
-/* The control state session.mjs hands every control module; a machine is
-   running unless a test is about the states where none is. */
-const RUNNING = { phase: "running", rest: null, pending: null, hold: null };
+/* What of the session this panel follows: whether the bridge would take a command now. */
+const LIVE = { can: ["input"] };
+const DEAF = { can: [] };
 
 function harness({ live = true } = {}) {
   installDom();
@@ -54,7 +54,7 @@ function harness({ live = true } = {}) {
   const note = element("div");
   const sent = [];
   const drive = createDrive({ root, note, send: (data) => sent.push(data) });
-  if (live) drive.setState(RUNNING);
+  if (live) drive.setState(LIVE);
   return { drive, root, note, sent };
 }
 
@@ -78,12 +78,12 @@ describe("drive panel", () => {
     assert.deepEqual(sent, []);
   });
 
-  it("stands down in a replay and comes back with the machine", () => {
+  it("stands down where the bridge would refuse and comes back with the machine", () => {
     const { drive, root, sent } = harness();
     drive.setWorld(RUN);
     assert.ok(issuers(root).every((control) => !control.disabled));
 
-    drive.setState({ ...RUNNING, phase: "replay" });
+    drive.setState(DEAF);
     assert.ok(issuers(root).every((control) => control.disabled));
     press(root, "주입");
     /* A world rebuilt meanwhile draws its controls in the same standing. */
@@ -92,7 +92,7 @@ describe("drive panel", () => {
     press(root, "주입");
     assert.deepEqual(sent, []);
 
-    drive.setState(RUNNING);
+    drive.setState(LIVE);
     press(root, "주입");
     assert.deepEqual(sent, [{ op: "spi", a: 0, b: 32 }]);
   });

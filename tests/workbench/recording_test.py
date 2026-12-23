@@ -17,7 +17,6 @@ from unittest import mock
 
 from novakit.image import abi
 from novakit.services.workbench import events, recording, trace
-from novakit.services.workbench.dispatcher import Needs
 from novakit.services.workbench.protocol import (
     Clock,
     Envelopes,
@@ -644,7 +643,7 @@ class IdentityTest(Recorded):
         opening, *run = bridge._connect_payload()
         self.assertEqual(opening["data"]["session"], {
             "phase": "replay", "code": None, "run_id": 1, "booted": True, "halted": False, "panic": "PANIC here",
-            "rest": None, "hold": None,
+            "rest": None, "hold": None, "can": ["seek"],
         })
         self.assertEqual([frame["topic"] for frame in run], ["life"], "a recorded state would turn the controls on")
         self.assertEqual(bridge._replay.at(1 << 40), {}, "a move of the cursor would bring it back")
@@ -668,18 +667,14 @@ class IdentityTest(Recorded):
         bridge = support.bridge(ui_root=self.ui)
         bridge.load_replay(recording.load(self.directory))
 
-        driving = [
-            handler
-            for handler in bridge._handlers()
-            if handler.needs in (Needs.MACHINE, Needs.RUNNING)
-        ]
+        driving = [handler for handler in bridge._handlers() if not handler.query]
         self.assertTrue(driving)
         for handler in driving:
             with self.subTest(topic=handler.topic.value):
                 bridge.store.drain()
                 support.ask(bridge, json.dumps({
                     "topic": handler.topic.value,
-                    "data": {},
+                    "data": {"cmd": "stop"},
                     "request_id": f"replay:{handler.topic.value}",
                 }))
                 said = [

@@ -1,10 +1,24 @@
-"""What the session is: one value, moved only by the transitions here. Pure: no socket, no clock, no machine."""
+"""What the session is, moved only by the transitions here, and what may be asked of it now. Pure: no socket, no clock,
+no machine."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from enum import StrEnum
 
 from .protocol import LifeEvent, Phase
+
+
+class Act(StrEnum):
+    """What a client may ask for. The page offers a control exactly while its act is allowed."""
+
+    LAUNCH = "launch"
+    STOP = "stop"
+    INPUT = "input"  # console bytes and VM commands: whatever the guest side acts on
+    INSPECT = "inspect"  # pause and resume
+    ADVANCE = "advance"  # to the next event, or by instructions
+    ABORT = "abort"
+    SEEK = "seek"
 
 
 class Refused(ValueError):
@@ -84,4 +98,27 @@ class SessionState:
             "panic": machine.panic,
             "rest": machine.rest,
             "hold": None if machine.hold is None else machine.hold.cmd,
+            "can": [act.value for act in Act if refusal(self, act) is None],
         }
+
+
+def refusal(state: SessionState, act: Act) -> str | None:
+    """Why the session cannot do this now, or None. The bridge refuses by it and the page offers by it."""
+    phase, machine = state.phase, state.machine
+    if act is Act.SEEK:
+        return None if phase is Phase.REPLAY else "only a replay can be moved in time"
+    if phase is Phase.REPLAY:
+        return "this is a replay; there is no machine to drive"
+    if act is Act.STOP:
+        return None
+    if act is Act.LAUNCH:
+        # Neither is cut short for a launch, so one accepted now would sit unanswered until it ends.
+        return f"session is {phase.value}" if phase in (Phase.BUILDING, Phase.VERIFYING) else None
+    if phase is not Phase.RUNNING:
+        return f"session is {phase.value}"
+    if act is Act.INPUT:
+        # Taken now it would be acted on at the resume: input that acts later is worse than a refusal.
+        return None if machine.rest is None else "machine is paused"
+    if act is Act.ABORT:
+        return None if machine.hold else "no inspection to abort"
+    return f"inspection in progress: {machine.hold.cmd}" if machine.hold else None

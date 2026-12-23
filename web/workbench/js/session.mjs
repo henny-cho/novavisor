@@ -54,7 +54,7 @@ export function createSession({ views, ask }) {
   const {
     header, readout, terminal, events, cards, board, panels, memory, timeline, topology, stepper, drive,
   } = views;
-  const controls = [topology, stepper, terminal, drive, timeline];
+  const controls = [topology, stepper, terminal, drive, timeline, readout];
   /* Everything whose content is one run's: each starts over with the next. */
   const runViews = [terminal, cards, board, panels, memory, timeline, readout, stepper, drive];
   const batched = [terminal, events, panels, board, cards, memory];
@@ -62,7 +62,7 @@ export function createSession({ views, ask }) {
 
   /* The session as the bridge last stated it, taken whole: nothing here is worked out from events. `pending`
      alone is this page's own: the request it sent and has not heard back on. */
-  const state = { phase: "idle", run_id: null, rest: null, hold: null, pending: null };
+  const state = { phase: "idle", run_id: null, rest: null, hold: null, can: [], pending: null };
   /* The world the bridge published this run: the catalogue a path is
      turned into recorded moments with, and the vocabularies a run's
      summary is named with. */
@@ -431,7 +431,7 @@ export function createSession({ views, ask }) {
     panels.setReference(record.ts);
     /* In a replay the selection is the whole view's cursor: the panels and
        the console are returned to that moment. Live there is only now. */
-    if (state.phase === "replay") ask("cursor", { ts: record.ts });
+    if (state.can.includes("seek")) ask("cursor", { ts: record.ts });
   }
 
   /* Walk what actually went down a path: the board names it, the catalogue

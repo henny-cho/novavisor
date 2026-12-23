@@ -41,7 +41,6 @@ export function createTopology({
   /* One button, two meanings. Its text is the machine's presence and its
      click is whichever of launch and stop that presence leaves open. */
   let active = false;
-  let replaying = false;
   let building = false;
   let paused = false;
   /* The one memory of what 실행 sends next: the last launch this page
@@ -198,27 +197,24 @@ export function createTopology({
   }
 
   /* A replay has no machine for any of this group to act on, so the
-     whole of it stands down. Re-arming the two buttons waits for the
-     wire to answer the request in flight, so a click storm is one. */
+     whole of it stands down. The two buttons are what the bridge says it
+     would take now, less a request of ours it has not answered, so a
+     click storm is one. */
   function setState(state) {
-    const { phase } = state;
+    const { phase, can, pending } = state;
     adoptLaunch(state);
-    replaying = phase === "replay";
+    const replaying = phase === "replay";
     active = ACTIVE.has(phase);
     building = phase === "building";
     paused = state.rest !== null;
-    const busy = replaying || Boolean(state.pending);
     select.disabled = replaying;
     variantSelect.disabled = replaying;
     verifyBox.disabled = replaying;
     runButton.textContent = active ? "정지" : "실행";
-    runButton.disabled = busy;
-    /* Only a running machine can be paused; the button offered in any
-       other phase would halt one that is no longer there, and one the
-       bridge already holds for a command is refused a second. */
+    runButton.disabled = Boolean(pending) || !can.includes(active ? "stop" : "launch");
     pauseButton.hidden = phase !== "running";
     pauseButton.textContent = paused ? "재개" : "일시정지";
-    pauseButton.disabled = busy || state.hold !== null;
+    pauseButton.disabled = Boolean(pending) || !can.includes("inspect");
   }
 
   select.addEventListener("change", () => fillVariants(select.value));

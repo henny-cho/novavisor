@@ -19,7 +19,7 @@ from ..surfaces import Surfaces
 from . import anchors, derive, events, hardware, paths, steps
 from .observations import observation_rates
 from .protocol import MAX_BUCKETS, MAX_STEPS, Kind, LifeEvent, Phase, Src, Topic
-from .state import Hold, Refused, SessionState
+from .state import Act, Hold, Refused, SessionState, refusal
 from .store import StateStore
 from .taxonomy import vocabulary
 
@@ -309,12 +309,14 @@ class Session:
         self._become(state)
         return state.machine.run_id
 
-    def begin_hold(self, cmd: str) -> Hold:
+    def require(self, act: Act) -> None:
+        """Raise `Refused` unless the session can do this now."""
+        if (reason := refusal(self.state, act)) is not None:
+            raise Refused(reason)
+
+    def begin_hold(self, act: Act, cmd: str) -> Hold:
         """Take the machine for one halt command, checked and taken in one step. Raises `Refused`."""
-        if self.state.phase is not Phase.RUNNING:
-            raise Refused(f"session is {self.state.phase.value}")
-        if (held := self.state.machine.hold) is not None:
-            raise Refused(f"inspection in progress: {held.cmd}")
+        self.require(act)
         hold = Hold(cmd)
         self._become(self.state.held(hold))
         return hold
@@ -521,22 +523,14 @@ class Session:
         self._enter(Phase.IDLE)
         return dead
 
-    def send_bytes(self, data: bytes) -> str | None:
-        """Forward console input; the rejection reason is the reply."""
-        if self.state.phase is not Phase.RUNNING or self._live is None:
-            return f"session is {self.state.phase.value}"
-        if self.state.machine.rest is not None:
-            # The pty would buffer the bytes and replay them into the
-            # guest on resume — accepted input that acts later is worse
-            # than a visible rejection.
-            return "machine is paused"
+    def send_bytes(self, data: bytes) -> None:
+        """Forward console input. Raises `Refused` when the child is gone, which the phase may not say yet."""
+        if self._live is None:
+            raise Refused("the machine is being stopped")
         try:
             self._live.write(data)
         except OSError as error:
-            # The child died between the phase check and the write; a
-            # dead pty must cost this request, not the connection.
-            return f"console write failed: {error}"
-        return None
+            raise Refused(f"console write failed: {error}") from error
 
     def _detach_reader(self) -> None:
         # Always before terminate(): a reader on a dead fd spins the loop.

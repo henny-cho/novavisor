@@ -335,6 +335,10 @@ class Writer:
         _INDEX.pack_into(self._window, _WIDX_OFF, write + 1)
         return write
 
+    def taken(self, index: int) -> bool:
+        """Whether EL2 has read past the command `issue` put at `index`."""
+        return self._index(_RIDX_OFF) > index
+
     def as_dict(self) -> dict:
         """Return the controls this run offers: one entry per published op row, with each argument's band.
 

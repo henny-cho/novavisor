@@ -52,7 +52,7 @@ from novakit.services.workbench.session import (
     _catalog,
     run_guests,
 )
-from novakit.services.workbench.state import SessionState
+from novakit.services.workbench.state import Refused, SessionState
 from novakit.services.workbench.store import StateStore
 from novakit.services.workbench.trace_drain import (
     TRACE_DRAIN_FLOOR,
@@ -188,31 +188,18 @@ class SessionTest(Draining):
         session = Session(store(), deps_for(live))
         await session.select(Target(demo="10_console_mux"))
 
-        self.assertIsNone(session.send_bytes(b"ping\n"))
-        self.assertIsNone(session.send_bytes(b"\x14"))  # the Ctrl-T contract
+        session.send_bytes(b"ping\n")
+        session.send_bytes(b"\x14")  # the Ctrl-T contract
 
         received = b""
         while len(received) < 6:
             received += live.peer.recv(16)
         self.assertEqual(received, b"ping\n\x14")
 
-    async def test_input_is_rejected_unless_running(self):
-        live = FakeLive()
-        self.addCleanup(live.terminate)
-        session = Session(store(), deps_for(live))
-        self.assertEqual(session.send_bytes(b"x"), "session is idle")
-
-    async def test_input_is_rejected_while_paused(self):
-        live = FakeLive()
-        self.addCleanup(live.terminate)
-        session = Session(store(), deps_for(live))
-        await session.select(Target(demo="10_console_mux"))
-
-        session.rest("trap")
-        self.assertEqual(session.send_bytes(b"x"), "machine is paused")
-
-        session.rest(None)
-        self.assertIsNone(session.send_bytes(b"x"))
+    async def test_input_with_no_child_to_take_it_is_refused(self):
+        session = Session(store())
+        with self.assertRaises(Refused):
+            session.send_bytes(b"x")
 
     async def test_child_eof_publishes_the_exit_code(self):
         live = FakeLive()
@@ -322,10 +309,8 @@ class SessionTest(Draining):
         session = Session(store(), deps_for(live))
         await session.select(Target(demo="10_console_mux"))
 
-        reason = session.send_bytes(b"ping\n")
-
-        self.assertIsNotNone(reason)
-        self.assertIn("console write failed", reason)
+        with self.assertRaisesRegex(Refused, "console write failed"):
+            session.send_bytes(b"ping\n")
 
     async def test_stop_reports_a_child_that_survived(self):
         class Immortal(FakeLive):

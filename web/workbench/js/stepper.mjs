@@ -53,22 +53,20 @@ export function createStepper({
     autoButton.setAttribute("aria-pressed", String(next));
   }
 
-  /* Driving needs a machine the bridge is not already holding, and no
-     request of ours unanswered. 중지 is the answer to a hold, so it is on
-     screen exactly while there is one; a pressed 자동 is the one request
-     the hold does not stand down, since pressing it again is 중지. */
+  /* What the bridge says it would take now, less a request of ours it has
+     not answered. A pressed 자동 stays live through both, since pressing
+     it again is 중지. */
   function setState(state) {
-    const live = state.phase === "running";
     const held = state.hold !== null;
     if (!held) lastArmed = null;
-    /* 자동 ends with the hold it asked for — or with a machine that is
-       gone, or a request the bridge refused before any hold began. */
-    if (autoRunning && (!live || !(held || state.pending))) setAuto(false);
-    const busy = held || Boolean(state.pending);
-    advanceButton.disabled = !live || busy;
-    stepButton.disabled = !live || busy;
-    autoButton.disabled = !live || (busy && !autoRunning);
-    abortButton.hidden = !held;
+    /* 자동 ends with the hold it asked for, or with a request the bridge
+       refused before any hold began. */
+    if (autoRunning && !held && !state.pending) setAuto(false);
+    const ready = state.can.includes("advance") && !state.pending;
+    advanceButton.disabled = !ready;
+    stepButton.disabled = !ready;
+    autoButton.disabled = !ready && !autoRunning;
+    abortButton.hidden = !state.can.includes("abort");
   }
 
   /* Whether an arming restates the last one of the same hold — the
@@ -199,7 +197,7 @@ export function createStepper({
      and nothing to say about either. The count a reader last chose is a
      reading habit, so it opens where they left it. */
   released();
-  setState({ phase: "", hold: null, pending: null });
+  setState({ hold: null, can: [], pending: null });
   countInput.value = load(STEP_KEY) || "";
   count();
 

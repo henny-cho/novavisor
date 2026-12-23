@@ -1,6 +1,6 @@
 /* Drive: asking the machine for an event instead of waiting for one. Controls
-   follow the op rows the machine published, so no opcode list lives here, and
-   a sent command is answered by EL2's trace record, not by the bridge. */
+   follow the op rows the machine published, so no opcode list lives here. EL2's
+   trace record answers a command; the bridge speaks only for one not taken. */
 
 import { clear, el } from "./format.mjs";
 
@@ -10,7 +10,7 @@ export function createDrive({ root, note, send }) {
   let world = null; /* what this run says it accepts, or null */
   let contract = ""; /* the wait it promised, kept beside every verdict */
   let counter = 0; /* which mark this is, so two are distinguishable */
-  let live = false; /* a running machine, not a replay: what a command can reach */
+  let live = false; /* whether the bridge would take a command now */
   const buttons = []; /* the issuing controls of the current world */
 
   const issue = (op, a = 0, b = 0) => send({ op, a, b });
@@ -106,7 +106,7 @@ export function createDrive({ root, note, send }) {
     /* The shared control state: the rows stay readable in a replay, the
        buttons that would ask the machine for something do not. */
     setState(state) {
-      live = state.phase === "running";
+      live = state.can.includes("input");
       for (const control of buttons) control.disabled = !live;
     },
 

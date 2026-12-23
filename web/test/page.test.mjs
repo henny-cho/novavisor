@@ -32,7 +32,9 @@ Socket.OPEN = 1;
 
 const EDGE = { id: "trap", from: "band:el1", to: "band:el2", label: "trap", grade: "console", badges: ["TRAP"] };
 /* The session as the bridge states it, whole, with nothing launched. */
-const IDLE = { phase: "idle", code: null, run_id: 0, booted: false, halted: false, panic: "", rest: null, hold: null };
+const IDLE = { phase: "idle", code: null, run_id: 0, booted: false, halted: false, panic: "", rest: null, hold: null, can: ["launch", "stop"] };
+/* What the bridge would take, where a test is about more than the resting machine. */
+const FREE = ["launch", "stop", "input", "inspect", "advance"];
 const WORLD = {
   board: { name: "qemu-virt", cpus: 1, max_guests: 4, vcpu_stride: 4, blocks: [], edges: [EDGE], regions: { pa: [], ipa: [] } },
   observations: Object.fromEntries(Object.keys(readings()).map((topic) => [topic, { rate: 10 }])),
@@ -77,7 +79,7 @@ async function page(now = {}, world = {}) {
     },
     launches: (run, phase = "running") => {
       bridge.says("life", { phase, run_id: run, demo: "one" });
-      bridge.is({ ...IDLE, phase, run_id: run });
+      bridge.is({ ...IDLE, phase, run_id: run, can: phase === "running" ? FREE : ["stop"] });
     },
     sent: Socket.last.sent,
   };
@@ -86,7 +88,7 @@ async function page(now = {}, world = {}) {
   return { bridge, ref, log: () => ref("elog").textContent };
 }
 
-const running = (run) => ({ phase: "running", run_id: run });
+const running = (run) => ({ phase: "running", run_id: run, can: FREE });
 
 /* Everything one run can leave on screen. */
 function fill(bridge) {
@@ -170,11 +172,11 @@ describe("workbench page", () => {
   it("says the same to a page that watched and to one that just joined", async () => {
     const seen = {
       "실행 중": {},
-      "정지 · bind": { booted: true, rest: "bind" },
-      "일시정지 (H)": { rest: "", hold: "step" },
+      "정지 · bind": { booted: true, rest: "bind", can: ["launch", "stop", "inspect", "advance"] },
+      "일시정지 (H)": { rest: "", hold: "step", can: ["launch", "stop", "abort"] },
       "게스트 종료 — 머신 유지": { booted: true, halted: true },
-      "종료 (code=3)": { phase: "exited", code: 3, panic: "PANIC here" },
-      "빌드 중": { phase: "building", booted: true },
+      "종료 (code=3)": { phase: "exited", code: 3, panic: "PANIC here", can: ["launch", "stop"] },
+      "빌드 중": { phase: "building", booted: true, can: ["stop"] },
     };
     for (const [badge, now] of Object.entries(seen)) {
       const watched = await page();
@@ -230,7 +232,7 @@ describe("workbench page", () => {
 
   it("shows a recording's lifecycle without obeying it", async () => {
     const catalog = ["one", "two"].map((name) => ({ id: name, name, variants: [] }));
-    const kit = await page({ phase: "replay", run_id: 3, panic: "PANIC here" }, { catalog, demo: "two" });
+    const kit = await page({ phase: "replay", run_id: 3, can: ["seek"], panic: "PANIC here" }, { catalog, demo: "two" });
     kit.bridge.says("life", { ...running(3), demo: "two" });
     kit.bridge.says("life", { event: "paused" });
     assert.equal(kit.ref("target").value, "one", "a run read back is no launch to repeat");
@@ -323,7 +325,7 @@ describe("workbench page", () => {
   it("opens a recording on all of it", async () => {
     const waiting = [];
     mock.method(globalThis, "setTimeout", (act) => waiting.push(act));
-    const { bridge, ref } = await page({ phase: "replay", run_id: 3 });
+    const { bridge, ref } = await page({ phase: "replay", run_id: 3, can: ["seek"] });
     bridge.says("life", { ...running(3), demo: "one" });
     bridge.says("trace", { span: { n: 7, from: 1, to: 9, freq_hz: 1000 } });
     for (const act of waiting.splice(0)) act();
@@ -334,7 +336,7 @@ describe("workbench page", () => {
 
   it("returns every view to the moment a replay is pointed at", async () => {
     const memory = { regimes: [{ id: "el2", label: "EL2 S1", role: "self", ground: "live", root: "0x1000" }] };
-    const { bridge, ref } = await page({ phase: "replay", run_id: 3 }, { memory });
+    const { bridge, ref } = await page({ phase: "replay", run_id: 3, can: ["seek"] }, { memory });
     for (const tab of ref("panel-tabs").children) {
       if (tab.getAttribute("aria-pressed") === "false") fire(tab, "click");
     }

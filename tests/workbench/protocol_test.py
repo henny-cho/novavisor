@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 
 from novakit.services.workbench import protocol, static
-from novakit.services.workbench.dispatcher import Dispatcher, Handler, Needs
+from novakit.services.workbench.dispatcher import Dispatcher, Handler
+from novakit.services.workbench.state import Act, Refused
 from novakit.services.workbench.store import FrameWindow, StateStore
 from tests.support import bridge as support
 
@@ -71,7 +72,7 @@ class UplinkTest(unittest.TestCase):
         )
         refused = []
         dispatcher = Dispatcher(
-            handlers, phase=lambda: protocol.Phase.RUNNING, is_live=lambda _request: True,
+            handlers, require=lambda _act: None, is_live=lambda _request: True,
             reject=lambda reason, _to: refused.append(reason), cancel=lambda *_: None, spawn=lambda _: None,
         )
         for topic in protocol.Topic:
@@ -79,17 +80,21 @@ class UplinkTest(unittest.TestCase):
         self.assertCountEqual(reached, [(topic, topic, f"{topic}:1") for topic in accepted])
         self.assertEqual(len(refused), len(protocol.Topic) - len(accepted))
 
-    def test_a_need_is_met_by_the_phase_alone(self):
-        met = {
-            needs: {phase for phase in protocol.Phase if needs.unmet(phase) is None} for needs in Needs
-        }
-        live = set(protocol.Phase) - {protocol.Phase.REPLAY}
-        self.assertEqual(met, {
-            Needs.NOTHING: set(protocol.Phase),
-            Needs.MACHINE: live,
-            Needs.RUNNING: {protocol.Phase.RUNNING},
-            Needs.REPLAY: {protocol.Phase.REPLAY},
-        })
+    def test_an_act_the_session_refuses_never_reaches_its_handler(self):
+        def require(act):
+            raise Refused(f"not {act.value} now")
+
+        reached, refused = [], []
+        dispatcher = Dispatcher(
+            (Handler(protocol.Topic.STOP, reached.append, Act.STOP),
+             Handler(protocol.Topic.CURSOR, reached.append, Act.SEEK, query=True)),
+            require=require, is_live=lambda _request: True,
+            reject=lambda reason, to: refused.append((to, reason)), cancel=lambda *_: None, spawn=reached.append,
+        )
+        for topic in ("stop", "cursor"):
+            dispatcher.handle(json.dumps({"topic": topic, "data": {}, "request_id": f"{topic}:1"}), object())
+        self.assertEqual(reached, [])
+        self.assertEqual(refused, [("stop:1", "stop: not stop now"), ("cursor:1", "cursor: not seek now")])
 
     def test_data_defaults_to_an_empty_object(self):
         self.assertEqual(

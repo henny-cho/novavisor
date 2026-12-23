@@ -12,7 +12,7 @@ from . import halt, snapshot
 from .dispatcher import Request
 from .protocol import MAX_STEPS, Kind, LifeEvent, Phase, Src, Topic
 from .regions import NotYet
-from .state import Hold, Refused
+from .state import Act, Hold, Refused
 
 if TYPE_CHECKING:
     from .session import Session
@@ -224,6 +224,7 @@ class HaltController:
         """Accept one halt command, or raise why it is not one."""
         command = str(request.data.get("cmd", ""))
         if command == "abort":
+            self.session.require(Act.ABORT)
             self._abort.set()
         elif command in HALT_STEPS:
             self._spawn(self._begin(command, request.data, request.request_id))
@@ -235,13 +236,13 @@ class HaltController:
 
         Taken before that starts, so of two requests in one turn only one passes, and an abort sent next is its own.
         """
-        hold = self.session.begin_hold(command)
+        hold = self.session.begin_hold(HALT_STEPS[command][0], command)
         self._abort = asyncio.Event()
         return self._inspect(hold, self._abort, data, reply_to)
 
     async def _inspect(self, hold: Hold, abort: asyncio.Event, data: dict, reply_to: str | None) -> None:
         try:
-            await HALT_STEPS[hold.cmd](self, self.hold(), data, abort)
+            await HALT_STEPS[hold.cmd][1](self, self.hold(), data, abort)
         except Released:
             pass  # its teardown says what became of the machine
         except Exception as error:
@@ -282,8 +283,8 @@ class HaltController:
 
 
 HALT_STEPS = {
-    "stop": HaltController.halt_stop,
-    "cont": HaltController.halt_cont,
-    "step": HaltController.halt_step,
-    "run": HaltController.halt_run,
+    "stop": (Act.INSPECT, HaltController.halt_stop),
+    "cont": (Act.INSPECT, HaltController.halt_cont),
+    "step": (Act.ADVANCE, HaltController.halt_step),
+    "run": (Act.ADVANCE, HaltController.halt_run),
 }

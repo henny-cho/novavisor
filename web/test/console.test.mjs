@@ -19,7 +19,8 @@ const showing = (row) => !row.hidden && !row.parentNode.hidden;
 
 /* The control state session.mjs hands every control module; a machine is
    running unless a test is about the states where none is. */
-const RUNNING = { phase: "running", rest: null, pending: null, hold: null };
+const LIVE = { can: ["input"] };
+const DEAF = { can: [] };
 
 function harness({ live = true } = {}) {
   installDom();
@@ -51,7 +52,7 @@ function harness({ live = true } = {}) {
     send,
     onNotice,
   });
-  if (live) consoleView.setState(RUNNING);
+  if (live) consoleView.setState(LIVE);
 
   return { consoleView, tabs, logs, banner, form, input, focusButton, link, sent, notices };
 }
@@ -81,24 +82,18 @@ describe("console multiplexer", () => {
     assert.deepEqual(sent, []);
   });
 
-  it("stands down where the bridge would refuse: paused, and in a replay", () => {
+  it("stands down where the bridge would refuse", () => {
     const { consoleView, input, focusButton, form, sent } = harness();
 
-    /* A paused machine's pty would buffer the bytes and replay them into
-       the guest on resume — the bridge refuses them, so the line does
-       not offer to send them. */
-    consoleView.setState({ ...RUNNING, rest: "" });
+    consoleView.setState(DEAF);
     assert.equal(input.disabled, true);
     assert.equal(focusButton.disabled, true);
     input.value = "ls";
     submit(form);
     assert.deepEqual(sent, []);
 
-    consoleView.setState({ ...RUNNING, phase: "replay" });
-    assert.equal(input.disabled, true);
-
     /* The machine runs again: the line is back, and what was typed with it. */
-    consoleView.setState(RUNNING);
+    consoleView.setState(LIVE);
     assert.equal(input.disabled, false);
     submit(form);
     assert.deepEqual(sent, [["uart", { bytes: "ls\n" }]]);

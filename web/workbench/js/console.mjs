@@ -179,12 +179,11 @@ export function createConsole({ tabs, logs, banner, form, input, focusButton, se
     activate(MERGED);
   }
 
-  /* The bridge's own rule for input, followed here so the line stands
-     down instead of being refused: bytes reach a running machine, and a
-     paused one would buffer them into the guest on resume. */
+  /* The bridge's own word on input, so the line stands down instead of
+     being refused. */
   let live = false;
   function setState(state) {
-    live = state.phase === "running" && state.rest === null;
+    live = state.can.includes("input");
     input.disabled = !live;
     focusButton.disabled = !live;
   }
@@ -217,6 +216,6 @@ export function createConsole({ tabs, logs, banner, form, input, focusButton, se
 
   merged();
   activate(MERGED);
-  setState({ phase: "", rest: null });
+  setState({ can: [] });
   return { setState, setGuests, append, note, mark, setBanner, settle, newRun, newSession, cutAt };
 }

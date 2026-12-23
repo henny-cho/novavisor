@@ -43,19 +43,23 @@ class ObservationPoller:
         self.undriveable = False
 
     def new_run(self) -> None:
-        self.drop()
+        self._close()
         self.unobservable = self.undriveable = False
 
-    def drop(self) -> None:
-        """Let go of the machine's memory and its command page."""
-        provider, self.provider = self.provider, None
+    def _close(self) -> None:
+        """Let go of the machine: what reads its memory, and its command page."""
+        self._drop_snapshots()
         writer, self.writer = self.writer, None
+        if writer is not None:
+            writer.close()
+
+    def _drop_snapshots(self) -> None:
+        """Let go of what reads the machine's memory. Its command page is no part of that, and lives as long as the run."""
+        provider, self.provider = self.provider, None
         self.poller = None
         self.capture = None
         if provider is not None:
             provider.close()
-        if writer is not None:
-            writer.close()
 
     def refresh_memory_map(self) -> None:
         """Publish this run's topology whenever it has moved."""
@@ -148,6 +152,6 @@ class ObservationPoller:
                 except Exception as error:
                     self.store.announce(LifeEvent.SNAPSHOT_UNAVAILABLE, {"error": str(error)})
                     self.unobservable = True
-                    self.drop()
+                    self._drop_snapshots()
         finally:
-            self.drop()
+            self._close()
