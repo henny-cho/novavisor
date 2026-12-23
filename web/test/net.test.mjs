@@ -198,6 +198,29 @@ describe("workbench receiver faults", () => {
     assert.deepEqual(said, ["as of 40", 12, 39, 41, "loss 1", 43]);
   });
 
+  it("keeps the newest reading when an older broadcast was still queued behind the opening", () => {
+    const { said, receive } = watched();
+    receive(opening(40), frame(12, "life", undefined), frame(40, "sched.cpu", undefined));
+    receive(frame(38, "sched.cpu", undefined), frame(41, "sched.cpu", undefined));
+    assert.deepEqual(said, ["as of 40", 12, 40, 41]);
+  });
+
+  it("gives a page that was away what was kept from between", () => {
+    const { said, receive } = watched();
+    receive(opening(40), frame(40, "sched.cpu", undefined));
+    receive(opening(60), frame(40, "sched.cpu", undefined), frame(55, "ivc.page", undefined));
+    receive(frame(58, "ivc.page", undefined), frame(61, "ivc.page", undefined));
+    assert.deepEqual(said, ["as of 40", 40, "gap", "as of 60", 55, 61]);
+  });
+
+  it("delivers an opening batch whole, however long", () => {
+    const { said, receive } = watched();
+    const kept = Array.from({ length: 12_000 }, (_, index) => frame(index + 1, "life", undefined));
+    receive(opening(12_000), ...kept);
+    receive(frame(12_001, "life", undefined));
+    assert.equal(said.length, 12_002);
+  });
+
   it("knows a reconnect from a new bridge by its token, whatever the numbers", () => {
     const { said, receive } = watched();
     receive(opening(0), frame(1, "life", undefined), frame(2, "life", undefined));
@@ -209,7 +232,7 @@ describe("workbench receiver faults", () => {
 
   it("calls a reconnect a gap only when something was said meanwhile", () => {
     const quiet = watched();
-    /* 40 was a reply nobody replays, so the backlog ends at 39. */
+    /* 40 was a reply, which is never kept, so what was kept ends at 39. */
     quiet.receive(opening(40), frame(39, "life", undefined));
     quiet.receive(opening(40), frame(39, "life", undefined));
     assert.deepEqual(quiet.said, ["as of 40", 39, "as of 40"]);

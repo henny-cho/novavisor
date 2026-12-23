@@ -169,7 +169,7 @@ export function createReceiver(callbacks = {}, options = {}) {
     seen.add(seq);
     if (seq > lastSeq) lastSeq = seq;
     if (seen.size > SEEN_LIMIT) {
-      floorSeq = lastSeq - SEEN_LIMIT / 2;
+      floorSeq = Math.max(floorSeq, lastSeq - SEEN_LIMIT / 2);
       for (const value of seen) if (value <= floorSeq) seen.delete(value);
     }
     return true;
@@ -219,6 +219,10 @@ export function createReceiver(callbacks = {}, options = {}) {
       return;
     }
     for (const frame of frames) dispatch(frame);
+    /* What an opening batch left out it left out on purpose: a broadcast it accounts for, still queued when
+       this page joined, would put an older reading over the newest. */
+    const opened = frames.find((frame) => Number.isSafeInteger(frame?.as_of));
+    if (opened) floorSeq = Math.max(floorSeq, opened.as_of);
     try {
       callbacks.onBatch?.();
     } catch (error) {

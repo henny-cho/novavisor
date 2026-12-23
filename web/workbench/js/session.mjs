@@ -112,6 +112,7 @@ export function createSession({ views, ask }) {
      let go of the world too, so telling it that is the other half. */
   function enterRun(run) {
     currentRun = run;
+    header.setBooted(false);
     for (const view of runViews) view.newRun();
   }
 
@@ -155,7 +156,7 @@ export function createSession({ views, ask }) {
     world = topo;
     tellWorld(world);
     /* Only the topology a connection opens with carries the session: the
-       life events that built this picture may be gone from the backlog. */
+       life events that built this picture may be gone from the log. */
     if (topo.phase !== undefined) {
       const paused = topo.phase === "running" && Boolean(topo.paused);
       adopt({ phase: topo.phase, paused, halt: topo.halt || null }, paused ? "일시정지 (H)" : "");
@@ -178,14 +179,13 @@ export function createSession({ views, ask }) {
       case "running":
         enterRun(data.run_id);
         /* The world as published names no run: the picker learns here of a launch made elsewhere. */
-        tellWorld({ ...world, run_id: data.run_id });
+        tellWorld({ ...world, phase: state.phase, run_id: data.run_id });
         terminal.mark(`── ${data.demo || "?"} ──`);
         events.addNotice(ts, `실행 중${demo}`);
         break;
       case "verifying":
-        /* A new machine all the same, though the bridge numbers only the ones it can observe. */
-        enterRun(currentRun);
-        tellWorld(world);
+        enterRun(data.run_id);
+        tellWorld({ ...world, phase: state.phase, run_id: data.run_id });
         terminal.mark("── verify ──");
         events.addNotice(ts, "검증 중");
         break;
@@ -388,7 +388,7 @@ export function createSession({ views, ask }) {
   }
 
   function onFrame(frame) {
-    /* The opening topology is newer than the backlog behind it, so the
+    /* The opening topology is newer than the frames behind it, so the
        clock follows the highest stamp rather than the last. */
     if (Number(frame.ts) > latestTs) {
       latestTs = Number(frame.ts);
@@ -527,7 +527,7 @@ export function createSession({ views, ask }) {
       events.addNotice(0, "브리지 세션이 새로 시작되어 화면을 초기화했습니다", { dim: true });
     },
     onLoss: (count) => header.noteLoss(count),
-    /* Reconnected over a hole the backlog replay cannot fill. */
+    /* Reconnected over a hole: what was kept covers the state, not every line. */
     onGap() {
       notify("재연결됨 — 끊긴 동안의 스트림 일부는 복원되지 않았을 수 있습니다");
     },

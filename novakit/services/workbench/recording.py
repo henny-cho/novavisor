@@ -314,6 +314,13 @@ class Recording:
                 return frame["data"].get("image") or ""
         return ""
 
+    @property
+    def run_id(self) -> int:
+        """The number its launch gave this file's machine, a verify run's included, or 0 where none was launched."""
+        numbers = (frame["data"]["run_id"] for frame in reversed(self.frames)
+                   if frame["topic"] == LIFE and "run_id" in frame["data"])
+        return next(numbers, 0)
+
     def totals(self) -> trace.RunTotals:
         """What this run's records add up to, sealed on load."""
         return self.ledger.sealed

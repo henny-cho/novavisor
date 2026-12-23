@@ -194,19 +194,50 @@ class StateStoreTest(unittest.TestCase):
             protocol.Topic.TRACE,
             protocol.Kind.SNAPSHOT,
             {},
-            replay=False,
             reply_to="client:7",
         )
 
         self.assertEqual(frame["reply_to"], "client:7")
         self.assertEqual(store.drain(), [frame])
+        self.assertNotIn(frame, store.connect_frames())  # one page's answer
 
-    def test_publish_reaches_window_and_backlog(self):
+    def test_a_joiner_is_told_the_state_and_the_log_however_busy_the_run_was(self):
         store = StateStore(envelopes())
-        frame = store.publish(protocol.Topic.CONSOLE, protocol.Kind.EVENT, {"vm": 0})
+        said = [
+            store.publish(protocol.Topic.LIFE, protocol.Kind.EVENT, {"event": "booted"}),
+            store.publish(protocol.Topic.CONSOLE, protocol.Kind.EVENT, {"vm": 0, "text": "up"}),
+            store.publish("ivc.page", protocol.Kind.SNAPSHOT, {"values": 1}),
+        ]
+        for value in range(10_000):
+            store.publish("sched.cpu", protocol.Kind.SNAPSHOT, {"values": value})
+            store.publish(protocol.Topic.TRACE, protocol.Kind.EVENT, {"span": {"to": value}})
+            store.drain()
+        told = store.connect_frames()[1:]
+        self.assertEqual(told[:3], said)
+        self.assertEqual([frame["data"] for frame in told[3:]], [{"values": 9999}, {"span": {"to": 9999}}])
 
-        self.assertEqual(store.drain(), [frame])
-        self.assertIn(frame, store.connect_frames())
+    def test_a_joiner_hears_a_reading_and_what_followed_it_in_the_order_they_were_said(self):
+        store = StateStore(envelopes())
+        store.publish(protocol.Topic.LIFE, protocol.Kind.EVENT, {"event": "stopped"})
+        store.publish(protocol.Topic.SYSREG, protocol.Kind.SNAPSHOT, {"values": {}, "changed": {}})
+        store.publish(protocol.Topic.LIFE, protocol.Kind.EVENT, {"event": "resumed"})
+        self.assertEqual([frame["seq"] for frame in store.connect_frames()[1:]], [1, 2, 3])
+
+    def test_a_joiner_is_told_nothing_of_the_last_machine(self):
+        store = StateStore(envelopes())
+        store.set_topology({"demo": "next"})
+        store.publish(protocol.Topic.CONSOLE, protocol.Kind.EVENT, {"vm": 0})
+        store.publish("sched.cpu", protocol.Kind.SNAPSHOT, {"values": 1})
+        store.forget_run()
+        (world,) = store.connect_frames()
+        self.assertEqual(world["data"], {"demo": "next"})
+
+    def test_a_loss_that_outlives_the_machine_is_told_to_every_joiner_after(self):
+        store = StateStore(envelopes())
+        store.announce(protocol.LifeEvent.BOOTED)
+        lost = store.announce(protocol.LifeEvent.RECORDING_FAILED, {"error": "disk full"})
+        store.forget_run()
+        self.assertEqual(store.connect_frames()[1:], [lost])
 
     def test_drain_reports_dropped_frames_once(self):
         store = StateStore(envelopes(), window=FrameWindow(max_frames=1))
@@ -224,7 +255,7 @@ class StateStoreTest(unittest.TestCase):
             protocol.Topic.LIFE,
             protocol.Kind.EVENT,
             {"event": "uplink-rejected"},
-            replay=False,
+            reply_to="client:7",
         )
 
         self.assertEqual(store.drain(), [frame])  # still broadcast live

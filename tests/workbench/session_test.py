@@ -427,6 +427,21 @@ class VerifyStreamTest(unittest.IsolatedAsyncioTestCase):
         exited = [frame["data"] for frame in frames if frame["data"].get("phase") == "exited"]
         self.assertEqual(exited[0]["code"], 0)
 
+    async def test_a_verify_run_is_another_machine_and_a_joiner_is_told_only_of_it(self):
+        def run_verify(_scenario, stream, _on_step, _on_spawn, _handlers=None) -> spawn.Run:
+            stream.write("[vm0] judged\n")
+            return spawn.Run(expect.VerificationResult(), spawn.OutputCapture(None))
+
+        bridge = Bridge(ui_root=support.NOWHERE, deps=self.deps_with(run_verify))
+        bridge.session.run_id = 4
+        bridge.store.publish(Topic.CONSOLE, Kind.EVENT, {"vm": 0, "text": "the run before"})
+        await bridge.session.select(Target(demo="10_console_mux", verify=True))
+
+        opening, *told = bridge._connect_payload()
+        self.assertEqual(opening["data"]["run_id"], 5)
+        self.assertEqual(told[0]["data"], {"phase": "verifying", "demo": "10_console_mux", "run_id": 5})
+        self.assertEqual([f["data"]["text"] for f in told if f["topic"] == "console"], ["judged"])
+
     async def test_verify_failure_reports_kind_and_step(self):
         def run_verify(_scenario, _stream, _on_step, _on_spawn, _handlers=None) -> spawn.Run:
             return spawn.Run(
@@ -1127,6 +1142,16 @@ class BackgroundLossTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(said, [{"event": "recording-failed", "error": "disk full"}])
             # A run boundary writes the meta: it must reach its phase with the disk gone.
             self.assertIsNotNone(bridge.finalize_run(1, True))
+
+    async def test_a_joiner_is_given_what_was_kept_and_not_a_queue_of_what_went_by(self):
+        bridge = support.bridge()
+        kept = bridge.store.publish("sched.cpu", Kind.SNAPSHOT, {"values": 1})
+        with mock.patch.object(server, "FLUSH_INTERVAL_SECONDS", 0.001):
+            flusher = asyncio.create_task(bridge._flush_loop())
+            await asyncio.sleep(0.02)
+            flusher.cancel()
+        self.assertEqual(bridge.store.drain(), [])
+        self.assertEqual(bridge._connect_payload()[1:], [kept])
 
     async def test_a_recording_that_cannot_open_the_next_run_leaves_the_wire_in_order(self):
         with tempfile.TemporaryDirectory() as directory:

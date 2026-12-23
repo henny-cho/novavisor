@@ -291,6 +291,12 @@ class Session:
         if run is not None and self.on_run_end is not None:
             self.on_run_end(run, producer_dead)
 
+    def _new_machine(self) -> None:
+        """Another machine stands where the last one did, whether a run or a verify launched it."""
+        self.run_id += 1
+        if self.on_run_start is not None:
+            self.on_run_start()
+
     def _set_phase(self, phase: Phase, **data) -> None:
         self.phase = phase
         if phase is not Phase.RUNNING:
@@ -344,9 +350,7 @@ class Session:
             self._assembler = anchors.LineAssembler()
             self._fd = self._live.fileno()
             loop.add_reader(self._fd, self._on_readable)
-            self.run_id += 1
-            if self.on_run_start is not None:
-                self.on_run_start()
+            self._new_machine()
             self._set_phase(Phase.RUNNING, demo=target.demo, run_id=self.run_id)
             return self.run_id
 
@@ -357,7 +361,8 @@ class Session:
         shares the interactive pty; its console text still flows through
         the same assembler and anchor pipeline.
         """
-        self._set_phase(Phase.VERIFYING, demo=target.demo)
+        self._new_machine()
+        self._set_phase(Phase.VERIFYING, demo=target.demo, run_id=self.run_id)
         loop = asyncio.get_running_loop()
         self._assembler = anchors.LineAssembler()
         writer = _LoopWriter(loop, self._ingest_text)

@@ -52,6 +52,11 @@ class Topic(StrEnum):
     PROBE = "probe"
 
 
+# Events kept for a page that joins late, per stream, so a busy one cannot push out a quiet one. The newest
+# trace summary names the span a page may ask for; the records themselves are in the history.
+LOGS = {Topic.CONSOLE: 2000, Topic.EV: 500, Topic.LIFE: 500, Topic.VERIFY: 500, Topic.TRACE: 1}
+
+
 class Kind(StrEnum):
     SNAPSHOT = "snapshot"
     EVENT = "event"
@@ -106,6 +111,8 @@ class LifeEvent(StrEnum):
 
 
 REFUSALS = frozenset({LifeEvent.UPLINK_REJECTED, LifeEvent.QUERY_CANCELLED})
+# What the bridge lost for good: true of every machine it launches after.
+LASTING = frozenset({LifeEvent.TASK_FAILED, LifeEvent.RECORDING_FAILED})
 
 
 class Src(StrEnum):

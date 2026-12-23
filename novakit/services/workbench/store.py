@@ -7,8 +7,9 @@ interval. A client may see a frame twice across connect replay and the next flus
 from __future__ import annotations
 
 from collections import deque
+from operator import itemgetter
 
-from .protocol import Envelopes, Kind, LifeEvent, Src, Topic
+from .protocol import LASTING, LOGS, Envelopes, Kind, LifeEvent, Src, Topic
 
 
 class FrameWindow:
@@ -46,15 +47,14 @@ class StateStore:
         self,
         envelopes: Envelopes,
         window: FrameWindow | None = None,
-        backlog_limit: int = 500,
         on_frame=None,
     ):
         self._envelopes = envelopes
         self.window = window if window is not None else FrameWindow()
         self._topology: dict = {}
-        # Recent history replayed to late joiners, console included so a
-        # fresh browser is not blank until the next event.
-        self._backlog: deque[dict] = deque(maxlen=backlog_limit)
+        # What a page that joins late is told again: each topic's newest reading, and each stream's own log.
+        self._latest: dict[str, dict] = {}
+        self._logs = {topic: deque(maxlen=size) for topic, size in LOGS.items()}
         # An observer wanting every frame, the ones the window drops
         # included. A callable rather than a recorder, so this file
         # stays as free of the recording layer as it is of sockets.
@@ -67,22 +67,33 @@ class StateStore:
         data: dict,
         *,
         src: Src | str = Src.BRIDGE,
-        replay: bool = True,
         ts: int | None = None,
         reply_to: str | None = None,
     ) -> dict:
-        """Mint an envelope, hand it to the frame observer, and queue it for every client.
-
-        `replay=False` keeps per-request noise out of the connect backlog; `ts` dates an earlier frame.
-        """
+        """Mint an envelope, hand it to the frame observer, and queue it for every client. `ts` dates an earlier frame."""
         frame = self._envelopes.make(topic, kind, data, src=src, ts=ts, reply_to=reply_to)
         self.window.add(frame)
-        if replay:
-            self._backlog.append(frame)
+        self._retain(frame)
         # Given the frame itself, whatever the window shed, and last: an observer that publishes takes a later number.
         if self._on_frame is not None:
             self._on_frame(frame)
         return frame
+
+    def _retain(self, frame: dict) -> None:
+        """Keep a frame for later joiners as its kind asks: a reading replaces the last one, an event joins its log."""
+        if "reply_to" in frame or frame["topic"] == Topic.TOPO:
+            return  # one page's answer, or the world, which a joiner is handed whole
+        if frame["kind"] == Kind.SNAPSHOT:
+            self._latest[frame["topic"]] = frame
+        elif (log := self._logs.get(frame["topic"])) is not None:
+            log.append(frame)
+
+    def forget_run(self) -> None:
+        """Let go of what was said of the last machine. The world stays: it is already the next one's."""
+        self._latest.clear()
+        for topic, log in self._logs.items():
+            lasting = [frame for frame in log if frame["data"].get("event") in LASTING]
+            self._logs[topic] = deque(lasting, log.maxlen)
 
     def announce(
         self,
@@ -90,7 +101,6 @@ class StateStore:
         data: dict | None = None,
         *,
         src: Src = Src.BRIDGE,
-        replay: bool = True,
         reply_to: str | None = None,
     ) -> dict:
         """Say something happened. A phase is not one of these: only the session publishes that."""
@@ -99,7 +109,6 @@ class StateStore:
             Kind.EVENT,
             {"event": event.value, **(data or {})},
             src=src,
-            replay=replay,
             reply_to=reply_to,
         )
 
@@ -121,8 +130,7 @@ class StateStore:
 
     def set_topology(self, data: dict) -> dict:
         self._topology = data
-        # Not kept for joiners: each is handed the current world, and an older one after it would undo that.
-        return self.publish(Topic.TOPO, Kind.SNAPSHOT, data, replay=False)
+        return self.publish(Topic.TOPO, Kind.SNAPSHOT, data)
 
     def drain(self) -> list[dict]:
         frames = self.window.drain()
@@ -132,16 +140,16 @@ class StateStore:
                 Kind.EVENT,
                 {"event": LifeEvent.FRAMES_DROPPED.value, "count": self.window.dropped},
             )
-            # Late joiners replay the backlog; the loss must be part of
-            # the history it punched a hole into.
-            self._backlog.append(notice)
+            self._retain(notice)
             frames.append(notice)
             self.window.dropped = 0
         return frames
 
     def connect_frames(self, live_state: dict | None = None) -> list[dict]:
-        """A new connection's start, for that socket alone: the world with `live_state` in it, then the backlog."""
+        """A new connection's start, for that socket alone: the world with `live_state` in it, then what was kept,
+        in the order it was said."""
         topology = self._envelopes.private(
             Topic.TOPO, Kind.SNAPSHOT, {**self._topology, **(live_state or {})}
         )
-        return [topology, *self._backlog]
+        kept = [*self._latest.values(), *(frame for log in self._logs.values() for frame in log)]
+        return [topology, *sorted(kept, key=itemgetter("seq"))]

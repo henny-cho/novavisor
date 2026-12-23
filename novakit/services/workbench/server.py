@@ -154,7 +154,7 @@ class Bridge:
     def load_replay(self, rec: recording.Recording) -> None:
         """Serve a recorded run by filling the history and topology the live bridge answers from."""
         self._replay = rec
-        self.session.enter_replay(rec.meta.get("run_id", 0))
+        self.session.enter_replay(rec.run_id)
         # Nothing in a replay reads a region header, so the clock the
         # timestamps are in comes from the meta.
         self._history.freq_hz = int(rec.meta.get("freq_hz", 0))
@@ -302,6 +302,7 @@ class Bridge:
         """Every layer lets go of the last machine before any of them reads the next one."""
         for layer in (self._poller_service, self._trace_service, self._halt_service):
             layer.new_run()
+        self.store.forget_run()
 
     def finalize_run(self, run: int, producer_dead: bool) -> trace.RunTotals:
         """Seal one run's totals once, whichever of the three run boundaries arrives first.
@@ -321,10 +322,6 @@ class Bridge:
         self.store.announce(
             LifeEvent.RUN_SEALED,
             self._sealed_data(run, totals),
-            # Not replayed: it describes a run whose records a late
-            # joiner never received. The recording still holds it — the
-            # recorder outlives the session by one step in close().
-            replay=False,
         )
         return totals
 
@@ -353,8 +350,8 @@ class Bridge:
 
     def _connect_payload(self) -> list[dict]:
         """A joining client's start: the world, the whole run in a replay, then what this session has said since."""
-        topology, *backlog = self.store.connect_frames(self._live_state())
-        return [topology, *self._replay_frames, *backlog]
+        topology, *kept = self.store.connect_frames(self._live_state())
+        return [topology, *self._replay_frames, *kept]
 
     async def _handler(self, connection) -> None:
         *_, closed = _require_websockets()
@@ -431,16 +428,10 @@ class Bridge:
         self.spawn(self.session.stop())
 
     def _reject(self, reason: str, reply_to: str | None = None) -> None:
-        # Window only: a flood of bad uplinks must not evict the replay
-        # history every future connection depends on.
-        self.store.announce(
-            LifeEvent.UPLINK_REJECTED, {"reason": reason}, replay=False, reply_to=reply_to
-        )
+        self.store.announce(LifeEvent.UPLINK_REJECTED, {"reason": reason}, reply_to=reply_to)
 
     def _cancel_publication(self, request: Request, reason: str) -> None:
-        self.store.announce(
-            LifeEvent.QUERY_CANCELLED, {"reason": reason}, replay=False, reply_to=request.request_id
-        )
+        self.store.announce(LifeEvent.QUERY_CANCELLED, {"reason": reason}, reply_to=request.request_id)
 
     def _board_numbers(self) -> dict[str, int]:
         """Board constants, read once. The headers do not change while
@@ -458,7 +449,7 @@ class Bridge:
         return view is None or view.symbols.has(trace.WRITER_SYMBOL)
 
     async def _answer_probe(self, request: Request) -> None:
-        """Walk this run's page tables for one client and reply with the map, kept out of the connect backlog.
+        """Walk this run's page tables for one client and reply with the map.
 
         Rejected while the run has published no page tables.
         """
@@ -497,7 +488,6 @@ class Bridge:
             Kind.SNAPSHOT,
             data,
             src=src,
-            replay=False,
             reply_to=request.request_id,
         )
 
@@ -556,7 +546,6 @@ class Bridge:
                 Kind.SNAPSHOT,
                 frame["data"],
                 src=frame["src"],
-                replay=False,
                 ts=frame["ts"],
                 reply_to=request.request_id,
             )
@@ -572,7 +561,6 @@ class Bridge:
                 "wire": wire,
                 "unread": [topic for topic in self._replay.topics if topic not in state],
             },
-            replay=False,
             reply_to=request.request_id,
         )
 
@@ -618,13 +606,9 @@ class Bridge:
                 # Ahead of the connection check: recording with nobody
                 # watching is the ordinary case.
                 self._recorder.flush()
-            if not self._connections:
-                # Leave frames in the window: the first joiner gets them
-                # on the next flush instead of a silent discard.
-                continue
             frames = self.store.drain()
-            if not frames:
-                continue
+            if not frames or not self._connections:
+                continue  # a page that joins is given what is kept, not what went by before it
             payload = encode(frames)
             await asyncio.gather(
                 *(self._send(connection, payload) for connection in tuple(self._connections))

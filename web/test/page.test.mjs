@@ -116,7 +116,7 @@ describe("workbench page", () => {
       "a launch it saw": ({ bridge }) => bridge.says("life", running(2)),
       "a launch it was away for": ({ bridge }) => bridge.opens({ ...running(2) }),
       "a new bridge": ({ bridge }) => bridge.opens({ session: "two" }),
-      "a verify run": ({ bridge }) => bridge.says("life", { phase: "verifying", demo: "one" }),
+      "a verify run": ({ bridge }) => bridge.says("life", { phase: "verifying", run_id: 2, demo: "one" }),
     };
     for (const [how, happens] of Object.entries(ways)) {
       const kit = await page();
@@ -138,13 +138,21 @@ describe("workbench page", () => {
     assert.deepEqual(left(kit), before);
   });
 
-  it("keeps the memory map a page was opened with when the backlog restates the launch", async () => {
+  it("keeps the memory map a page was opened with when the log restates the launch", async () => {
     const memory = { regimes: [{ id: "el2", label: "EL2 S1", role: "self", ground: "tables" }] };
     for (const phase of ["running", "replay"]) {
       const kit = await page({ phase, run_id: 3, memory });
       kit.bridge.says("life", running(3));
       assert.match(kit.ref("mmap-pick").textContent, /EL2 S1/u, phase);
     }
+  });
+
+  it("calls a machine booted only on that machine's own word", async () => {
+    const { bridge, ref } = await page(running(1));
+    bridge.says("life", { event: "booted" });
+    assert.equal(ref("boot").hidden, false);
+    bridge.opens(running(2));
+    assert.equal(ref("boot").hidden, true);
   });
 
   it("holds a request down until something answers it", async () => {
@@ -168,12 +176,14 @@ describe("workbench page", () => {
   });
 
   it("shows a recording's lifecycle without obeying it", async () => {
-    const kit = await page({ phase: "replay", run_id: 3 });
-    kit.bridge.says("life", running(3));
+    const catalog = ["one", "two"].map((name) => ({ id: name, name, variants: [] }));
+    const kit = await page({ phase: "replay", run_id: 3, catalog, demo: "two" });
+    kit.bridge.says("life", { ...running(3), demo: "two" });
     kit.bridge.says("life", { event: "paused" });
+    assert.equal(kit.ref("target").value, "one", "a run read back is no launch to repeat");
     assert.equal(kit.ref("phase-text").textContent, "리플레이");
     assert.equal(kit.ref("step").disabled, true);
-    assert.match(kit.log(), /실행 중 — one/u);
+    assert.match(kit.log(), /실행 중 — two/u);
   });
 
   it("puts what the stop measured on the badge, the log and the stepper", async () => {

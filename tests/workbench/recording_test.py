@@ -588,13 +588,14 @@ class IdentityTest(Recorded):
 
     def test_a_reconnect_to_a_replay_is_the_same_run_again(self):
         recorder = self.recorder({"freq_hz": 1})
-        recorder.frame({"seq": 7, "topic": "console", "kind": "event", "ts": 3, "src": "serial", "data": {"line": "a"}})
+        recorder.frame(life(6, "verifying", run_id=4))
+        recorder.frame({"seq": 7, "topic": "console", "kind": "event", "ts": 7, "src": "serial", "data": {"line": "a"}})
         recorder.close()
         bridge = support.bridge(ui_root=self.ui)
         bridge.load_replay(recording.load(self.directory))
         first, again = bridge._connect_payload(), bridge._connect_payload()
         self.assertEqual(first[1:], again[1:])
-        self.assertEqual(first[0]["data"]["run_id"], 1, "the run the recording followed")
+        self.assertEqual(first[0]["data"]["run_id"], 4, "the run its frames name, verify runs included")
         answer = bridge.store.publish(Topic.CONSOLE, Kind.EVENT, {"line": "b"})
         self.assertEqual(answer["seq"], first[0]["as_of"] + 1, "a second reader made the first one count a loss")
 
@@ -602,7 +603,7 @@ class IdentityTest(Recorded):
         """A topology made for one connect is not replayed to the next joiner.
 
         Every connect gets its own; kept, a stale phase and run identity would arrive after the
-        fresh copy, and each reconnect would cost the backlog a frame of history."""
+        fresh copy."""
         recorder = self.recorder({"freq_hz": 1})
         recorder.close()
         bridge = support.bridge(ui_root=self.ui)

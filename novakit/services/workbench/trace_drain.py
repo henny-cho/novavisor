@@ -91,7 +91,7 @@ class TraceDrain:
         if state == self.trace_state:
             return
         self.trace_state = state
-        self.store.announce(LifeEvent.TRACE, {"state": state, **detail}, replay=False)
+        self.store.announce(LifeEvent.TRACE, {"state": state, **detail})
 
     def attach(self) -> bool:
         """This run's trace reader, opened once the header is formatted."""

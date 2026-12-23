@@ -56,8 +56,8 @@ nova workbench serve [DEMO] [--host ADDR] [--port N] [--variant NAME] [--verify]
   run gets its own `run-N` directory, opened where the run opens — at its
   build — so a run's topology, launch and seal are all in one file and a
   restarted machine's clock never runs backwards inside one. A verify or a
-  build that failed opens a directory too, but only a directory the launch
-  numbered counts as a run when the root is replayed or read as a set.
+  build that failed opens a directory too, but only one an interactive
+  machine ran in counts as a run when the root is replayed or read as a set.
 - One QEMU session per bridge. Run several bridges on different ports if you
   need parallel targets.
 
@@ -105,9 +105,9 @@ client — the bridge and QEMU keep running for the next connection.
   itself, sends `0x14` to rotate console focus between VMs). It stands down
   wherever the bridge would refuse the bytes — no running machine, a paused
   one, or a replay — as do the command panel's buttons. A dot marks the tab
-  the last observed switch named — not a live reading: a browser that joined
-  later has seen none, and the firmware re-routes focus by itself when the
-  focused VM dies without printing a line. Each run boundary clears it.
+  the last observed switch named — not a live reading: the firmware re-routes
+  focus by itself when the focused VM dies without printing a line. Each run
+  boundary clears it.
 - **VM cards** — per-VM lifecycle summaries built from classified events.
 - **Measurement panels** — live firmware state; see below.
 - **Event log** — console lines classified into subsystem badges
@@ -421,7 +421,7 @@ Bridge modules (`novakit/services/workbench/`):
 | `taxonomy.py` | badge/severity vocabulary — single source, shipped to the UI in the topo snapshot |
 | `anchors.py` | pty chunks → lines → classified events (pure functions) |
 | `protocol.py` | envelope construction, uplink validation, session clock |
-| `store.py` | frame batching window, late-joiner backlog replay |
+| `store.py` | frame batching window, what a late joiner is told again |
 | `session.py` | QEMU child lifecycle, `Surfaces`, verify streaming |
 | `server.py` | the only socket owner: WS serving, static files, the loops it drives, the handler table every uplink is admitted by |
 | `dispatcher.py` | uplink parsing, per-topic preconditions, query slotting and cancellation |
@@ -523,11 +523,17 @@ flushed every 50 ms:
 - `seq` is monotonic per bridge; clients drop duplicates (a frame may be seen
   twice across connect replay and the next flush). A frame made for one socket
   carries `as_of` in its place: the newest broadcast it already accounts for,
-  from where that client goes on counting.
+  from where that client goes on counting. Once the batch it opens is applied,
+  a broadcast up to `as_of` still in flight is dropped: it is older than what
+  the batch said.
 - `ts` is session-monotonic nanoseconds, anchored at bridge start.
 - On connect a client receives a topology snapshot made for its socket plus
-  a bounded backlog — a late joiner is never blank. The connect topo also
-  carries live session state the evictable backlog cannot guarantee:
+  what this machine has said, in the order it said it: every topic's newest
+  snapshot, and the events of each stream up to that stream's own limit
+  (`LOGS` in `protocol.py`), so a busy stream never empties a quiet one. A new
+  machine, a verify run included, starts from nothing. An answer to one page's
+  request is not kept. The connect topo also carries live session state an
+  evictable log cannot guarantee:
   `session` (a per-bridge token — a change means the bridge restarted),
   `phase`, `paused`, `halt` (the command the bridge holds the machine for,
   or null), and `run_id` (a change is a run boundary; the client clears

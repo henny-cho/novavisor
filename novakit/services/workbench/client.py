@@ -92,7 +92,7 @@ def _frames(socket, seconds: float = 15.0):
 def _ask(socket, seconds: float = 3.0):
     """Return the bridge's newest trace span, its tick frequency and its bucket ceiling.
 
-    The newest span, not the first: the connect backlog's first summary describes a one-record history.
+    The newest span, not the first: the bridge goes on draining while this listens.
     """
     latest, freq, ceiling = None, 0, MAX_BUCKETS
     for frame in _frames(socket, seconds):

@@ -194,10 +194,14 @@ describe("target picker", () => {
     assert.equal(select.value, "12_zephyr");
   });
 
-  it("leaves the pick alone for a run read back from a file", () => {
-    const { view, select } = harness();
-    view.render(topo({ demo: "12_zephyr", variant: "dma", run_id: 3, phase: "replay" }));
-    assert.equal(select.value, "02_timer");
+  it("leaves the pick alone for a run that is no launch to repeat", () => {
+    for (const phase of ["replay", "verifying", "exited"]) {
+      const { view, select, verifyBox } = harness();
+      verifyBox.checked = true;
+      view.render(topo({ demo: "12_zephyr", variant: "dma", run_id: 3, phase }));
+      assert.equal(select.value, "02_timer", phase);
+      assert.equal(verifyBox.checked, true, phase);
+    }
   });
 
   it("leaves the pick alone for a machine the catalogue does not offer", () => {
