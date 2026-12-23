@@ -9,13 +9,14 @@ import { element, fire, installDom } from "./dom.mjs";
 const mark = (id, stop) => ({ record: { id, stop, cpu: 0, a: 0, b: 0, c: 0, fields: [] }, dt: null });
 
 describe("readout", () => {
-  let stopButton, stopped, readout;
+  let held, stopButton, stopped, readout;
   beforeEach(() => {
     installDom();
+    held = element("span");
     stopButton = element("button");
     stopped = [];
     readout = createReadout({
-      held: element("span"), picked: element("span"), stopButton, onStop: (event) => stopped.push(event),
+      held, picked: element("span"), stopButton, onStop: (event) => stopped.push(event),
     });
   });
 
@@ -30,6 +31,13 @@ describe("readout", () => {
     readout.setState({ can: ["advance"], pending: null });
     fire(stopButton, "click");
     assert.deepEqual(stopped, ["bind"]);
+  });
+
+  it("keeps the whole line in its tip, where a narrow window cuts it", () => {
+    for (const budget of [null, { capacity: 8192, worst_gap_ms: 120, gaps: { 100: 3 } }]) {
+      readout.summary({ span: { n: 40 }, budget });
+      assert.ok(held.title.startsWith(held.textContent), held.title);
+    }
   });
 
   it("offers nothing at a mark with no symbol to break on", () => {

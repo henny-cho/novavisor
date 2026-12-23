@@ -34,10 +34,11 @@ export function createReadout({ held, picked, stopButton, onStop }) {
   }
 
   /* The tip belongs to the line it explains: one without the other
-     would outlive it across a run boundary. */
+     would outlive it across a run boundary. It opens with the line
+     itself, which a narrow window cuts. */
   function holds(text, title = "", overrun = false) {
     held.textContent = text;
-    held.title = title;
+    held.title = title ? `${text}\n${title}` : text;
     /* The declared horizon and the observed stall side by side, with the
        crossing marked. */
     held.classList.toggle("over", overrun);

@@ -4,7 +4,7 @@
    decision ever leaks into a class name. */
 
 :root{
-  --wb-top:50px;        /* top bar height */
+  --wb-top:50px;        /* top bar height, on one line */
   --wb-rail:244px;      /* topology column */
   --wb-side:396px;      /* cards + event log column */
   --wb-pad:11px;
@@ -41,14 +41,18 @@ button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-v
 }
 b{font-weight:700}
 
-.app{display:grid;grid-template-rows:var(--wb-top) minmax(0,1fr);height:100dvh;min-width:960px}
+.app{
+  display:grid;grid-template-columns:minmax(0,1fr);
+  grid-template-rows:minmax(var(--wb-top),auto) minmax(0,1fr);height:100dvh;min-width:960px
+}
 
 /* ---------------- top bar ---------------- */
+/* Groups go to the next line whole; nothing inside one breaks. */
 .top{
-  display:flex;align-items:center;gap:14px;padding:0 14px;
+  display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:6px 14px;white-space:nowrap;
   background:var(--panel);border-bottom:1px solid var(--line);
 }
-.brand{display:flex;align-items:baseline;gap:8px;white-space:nowrap}
+.brand{display:flex;align-items:baseline;gap:8px}
 /* The one size outside the scale: a wordmark is not text on the page. */
 .brand .nv{font-weight:750;letter-spacing:.14em;font-size:13.5px}
 .brand .nv i{color:var(--hyp);font-style:normal}
@@ -103,7 +107,7 @@ b{font-weight:700}
 @keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
 
 .clock{
-  font-family:var(--mono);font-size:var(--fs-title);color:var(--hyp);
+  margin:0 7px;font-family:var(--mono);font-size:var(--fs-title);color:var(--hyp);
   min-width:66px;text-align:right;font-variant-numeric:tabular-nums
 }
 
@@ -177,7 +181,7 @@ b{font-weight:700}
 .view.folded{height:auto}
 .view.folded>.board{display:none}
 .view-h{
-  display:flex;align-items:center;gap:12px;flex:none;min-height:36px;
+  display:flex;flex-wrap:wrap;align-items:center;gap:5px 12px;flex:none;min-height:36px;white-space:nowrap;
   padding:5px var(--wb-pad);border-bottom:1px solid var(--line);background:var(--panel)
 }
 .view-title{display:flex;flex-direction:column;gap:1px;min-width:80px}
@@ -194,13 +198,14 @@ b{font-weight:700}
 .vtab[aria-selected="true"]{
   color:var(--hyp);border-color:var(--line2);background:var(--panel);font-weight:700
 }
-.legend{display:flex;align-items:center;gap:5px;margin-left:auto}
+.legend{display:flex;flex:1 0 auto;justify-content:flex-end;align-items:center;gap:5px}
+.view-h .mini{margin-left:auto} /* at the right end on a line of its own too */
 .legend-label{
   margin-right:3px;font-size:var(--fs-label);letter-spacing:.1em;color:var(--ink3);font-weight:700
 }
 .lg{
   display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border:1px solid var(--line);
-  border-radius:5px;font-size:var(--fs-label);color:var(--ink3);white-space:nowrap
+  border-radius:5px;font-size:var(--fs-label);color:var(--ink3)
 }
 .lg b{color:var(--ink2);font-family:var(--mono)}
 .lg i{width:12px;height:0;border-top:2px solid var(--ink2);display:inline-block}
@@ -224,13 +229,18 @@ b{font-weight:700}
 .tl.folded>.tl-c{display:none}
 .tl-h{
   display:flex;align-items:center;gap:8px;flex:none;min-height:22px;
-  padding:2px var(--wb-pad)
+  padding:2px var(--wb-pad);white-space:nowrap
 }
 .tl-title{
   font-size:var(--fs-label);letter-spacing:.12em;text-transform:uppercase;
   color:var(--ink3);font-weight:700
 }
-.tl-note{font-family:var(--mono);font-size:var(--fs-label);color:var(--ink3)}
+/* The strip's height is fixed, so the two lines of words give way here
+   rather than wrap; the tip of the first holds the whole of it. */
+.tl-note{
+  min-width:0;overflow:hidden;text-overflow:ellipsis;
+  font-family:var(--mono);font-size:var(--fs-label);color:var(--ink3)
+}
 /* The run has already gone longer without draining than the rings can
    cover. Not a warning about the future — a thing that happened. */
 .tl-note.over{color:var(--warn)}
@@ -241,7 +251,7 @@ b{font-weight:700}
 .tab.moved{border-color:var(--warn)}
 
 .tl-sel{
-  flex:1;min-width:0;margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  flex:1 1 auto;min-width:0;margin-left:8px;overflow:hidden;text-overflow:ellipsis;
   font-family:var(--mono);font-size:var(--fs-label);color:var(--ink2);text-align:right
 }
 .tl[data-follow="off"] #tl-follow{opacity:.45}
