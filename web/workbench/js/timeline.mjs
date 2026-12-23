@@ -68,6 +68,7 @@ export function createTimeline({
   let chosen = null; /* {from,to,cols} for an explicit window */
   let dense = null; /* that window too busy to enumerate: {from,to,hist} */
   let follow = true;
+  let recorded = false; /* a recording: all of it is here already, and no tail grows */
   let view = null; /* {from,to} being drawn; null means "the tail" */
   let painting = false;
   let pending = 0; /* ts already asked for, so a slow answer is not re-asked */
@@ -82,6 +83,11 @@ export function createTimeline({
 
   function setLimits(limits) {
     if (limits && limits.buckets) ceiling = limits.buckets;
+  }
+
+  function setState({ phase }) {
+    recorded = phase === "replay";
+    followButton.disabled = recorded;
   }
 
   /* How many cores to split a span lane across. The board publishes the
@@ -256,7 +262,12 @@ export function createTimeline({
   }
 
   function tick() {
-    if (!follow || !span || !span.n) return;
+    if (!span || !span.n) return;
+    if (recorded) {
+      showAll();
+      return;
+    }
+    if (!follow) return;
     /* From the present when nothing is held: asking from the history's start
        asks for the whole run, which always comes back as density. */
     const from = held_count() ? newest() + 1 : span.to;
@@ -844,18 +855,19 @@ export function createTimeline({
     act();
   });
 
-  /* Everything the bridge still holds — the widest honest view, and not
-     "the whole run", which stopped existing at the horizon. Following
-     ends here by definition: this window has a fixed left edge. The
-     follow button is how a reader comes back to the present. */
-  canvas.addEventListener("dblclick", () => {
+  /* Everything the bridge holds: a recording whole, or what a live run has
+     left inside the horizon. Following ends here, because this window has a
+     fixed left edge. */
+  function showAll() {
     if (!span || !span.n) return;
     marked = null;
     view = { from: span.from, to: span.to };
     setFollow(false);
     request({ op: "window", from: view.from, to: view.to, buckets: ceiling });
     draw();
-  });
+  }
+
+  canvas.addEventListener("dblclick", showAll);
 
   /* ---------------- chrome ---------------- */
 
@@ -872,5 +884,5 @@ export function createTimeline({
 
   new ResizeObserver(() => draw()).observe(canvas);
 
-  return { setCatalogue, setLimits, setBoard, note, apply, newRun, draw, tour };
+  return { setCatalogue, setLimits, setBoard, setState, note, apply, newRun, draw, tour };
 }

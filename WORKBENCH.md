@@ -487,7 +487,10 @@ history in painted pixels would lose it at the first resize and — since
 following asks only for the tail — never get it back.
 
 Drag narrows and stops following, double-click widens to everything the
-bridge holds, and the follow button returns to the present. Clicking a
+bridge holds, and the follow button returns to the present. A replay opens
+on everything it holds and has no present to follow, so that button stands
+down; a recording with more records than the strip may ask for opens as
+density, and dragging narrows it to the records themselves. Clicking a
 mark names the record and lights its path on the board; shift-clicking a
 second gives the gap between them. A picked mark offers **여기서 멈추기**,
 which is where one catalogue for two consumers is repaid: the moment

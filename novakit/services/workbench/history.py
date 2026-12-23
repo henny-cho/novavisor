@@ -41,23 +41,31 @@ class Span:
 
 
 class History:
-    """Drained records in time order, in one fixed allocation, so a window is found by bisection.
+    """Drained records in time order, in one allocation only `adopt()` replaces, so a window is found by bisection.
 
     `append()` enforces the order: each batch is sorted, but the boundary between two can step backwards.
     """
 
     def __init__(self, capacity: int = DEFAULT_CAPACITY):
+        self._allocate(capacity)
+        # The clock the timestamps are in, learned when a reader attaches
+        # and reads the region header. Published with the span.
+        self.freq_hz = 0
+
+    def _allocate(self, capacity: int) -> None:
         if capacity < 1:
             raise ValueError("history capacity must be at least one record")
         self.capacity = capacity
         self._bytes = bytearray(capacity * trace.REC_SIZE)
-        # The clock the timestamps are in, learned when a reader attaches
-        # and reads the region header. Published with the span.
-        self.freq_hz = 0
         # Total ever appended. The live window is the last `capacity` of
         # them, so "how much was forgotten" is arithmetic rather than a
         # counter that could drift from the buffer it describes.
         self._head = 0
+
+    def adopt(self, records: list[trace.Record]) -> None:
+        """Hold a finished run whole: sized to it, so none of it is past the horizon."""
+        self._allocate(max(1, len(records)))
+        self.append(records)
 
     def reset(self) -> None:
         """Start a new run's epoch: empty the history and forget its clock, keeping the allocation."""

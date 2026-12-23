@@ -53,7 +53,7 @@ export function createSession({ views, ask }) {
   const {
     header, readout, terminal, events, cards, board, panels, memory, timeline, topology, stepper, drive,
   } = views;
-  const controls = [topology, stepper, terminal, drive];
+  const controls = [topology, stepper, terminal, drive, timeline];
   /* Everything whose content is one run's: each starts over with the next. */
   const runViews = [terminal, cards, board, panels, memory, timeline, readout, stepper, drive];
   const batched = [terminal, events, panels, board, cards, memory];

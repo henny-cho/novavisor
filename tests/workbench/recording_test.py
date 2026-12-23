@@ -490,26 +490,39 @@ class IdentityTest(Recorded):
                    "events": ["trap"]}
         self.assertEqual(self.answer(live, request), self.answer(replayed, request))
 
-    def test_replay_restamping_does_not_claim_an_old_reply(self):
+    def test_what_one_page_was_answered_is_no_part_of_the_run(self):
+        """Given to a replay's page, an old window lands on the strip as the newest records, and a refusal reads
+        as the run's own trouble."""
         recorder = self.recorder({"freq_hz": 1})
-        recorder.frame({
-            "seq": 1,
-            "topic": "trace",
-            "kind": "snapshot",
-            "ts": 5,
-            "src": "T",
-            "data": {"window": {}},
-            "reply_to": "past:1",
-        })
+        recorder.frame({"seq": 1, "topic": "sched.cpu", "kind": "snapshot", "ts": 4, "src": "S", "data": {"values": []}})
+        recorder.frame({"seq": 2, "topic": "trace", "kind": "snapshot", "ts": 5, "src": "T", "reply_to": "past:1",
+                        "data": {"window": {}}})
+        recorder.frame({"seq": 3, "topic": "life", "kind": "event", "ts": 6, "src": "bridge", "reply_to": "past:2",
+                        "data": {"event": "uplink-rejected", "reason": "past"}})
         recorder.close()
 
+        loaded = recording.load(self.directory)
+        self.assertEqual(list(loaded.at(1 << 40)), ["sched.cpu"])
+        self.assertEqual(loaded.topics, ("sched.cpu",))
         bridge = support.bridge(ui_root=self.ui)
+        bridge.load_replay(loaded)
+        self.assertEqual([frame["topic"] for frame in bridge._connect_payload()], ["topo", "sched.cpu"])
+
+    def test_a_replay_holds_the_whole_run_whatever_the_recording_bridge_had_let_go_of(self):
+        written = records(600, first=1_000)
+        recorder = self.recorder({"freq_hz": 1})
+        recorder.drained(written)
+        for ts, span in ((5, {"from": 1_000, "to": 1_200, "n": 200}), (9, {"from": 1_400, "to": 1_599, "n": 200})):
+            recorder.frame({"seq": ts, "topic": "trace", "kind": "event", "ts": ts, "src": "T",
+                            "data": {"span": span, "budget": {"overrun": False}}})
+        recorder.close()
+
+        bridge = support.bridge(ui_root=self.ui, trace_history=200)
         bridge.load_replay(recording.load(self.directory))
-        trace_frames = [
-            frame for frame in bridge._connect_payload() if frame["topic"] == "trace"
-        ]
-        self.assertEqual(len(trace_frames), 1)
-        self.assertNotIn("reply_to", trace_frames[0])
+        first, last = [frame["data"] for frame in bridge._connect_payload() if frame["topic"] == "trace"]
+        self.assertEqual(first["span"]["n"], 200, "the summaries before the last are the run's own account")
+        self.assertEqual(last["span"], {"from": 1_000, "to": 1_599, "n": 600, "full": False, "freq_hz": 1})
+        self.assertEqual(last["budget"], {"overrun": False})
 
     def test_opening_a_replay_does_not_report_the_bridge_falling_behind(self):
         """Opening a replay sheds no frames and publishes no `frames-dropped`.
@@ -796,15 +809,6 @@ class SeekTest(unittest.TestCase):
         rec = recording.Recording(directory=Path("."), meta={}, frames=frames)
         self.assertNotIn("topo", rec.at(1 << 40))
         self.assertEqual(rec.topics, ())
-
-    def test_an_answer_one_page_was_given_is_not_a_reading(self):
-        """Sought back to as one, a window somebody once asked for lands on the strip as the newest records."""
-        frames = self.stream(1)
-        frames.append({"seq": 9, "topic": "trace", "kind": "snapshot", "ts": 5, "src": "T",
-                       "reply_to": "wb:1", "data": {"window": {"from": 0, "to": 9}}})
-        rec = recording.Recording(directory=Path("."), meta={}, frames=frames)
-        self.assertEqual(list(rec.at(1 << 40)), ["sched.cpu"])
-        self.assertEqual(rec.topics, ("sched.cpu",))
 
     def test_a_record_is_placed_at_the_drain_that_took_it_in(self):
         """Two clocks. Records carry the machine's, frames the bridge's,

@@ -255,6 +255,18 @@ describe("workbench page", () => {
     assert.deepEqual([on("tl-play"), on("tl-follow")], [false, true]);
   });
 
+  it("opens a recording on all of it", async () => {
+    const waiting = [];
+    mock.method(globalThis, "setTimeout", (act) => waiting.push(act));
+    const { bridge, ref } = await page({ phase: "replay", run_id: 3 });
+    bridge.says("life", running(3));
+    bridge.says("trace", { span: { n: 7, from: 1, to: 9, freq_hz: 1000 } });
+    for (const act of waiting.splice(0)) act();
+    const asked = bridge.sent.filter(({ topic }) => topic === "trace").map(({ data }) => data);
+    assert.deepEqual(asked, [{ op: "window", from: 1, to: 9, buckets: 64 }]);
+    assert.equal(ref("tl-follow").disabled, true);
+  });
+
   it("returns every view to the moment a replay is pointed at", async () => {
     const memory = { regimes: [{ id: "el2", label: "EL2 S1", role: "self", ground: "live", root: "0x1000" }] };
     const { bridge, ref } = await page({ phase: "replay", run_id: 3, memory });

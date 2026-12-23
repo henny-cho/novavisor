@@ -228,13 +228,17 @@ class Checkpoint:
     topics: dict[str, dict]  # topic -> the frame's data, as last seen
 
 
+def is_answer(frame: dict) -> bool:
+    """Whether a frame answered one page's request: it says what that page asked for, not what the run did."""
+    return "reply_to" in frame
+
+
 def _readings(frame: dict) -> bool:
     """Whether a frame carries a topic's reading.
 
-    The topology is excluded: it is the world, answered from the store. So is an answer: it says what one page
-    asked about, not what the machine read as at that moment.
+    The topology is excluded: it is the world, answered from the store.
     """
-    return frame["kind"] == "snapshot" and frame["topic"] != TOPO and "reply_to" not in frame
+    return frame["kind"] == "snapshot" and frame["topic"] != TOPO and not is_answer(frame)
 
 
 def _topics_of(frames: list[dict]) -> tuple[str, ...]:

@@ -277,6 +277,54 @@ describe("timeline following", () => {
   });
 });
 
+describe("timeline of a recording", () => {
+  /* As a page meets one: the run is entered, the phase is told, and every
+     summary the recording holds arrives at once. */
+  const opened = () => {
+    const kit = harness();
+    kit.timeline.newRun();
+    kit.timeline.setState({ phase: "replay" });
+    for (const to of [2000, 9000]) kit.timeline.note({ span: { from: 1000, to, n: 4, freq_hz: FREQ } });
+    return kit;
+  };
+
+  it("opens on all of it, once, with no present to follow", (t) => {
+    fake(t);
+    const { timeline, asked, chosen, strip, followButton, key } = opened();
+    t.mock.timers.tick(250);
+    assert.deepEqual(asked, [{ op: "window", from: 1000, to: 9000, buckets: 4096 }]);
+    assert.deepEqual([strip.dataset.follow, followButton.disabled], ["off", true]);
+
+    timeline.apply(answer(1000, FOUR, 9000));
+    key("End");
+    assert.equal(chosen.at(-1).record.ts, 1700);
+    key("Home");
+    assert.equal(chosen.at(-1).record.ts, 1000);
+    t.mock.timers.tick(5000);
+    assert.equal(asked.length, 1, "it went on asking for a tail that cannot grow");
+  });
+
+  it("opens on all of it even for a reader who was already at the keys", (t) => {
+    fake(t);
+    const { asked, key } = opened();
+    key("End");
+    t.mock.timers.tick(250);
+    assert.equal(asked.length, 1);
+  });
+
+  it("gives the present back to a machine that runs", (t) => {
+    fake(t);
+    const { timeline, asked, followButton } = opened();
+    t.mock.timers.tick(250);
+    timeline.newRun();
+    timeline.setState({ phase: "running" });
+    timeline.note({ span: { from: 1000, to: 9000, n: 4, freq_hz: FREQ } });
+    t.mock.timers.tick(250);
+    assert.equal(followButton.disabled, false);
+    assert.deepEqual(asked.at(-1), { op: "window", from: 9000, to: 9000, buckets: 4096 });
+  });
+});
+
 describe("timeline tour", () => {
   it("is a filtered window walked by the one cursor", (t) => {
     fake(t);

@@ -158,17 +158,25 @@ class Bridge:
         # Nothing in a replay reads a region header, so the clock the
         # timestamps are in comes from the meta.
         self._history.freq_hz = int(rec.meta.get("freq_hz", 0))
-        self._history.append(rec.records)
+        self._history.adopt(rec.records)
         # Adopt the recording's world (catalogue, board map, request limits) from its
         # last topology frame: a run republishes it as what it can witness changes.
         for frame in reversed(rec.frames):
             if frame["topic"] == Topic.TOPO.value:
                 self.store.adopt_topology(frame["data"])
                 break
-        # Numbered once, so a client that reconnects recognises what it already has.
+        # Numbered once, so a client that reconnects recognises what it already has. A page asks for its own answers.
         self._replay_frames = [
-            self.store.number(frame) for frame in rec.frames if frame["topic"] != Topic.TOPO.value
+            self.store.number(frame)
+            for frame in rec.frames
+            if frame["topic"] != Topic.TOPO.value and not recording.is_answer(frame)
         ]
+        # A summary's span says what may be asked for. The recorded ones name what the recording bridge still
+        # held, so the last, which is the one a page keeps, names what this bridge does.
+        for frame in reversed(self._replay_frames):
+            if frame["topic"] == Topic.TRACE.value and frame["kind"] == Kind.EVENT.value:
+                frame["data"] = frame["data"] | {"span": self._history.span().as_dict()}
+                break
 
     async def open(self, host: str, port: int) -> None:
         websocket_server, headers_type, response_type, _ = _require_websockets()
