@@ -235,7 +235,7 @@ def _unopened(run: recording.Recording) -> list[trace.Record]:
         for record in run.records
         if (entry := events.BY_CODE.get(record.code)) is not None
         and entry.span
-        and not 0 < record.b <= entry.span_end(record)
+        and ((start := entry.span_start(record)) is None or start > entry.span_end(record))
     ]
 
 

@@ -312,6 +312,13 @@ class StopCatalogueTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             events.Event("x", "sym", fields=("slot", "vintid|lr", ""), group="vintid|lr")
 
+    def test_an_empty_value_belongs_to_a_field_read_as_a_number(self):
+        """A name that is not there would surface at the first record decoded, and one spelled in hex would
+        compare text with a number and never match."""
+        for fields, hexed in ((("slot", "since", "prev"), ("prev",)), (("slot", "since", ""), ())):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                events.Event("x", "sym", fields=fields, hex=hexed, empty={"prev": 1})
+
     def test_a_span_ends_at_its_stamp_or_at_a_word_it_holds(self):
         for event in events.EVENTS:
             with self.subTest(event=event.id):

@@ -157,9 +157,8 @@ class DrainTest(unittest.TestCase):
 
         records = reader.drain()
         self.assertEqual(len(records), 1)
-        self.assertEqual(records[0].event, "vgic.bind")
-        self.assertEqual(records[0].edge, "post")
         decoded = trace.decode(records[0])
+        self.assertEqual(decoded["event"], "vgic.bind")
         # The firmware packs both INTIDs into one word, physical high;
         # unpacking here keeps that a detail of the EL2-to-bridge wire.
         self.assertEqual(decoded["vintid"], 37)
@@ -698,7 +697,7 @@ class DecodeTest(unittest.TestCase):
         it the width would be the whole uptime."""
         record = trace.Record(ts=self.TS, code=events.BY_ID["timer.late"].code, cpu=0,
                               a=1, b=0, c=0)
-        self.assertEqual(trace.decode(record)["ticks"], 0)
+        self.assertIsNone(trace.decode(record)["ticks"])
 
     def test_a_span_still_reads_the_words_that_are_not_its_endpoints(self):
         """Only the two counter words become the width. A third word
@@ -711,6 +710,12 @@ class DecodeTest(unittest.TestCase):
                          {"event": "vm.lifecycle", "cpu": 0, "ts": self.TS,
                           "ticks": self.TS - self.B, "vm": 1, "outcome": "started",
                           "generation": 3})
+
+    def test_a_core_that_stood_empty_names_no_outgoing_vcpu(self):
+        """The firmware's marker is a number no browser holds exactly, and names nothing."""
+        record = trace.Record(ts=self.TS, code=events.BY_ID["sched.switch"].code, cpu=0,
+                              a=1, b=self.B, c=0xFFFF_FFFF_FFFF_FFFF)
+        self.assertIsNone(trace.decode(record)["prev"])
 
     def test_a_timer_is_named_by_the_image_that_holds_it(self):
         """The record carries the timer's address; the image's own table

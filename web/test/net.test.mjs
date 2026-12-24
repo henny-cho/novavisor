@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { connect, createReceiver } from "../workbench/js/net.mjs";
+import { connect, createReceiver, PROTOCOL_VERSION } from "../workbench/js/net.mjs";
 
 class FakeSocket {
   static OPEN = 1;
@@ -28,7 +28,7 @@ class FakeSocket {
 }
 
 const frame = (seq, topic, replyTo, data = {}) => ({
-  v: 6,
+  v: PROTOCOL_VERSION,
   seq,
   topic,
   kind: "snapshot",
@@ -82,6 +82,11 @@ describe("workbench request ownership", () => {
     assert.equal(socket.sent.length, 2);
     assert.deepEqual(socket.sent[1].data, { from: 3 });
     assert.equal(delivered.length, 1);
+
+    /* What a mark says and what the strip draws are asked side by side. */
+    wire.ask("records", { from: 9 });
+    assert.deepEqual(socket.sent[2].data, { from: 9 });
+    assert.equal(socket.sent.length, 3, "the strip's question still waits for its own answer");
   });
 
   it("hands over an answer or a refusal with the very question it ends", (t) => {
@@ -164,8 +169,8 @@ describe("workbench receiver faults", () => {
     receiver.opened();
 
     receiver.ingest(JSON.stringify([
-      { v: 6, topic: "trace", data: {} },
-      { ...frame(1, "trace", undefined), v: 5 },
+      { v: PROTOCOL_VERSION, topic: "trace", data: {} },
+      { ...frame(1, "trace", undefined), v: PROTOCOL_VERSION - 1 },
       frame(2, "trace", undefined),
     ]));
 
@@ -211,7 +216,7 @@ describe("workbench receiver faults", () => {
     return { said, receive: (...frames) => receiver.ingest(JSON.stringify(frames)) };
   };
   const opening = (asOf, bridge = "one") => ({
-    v: 6, as_of: asOf, topic: "topo", kind: "snapshot", ts: 0, src: "bridge", data: { bridge },
+    v: PROTOCOL_VERSION, as_of: asOf, topic: "topo", kind: "snapshot", ts: 0, src: "bridge", data: { bridge },
   });
 
   it("counts a hole in the broadcast, from where the opening frame says it stands", () => {

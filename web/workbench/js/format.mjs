@@ -65,7 +65,7 @@ export function enumName(taxonomy, family, value) {
 }
 
 /* A soft timer's address as the image names its holder; one it does not name stays an address. */
-export function timerName(timers, address) {
+function timerName(timers, address) {
   const key = `0x${Number(address).toString(16)}`;
   return timers?.[key] || key;
 }

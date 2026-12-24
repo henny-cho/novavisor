@@ -316,8 +316,9 @@ with the three terms in ms in the tooltip, because a 664 ms stall that is
 99% self CPU is a fact about the instrument rather than about the machine.
 
 The wire still carries counts per path and the last event of each,
-~650 bytes per window, plus the span. The records are asked for — by
-the timeline strip and by a terminal, from the same history:
+~650 bytes per window, plus the span. The rest is asked for, from the same
+history: the strip asks for what it draws, and a picked mark and a terminal
+ask what the records say, decoded once by the bridge:
 
 ```console
 $ ./nova workbench trace --since 0.05
@@ -551,7 +552,7 @@ Every frame is one envelope; a WebSocket message is a **batch** (JSON array)
 flushed every 50 ms:
 
 ```json
-{"v": 6, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
+{"v": 7, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
  "ts": 3417000000, "src": "S", "data": {"values": [...]}}
 ```
 
@@ -589,9 +590,9 @@ flushed every 50 ms:
   rest under `stop`; `armed` (`stops`) is published each time a run lets the
   machine go again, at launch and at every repeat.
 - Structural downlink topics are fixed (`topo, session, console, ev, life,
-  verify, sysreg, trace`); **S-layer topics are plain strings taken from the manifest
-  this run's image answers**, so adding an observation adds a topic without
-  touching the protocol.
+  verify, sysreg, trace, records, probe, cursor`); **S-layer topics are plain
+  strings taken from the manifest this run's image answers**, so adding an
+  observation adds a topic without touching the protocol.
 - Every panel-consumed snapshot (S topics and `sysreg`) carries its payload
   under `data.values` — one contract for the whole panel drawer — and, where
   the firmware clock is known, `data.ts`: the publisher's stamp for a polled
@@ -603,12 +604,13 @@ flushed every 50 ms:
   (`{"cmd": "stop"|"cont"|"step"|"run"|"abort", ...}` — `run` takes `stops`,
   `repeat` and `period`; `step` takes `count`, bounded by
   `topo.limits.steps`), `cmd` (an op into the firmware's command ring),
-  `probe` (an address to translate), `trace` (a window `from`–`to`: its
-  records up to `limit`, which is `buckets` unless given, else their density
-  in `buckets` columns), and `cursor`
-  (where in a replay the reader is looking). `trace`, `probe` and `cursor`
-  travel both ways: the kind tells a request from a frame sent unasked, and a
-  second topic for asking would say the same word twice.
+  `probe` (an address to translate), `trace` (a window `from`–`to`: when, what
+  and on which core for up to `limit` records, which is `buckets` unless
+  given, else their density in `buckets` columns), `records` (the same stretch
+  as decoded records, or only their count past `limit`), and `cursor`
+  (where in a replay the reader is looking). The last four name their answer
+  too: the kind tells the two apart, and a second topic for asking would say
+  the same word twice.
 - Every uplink carries a `request_id`, and the frame answering it reflects it
   as `reply_to`, so readers sharing one broadcast never consume one another's
   answers. A topic with no handler, or one asking for what the state's `can`
@@ -724,14 +726,15 @@ entry names the symbol a breakpoint lands on, the `code` the firmware writes a
 record under, what the record's three words hold (`fields`, with `x|y` where
 one word carries a packed pair), which of them are addresses (`hex`), which
 word ends the stretch a record covers (`span`), which one a run's totals are
-broken down by (`group`), and the ABI define family that names a coded word
-(`names`). An entry with no symbol is a record kind and not a stop — the two
-that have none say so by omission rather than by a second table.
+broken down by (`group`), the ABI define family that names a coded word
+(`names`), and the value a field holds when it holds nothing (`empty`). An
+entry with no symbol is a record kind and not a stop — the two that have none
+say so by omission rather than by a second table.
 
 **Adding a record kind is that one entry.** `decode()` is derived from the
 spellings rather than branching per event, so nothing downstream has to learn
 a layout: the picker offers it if it has a symbol, the strip gives it a lane
-(a band, if it has a span), the event log names its fields, and a run's seal
+(a band, if it has a span), a picked mark says its fields, and a run's seal
 counts it — broken down by `group` where it has one. Only two irregular words
 are left as branches, mmio's flag word and command's paired vocabularies.
 

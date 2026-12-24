@@ -359,11 +359,12 @@ class Bridge:
     def _handlers(self) -> tuple[Handler, ...]:
         """What a client may send: the topic, what answers it, and what it asks of the session.
 
-        `trace` and `probe` travel both ways; the Kind tells a request from an unasked send.
+        A question and its answer share a topic; the Kind tells them apart.
         """
         return (
             Handler(Topic.UART, self._send_uart, Act.INPUT),
             Handler(Topic.TRACE, self._answer_window, query=True),
+            Handler(Topic.RECORDS, self._answer_records, query=True),
             Handler(Topic.PROBE, self._answer_probe, query=True),
             Handler(Topic.CURSOR, self._answer_cursor, Act.SEEK, query=True),
             Handler(Topic.CMD, self._issue_command, Act.INPUT),
@@ -555,20 +556,9 @@ class Bridge:
         if str(data.get("op", "")) != "window":
             raise QueryRejected(f"unknown op {data.get('op')!r}")
         span = self._history.span()
-        try:
-            first = int(data.get("from", span.first))
-            last = int(data.get("to", span.last))
-            buckets = int(data.get("buckets", DEFAULT_BUCKETS))
-            limit = int(data.get("limit", buckets))
-        except (TypeError, ValueError):
-            raise QueryRejected("window bounds must be integers") from None
-        for name, size in (("buckets", buckets), ("limit", limit)):
-            if not 1 <= size <= MAX_BUCKETS:
-                # Refused rather than clamped: the response arrays are as long as these numbers, and a
-                # caller that asked for a million has misunderstood something worth telling it about.
-                raise QueryRejected(f"{name} must be 1..{MAX_BUCKETS}")
-        if last < first:
-            raise QueryRejected("window ends before it starts")
+        first, last = _stretch(data, span)
+        buckets = _size(data, "buckets", DEFAULT_BUCKETS)
+        limit = _size(data, "limit", buckets)
         wanted = {str(name) for name in data.get("events", [])}
         # Copied here and decoded elsewhere. The copy has to happen where
         # the drain cannot interleave with it; the decode is a hundred
@@ -577,7 +567,6 @@ class Bridge:
             _window_payload,
             self._history.slice(first, last),
             span.as_dict(),
-            self._history.freq_hz,
             first,
             last,
             buckets,
@@ -585,6 +574,16 @@ class Bridge:
             wanted,
         )
         self._publish_reply(request, Topic.TRACE, answer, Src.TRACE)
+
+    async def _answer_records(self, request: Request) -> None:
+        """Answer a stretch as decoded records, oldest first; only their count when more than `limit`."""
+        first, last = _stretch(request.data, self._history.span())
+        limit = _size(request.data, "limit", DEFAULT_BUCKETS)
+        timers = self.store.topology.get("timers", {})
+        answer = await self._answer_off_loop(
+            _records_payload, self._history.slice(first, last), first, last, limit, timers
+        )
+        self._publish_reply(request, Topic.RECORDS, answer, Src.TRACE)
 
     async def _flush_loop(self) -> None:
         while True:
@@ -615,10 +614,42 @@ class Bridge:
                 pass  # the transport is already beyond a clean close
 
 
+def _stretch(data: dict, span: history.Span) -> tuple[int, int]:
+    """The stretch a question is about, all that is held unless it says."""
+    try:
+        first, last = int(data.get("from", span.first)), int(data.get("to", span.last))
+    except (TypeError, ValueError):
+        raise QueryRejected("window bounds must be integers") from None
+    if last < first:
+        raise QueryRejected("window ends before it starts")
+    return first, last
+
+
+def _size(data: dict, name: str, default: int) -> int:
+    """How long an answer may be. Refused rather than clamped: the arrays are as long as this number, and a
+    caller that asked for a million has misunderstood something worth telling it about."""
+    try:
+        size = int(data.get(name, default))
+    except (TypeError, ValueError):
+        raise QueryRejected(f"{name} must be an integer") from None
+    if not 1 <= size <= MAX_BUCKETS:
+        raise QueryRejected(f"{name} must be 1..{MAX_BUCKETS}")
+    return size
+
+
+def _records_payload(packed: bytes, first: int, last: int, limit: int, timers: dict[str, str]) -> dict:
+    """Decode copied records, naming timers from the topology's table, whose addresses are spelled in hex."""
+    count = len(packed) // trace.REC_SIZE
+    payload = {"window": {"from": first, "to": last, "n": count}}
+    if count <= limit:
+        named = {int(address, 16): label for address, label in timers.items()}
+        payload["records"] = [trace.decode(record, named) for record in trace.unpack_all(packed)]
+    return payload
+
+
 def _window_payload(
     packed: bytes,
     span: dict,
-    freq_hz: int,
     first: int,
     last: int,
     buckets: int,
@@ -628,12 +659,7 @@ def _window_payload(
     """Turn copied records into a window answer: the records as `cols` when there are at most `limit`, else a
     per-event density `hist` over the whole window."""
     count, hist, cols = trace.window(packed, first, last, buckets, limit, wanted)
-    payload = {
-        # `freq_hz` is the history's, not the reader's that filled it:
-        # a replay has no reader.
-        "window": {"from": first, "to": last, "n": count, "freq_hz": freq_hz},
-        "span": span,
-    }
+    payload = {"window": {"from": first, "to": last, "n": count}, "span": span}
     if cols is None:
         payload["hist"] = hist
     else:

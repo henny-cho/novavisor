@@ -20,6 +20,7 @@ _CODES = abi.read_define_family(abi.TRACE_RING, "NOVA_TRACE_EV_")
 # continuation: the list above is "what the firmware emits", and this
 # one inside it would read as a hook nobody implemented.
 _HOST_CODES = abi.read_define_family(abi.TRACE_RING, "NOVA_TRACE_HOST_EV_")
+_NO_VCPU = abi.read_defines(abi.TRACE_RING, ["NOVA_TRACE_NO_VCPU"])["NOVA_TRACE_NO_VCPU"]
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,8 @@ class Event:
     # The field holding a soft timer's address, which decode() names from
     # the image's timer table: the image says who owns which timer.
     timer: str = ""
+    # For a field that may hold nothing, the value the firmware writes for that: decode() reports null.
+    empty: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.edge and self.layer:
@@ -86,6 +89,9 @@ class Event:
                     f"{self.id}: names {name!r}, which is neither a field nor half of "
                     f"a packed one {self.fields}"
                 )
+        for name in self.empty:
+            if name not in halves or name in self.hex:
+                raise ValueError(f"{self.id}: empty names {name!r}, which is no plain value among {self.fields}")
         if not self.group:
             return
         if self.group not in self.fields:
@@ -98,8 +104,12 @@ class Event:
                 "count packings rather than values; unpacking belongs in decode()"
             )
 
+    def span_start(self, record) -> int | None:
+        """When the stretch this record covers began, None when it opened before anything was recorded."""
+        return record.b or None
+
     def span_end(self, record) -> int:
-        """When the stretch this record covers ended; its start is `b`.
+        """When the stretch this record covers ended.
 
         Every reader of a span asks here, so an end that is not the
         stamp is this entry's business rather than each reader's.
@@ -163,7 +173,7 @@ EVENTS: tuple[Event, ...] = (
     # start like every other: enter_cpu stamps it on the first entry.
     Event("sched.switch", "nova::vcpu::(anonymous)::switch_to", "", ("", "next"),
           "vCPU 전환", layer=Layer.EL2, code=_CODES["NOVA_TRACE_EV_SCHED_SWITCH"],
-          fields=("next", "since", "prev"), span="ts"),
+          fields=("next", "since", "prev"), span="ts", empty={"prev": _NO_VCPU}),
     # Moments EL2 records itself rather than ones read off console text or
     # a snapshot delta. Each sits on the normal path, not on an error
     # branch: an edge whose evidence only appears when something breaks
@@ -300,18 +310,12 @@ def catalogue(symbols) -> list[dict]:
             # Column-encoded records carry the firmware's number, so the
             # UI needs the same mapping the ring writer used.
             "code": event.code,
-            # What the record's three words hold, for a reader who
-            # clicks a mark. Named here so the UI never learns a layout
-            # the bridge already knows.
-            "fields": list(event.fields),
-            # Whether this image can be stopped here, and where its records'
-            # stretch ends when they cover one. The UI builds a picker
-            # and a lane from one list, and these are what let it do
-            # both without a copy of the catalogue's exceptions.
+            # Whether this image can be stopped here, and whether its records
+            # cover a stretch. The UI builds a picker and a lane from one
+            # list, and these are what let it do both without a copy of the
+            # catalogue's exceptions.
             "stop": carries(symbols, event),
-            "span": event.span,
-            # The word that holds a soft timer's address, named from the topology's `timers`.
-            "timer": event.timer,
+            "span": bool(event.span),
         }
         for event in EVENTS
     ]

@@ -146,16 +146,6 @@ class Record:
     b: int
     c: int
 
-    @property
-    def event(self) -> str:
-        entry = events.BY_CODE.get(self.code)
-        return entry.id if entry else ""
-
-    @property
-    def edge(self) -> str:
-        entry = events.BY_CODE.get(self.code)
-        return entry.edge if entry else ""
-
 
 def pack_into(buffer, offset: int, record: Record) -> None:
     """Write a record back in the firmware's own layout, the form every holder of many records keeps."""
@@ -664,11 +654,10 @@ class RunLedger:
             key = key_of(record)
             self._events[key] += 1
             entry = _SPANS.get(record.code)
-            # One span record is one sample of what it covered. A start
-            # of zero opened before anything was recorded, so it has no
-            # width to sample — the same reading decode() takes.
-            if entry is not None and record.b:
-                self._samples.setdefault(key, []).append(entry.span_end(record) - record.b)
+            # One span record is one sample of what it covered, if anyone saw it begin.
+            start = entry.span_start(record) if entry else None
+            if start is not None:
+                self._samples.setdefault(key, []).append(entry.span_end(record) - start)
 
     @property
     def sealed(self) -> RunTotals | None:
@@ -802,7 +791,9 @@ def window(
 ) -> tuple[int, dict[str, list[int]], dict[str, list[int]] | None]:
     """Count, chart and conditionally keep one packed window: `(count, density, columns or None)`.
 
-    The columns are dropped once the count exceeds `limit`; the density counts every record in `buckets`.
+    The columns are what a mark is drawn from: when, what, which core, and for a record that covers a stretch
+    its two ends, a `start` of None being one nobody recorded. They are dropped once the count exceeds `limit`;
+    the density counts every record in `buckets`.
     """
     span = max(1, last - first + 1)
     hist: dict[str, list[int]] = {}
@@ -810,9 +801,8 @@ def window(
         "ts": [],
         "code": [],
         "cpu": [],
-        "a": [],
-        "b": [],
-        "c": [],
+        "start": [],
+        "end": [],
     }
     count = 0
     for ts, code, cpu, a, b, c in _RECORD.iter_unpack(packed):
@@ -834,17 +824,20 @@ def window(
         cols["ts"].append(ts - first)
         cols["code"].append(code)
         cols["cpu"].append(cpu)
-        cols["a"].append(a)
-        cols["b"].append(b)
-        cols["c"].append(c)
+        start = end = None
+        if entry is not None and entry.span:
+            record = Record(ts, code, cpu, a, b, c)
+            start, end = entry.span_start(record), entry.span_end(record)
+        cols["start"].append(None if start is None else start - first)
+        cols["end"].append(None if end is None else end - first)
     return count, hist, cols
 
 
 def decode(record: Record, timers: dict[int, str] | None = None) -> dict:
     """Return a record as its event with named arguments, spelled by the catalogue's fields.
 
-    `x|y` splits at the ABI pair shift, a span reports `ticks`, a name family gives the member's name,
-    and a timer address is named from `timers`.
+    `x|y` splits at the ABI pair shift, a span reports `ticks` (None when nobody saw it begin), a name family
+    gives the member's name, a field holding nothing is None, and a timer address is named from `timers`.
     """
     entry = events.BY_CODE.get(record.code)
     out: dict = {"event": entry.id if entry else str(record.code), "cpu": record.cpu, "ts": record.ts}
@@ -863,11 +856,11 @@ def decode(record: Record, timers: dict[int, str] | None = None) -> dict:
     words = list(zip((record.a, record.b, record.c), entry.fields, strict=True))
     if entry.span:
         # The width, not the endpoints: both are raw counter values no
-        # reader can use. A start of zero opened before anything was
-        # recorded, so it has no width. Any other word decodes as usual.
+        # reader can use. Any other word decodes as usual.
         ends = {1} if entry.span == "ts" else {1, entry.fields.index(entry.span)}
         words = [word for index, word in enumerate(words) if index not in ends]
-        out["ticks"] = entry.span_end(record) - record.b if record.b else 0
+        start = entry.span_start(record)
+        out["ticks"] = None if start is None else entry.span_end(record) - start
     if entry.id == "mmio":
         # The access is a flag word rather than a value: width in the low
         # byte, direction in the bit above it. The other two words are regular.
@@ -884,6 +877,9 @@ def decode(record: Record, timers: dict[int, str] | None = None) -> dict:
     if entry.timer and timers:
         address = (record.a, record.b, record.c)[entry.fields.index(entry.timer)]
         out[entry.timer] = timers.get(address, out[entry.timer])
+    for name, nothing in entry.empty.items():
+        if out[name] == nothing:
+            out[name] = None
     for name, prefix in entry.names.items():
         # A code becomes the name its family gives it, and an unnamed
         # one stays the number: a build the reader does not know a
@@ -916,30 +912,28 @@ def report(shm_path: Path, ram_base: int, trace_pa: int, region_size: int, limit
         f"cntfrq {geometry.freq_hz}  records {len(records)}  dropped {lost}  "
         f"early {geometry.early}"
     )
-    print_records(records, geometry.freq_hz, limit)
+    print_records([decode(record) for record in records], geometry.freq_hz, limit)
     return 0
 
 
-def print_records(records: list[Record], freq_hz: int, limit: int) -> None:
-    """Ordered records as lines, newest `limit` of them.
+def print_records(records: list[dict], freq_hz: int, limit: int) -> None:
+    """Ordered decoded records as lines, newest `limit` of them.
 
     One printer for both sources. The rings and the bridge's history
     hold the same records at the same width, and two renderings of one
     thing is how they come to disagree about what a run looked like.
     """
-    counts: dict[str, int] = {}
-    for record in records:
-        counts[record.event or str(record.code)] = counts.get(record.event or str(record.code), 0) + 1
+    counts = Counter(record["event"] for record in records)
     if counts:
         print("  " + "  ".join(f"{name}={count}" for name, count in sorted(counts.items())))
     shown = records[-limit:]
-    base = shown[0].ts if shown else 0
+    base = shown[0]["ts"] if shown else 0
     for record in shown:
-        fields = decode(record)
+        fields = dict(record)
         # A field named `ticks` is a duration in the same clock as the
         # stamp, and printed raw it is a counter value nobody can read.
         # One rule rather than a case per event that has one.
-        if "ticks" in fields:
+        if fields.get("ticks") is not None:
             fields["ticks"] = f"{_micros(fields['ticks'], freq_hz)}us"
         detail = " ".join(
             f"{key}={value}" for key, value in fields.items() if key not in ("event", "cpu", "ts")
@@ -947,8 +941,8 @@ def print_records(records: list[Record], freq_hz: int, limit: int) -> None:
         # Relative to the first record shown: absolute counter values say
         # nothing a reader can use, and the frequency is right here.
         print(
-            f"  {_micros(record.ts - base, freq_hz):>10}us "
-            f"cpu{record.cpu} {fields['event']:<13} {detail}"
+            f"  {_micros(record['ts'] - base, freq_hz):>10}us "
+            f"cpu{record['cpu']} {record['event']:<13} {detail}"
         )
 
 

@@ -2,11 +2,13 @@
    over two guests, a boot burst and a drain. A demo's numbers rather than a
    stress test's, so the cost measured is one a real run pays. */
 
+import { PROTOCOL_VERSION } from "../workbench/js/net.mjs";
+
 const US = 1_000;
 let seq = 0;
 
 const frame = (topic, data, kind = "event", src = "B") => ({
-  v: 6,
+  v: PROTOCOL_VERSION,
   seq: (seq += 1),
   ts: seq * US * 1000,
   topic,
@@ -150,14 +152,13 @@ export function traceDrain(records, every = 40) {
     }),
     window: frame("trace", {
       span,
-      window: { from, to: span.to, freq_hz: 1_000_000 },
+      window: { from, to: span.to, n: records },
       cols: {
         ts: Array.from({ length: records }, (_, i) => i * every),
         code: Array.from({ length: records }, (_, i) => (i % 10 ? [1, 2, 3][i % 3] : 7)),
         cpu: Array.from({ length: records }, (_, i) => i % 2),
-        a: Array.from({ length: records }, () => 33),
-        b: Array.from({ length: records }, (_, i) => (i % 10 ? 0 : from + Math.max(0, i - 10) * every)),
-        c: Array.from({ length: records }, () => 0),
+        start: Array.from({ length: records }, (_, i) => (i % 10 ? null : Math.max(0, i - 10) * every)),
+        end: Array.from({ length: records }, (_, i) => (i % 10 ? null : i * every)),
       },
     }, "snapshot"),
   };

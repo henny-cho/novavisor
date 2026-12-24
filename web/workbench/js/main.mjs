@@ -92,6 +92,8 @@ const readout = createReadout({
   held: ref("tl-note"),
   picked: ref("tl-sel"),
   stopButton: ref("tl-stop"),
+  readings,
+  request: (data) => ask("records", data),
   onStop: (event) => session.stopAt(event),
 });
 

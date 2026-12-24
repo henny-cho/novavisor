@@ -77,7 +77,21 @@ class ColumnTest(unittest.TestCase):
         _, _, cols = trace.window(packed(records([1, 2, 3])), 0, 3, 3, 3, set())
         self.assertIsNotNone(cols)
         self.assertEqual({len(values) for values in cols.values()}, {3})
-        self.assertEqual(set(cols), {"ts", "code", "cpu", "a", "b", "c"})
+        self.assertEqual(set(cols), {"ts", "code", "cpu", "start", "end"})
+
+    def test_a_record_that_covers_a_stretch_carries_its_two_ends(self):
+        """The end is the stamp, or the word the catalogue names; a start nobody recorded is None, and so are
+        both ends of an instant."""
+        def ends(event: str, **words) -> tuple:
+            source = trace.Record(ts=150, code=events.BY_ID[event].code, cpu=0, **words)
+            _, _, cols = trace.window(packed([source]), 100, 200, 4, 4, set())
+            return cols["start"][0], cols["end"][0]
+
+        self.assertEqual(ends("sched.switch", a=1, b=120, c=0), (20, 50))
+        self.assertEqual(ends("sched.switch", a=1, b=60, c=0), (-40, 50))
+        self.assertEqual(ends("sched.switch", a=1, b=0, c=0), (None, 50))
+        self.assertEqual(ends("irq.latency", a=1, b=120, c=130), (20, 30))
+        self.assertEqual(ends("trap", a=1, b=120, c=130), (None, None))
 
 
 class PackedWindowTest(unittest.TestCase):
@@ -146,24 +160,24 @@ class ClientOwnershipTest(unittest.TestCase):
             if self.sent:
                 raise TimeoutError
             self.sent = True
-            columns = {"ts": [0], "code": [TRAP], "cpu": [0], "a": [0], "b": [0], "c": [0]}
+            record = {"event": "trap", "cpu": 0, "ts": 0}
             return json.dumps([
                 {
-                    "topic": "trace",
+                    "topic": "records",
                     "kind": "snapshot",
                     "reply_to": "someone-else:1",
-                    "data": {"window": {"from": 0, "n": 99}, "hist": {}},
+                    "data": {"window": {"from": 0, "n": 99}},
                 },
                 {
-                    "topic": "trace",
+                    "topic": "records",
                     "kind": "snapshot",
                     "reply_to": self.request_id,
-                    "data": {"window": {"from": 0, "n": 1}, "cols": columns},
+                    "data": {"window": {"from": 0, "n": 1}, "records": [record]},
                 },
             ])
 
     def test_the_terminal_client_consumes_only_its_answer(self):
-        records_, dense = client._window(self.Socket(), 0, 10, 10, client._RequestIds())
+        records_, dense = client._records(self.Socket(), 0, 10, 10, client._RequestIds())
 
         self.assertEqual(len(records_), 1)
         self.assertEqual(dense, 0)
@@ -265,6 +279,40 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
             with self.subTest(name=name):
                 self.assertIn(name, await self.rejection(self.bridge(), **{name: 10**6}))
 
+    async def records(self, bridge, **request) -> list[dict]:
+        support.ask(bridge, json.dumps({"topic": "records", "data": request, "request_id": "records:1"}))
+        await bridge.settled()
+        return [frame for frame in bridge.store.drain() if frame.get("reply_to") == "records:1"]
+
+    async def test_a_stretch_is_answered_as_what_its_records_say(self):
+        """Decoded where the terminal's are, so a page needs no layout; a timer goes by the image's name for it."""
+        bridge = self.bridge(stamps=[])
+        late = events.BY_ID["timer.late"].code
+        bridge._history.append([
+            trace.Record(ts=10, code=TRAP, cpu=1, a=0x24, b=0x9200_0046, c=0xFFFF_8000_1234_5678),
+            trace.Record(ts=10, code=late, cpu=0, a=0, b=4, c=0x4008_0040),
+            trace.Record(ts=11, code=TRAP, cpu=0, a=0, b=0, c=0),
+        ])
+        bridge.store.set_topology(bridge.store.topology | {"timers": {"0x40080040": "g_slice[1]"}})
+        bridge.store.drain()
+        [frame] = await self.records(bridge, **{"from": 10, "to": 10})
+        self.assertEqual((frame["topic"], frame["src"]), ("records", "T"))
+        self.assertEqual(frame["data"], {
+            "window": {"from": 10, "to": 10, "n": 2},
+            "records": [
+                {"event": "trap", "cpu": 1, "ts": 10, "ec": 0x24, "esr": "0x92000046", "far": "0xffff800012345678"},
+                {"event": "timer.late", "cpu": 0, "ts": 10, "ticks": 6, "timer": "g_slice[1]"},
+            ],
+        })
+
+    async def test_more_records_than_asked_for_are_counted_and_not_sent(self):
+        [frame] = await self.records(self.bridge(), **{"from": 0, "to": 99, "limit": 99})
+        self.assertEqual(frame["data"], {"window": {"from": 0, "to": 99, "n": 100}})
+        for request in ({"limit": 0}, {"limit": "x"}, {"from": 9, "to": 1}):
+            with self.subTest(request=request):
+                [frame] = await self.records(self.bridge(), **request)
+                self.assertEqual(frame["data"]["event"], "uplink-rejected")
+
     async def test_a_backwards_window_is_refused(self):
         self.assertIn(
             "ends before", await self.rejection(self.bridge(), **{"from": 50, "to": 10})
@@ -301,7 +349,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         calls = []
         lock = threading.Lock()
 
-        def build(_packed, _span, _freq, first, last, _buckets, _limit, _wanted):
+        def build(_packed, _span, first, last, _buckets, _limit, _wanted):
             nonlocal active, peak
             with lock:
                 active += 1
@@ -343,7 +391,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         slow, fast = object(), object()
         bridge._connections.update((slow, fast))
 
-        def build(_packed, _span, _freq, first, last, _buckets, _limit, _wanted):
+        def build(_packed, _span, first, last, _buckets, _limit, _wanted):
             time.sleep(0.03 if first == 1 else 0.005)
             return {"window": {"from": first, "to": last, "n": 0}, "cols": {}}
 

@@ -380,6 +380,9 @@ export function createSession({ views, readings, ask }) {
         if (frame.kind === "snapshot") timeline.apply(data, asked);
         else onTraced(frame.ts, data);
         break;
+      case "records":
+        readout.answer(data, asked, world.taxonomy);
+        break;
       case "probe":
         memory.answer(data);
         break;
@@ -429,7 +432,7 @@ export function createSession({ views, readings, ask }) {
       return;
     }
     const { record } = choice;
-    readout.record(choice, world.timers);
+    readout.record(choice);
     if (record.edge) board.focusPath(record.edge);
     /* The drawer's readings against the moment just picked: both are
        counter values, so the comparison is the machine's own. */

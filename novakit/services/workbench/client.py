@@ -63,7 +63,7 @@ def tail(port: int, seconds: float, limit: int, forever: bool) -> int:
                 if first <= span["to"]:
                     records = _narrow(socket, first, span["to"], limit, ceiling, ids)
                     if records:
-                        newest = records[-1].ts
+                        newest = records[-1]["ts"]
                         trace.print_records(records, freq, limit)
                 if not forever:
                     return 0
@@ -110,13 +110,13 @@ def _ask(socket, seconds: float = 3.0):
 
 def _narrow(
     socket, first: int, last: int, limit: int, ceiling: int, ids: _RequestIds
-) -> list[trace.Record]:
+) -> list[dict]:
     """Return the newest records in `first..last`, narrowing toward the newest end until they can be listed.
 
     Each round scales the stretch by `ceiling` / density; after `_NARROW_TRIES` it reports and returns `[]`.
     """
     for _ in range(_NARROW_TRIES):
-        records, dense = _window(socket, first, last, ceiling, ids)
+        records, dense = _records(socket, first, last, ceiling, ids)
         if not dense:
             return records[-limit:] if limit else records
         # From the newest end: a terminal reads the end of a run.
@@ -128,17 +128,17 @@ def _narrow(
     return []
 
 
-def _window(
-    socket, first: int, last: int, buckets: int, ids: _RequestIds
-) -> tuple[list[trace.Record], int]:
-    """Ask for one window: `(records, 0)`, or `([], count)` when it is too dense to list.
+def _records(
+    socket, first: int, last: int, limit: int, ids: _RequestIds
+) -> tuple[list[dict], int]:
+    """Ask for one stretch, decoded: `(records, 0)`, or `([], count)` when it is too dense to list.
 
     Raises `RuntimeError` when the bridge rejects or cancels the query.
     """
     request_id = ids.make()
     socket.send(json.dumps({
-        "topic": "trace",
-        "data": {"op": "window", "from": first, "to": last, "buckets": buckets},
+        "topic": "records",
+        "data": {"from": first, "to": last, "limit": limit},
         "request_id": request_id,
     }))
     for frame in _frames(socket):
@@ -149,16 +149,8 @@ def _window(
             and frame.get("data", {}).get("event") in REFUSALS
         ):
             raise RuntimeError(frame["data"].get("reason", "query failed"))
-        if frame.get("topic") != "trace" or frame.get("kind") != "snapshot":
+        if frame.get("topic") != "records":
             continue
         data = frame["data"]
-        cols = data.get("cols")
-        if cols is None:
-            return [], data["window"]["n"]
-        base = data["window"]["from"]
-        return [
-            trace.Record(base + cols["ts"][index], cols["code"][index], cols["cpu"][index],
-                   cols["a"][index], cols["b"][index], cols["c"][index])
-            for index in range(len(cols["ts"]))
-        ], 0
+        return (data["records"], 0) if "records" in data else ([], data["window"]["n"])
     return [], 0

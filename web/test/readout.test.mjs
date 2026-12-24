@@ -3,25 +3,31 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 
+import { createReadings } from "../workbench/js/readings.mjs";
 import { createReadout } from "../workbench/js/readout.mjs";
 import { element, fire, installDom } from "./dom.mjs";
 
-const mark = (id, stop) => ({ record: { id, stop, cpu: 0, a: 0, b: 0, c: 0, fields: [] }, dt: null });
+const mark = (id, stop, rest = {}) => ({ record: { id, stop, cpu: 0, ts: 10, ...rest }, dt: null });
 
 describe("readout", () => {
-  let held, stopButton, stopped, readout;
+  let asked, held, picked, readings, stopButton, stopped, readout;
   beforeEach(() => {
     installDom();
+    asked = [];
     held = element("span");
+    picked = element("span");
+    readings = createReadings();
     stopButton = element("button");
     stopped = [];
     readout = createReadout({
-      held, picked: element("span"), stopButton, onStop: (event) => stopped.push(event),
+      held, picked, stopButton, readings,
+      request: (question) => asked.push(question),
+      onStop: (event) => stopped.push(event),
     });
   });
 
   it("offers to stop at a mark the firmware can break on, where the bridge would run to it", () => {
-    readout.record(mark("bind", true), {});
+    readout.record(mark("bind", true));
     assert.equal(stopButton.hidden, false);
     for (const [can, pending] of [[["seek"], null], [["abort"], null], [["advance"], "advance"]]) {
       readout.setState({ can, pending });
@@ -42,7 +48,43 @@ describe("readout", () => {
 
   it("offers nothing at a mark with no symbol to break on", () => {
     readout.setState({ can: ["advance"], pending: null });
-    readout.record(mark("drain", false), {});
+    readout.record(mark("drain", false));
     assert.equal(stopButton.hidden, true);
+  });
+
+  it("says what the picked record holds once the bridge has decoded it", () => {
+    const taxonomy = { esr_ec: { 36: "kDataAbortLowerEl" } };
+    const records = [
+      { event: "trap", cpu: 1, ts: 10, ec: 1 },
+      { event: "late", cpu: 0, ts: 10, ticks: 5, timer: "g_slice[1]" },
+      { event: "trap", cpu: 0, ts: 10, ec: 36, far: "0xffff800012345678", prev: null },
+    ];
+    readout.record(mark("trap", true));
+    const line = picked.textContent;
+    assert.deepEqual(asked, [{ from: 10, to: 10 }]);
+    readout.answer({ records }, asked[0], taxonomy);
+    assert.equal(picked.textContent, `${line} · ec=DataAbortLowerEl far=0xffff800012345678 prev=—`);
+
+    readings.setClock(1e6);
+    readout.record(mark("late", false));
+    readout.answer({ records }, asked[1], taxonomy);
+    assert.match(picked.textContent, /ticks=5us timer=g_slice\[1\]$/u);
+  });
+
+  it("drops an answer about a mark no longer on the line", () => {
+    const records = [{ event: "bind", cpu: 0, ts: 10, vm: 1 }];
+    readout.record(mark("bind", true));
+    readout.record(mark("bind", true, { cpu: 1 }));
+    const line = picked.textContent;
+    readout.answer({ records }, asked[0], {});
+    assert.equal(picked.textContent, line, "the last mark's answer");
+
+    for (const leave of [() => readout.say("tour"), () => readout.clear(), () => readout.newRun()]) {
+      readout.record(mark("bind", true));
+      leave();
+      const said = picked.textContent;
+      readout.answer({ records }, asked.at(-1), {});
+      assert.equal(picked.textContent, said);
+    }
   });
 });

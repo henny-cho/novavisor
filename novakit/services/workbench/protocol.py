@@ -15,8 +15,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from urllib.parse import urlsplit
 
-# 6: a path, a moment and a badge say which layer's work they are.
-PROTOCOL_VERSION = 6
+# 7: a window carries what a strip draws; what a record says is asked for, and answered decoded.
+PROTOCOL_VERSION = 7
 REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}\Z")
 
 # A limit on a request field is part of the contract, not an
@@ -50,6 +50,7 @@ class Topic(StrEnum):
     CURSOR = "cursor"
     CMD = "cmd"
     PROBE = "probe"
+    RECORDS = "records"
 
 
 # What a bridge says of itself: handed to a joiner whole, never kept as a reading, never taken from a recording.

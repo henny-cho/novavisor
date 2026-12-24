@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { beforeEach, describe, it, mock } from "node:test";
 
 import { readings, snapshot } from "../perf/session.mjs";
+import { PROTOCOL_VERSION } from "../workbench/js/net.mjs";
 import { bubble, findAll, fire, gesture, installPage, layoutReads, walk } from "./dom.mjs";
 
 const HTML = readFileSync(new URL("../workbench/index.html", import.meta.url), "utf8");
@@ -40,7 +41,7 @@ const WORLD = {
   observations: Object.fromEntries(Object.keys(readings()).map((topic) => [topic, { rate: 10 }])),
   guests: [{ slot: 0, name: "linux", vcpus: 1 }],
   taxonomy: { badges: [] }, timers: {}, limits: { steps: 100, buckets: 64 },
-  stops: [{ id: "bind", code: 1, edge: "trap", fields: ["lr"], label: "bind", stop: true }],
+  stops: [{ id: "bind", code: 1, edge: "trap", label: "bind", stop: true }],
   catalog: [{ id: "01", name: "one", variants: [] }],
   command: { period_us: 250, slots: 8, ops: [{ name: "mark", label: "표식", action: "표식", args: [] }] },
 };
@@ -54,7 +55,7 @@ async function page(now = {}, world = {}) {
   await import(`../workbench/js/main.mjs?load=${(loads += 1)}`);
   let seq = 0;
   let ts = 0;
-  const stamp = (frame) => ({ v: 6, ts: (ts += 1000), kind: "event", src: "bridge", ...frame });
+  const stamp = (frame) => ({ v: PROTOCOL_VERSION, ts: (ts += 1000), kind: "event", src: "bridge", ...frame });
   const ref = (id) => document.getElementById(id);
   const deliver = (...frames) => {
     Socket.last.listeners.message({ data: JSON.stringify(frames.map(stamp)) });
@@ -338,6 +339,22 @@ describe("workbench page", () => {
     const asked = bridge.sent.filter(({ topic }) => topic === "trace").map(({ data }) => data);
     assert.deepEqual(asked, [{ op: "window", from: 1, to: 9, buckets: 64 }]);
     assert.equal(ref("tl-follow").disabled, true);
+  });
+
+  it("says what a picked mark holds in the bridge's words", async () => {
+    const waiting = [];
+    mock.method(globalThis, "setTimeout", (act) => waiting.push(act));
+    const { bridge, ref } = await page(running(1));
+    const last = (topic) => bridge.sent.filter((sent) => sent.topic === topic).at(-1);
+    const answers = (topic, data) => bridge.says(topic, data, { kind: "snapshot", reply_to: last(topic).request_id });
+    bridge.says("trace", { span: { n: 1, from: 1, to: 9, freq_hz: 1000 } });
+    for (const act of waiting.splice(0)) act();
+    const { from, to } = last("trace").data;
+    answers("trace", { window: { from, to, n: 1 }, cols: { ts: [4], code: [1], cpu: [0], start: [null], end: [null] } });
+    fire(ref("tl-next"), "click");
+    assert.deepEqual(last("records").data, { from: from + 4, to: from + 4 });
+    answers("records", { records: [{ event: "bind", cpu: 0, ts: from + 4, vm: 1, address: "0xffff800012345678" }] });
+    assert.match(ref("tl-sel").textContent, /^bind .* vm=1 address=0xffff800012345678$/u);
   });
 
   it("returns every view to the moment a replay is pointed at", async () => {

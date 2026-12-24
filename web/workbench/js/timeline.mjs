@@ -35,7 +35,6 @@ export function createTimeline({
   const context = canvas.getContext("2d");
   let byCode = new Map(); /* record code -> catalogue entry */
   let byId = new Map(); /* event id -> catalogue entry */
-  let endOf = []; /* record code -> where its band ends */
   let order = []; /* catalogue order, for stable lane placement */
   const lanes = []; /* event ids seen this run, in catalogue order */
   let cpus = 1; /* cores the board published; a span lane holds one sub-lane each */
@@ -74,27 +73,14 @@ export function createTimeline({
     cpus = Math.max(1, Number(board && board.cpus) || 1);
   }
 
-  /* Where a record's band ends: its own stamp, or the argument word the
-     catalogue names for an end the firmware did not write it at. Read
-     once per code so the paint loop asks a number, not a name. */
-  function bandEnd(entry) {
-    if (!entry.span) return null;
-    if (entry.span === "ts") return (record) => record.ts;
-    const word = ["a", "b", "c"][entry.fields.indexOf(entry.span)];
-    return (record) => record[word];
-  }
-
   function setCatalogue(stops) {
     byCode = new Map();
     byId = new Map();
-    endOf = [];
     order = [];
     for (const stop of stops || []) {
       if (!stop.code) continue;
       byCode.set(stop.code, stop);
       byId.set(stop.id, stop);
-      const ends = bandEnd(stop);
-      if (ends) endOf[stop.code] = ends;
       order.push(stop.id);
     }
     indexLanes();
@@ -437,8 +423,8 @@ export function createTimeline({
   }
 
   /* Records covering a stretch are drawn as the stretch, one hatched sub-lane
-     per core, under the marks. A `from` of zero means the hole opened before
-     anything was recorded, so the band runs off the left edge. */
+     per core, under the marks. A stretch with no `start` opened before
+     anything was recorded, so its band runs off the left edge. */
   function bands(window_, at, colours) {
     if (!lanes.some((id) => byId.get(id)?.span)) return;
     const width = Math.max(1, window_.to - window_.from);
@@ -448,16 +434,15 @@ export function createTimeline({
     for (const stretch of shown()) {
       const [lo, hi] = within(stretch, window_);
       for (let index = lo; index < hi; index += 1) {
-        const ends = endOf[stretch.cols.code[index]];
-        if (!ends) continue;
-        const record = recordAt(stretch, index);
-        const lane = laneOf[record.code];
+        const { code, cpu: core, start, end: ends } = stretch.cols;
+        if (ends[index] === null) continue; /* an instant */
+        const lane = laneOf[code[index]];
         if (lane === undefined) continue; /* it came before the catalogue that names it */
-        const from = Math.max(at.gutter, record.b ? x(record.b) : at.gutter);
-        const end = Math.min(at.gutter + at.plot, x(ends(record)));
+        const from = start[index] === null ? at.gutter : Math.max(at.gutter, x(stretch.from + start[index]));
+        const end = Math.min(at.gutter + at.plot, x(stretch.from + ends[index]));
         /* Clamped because the count is 1 until a topology arrives, and a
            band has to stay inside its own lane. */
-        const cpu = Math.min(record.cpu, cpus - 1);
+        const cpu = Math.min(core[index], cpus - 1);
         const row = lane * cpus + cpu;
         const covered = last.get(row);
         if (covered && from >= covered.from && end <= covered.to) continue; /* thousands can share a pixel */
@@ -536,7 +521,6 @@ export function createTimeline({
 
   const recordAt = ({ from, cols }, index) => ({
     ts: from + cols.ts[index], code: cols.code[index], cpu: cols.cpu[index],
-    a: cols.a[index], b: cols.b[index], c: cols.c[index],
   });
 
   /* The marks on screen, one reader for click, gap band and cursor: `at` counts them across the stretches
@@ -592,14 +576,7 @@ export function createTimeline({
   function named(record) {
     const entry = record && byCode.get(record.code);
     if (!entry) return null;
-    return {
-      id: entry.id,
-      edge: entry.edge,
-      stop: entry.stop,
-      fields: entry.fields || [],
-      timer: entry.timer || "",
-      ...record,
-    };
+    return { id: entry.id, edge: entry.edge, stop: entry.stop, ...record };
   }
 
   /* Move the cursor to `index` and say what is there, with what came

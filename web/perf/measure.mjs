@@ -107,7 +107,6 @@ function harness() {
       while (!window.__asked) await new Promise((ok) => setTimeout(ok, 5));
       Object.assign(answer, { reply_to: window.__asked });
       Object.assign(answer.data, { span, window: { ...answer.data.window, from, to: span.to } });
-      if (round) answer.data.cols.b = answer.data.cols.b.map((since) => since && since + width);
       window.__drawn = 0;
       const started = performance.now();
       window.__feed([answer]);

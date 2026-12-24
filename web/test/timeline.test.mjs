@@ -14,11 +14,11 @@ import { element, fire, gesture, installDom } from "./dom.mjs";
    same number and a wrong one cannot hide in the conversion. */
 const FREQ = 1_000_000;
 const CATALOGUE = [
-  { id: "bind", code: 1, edge: "inject", layer: "el2", fields: ["lr"], stop: true },
-  { id: "eoi", code: 2, edge: "inject", layer: "ic", fields: [], stop: true },
+  { id: "bind", code: 1, edge: "inject", layer: "el2", stop: true },
+  { id: "eoi", code: 2, edge: "inject", layer: "ic", stop: true },
   /* A record about the stream rather than a moment in the firmware, so
      there is no symbol to break on — the shape `trace.gap` has. */
-  { id: "gap", code: 3, fields: ["count", "from"], stop: false, span: true },
+  { id: "gap", code: 3, stop: false, span: true },
 ];
 /* Wide enough that a lane is its own band of pixels: two lanes at 20px
    in a 200px strip, and 704px of plot after the caption gutter. */
@@ -94,9 +94,8 @@ const columns = (records, from) => ({
   ts: records.map((record) => record.ts - from),
   code: records.map((record) => record.code),
   cpu: records.map((record) => record.cpu ?? 0),
-  a: records.map(() => 0),
-  b: records.map(() => 0),
-  c: records.map(() => 0),
+  start: records.map(() => null),
+  end: records.map(() => null),
 });
 
 /* Alternating lanes, so which one a move landed on is readable from its
@@ -139,21 +138,35 @@ describe("timeline bands", () => {
   it("draws a long stretch that ends beside a short one, and none twice in one pixel", (t) => {
     fake(t);
     const { timeline, asked, drains, inked } = harness(t);
-    timeline.setCatalogue([{ id: "held", code: 1, layer: "el2", fields: ["", "since"], span: "ts" }]);
+    timeline.setCatalogue([{ id: "held", code: 1, layer: "el2", span: true }]);
     drains(1000, 3_000_000);
     const { from, to } = asked.at(-1);
     const ends = [2_000_000, 2_000_100, 2_000_200, 2_000_300];
-    const since = [1_999_900, 2_000_000, 2_000_100, 1_000_000];
+    const starts = [1_999_900, 2_000_000, 2_000_100, 1_000_000];
     inked.length = 0;
     timeline.apply({
       window: { from, to },
       cols: {
         ts: ends.map((ts) => ts - from), code: [1, 1, 1, 1], cpu: [0, 0, 0, 0],
-        a: [0, 0, 0, 0], b: since, c: [0, 0, 0, 0],
+        start: starts.map((ts) => ts - from), end: ends.map((ts) => ts - from),
       },
     }, asked.at(-1));
     const bands = inked.filter(({ colour }) => typeof colour !== "string").map(({ x }) => Math.round(x));
     assert.deepEqual(bands, [2_000_000, 1_000_000].map((ts) => Math.round(xOf(ts, { from, to }))));
+  });
+
+  it("runs a stretch nobody saw open off the left edge, and draws an instant no band", (t) => {
+    fake(t);
+    const { timeline, asked, drains, inked } = harness(t);
+    timeline.setCatalogue([{ id: "held", code: 1, layer: "el2", span: true }, { id: "bind", code: 2, layer: "ic" }]);
+    drains(1000, 3_000_000);
+    const { from, to } = asked.at(-1);
+    inked.length = 0;
+    timeline.apply({
+      window: { from, to },
+      cols: { ts: [500_000, 900_000], code: [1, 2], cpu: [0, 0], start: [null, null], end: [500_000, null] },
+    }, asked.at(-1));
+    assert.deepEqual(inked.filter(({ colour }) => typeof colour !== "string").map(({ x }) => x), [96]);
   });
 });
 
@@ -199,7 +212,6 @@ describe("timeline cursor", () => {
     assert.equal(choice.kind, "mark");
     assert.equal(choice.record.id, "bind");
     assert.equal(choice.record.edge, "inject");
-    assert.deepEqual(choice.record.fields, ["lr"]);
     assert.equal(choice.index, 2);
     assert.equal(choice.total, 4);
     assert.equal(choice.next.id, "eoi");
