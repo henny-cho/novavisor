@@ -118,6 +118,7 @@ const terminal = createConsole({
   input: ref("cin-text"),
   sendButton: ref("cin-send"),
   focusButton: ref("cin-focus"),
+  readings,
   send,
   onNotice,
 });

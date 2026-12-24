@@ -58,7 +58,7 @@ export function createSession({ views, readings, ask }) {
   /* Everything whose content is one run's: each starts over with the next. */
   const runViews = [terminal, cards, board, panels, memory, timeline, readout, stepper, drive];
   const batched = [terminal, events, panels, board, cards, memory];
-  const readers = [panels, board, memory, cards];
+  const readers = [panels, board, memory, cards, terminal];
 
   /* The session as the bridge last stated it, taken whole: nothing here is worked out from events. `pending`
      alone is this page's own: the request it sent and has not heard back on. */
@@ -118,8 +118,7 @@ export function createSession({ views, readings, ask }) {
     setGuestSlots(topo.board);
     setObservations(topo.observations);
     topology.render(topo);
-    const guests = Array.isArray(topo.guests) ? topo.guests : [];
-    terminal.setGuests(guests);
+    terminal.setTopology(topo);
     cards.setTopology(topo);
     events.setBadges(objectOr(topo.taxonomy, {}).badges);
     panels.setTopology(topo);
@@ -369,11 +368,9 @@ export function createSession({ views, readings, ask }) {
         cards.touch(data.vm, data.text);
         break;
       case "ev":
-        /* One event, three readers: a log row, evidence a path was used,
-           and — for a focus switch — the tab host input reached. */
+        /* One event, two readers: a log row, and evidence a path was used. */
         events.addEvent(frame.ts, data);
         board.note(frame.ts, data);
-        terminal.note(data);
         break;
       case "trace":
         /* A snapshot answers a window this page asked for. */

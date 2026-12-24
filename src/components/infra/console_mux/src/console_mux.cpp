@@ -102,4 +102,8 @@ void console_mux_component::on_vm_reset(VmResetCall* call) noexcept {
   }
 }
 
+void console_mux_component::telemetry(TelemetryCall* call) noexcept {
+  call->declare(&console_mux::g_focus, sizeof console_mux::g_focus);
+}
+
 } // namespace nova

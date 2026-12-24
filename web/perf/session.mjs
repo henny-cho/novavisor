@@ -22,7 +22,7 @@ export const snapshot = (topic, values, src = "S") =>
   frame(topic, { values, ts: NOW + seq * US }, "snapshot", src);
 
 const GUESTS = [
-  { slot: 0, name: "vm0", vcpus: 2, pa: 0x48000000, ipa: 0x40000000, size: 64 << 20, uart: "pl011" },
+  { slot: 0, name: "vm0", vcpus: 2, pa: 0x48000000, ipa: 0x40000000, size: 64 << 20, uart: "vuart" },
   { slot: 1, name: "vm1", vcpus: 2, pa: 0x4c000000, ipa: 0x40000000, size: 64 << 20, uart: "none" },
 ];
 
@@ -123,6 +123,7 @@ export function readings() {
     "timer.queue": ["0x40080000", "0x40080040"],
     "timer.programmed": [4_002_000, 4_010_000],
     "timer.cntvoff": [625_000, 0],
+    "dev.focus": 0,
     "dev.uart": [{ count: 3, head: 1, imsc: "0x10" }, { count: 0, head: 0, imsc: "0x0" }],
     "dev.dma": { owner: 0, state: "kActive", generation: 1, deadline: 0 },
     "dev.watchdog": [7, 7],

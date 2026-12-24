@@ -1,5 +1,5 @@
-import { clear, el, vmAccent } from "./format.mjs";
-import { hostsGuest } from "./world.mjs";
+import { clear, el, vmAccent, vmState } from "./format.mjs";
+import { expectTopics, hostsGuest } from "./world.mjs";
 import { StreamLog } from "./primitives/stream_log.mjs";
 
 
@@ -8,15 +8,18 @@ const MERGED = "all";
 /* console_mux focus-cycle byte (Ctrl-T). An empty payload is never sent:
    a stray control byte could reach QEMU's own escape handling. */
 const FOCUS_CYCLE = "\u0014";
-/* What the tab marker claims: the last switch the firmware printed, not
-   where typing goes now. */
-const FOCUS_NOTE = "마지막으로 관측된 입력 포커스 (현재 값 아님)";
+const FOCUS = "dev.focus";
+const CLAIM = "smp.claim";
+const TOPICS = new Set([FOCUS, CLAIM]);
 
-export function createConsole({ tabs, logs, banner, form, input, sendButton, focusButton, send, onNotice }) {
+export function createConsole({ tabs, logs, banner, form, input, sendButton, focusButton, readings, send, onNotice }) {
+  const prompt = input.placeholder;
   const views = new Map();
   let active = MERGED;
   let signature = null;
-  let focused = null;
+  let guests = [];
+  let taxonomy = null;
+  let stale = false; /* what says where typing goes has changed since the last settle */
 
   function makeView(key, label, name, accent) {
     const tab = el("button", accent ? `tab ${accent}` : "tab");
@@ -65,9 +68,12 @@ export function createConsole({ tabs, logs, banner, form, input, sendButton, foc
   /* Rebuild the guest tabs only when the guest set actually changed, so a
      reconnect replay of the same topology keeps every buffer intact. Tabs
      are keyed by VM slot — the same id the console frames carry. */
-  function setGuests(guests) {
-    const list = Array.isArray(guests) ? guests : [];
-    const next = list
+  function setTopology(topology) {
+    expectTopics(TOPICS);
+    guests = Array.isArray(topology?.guests) ? topology.guests : [];
+    taxonomy = topology?.taxonomy;
+    stale = true;
+    const next = guests
       .map((guest) => `${guest.slot}:${guest.name || ""}`)
       .join("|");
     if (next === signature) return;
@@ -79,7 +85,7 @@ export function createConsole({ tabs, logs, banner, form, input, sendButton, foc
       views.delete(key);
     }
     merged();
-    for (const guest of list) {
+    for (const guest of guests) {
       const label = `vm${guest.slot}`;
       const name = String(guest.name || "");
       makeView(guest.slot, label, name === label ? "" : name, vmAccent(guest.slot));
@@ -87,23 +93,25 @@ export function createConsole({ tabs, logs, banner, form, input, sendButton, foc
     activate(active);
   }
 
-  /* Mark the tab a switch named — never a live reading: a late joiner
-     has seen none, and a dead guest's focus re-routes with no line. */
-  function setFocus(vm) {
-    const slot = Number.parseInt(vm, 10);
-    focused = hostsGuest(slot) ? slot : null;
+  /* Where typing goes, as EL2 holds it, with what decides whether it arrives: the VM's console and its state.
+     EL2 moves on from a VM that takes none only at the next byte, so until then the two stand side by side. */
+  function drawFocus() {
+    stale = false;
+    const focus = readings.at(FOCUS).shown;
+    const guest = guests.find(({ slot }) => slot === focus);
+    const claim = readings.at(CLAIM).shown?.[focus];
+    const reach = guest?.uart === "vuart" ? vmState(claim, taxonomy) : "콘솔 없음";
+    const target = guest ? [`vm${focus}`, reach].filter(Boolean).join(" · ") : "";
     for (const [key, view] of views) {
-      const on = key === focused;
+      const on = key === guest?.slot;
       view.tab.classList.toggle("focused", on);
-      view.tab.title = on ? FOCUS_NOTE : view.name;
+      view.tab.title = on ? `입력 대상 ${target}` : view.name;
     }
+    input.placeholder = target ? `[${target}] ${prompt}` : prompt;
   }
 
-  /* A focus switch is the only event that says where typing went; every
-     other one leaves the last observation standing. */
-  function note(data) {
-    const focus = data?.fields?.focus;
-    if (focus !== undefined) setFocus(focus);
+  function touch(topics) {
+    stale ||= topics.some((topic) => TOPICS.has(topic));
   }
 
   function push(view, vm, text, ts) {
@@ -132,6 +140,7 @@ export function createConsole({ tabs, logs, banner, form, input, sendButton, foc
      screen or not: the stream keeps what a hidden one owes and leaves
      the scroll to whatever shows it. */
   function settle() {
+    if (stale) drawFocus();
     for (const view of views.values()) view.stream.settle();
   }
 
@@ -147,7 +156,6 @@ export function createConsole({ tabs, logs, banner, form, input, sendButton, foc
   function mark(text) {
     const view = merged();
     view.stream.append(el("div", "cline mark", text));
-    setFocus(null); /* the machine the last switch spoke of is gone */
   }
 
 
@@ -162,7 +170,7 @@ export function createConsole({ tabs, logs, banner, form, input, sendButton, foc
   /* The log stays: a divider separates the runs in it. */
   function newRun() {
     setBanner(null);
-    setFocus(null);
+    drawFocus();
   }
 
   function newSession() {
@@ -216,5 +224,9 @@ export function createConsole({ tabs, logs, banner, form, input, sendButton, foc
   merged();
   activate(MERGED);
   setState({ can: [] });
-  return { setState, setGuests, append, note, mark, setBanner, settle, newRun, newSession, cutAt };
+  return {
+    arrived: (topic) => touch([topic]),
+    redraw: touch,
+    setState, setTopology, append, mark, setBanner, settle, newRun, newSession, cutAt,
+  };
 }

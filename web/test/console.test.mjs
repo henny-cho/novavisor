@@ -8,6 +8,7 @@ import { createConsole } from "../workbench/js/console.mjs";
 import { setGuestSlots } from "../workbench/js/world.mjs";
 import { StreamLog } from "../workbench/js/primitives/stream_log.mjs";
 import { element, findAll, fire, gesture, installDom } from "./dom.mjs";
+import { fed } from "./fed.mjs";
 
 const FOCUS_CYCLE = "\u0014"; /* the byte Ctrl-T stands for */
 
@@ -29,6 +30,7 @@ function harness({ live = true } = {}) {
   const banner = element("div");
   const form = element("form");
   const input = element("input");
+  input.placeholder = "입력";
   const sendButton = element("button");
   const focusButton = element("button");
   /* The link the input path answers to. `up` is writable so one test can
@@ -43,20 +45,12 @@ function harness({ live = true } = {}) {
   const notices = [];
   const onNotice = (msg) => notices.push(msg);
 
-  const consoleView = createConsole({
-    tabs,
-    logs,
-    banner,
-    form,
-    input,
-    sendButton,
-    focusButton,
-    send,
-    onNotice,
-  });
+  const { view: consoleView, ...bridge } = fed((readings) =>
+    createConsole({ tabs, logs, banner, form, input, sendButton, focusButton, readings, send, onNotice }),
+  );
   if (live) consoleView.setState(LIVE);
 
-  return { consoleView, tabs, logs, banner, form, input, sendButton, focusButton, link, sent, notices };
+  return { consoleView, tabs, logs, banner, form, input, sendButton, focusButton, link, sent, notices, ...bridge };
 }
 
 const submit = (form) => {
@@ -113,7 +107,7 @@ describe("console multiplexer", () => {
   it("dynamically manages guest tabs from topology", () => {
     const { consoleView, tabs, logs } = harness();
     setGuestSlots({ max_guests: 4 });
-    consoleView.setGuests([{ slot: 0, name: "linux", vcpus: 1 }, { slot: 1, name: "zephyr", vcpus: 1 }]);
+    consoleView.setTopology({ guests: [{ slot: 0, name: "linux", vcpus: 1 }, { slot: 1, name: "zephyr", vcpus: 1 }] });
 
     const guestTabs = findAll(tabs, "tab");
     assert.equal(guestTabs.length, 3); // all + vm0 + vm1
@@ -162,7 +156,7 @@ describe("console multiplexer", () => {
   it("keeps a pane nobody is looking at ready to be looked at", () => {
     const { consoleView, logs } = harness();
     setGuestSlots({ max_guests: 2 });
-    consoleView.setGuests([{ slot: 0, name: "linux", vcpus: 1 }]);
+    consoleView.setTopology({ guests: [{ slot: 0, name: "linux", vcpus: 1 }] });
     /* The merged tab is active, so vm0's pane is hidden. What its groups
        declare is still owed: activating it pins to a bottom computed
        from those declarations. */
@@ -286,50 +280,55 @@ describe("console input", () => {
 });
 
 describe("console focus", () => {
-  /* A guest set the board can host, so a slot the firmware names has a tab. */
-  const twoGuests = () => {
+  const TOPOLOGY = {
+    guests: [{ slot: 0, name: "vm0", uart: "vuart" }, { slot: 1, name: "vm1", uart: "vuart" }, { slot: 2, name: "vm2", uart: "none" }],
+    taxonomy: { lifecycle_phase: { 0: "kIdle" } },
+  };
+  const ON = { phase: 0, on: true };
+  const OFF = { phase: 0, on: false };
+  const snapshot = (topic, values) => ({ kind: "snapshot", topic, ts: 1, src: "S", data: { values } });
+  /* A page as one snapshot of the machine finds it, however late it joined. */
+  const reading = (focus, claims = [ON, ON, ON]) => {
     const kit = harness();
-    setGuestSlots({ max_guests: 4 });
-    kit.consoleView.setGuests([{ slot: 0, name: "vm0", vcpus: 1 }, { slot: 1, name: "vm1", vcpus: 1 }]);
+    kit.consoleView.setTopology(TOPOLOGY);
+    kit.says(snapshot("dev.focus", focus));
+    kit.says(snapshot("smp.claim", claims));
+    kit.settles();
     return kit;
   };
-  const marked = (tabs) => findAll(tabs, "focused").map((tab) => tab.textContent);
+  const marked = (tabs) => findAll(tabs, "focused").map((tab) => [tab.textContent, tab.title]);
 
-  it("marks no tab until a switch is observed", () => {
-    const { tabs } = twoGuests();
-
-    assert.deepEqual(marked(tabs), [], "a browser that joined late has seen none");
-  });
-
-  it("marks the tab a focus switch named and unmarks the one before", () => {
-    const { consoleView, tabs } = twoGuests();
-
-    consoleView.note({ fields: { focus: "1" } });
-    assert.deepEqual(marked(tabs), ["vm1"]);
-    /* The tooltip carries the caveat the dot cannot: last seen, not live. */
-    assert.match(findAll(tabs, "focused")[0].title, /현재 값 아님/u);
-
-    consoleView.note({ fields: { focus: "0" } });
-    assert.deepEqual(marked(tabs), ["vm0"], "focus is one tab at a time");
-  });
-
-  it("leaves the mark standing for an event that carries no focus", () => {
-    const { consoleView, tabs } = twoGuests();
-    consoleView.note({ fields: { focus: "1" } });
-
-    consoleView.note({ fields: { vm: "0" } });
-    consoleView.note({});
-
-    assert.deepEqual(marked(tabs), ["vm1"], "only a focus switch says where typing goes");
-  });
-
-  it("drops the mark at a run boundary, which the new machine has not answered for", () => {
-    const { consoleView, tabs } = twoGuests();
-    consoleView.note({ fields: { focus: "1" } });
-
-    consoleView.mark("── 10_console_mux ──");
-
+  it("says nothing of an image that publishes nothing", () => {
+    const { consoleView, tabs, input, settles } = harness();
+    consoleView.setTopology(TOPOLOGY);
+    settles();
     assert.deepEqual(marked(tabs), []);
+    assert.equal(input.placeholder, "입력");
+  });
+
+  it("marks the VM typing goes to, one tab at a time, and names it where one types", () => {
+    const { tabs, input, says, settles } = reading(0);
+    assert.deepEqual(marked(tabs), [["vm0", "입력 대상 vm0 · 켜짐"]]);
+
+    says(snapshot("dev.focus", 1));
+    settles();
+    assert.deepEqual(marked(tabs), [["vm1", "입력 대상 vm1 · 켜짐"]]);
+    assert.equal(input.placeholder, "[vm1 · 켜짐] 입력");
+  });
+
+  it("names the VM's state, or that it has no console", () => {
+    assert.equal(reading(0, [OFF, ON, ON]).input.placeholder, "[vm0 · 꺼짐] 입력");
+    assert.equal(reading(2).input.placeholder, "[vm2 · 콘솔 없음] 입력");
+  });
+
+  it("drops the mark, and gives the tab its name back, once the reading is withdrawn", () => {
+    const { tabs, input, forgets, settles } = reading(1);
+    const tab = findAll(tabs, "focused")[0];
+    forgets(["dev.focus"]);
+    settles();
+    assert.deepEqual(marked(tabs), []);
+    assert.equal(tab.title, "");
+    assert.equal(input.placeholder, "입력");
   });
 });
 

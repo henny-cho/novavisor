@@ -111,6 +111,7 @@ POLICY: dict[str, Policy] = {
     # constant thereafter, so the change gate emits it once.
     "vgic.capacity": Policy(rate_hz=2),
     # Devices panel
+    "dev.focus": Policy(rate_hz=5),
     "dev.uart": Policy(rate_hz=5),
     "dev.dma": Policy(rate_hz=5, stamps=("deadline",)),
     # Polled, since a fault quarantines a stream by rewriting this entry. At the

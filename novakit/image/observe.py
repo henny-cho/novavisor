@@ -87,6 +87,7 @@ OBSERVED: tuple[Want, ...] = (
     Want("vgic.mask", "nova::vgic::(anonymous)::g_cpu", ("vmcr",)),
     Want("vgic.resident", "nova::vgic::(anonymous)::g_resident"),
     Want("vgic.capacity", "nova::vgic::(anonymous)::g_lr_count"),
+    Want("dev.focus", "nova::console_mux::(anonymous)::g_focus"),
     Want("dev.uart", "nova::vuart::(anonymous)::g_uart", ("head", "count", "imsc")),
     Want("dev.dma", "nova::dma_device::(anonymous)::g_device"),
     # The table the SMMU walks, not the policy that built it: a

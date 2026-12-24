@@ -6,6 +6,7 @@
 // the per-VM budget of EL2 lines a guest can cause (guest_diag).
 
 #include "console_mux/diag_model.hpp"
+#include "contracts/telemetry.hpp"
 #include "contracts/vm_reset.hpp"
 #include "hal/console.hpp"
 #include "nova/abi/guest.hpp"
@@ -55,8 +56,10 @@ namespace nova {
 struct console_mux_component {
   // Drops the VM's partial lines; the VM is quiesced, so no slot writer is live.
   static void on_vm_reset(VmResetCall* call) noexcept;
+  static void telemetry(TelemetryCall* call) noexcept;
 
-  constexpr static auto config = cib::config(cib::extend<VmResetService>(&console_mux_component::on_vm_reset));
+  constexpr static auto config = cib::config(cib::extend<VmResetService>(&console_mux_component::on_vm_reset),
+                                             cib::extend<TelemetryService>(&console_mux_component::telemetry));
 };
 
 } // namespace nova
