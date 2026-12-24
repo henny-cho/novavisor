@@ -2,7 +2,7 @@
    tables the run built. Rows arrive decoded and folded by the bridge, so
    nothing here knows a descriptor's encoding. */
 
-import { clear, el, elapsed } from "./format.mjs";
+import { clear, el, elapsed, streamWords } from "./format.mjs";
 import { expectTopics } from "./world.mjs";
 
 /* S-layer topics this view reads, held to the manifest by a test that
@@ -115,21 +115,17 @@ export function createMemory({ pick, form, input, note, body, readings, request 
 
   /* Which streams reach the chosen regime, and which are shut. Joined
      on the root each side already carries, so which VM owns which
-     tables has one answer. */
+     tables has one answer; a regime with no root reaches none. */
   function renderStreams(regime, into) {
     const root = regime?.root;
     const streams = readings.at("smmu.stream").shown ?? [];
-    const mine = streams.filter((entry) => entry.root === root);
+    const mine = streams.filter((entry) => entry.state === "translate" && entry.root === root);
     const shut = streams.filter((entry) => entry.state === "abort");
     if (!mine.length && !shut.length) return;
     const strip = el("div", "mstreams");
     strip.append(el("span", "mstreams-h", "스트림"));
-    for (const entry of mine) {
-      strip.append(el("span", "mstream on", `S${entry.stream} · vmid ${entry.vmid}`));
-    }
-    /* An aborted stream refuses every transaction it makes — what a
-       quarantine after a fault leaves behind. */
-    for (const entry of shut) strip.append(el("span", "mstream off", `S${entry.stream} 차단`));
+    for (const entry of mine) strip.append(el("span", "mstream on", streamWords(entry)));
+    for (const entry of shut) strip.append(el("span", "mstream off", streamWords(entry)));
     into.append(strip);
   }
 

@@ -169,7 +169,7 @@ all and **Devices** without the DMA device.
 
 | Drawer | What it shows |
 |---|---|
-| **Scheduler** | per-pCPU resident vCPU (the vGIC's record) and how long it has been resident, FP ownership/trap; per-slot power (`kOff/kOnPending/kOn`), run state, affinity (empty for an unconfigured slot); slice ticks |
+| **Scheduler** | per-pCPU resident vCPU (the vGIC's record) and how long it has been resident, FP ownership/trap; per-slot power (`kOff/kOnPending/kOn`), run state, affinity (empty for an unconfigured slot); slice length |
 | **Timer** | per-CPU programmed deadline and the soft timer it fires next, named as the image names its holder (`nova::vcpu::g_slice[0]`, `nova::g_heartbeat[1]`, …); per-VM CNTVOFF |
 | **Context** | one vCPU slot at a time (picker `s0…s7`): the trap frame `x0–x30, sp, elr, spsr, esr, far` from the last EL2 entry, why it was taken as one line (`EC` and its name, `IL`, `ISS`, `FAR`, `ELR`), and the saved EL1 register bank |
 | **IVC** | both shared-memory rings at PA `0x6000_0000`: write/read indices and a 16-cell occupancy strip |
@@ -178,7 +178,7 @@ all and **Devices** without the DMA device.
 | **Sysreg** | H-layer ground truth captured by the pause button (see below) |
 | **smmu** | the stream table entries a run configured: translating through a VM's own Stage 2 root, or aborted so every transaction is refused |
 | **vgic** | list registers in flight with their EoI tokens, SPI tokens bound but not yet taken into one, the INTIDs the emulated distributor has set, the resident slot per core, the LR count |
-| **vm** | the guest table compiled into the running image (vmid, IPA, load PA, size, vCPUs, core, uart, auto-start) and per-VM generation |
+| **vm** | the guest table compiled into the running image (vmid, vCPUs, core, uart, auto-start, and in hex the IPA, load PA and size) and per-VM generation |
 
 Reading values:
 

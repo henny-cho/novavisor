@@ -55,7 +55,11 @@ OBSERVED: tuple[Want, ...] = (
     # the VCPU's state as of this stamp and no earlier.
     Want("ctx.synced", "nova::vcpu::g_vcpus", ("synced_at",)),
     # What the image was built to run.
-    Want("vm.table", "nova::generated::kGuests"),
+    Want(
+        "vm.table",
+        "nova::generated::kGuests",
+        ("vmid", "ipa_base", "load_pa", "ipa_size", "vcpus", "cpu", "uart", "auto_start"),
+    ),
     Want("smp.lifecycle", "nova::vm_power::(anonymous)::g_lifecycle"),
     Want("smp.claim", "nova::vm_power::(anonymous)::g_claim"),
     Want("smp.online", "nova::smp::g_online"),

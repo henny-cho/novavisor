@@ -8,13 +8,14 @@ import { describe, it } from "node:test";
 
 import { createBoard } from "../workbench/js/board.mjs";
 import { setObservations } from "../workbench/js/world.mjs";
-import { element, installDom } from "./dom.mjs";
+import { element, findAll, installDom } from "./dom.mjs";
 import { fed } from "./fed.mjs";
 
 const BOARD = {
   name: "qemu-virt", cpus: 2, cpu: "cortex-a57", vcpu_stride: 4, max_guests: 4,
   blocks: [
     { id: "gicd", label: "GICD", layer: "ic", base: 0x8000000, size: 0x10000 },
+    { id: "smmu", label: "SMMU", layer: "ic", sid_bits: 16, intids: [106] },
     { id: "uart0", label: "UART0", layer: "dev", base: 0x9000000, size: 0x1000, intid: 33 },
   ],
   edges: [],
@@ -29,14 +30,15 @@ function harness(observations, edges = []) {
   const view = element("div");
   host.append(view);
   const said = [];
+  const bands = element("div");
   const spoke = console.error;
   console.error = (...parts) => said.push(parts.join(" "));
   try {
-    const { view: board } = fed((readings) => createBoard({
+    const { view: board, ...bridge } = fed((readings) => createBoard({
       readings,
       view,
       board: element("div"),
-      bands: element("div"),
+      bands,
       wires: element("div"),
       split: element("div"),
       foldButton: element("button"),
@@ -44,19 +46,19 @@ function harness(observations, edges = []) {
       onTour: () => {},
     }));
     setObservations(observations);
-    board.setTopology({ board: { ...BOARD, edges }, observations, guests: [{ slot: 0, name: "linux", vcpus: 1 }] });
+    board.setTopology({ board: { ...BOARD, edges }, observations, guests: [{ slot: 0, name: "linux", vcpus: 2 }] });
     board.settle();
+    return { board, bands, said, ...bridge };
   } finally {
     console.error = spoke;
   }
-  return said;
 }
 
 describe("board vocabulary", () => {
   const nameOf = (line) => line.match(/asks about (\S+),/u)[1];
 
   it("names every topic it holds, not only the ones a first paint reads", () => {
-    const said = harness({});
+    const { said } = harness({});
     for (const line of said) {
       assert.match(line, /^the screen asks about \S+, which the manifest does not declare$/u);
     }
@@ -71,7 +73,7 @@ describe("board vocabulary", () => {
   });
 
   it("says it once for a name, however often it is asked", () => {
-    const named = harness({}).map(nameOf);
+    const named = harness({}).said.map(nameOf);
     assert.deepEqual([...new Set(named)], named);
   });
 
@@ -80,7 +82,7 @@ describe("board vocabulary", () => {
     const named = harness({}, [
       { ...path, id: "mail", grade: "poll", topic: "novel.mail" },
       { ...path, id: "trap", grade: "console", topic: "" },
-    ]).map(nameOf);
+    ]).said.map(nameOf);
     assert.ok(named.includes("novel.mail"));
   });
 
@@ -88,8 +90,50 @@ describe("board vocabulary", () => {
     /* Built from what the board itself named: writing the list out here
        would be the painters' table kept in two places. */
     const declared = Object.fromEntries(
-      harness({}).map(nameOf).map((topic) => [topic, { rate: 20, asserted: false }]),
+      harness({}).said.map(nameOf).map((topic) => [topic, { rate: 20, asserted: false }]),
     );
-    assert.deepEqual(harness(declared), []);
+    assert.deepEqual(harness(declared).said, []);
+  });
+});
+
+/* What the bridge says, in the board's words. Two cores, one guest with a vCPU for each. */
+describe("board readings", () => {
+  const shown = (values) => {
+    const kit = harness({ "sched.slice": { rate: 10, durations: [""] } });
+    kit.clock(1e6);
+    for (const [topic, value] of Object.entries(values)) {
+      kit.says({ kind: "snapshot", topic, ts: 1, src: "S", data: { values: value } });
+    }
+    kit.board.settle();
+    return kit;
+  };
+
+  it("says a core's vCPU waits while it does, though it keeps the core", () => {
+    const states = (run) => {
+      const { bands } = shown({ "vgic.resident": [0, 1], "smp.online": [true, true], "sched.run": run });
+      return findAll(bands, "route-state").map((node) => node.textContent);
+    };
+    assert.deepEqual(states([{ state: "kBlocked" }, { state: "kRunning" }]), ["대기", "RUN"]);
+  });
+
+  it("names the core a vCPU is pinned to, core 0 like any other, and none for a slot without one", () => {
+    const { bands } = shown({ "vgic.resident": [null, null], "sched.affinity": [0, 1] });
+    const text = bands.textContent;
+    assert.match(text, /core 0/u);
+    assert.match(text, /core 1/u);
+    assert.doesNotMatch(shown({ "sched.affinity": [null, null] }).bands.textContent, /core \d/u);
+  });
+
+  it("says what each stream may reach, and tells none configured from none read", () => {
+    const streams = (values) => shown(values).bands.textContent;
+    const table = [{ stream: 16, state: "translate", vmid: 1, root: "0x1" }, { stream: 17, state: "abort" }];
+    assert.match(streams({ "smmu.stream": table }), /S16 → vmid 1 · S17 차단/u);
+    assert.match(streams({ "smmu.stream": [] }), /설정된 스트림 없음/u);
+    assert.match(streams({}), /스트림 관측 없음/u);
+  });
+
+  it("reads the slice as time, as the drawer beside it does", () => {
+    const { bands } = shown({ "sched.slice": 10_000 });
+    assert.match(bands.textContent, /slice 10\.0ms/u);
   });
 });

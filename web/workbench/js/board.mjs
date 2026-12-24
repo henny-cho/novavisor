@@ -2,7 +2,8 @@
    place. Structure (addresses, sizes, interrupts, CPU count) arrives in
    `topo.board`, and what is not observed says so rather than being guessed. */
 
-import { clear, el, enumName, stamp, vmAccent, wear } from "./format.mjs";
+import { read } from "./cursor.mjs";
+import { clear, el, enumName, stamp, streamWords, vmAccent, wear } from "./format.mjs";
 import { load, save } from "./primitives/stored.mjs";
 import { expectTopics, observationOf } from "./world.mjs";
 
@@ -834,10 +835,9 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
       const node = staticBlock(band, block, span);
       const body = el("div", "bv");
       if (block.id === "smmu") {
-        body.append(
-          document.createTextNode(`SID ${block.sid_bits ?? "?"}b · SPI ${(block.intids || []).join(" ")}`),
-        );
-        node.querySelector(".bh").append(evidence("콘솔"));
+        live.streams = el("div");
+        body.append(el("div", "", `SID ${block.sid_bits ?? "?"}b · SPI ${(block.intids || []).join(" ")}`), live.streams);
+        node.querySelector(".bh").append(sampled("smmu.stream"));
       } else if (block.cpu !== undefined) {
         body.textContent = `pCPU${block.cpu} 프레임`;
       } else {
@@ -1037,18 +1037,17 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
     }
   }
 
-  function renderRoutes(cpus = [], resident = [], online = []) {
+  function renderRoutes(cpus = [], resident = [], online = [], run = []) {
     (live.routes || []).forEach((entry, index) => {
       const cpu = cpus[index];
       const current = present(resident[index]) ? Number(resident[index]) : null;
       entry.route.classList.toggle("idle", current === null);
       wear(entry.route, current === null ? null : vmOfSlot(current));
       put(entry.who, current === null ? "—" : `vm${vmOfSlot(current)}.s${current}`);
-      put(
-        entry.state,
-        /* A core holding no vCPU waits in its idle loop; nothing else empties it. */
-        current === null ? (online[index] === false ? "offline" : "idle — 대기 중") : "RUN",
-      );
+      /* A core holding no vCPU waits in its idle loop; nothing else empties it. A vCPU keeps its core while it
+         waits, so holding one is not running it. */
+      const held = run[current]?.state === "kBlocked" ? "대기" : "RUN";
+      put(entry.state, current !== null ? held : online[index] === false ? "offline" : "idle — 대기 중");
       const fp = cpu && present(cpu.fp) ? `FP s${cpu.fp}` : "FP —";
       put(entry.detail, `${fp}${cpu?.fp_trap ? " · trap" : ""}`);
     });
@@ -1074,15 +1073,8 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
         const cpu = where.get(vcpu.slot);
         const state = run[vcpu.slot]?.state ?? "—";
         put(vcpu.state, String(state).replace(/^k/, ""));
-        const pinned = affinity[vcpu.slot];
-        put(
-          vcpu.affinity,
-          cpu === undefined
-            ? present(pinned) && pinned
-              ? `affinity 0b${Number(pinned).toString(2)}`
-              : ""
-            : `@pCPU${cpu}`,
-        );
+        const home = affinity[vcpu.slot]; /* the core it is pinned to; core 0 is one */
+        put(vcpu.affinity, cpu !== undefined ? `@pCPU${cpu}` : present(home) ? `core ${home}` : "");
         vcpu.row.classList.toggle("off", cpu === undefined);
       }
     }
@@ -1199,8 +1191,16 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
     if (chip.title !== tip) chip.title = tip;
   }
 
-  function renderSched(slice) {
-    put(live.chips.sched, present(slice) ? `RR · slice ${slice} ticks` : "RR");
+  function renderSched() {
+    const slice = readings.at("sched.slice");
+    put(live.chips.sched, present(slice.shown) ? `RR · slice ${read(slice)}` : "RR");
+    live.chips.sched.title = slice.title;
+  }
+
+  function renderStreams(streams) {
+    if (!live.streams) return; /* this board has no SMMU */
+    if (!streams) put(live.streams, "스트림 관측 없음");
+    else put(live.streams, streams.length ? streams.map(streamWords).join(" · ") : "설정된 스트림 없음");
   }
 
   function renderTimer(heads = []) {
@@ -1276,7 +1276,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
      dirties it, handed to its painter in the order named here. A section
      drawing something new names it; one naming more repaints for nothing. */
   const painters = {
-    routes: { render: renderRoutes, topics: ["sched.cpu", "vgic.resident", "smp.online"] },
+    routes: { render: renderRoutes, topics: ["sched.cpu", "vgic.resident", "smp.online", "sched.run"] },
     guests: { render: renderGuestMeta, topics: ["vm.generation"] },
     vcpus: { render: renderVcpus, topics: ["sched.run", "sched.affinity", RESIDENCY] },
     trap: { render: renderTrap, topics: ["ctx.syndrome"] },
@@ -1287,6 +1287,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
     cores: { render: renderCores, topics: ["sched.cpu", "timer.programmed", "smp.online", RESIDENCY] },
     lrs: { render: renderLrs, topics: ["vgic.lr", "vgic.capacity", "vgic.resident"] },
     vgic: { render: renderVgic, topics: ["vgic.token", "vgic.capacity", "vgic.dist", "vgic.lr"] },
+    streams: { render: renderStreams, topics: ["smmu.stream"] },
     devices: { render: renderDevices, topics: ["dev.dma"] },
   };
 

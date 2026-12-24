@@ -37,6 +37,13 @@ export function micros(ticks, hz) {
   return hz ? Math.round((Number(ticks) * 1e6) / hz) : null;
 }
 
+/* What one stream table entry lets a device do: whose memory it reaches, or
+   nothing at all, which is what a quarantine after a fault leaves behind. */
+export function streamWords({ stream, state, vmid }) {
+  if (state === "translate") return `S${stream} → vmid ${vmid}`;
+  return state === "abort" ? `S${stream} 차단` : `S${stream} ${state}`;
+}
+
 /* A measured duration, at the precision it deserves: past a millisecond
    the microseconds are noise. Unsigned, because a caller that shows a
    direction says so in its own words. */

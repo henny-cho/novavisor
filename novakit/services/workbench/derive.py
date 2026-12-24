@@ -198,17 +198,17 @@ def guest_table(value: object, info: elfsym.TypeInfo) -> object:
     return [
         {
             "vm": index,
-            "vmid": entry.get("vmid"),
-            "ipa": entry.get("ipa_base"),
-            "pa": entry.get("load_pa"),
-            "size": entry.get("ipa_size"),
-            "vcpus": entry.get("vcpus"),
-            "cpu": entry.get("cpu"),
-            "uart": entry.get("uart"),
-            "auto_start": entry.get("auto_start"),
+            "vmid": entry["vmid"],
+            # In hex, as every other address is, and the length that goes with them.
+            "ipa": f"{entry['ipa_base']:#x}",
+            "pa": f"{entry['load_pa']:#x}",
+            "size": f"{entry['ipa_size']:#x}",
+            "vcpus": entry["vcpus"],
+            "cpu": entry["cpu"],
+            "uart": entry["uart"],
+            "auto_start": entry["auto_start"],
         }
-        for index, entry in enumerate(value if isinstance(value, list) else [])
-        if isinstance(entry, dict)
+        for index, entry in enumerate(value)
     ]
 
 

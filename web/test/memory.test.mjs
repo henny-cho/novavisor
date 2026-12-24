@@ -275,6 +275,14 @@ describe("address view: what a live frame moves", () => {
     assert.ok(findAll(body, "mstream").some((node) => node.classes.has("off")));
     assert.ok(!findAll(body, "mstream").some((node) => node.classes.has("on")));
   });
+
+  it("shows a shut stream as shut alone in a regime that names no root", () => {
+    const { memory, body, says } = harness();
+    world(memory, [GUEST]);
+    says(streamFrame([{ stream: 16, state: "abort", vmid: null }]));
+    memory.answer(CLOSED);
+    assert.deepEqual(findAll(body, "mstream").map((node) => node.classes.has("off")), [true]);
+  });
 });
 
 describe("address view: an empty tree", () => {
