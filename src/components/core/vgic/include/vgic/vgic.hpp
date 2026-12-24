@@ -21,7 +21,7 @@
 
 namespace nova::vgic {
 
-// Boot core, once: discovers the implemented LR count and seeds every vCPU's bank.
+// Boot core, once: discovers the implemented LR count and the VMCR reset value cpu_reset() seeds from.
 void init() noexcept;
 
 // Every core on itself, after init(): parks its banked ICH_* interface and enables the maintenance PPI.

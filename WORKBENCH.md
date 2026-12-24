@@ -154,7 +154,7 @@ shape the bridge sent it in, with nothing written in the UI for it. Seven
 drawers override that drawing because they join several topics into one table,
 and whatever an override does not draw follows it below as a generic table. A
 topic whose job is to date another one (`ctx.synced`, `vgic.synced`) is a row
-nowhere — it becomes the age on the heading it dates.
+nowhere — it becomes the age on the heading, or on the rows, it dates.
 
 The buttons above the drawer are **independent toggles, not tabs** — switch
 on as many as you want and they stack in the order listed below, each with
@@ -166,7 +166,7 @@ carries how many values in its drawer moved since the previous stop — which
 is what says which drawer to open next.
 
 The topology advertises **what this run's image can answer**, and the drawers
-follow it. A full profile publishes 31 observation topics, which with the halt
+follow it. A full profile publishes 34 observation topics, which with the halt
 layer's `sysreg` make the ten below; a profile composing no SMMU resolves
 neither `smmu.stream` nor `dev.dma`, so its runs offer no **smmu** drawer at
 all and **Devices** without the DMA device.
@@ -181,7 +181,7 @@ all and **Devices** without the DMA device.
 | **Devices** | vUART FIFO head/count/IMSC, the DMA device (owner, state, generation, deadline), watchdog update sequences and the heartbeat deadline each VM owes |
 | **Sysreg** | H-layer ground truth captured by the pause button (see below) |
 | **smmu** | the stream table entries a run configured: translating through a VM's own Stage 2 root, or aborted so every transaction is refused |
-| **vgic** | list registers in flight with their EoI tokens, SPI tokens bound but not yet taken into one, the INTIDs the emulated distributor has set, the resident slot per core, the LR count |
+| **vgic** | list registers in flight with their EoI tokens, SPI tokens bound but not yet taken into one, the INTIDs the emulated distributor has set, the ones pending outside the list registers (`held_spi` per VM, `held_private` per vCPU) with the enable, priority and route the guest gave them, each vCPU's own priority mask and group enable, the resident slot per core, the LR count |
 | **vm** | the guest table compiled into the running image (vmid, vCPUs, core, uart, auto-start, and in hex the IPA, load PA and size) and per-VM generation |
 
 Reading values:
@@ -194,8 +194,9 @@ Reading values:
   reference — the newest reading held, or a mark picked on the strip — and a
   length as a duration. The raw ticks stay in the tooltip. The board counts a
   waiting vCPU's wait the same way (`대기 3.2s`).
-- A reading that shadows registers living in hardware carries in its heading
-  how long ago this slot's copy became true, on the machine's own clock.
+- A reading that shadows registers living in hardware carries, in its heading
+  or in each row of a generic table, how long ago this slot's copy became true
+  on the machine's own clock.
 - Each drawer's freshness line shows the source layer (`src S` / `src H`) and
   where its newest reading sits against that reference (`최신 ±Δ`, or `선택
   ±Δ` with a mark picked), falling back to the session timestamp of its newest
@@ -671,7 +672,7 @@ Obs("ivc.page", pa=_BOARD["NOVA_BOARD_IVC_SHM_PA"],
   becomes the interrupts it is carrying.
 - `as_of` — for memory that shadows registers living in hardware: the topic
   carrying when that copy became true. It is drawn as no row of its own; it
-  becomes the age on the heading it dates.
+  becomes the age on the heading, or on the rows, it dates.
 - `stamps` / `durations` — which of a reading's fields hold a counter instant
   and which a count of ticks. No ELF can say it — the DWARF reader folds a
   typedef into its underlying type — so it is declared here beside `hex`, and

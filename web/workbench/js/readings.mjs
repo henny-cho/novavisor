@@ -94,6 +94,12 @@ export function createReadings() {
     at: (topic, against = null) => new Cursor(values.get(topic), moved.get(topic), wordsFor(topic, against)),
     sample: (topic) => samples.get(topic),
     now,
+    /* How long ago an instant was, null until the present and the clock's rate are known. Every instant a reading
+       was taken at is a floor, so one that has only just come can lie ahead of them all. */
+    since(instant) {
+      const at = now();
+      return at === null ? null : micros(Math.max(0, at - instant));
+    },
     hz: () => rate,
     micros,
   };

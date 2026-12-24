@@ -13,11 +13,15 @@ from . import translation
 
 Shape = Callable[[object, elfsym.TypeInfo], object]
 
-# ICH_LR<n>_EL2 field positions, from the GICv3 register header the
-# firmware's delivery logic compiles against. One definition, so there
-# is nothing for a test to keep equal — a rename fails here on import.
+# ICH_LR<n>_EL2 and ICH_VMCR_EL2 field positions, from the GICv3 register
+# header the firmware's delivery logic compiles against. One definition, so
+# there is nothing for a test to keep equal — a rename fails here on import.
+_GICV3 = config.REPO / "src" / "nova" / "arch" / "gicv3" / "regs.h"
+_VMCR = abi.read_defines(
+    _GICV3, ["NOVA_ICH_VMCR_VENG1", "NOVA_ICH_VMCR_VPMR_SHIFT", "NOVA_ICH_VMCR_VPMR_MASK"]
+)
 _LR = abi.read_defines(
-    config.REPO / "src" / "nova" / "arch" / "gicv3" / "regs.h",
+    _GICV3,
     [
         "NOVA_ICH_LR_STATE_MASK",
         "NOVA_ICH_LR_GROUP1",
@@ -131,6 +135,47 @@ def vgic_dist(value: object, info: elfsym.TypeInfo) -> object:
             "pending": _spi_intids(vm["spi_pending"]),
         }
         for vm in value
+    ]
+
+
+def _held(pending: int, enabled: int, prio: list[int], first: int) -> list[dict]:
+    """The interrupts a bank's pending word names, each with what the guest set for it."""
+    return [
+        {"intid": first + bit, "enabled": bool(enabled >> bit & 1), "prio": prio[bit]}
+        for bit in range(pending.bit_length())
+        if pending >> bit & 1
+    ]
+
+
+def vgic_held_spis(value: object, info: elfsym.TypeInfo) -> object:
+    """Per VM, the SPIs pending outside the list registers, with the route the guest wrote for each."""
+    del info
+    return [
+        [
+            held | {"route": vm["spi_route"][held["intid"] - _SPI_BASE]}
+            for held in _held(vm["spi_pending"], vm["spi_enabled"], vm["spi_prio"], _SPI_BASE)
+        ]
+        for vm in value
+    ]
+
+
+def vgic_held_privates(value: object, info: elfsym.TypeInfo) -> object:
+    """Per vCPU slot, the SGIs and PPIs pending outside the list registers."""
+    del info
+    banks = [cpu["redist"] for cpu in value]
+    return [_held(bank["pending"], bank["isenabler0"], bank["prio"], 0) for bank in banks]
+
+
+def vgic_mask(value: object, info: elfsym.TypeInfo) -> object:
+    """What each vCPU lets through once an interrupt is in a list register: the priority it must be below, and
+    whether its group is enabled at all."""
+    del info
+    return [
+        {
+            "mask": cpu["vmcr"] >> _VMCR["NOVA_ICH_VMCR_VPMR_SHIFT"] & _VMCR["NOVA_ICH_VMCR_VPMR_MASK"],
+            "group1": bool(cpu["vmcr"] & _VMCR["NOVA_ICH_VMCR_VENG1"]),
+        }
+        for cpu in value
     ]
 
 

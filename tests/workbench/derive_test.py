@@ -251,6 +251,33 @@ class VgicDistTest(unittest.TestCase):
         (vm,) = derive.vgic_dist([self.vm(ctlr=0x12)], None)
         self.assertEqual(vm["ctlr"], "0x12")
 
+    def test_only_what_waits_for_a_list_register_is_held_with_what_the_guest_set_for_it(self):
+        prio, route = [0] * 32, [0] * 32
+        prio[5], route[5] = 0xA0, 1
+        vm = {"spi_enabled": 1 << 7, "spi_pending": 1 << 5 | 1 << 7, "spi_prio": prio, "spi_route": route}
+        idle = {"spi_enabled": ~0 & 0xFFFF_FFFF, "spi_pending": 0, "spi_prio": prio, "spi_route": route}
+        self.assertEqual(
+            derive.vgic_held_spis([vm, idle], None),
+            [[{"intid": self.BASE + 5, "enabled": False, "prio": 0xA0, "route": 1},
+              {"intid": self.BASE + 7, "enabled": True, "prio": 0, "route": 0}], []],
+        )
+
+    def test_a_private_interrupt_is_held_by_its_own_vcpu(self):
+        bank = {"pending": 1 << 27, "isenabler0": 0xFFFF, "prio": [0] * 27 + [0x80] + [0] * 4}
+        self.assertEqual(
+            derive.vgic_held_privates([{"redist": bank}, {"redist": bank | {"pending": 0}}], None),
+            [[{"intid": 27, "enabled": False, "prio": 0x80}], []],
+        )
+
+    def test_a_vcpu_s_mask_is_two_facts_of_one_register(self):
+        # Built from the header's fields, as the firmware's own reset value is.
+        shift, veng1 = derive._VMCR["NOVA_ICH_VMCR_VPMR_SHIFT"], derive._VMCR["NOVA_ICH_VMCR_VENG1"]
+        words = [{"vmcr": 0xF0 << shift | veng1}, {"vmcr": 0xFF << shift | 1 << 18}]
+        self.assertEqual(
+            derive.vgic_mask(words, None),
+            [{"mask": 0xF0, "group1": True}, {"mask": 0xFF, "group1": False}],
+        )
+
     def test_each_vm_keeps_its_own_bank(self):
         quiet, busy = derive.vgic_dist([self.vm(), self.vm(spi_pending=1 << 5)], None)
         self.assertEqual(quiet["pending"], [])

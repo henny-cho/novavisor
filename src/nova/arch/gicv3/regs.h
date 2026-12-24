@@ -99,6 +99,11 @@
 #define NOVA_ICH_LR_PRIORITY_SHIFT 48
 #define NOVA_ICH_LR_VINTID_MASK    0xFFFFFFFF
 
+/* ICH_VMCR_EL2: the guest's own ICC_PMR_EL1 and ICC_IGRPEN1_EL1, as the hardware keeps them (IHI 0069). */
+#define NOVA_ICH_VMCR_VENG1      0x2 /* bit 1: Group 1 interrupts are signalled */
+#define NOVA_ICH_VMCR_VPMR_SHIFT 24  /* only an interrupt of a lower priority value is signalled */
+#define NOVA_ICH_VMCR_VPMR_MASK  0xFF
+
 /* ICC_SGI1R_EL1 fields (IHI 0069), shared by the EL2 encoder and decoder and the guests' encoder:
  * TargetList[15:0], Aff1[23:16], INTID[27:24], Aff2[39:32], IRM[40], RS[47:44], Aff3[55:48]. */
 #define NOVA_ICC_SGI1R_TARGETS_MASK 0xFFFF

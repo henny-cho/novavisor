@@ -57,11 +57,12 @@ static_assert(
 // --- Per-VCPU state ----------------------------------------------------------
 
 // Full per-VCPU virtual interrupt state: the emulated redistributor
-// (register model) plus the LR shadows, which hold the hardware list
-// registers while the VCPU is not resident.
+// (register model) plus the shadows of the interface registers a guest
+// changes by itself, which hold them while the VCPU is not resident.
 struct CpuState {
   RedistState                        redist;
   std::array<std::uint64_t, kMaxLrs> lr{};
+  std::uint64_t                      vmcr = 0; // ICH_VMCR_EL2: its priority mask and group enable
   struct EoiToken {
     std::uint32_t virtual_intid  = 0;
     std::uint32_t physical_intid = 0;
@@ -70,8 +71,8 @@ struct CpuState {
     [[nodiscard]] constexpr auto valid() const noexcept -> bool { return generation != 0U; }
   };
   std::array<EoiToken, kMaxLrs> lr_token{};
-  // The publisher turn `lr` was last matched to the hardware list
-  // registers at — a lower bound, since the refresh ran after it. Zero
+  // The publisher turn `lr` and `vmcr` were last matched to the hardware
+  // at — a lower bound, since the refresh ran after it. Zero
   // until this VCPU has been resident: the shadow is only the truth as
   // of some moment, and a reader has no other way to know which.
   std::uint64_t synced_at = 0;

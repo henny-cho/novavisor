@@ -48,8 +48,11 @@ const columnsOf = (items) => [
   ),
 ];
 
-/* Generic table renderer for a topic no drawer draws itself. */
-export function generic(cursor) {
+/* Generic table renderer for a topic no drawer draws itself. `dated`, for one that shadows something else, says
+   how old an element of its outer list is. */
+export function generic(cursor, dated = null) {
+  const age = dated ? ["시점"] : [];
+  const aged = (index) => (dated ? [plain(dated(index) ?? "—")] : []);
   const held = cursor.shown;
   if (Array.isArray(held)) {
     const rows = cursor.rows();
@@ -61,15 +64,17 @@ export function generic(cursor) {
     if (inner.length) {
       const flat = [];
       rows.forEach((row, index) =>
-        row.rows().forEach((item) => flat.push([plain(index), ...inner.map((key) => item.get(key))])),
+        row.rows().forEach((item) => flat.push([plain(index), ...inner.map((key) => item.get(key)), ...aged(index)])),
       );
-      return table(["#", ...inner], flat);
+      return table(["#", ...inner, ...age], flat);
     }
     const columns = columnsOf(held);
-    if (!columns.length) return table(["#", "value"], rows.map((row, index) => [plain(index), row]));
+    if (!columns.length) {
+      return table(["#", "value", ...age], rows.map((row, index) => [plain(index), row, ...aged(index)]));
+    }
     return table(
-      ["#", ...columns],
-      rows.map((row, index) => [plain(index), ...columns.map((key) => row.get(key))]),
+      ["#", ...columns, ...age],
+      rows.map((row, index) => [plain(index), ...columns.map((key) => row.get(key)), ...aged(index)]),
     );
   }
   if (held && typeof held === "object") {

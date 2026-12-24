@@ -88,7 +88,7 @@ POLICY: dict[str, Policy] = {
     # instead of forty.
     "ctx.syndrome": Policy(rate_hz=10, shape=derive.trap_syndrome, as_of="ctx.synced"),
     "ctx.el1": Policy(rate_hz=2, hex=True, as_of="ctx.synced"),
-    "ctx.synced": Policy(rate_hz=10),
+    "ctx.synced": Policy(rate_hz=10, stamps=("synced_at",)),
     # Built once in EL2 init, so the change gate emits it once and the
     # rate only decides how soon.
     "vm.table": Policy(rate_hz=2, shape=derive.guest_table),
@@ -100,9 +100,12 @@ POLICY: dict[str, Policy] = {
     "smp.budget": Policy(rate_hz=2),
     # vGIC panel
     "vgic.lr": Policy(rate_hz=10, shape=derive.vgic_inflight, as_of="vgic.synced"),
-    "vgic.synced": Policy(rate_hz=10),
+    "vgic.synced": Policy(rate_hz=10, stamps=("synced_at",)),
     "vgic.token": Policy(rate_hz=5, shape=derive.vgic_posted),
     "vgic.dist": Policy(rate_hz=5, shape=derive.vgic_dist),
+    "vgic.held_spi": Policy(rate_hz=5, shape=derive.vgic_held_spis),
+    "vgic.held_private": Policy(rate_hz=5, shape=derive.vgic_held_privates),
+    "vgic.mask": Policy(rate_hz=10, shape=derive.vgic_mask, as_of="vgic.synced"),
     "vgic.resident": Policy(rate_hz=20),
     # Settled in EL2 init, after topo is published — hence polled, and
     # constant thereafter, so the change gate emits it once.

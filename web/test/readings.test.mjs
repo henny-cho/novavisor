@@ -61,6 +61,16 @@ describe("the newest values", () => {
     assert.deepEqual(readings.aged(), ["a.since"]);
   });
 
+  it("says how long ago an instant was once it knows the present and the clock, and never less than nothing", () => {
+    const readings = createReadings();
+    assert.equal(readings.since(10), null);
+    readings.apply(said("a.b", 1, { ts: 90 }));
+    assert.equal(readings.since(10), null);
+    readings.setClock(1e6);
+    assert.equal(readings.since(10), 80);
+    assert.equal(readings.since(95), 0, "the instants readings are taken at are floors");
+  });
+
   it("starts the next run with nothing of the last, its clock included", () => {
     const readings = createReadings();
     readings.apply(said("a.b", 1, { ts: 90, changed: true }));

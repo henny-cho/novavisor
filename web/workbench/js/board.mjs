@@ -1037,13 +1037,11 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
     }
   }
 
-  /* How long a waiting vCPU has waited, by the newest instant any reading was taken at. Each of those is a floor,
-     so one that has only just stopped can lie ahead of them all. */
+  /* How long a waiting vCPU has waited. */
   function waited(vcpu) {
-    const now = readings.now();
-    if (vcpu?.state !== "kBlocked" || !vcpu.blocked_at || now === null) return "";
-    const us = readings.micros(now - vcpu.blocked_at);
-    return us === null ? "" : ` ${elapsed(Math.max(0, us))}`;
+    if (vcpu?.state !== "kBlocked" || !vcpu.blocked_at) return "";
+    const us = readings.since(vcpu.blocked_at);
+    return us === null ? "" : ` ${elapsed(us)}`;
   }
 
   function renderRoutes(cpus = [], resident = [], online = [], run = []) {

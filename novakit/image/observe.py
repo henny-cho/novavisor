@@ -77,6 +77,14 @@ OBSERVED: tuple[Want, ...] = (
         "nova::vgic::(anonymous)::g_dist",
         ("ctlr", "spi_group", "spi_enabled", "spi_pending"),
     ),
+    # What is still waiting for a list register, and everything of the guest's that decides when it gets one.
+    Want(
+        "vgic.held_spi",
+        "nova::vgic::(anonymous)::g_dist",
+        ("spi_enabled", "spi_pending", "spi_prio", "spi_route"),
+    ),
+    Want("vgic.held_private", "nova::vgic::(anonymous)::g_cpu", ("redist",)),
+    Want("vgic.mask", "nova::vgic::(anonymous)::g_cpu", ("vmcr",)),
     Want("vgic.resident", "nova::vgic::(anonymous)::g_resident"),
     Want("vgic.capacity", "nova::vgic::(anonymous)::g_lr_count"),
     Want("dev.uart", "nova::vuart::(anonymous)::g_uart", ("head", "count", "imsc")),

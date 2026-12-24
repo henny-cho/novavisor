@@ -468,20 +468,17 @@ export function createPanels({ tabs, host, readings }) {
     }
   }
 
-  /* How old a shadow of hardware registers is against the copy that carried
-     it. The manifest names which topic dates it; zero means the slot never
-     held a guest. */
+  /* How long ago a shadow of hardware registers was last made true, whether or not that changed it. The manifest
+     names which topic dates it; zero means the slot never held a guest. A topic read less often than its stamp
+     can be up to one of its own periods older than this says. */
   function shadowAge(topic, slot) {
     const dater = observationOf(topic)?.as_of;
     if (!dater) return null;
-    const held = readings.sample(topic);
     const stamps = at(dater).shown;
     const taken = Array.isArray(stamps) ? Number(stamps[slot]?.synced_at ?? 0) : 0;
     if (!taken) return "관측된 적 없음";
-    if (held?.at === undefined) return null;
-    const us = readings.micros(held.at - taken);
-    if (us === null || us < 0) return null; /* the stamp is newer than the copy: mid-turn */
-    return `${elapsed(us)} 전`;
+    const us = readings.since(taken);
+    return us === null ? null : `${elapsed(us)} 전`;
   }
 
   /* How far a drawer's newest reading sits from the reference. Null when
@@ -535,7 +532,7 @@ export function createPanels({ tabs, host, readings }) {
           const held = at(topic);
           if (held.shown === undefined) continue;
           nodes.body.append(section(topic));
-          nodes.body.append(generic(held));
+          nodes.body.append(generic(held, observationOf(topic)?.as_of ? (index) => shadowAge(topic, index) : null));
         }
       } catch (error) {
         /* Nothing escapes: a throw would leave the dirty set uncleared and

@@ -193,6 +193,24 @@ describe("drawers from the manifest", () => {
     assert.match(find(host, "pfresh").textContent, /최신 \+0us/);
   });
 
+  it("says of each row how old it is where the topic shadows something else", () => {
+    const { panels, tabs, host, says, clock, world } = harness();
+    world(TOPO({ "novel.mask": { as_of: "novel.stamp" }, "novel.stamp": {} }));
+    fire(chipNamed(tabs, "novel"), "click");
+    clock(1e6);
+    /* The mask was sent once and has been made true again since: unchanged, so only the stamp moved. */
+    says({ ...snapshot("novel.mask"), data: { values: [{ mask: 240 }, { mask: 0 }], ts: 3000 } });
+    says({ ...snapshot("novel.stamp"), data: { values: [{ synced_at: 5000 }, { synced_at: 0 }], ts: 9000 } });
+    panels.settle();
+    assert.deepEqual(rowsOf(find(host, "ptable")), [["0", "240", "4.0ms 전"], ["1", "0", "관측된 적 없음"]]);
+
+    /* Several rows of one slot are as old as that slot, not as their place in the table. */
+    says({ ...snapshot("novel.mask"), data: { values: [[{ lr: 0 }, { lr: 1 }], [{ lr: 2 }]], ts: 9000 } });
+    panels.settle();
+    assert.deepEqual(rowsOf(find(host, "ptable")),
+      [["0", "0", "4.0ms 전"], ["0", "1", "4.0ms 전"], ["1", "2", "관측된 적 없음"]]);
+  });
+
   it("draws an override's own picture and then whatever it left", () => {
     const { panels, host, says, world } = harness(["ctx"]);
     world(

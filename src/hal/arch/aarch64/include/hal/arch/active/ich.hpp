@@ -13,8 +13,7 @@ namespace nova::arch::ich {
 // vGIC maintenance interrupt (standard SBSA PPI assignment).
 inline constexpr std::uint32_t kMaintenanceIntid = 25;
 
-// ICH_HCR_EL2 values banked per vCPU. The base keeps SGI-generation writes trapping (vSGI routing)
-// alongside the interface enable.
+// ICH_HCR_EL2 bits. The base keeps SGI-generation writes trapping (vSGI routing) alongside the interface enable.
 inline constexpr std::uint64_t kIchHcrEn   = 1ULL << 0;
 inline constexpr std::uint64_t kIchHcrUie  = 1ULL << 1;  // underflow maintenance IRQ
 inline constexpr std::uint64_t kIchHcrTc   = 1ULL << 10; // trap ICC_SGI*R/DIR (common regs)
@@ -43,14 +42,8 @@ inline void write_vmcr(std::uint64_t value) noexcept {
   __asm__ volatile("msr S3_4_C12_C11_7, %0" ::"r"(value));
 }
 
-inline auto read_hcr() noexcept -> std::uint64_t {
-  std::uint64_t v = 0;
-  __asm__ volatile("mrs %0, S3_4_C12_C11_0" : "=r"(v)); // ICH_HCR_EL2
-  return v;
-}
-
 inline void write_hcr(std::uint64_t value) noexcept {
-  __asm__ volatile("msr S3_4_C12_C11_0, %0" ::"r"(value));
+  __asm__ volatile("msr S3_4_C12_C11_0, %0" ::"r"(value)); // ICH_HCR_EL2
 }
 
 inline auto read_eisr() noexcept -> std::uint64_t {

@@ -3,13 +3,15 @@
 // ICH_VTR_EL2-derived interface facts and the views that track them (IHI 0069 §9.4.19): the ICC_CTLR_EL1 value
 // guests read and the ICH_VMCR_EL2 reset, whose binary points stay at or above the implemented minimum.
 
+#include "nova/arch/gicv3/regs.h"
+
 #include <cstddef>
 #include <cstdint>
 
 namespace nova::arch::gicv3 {
 
-inline constexpr std::uint64_t kVmcrVeng1   = 1ULL << 1;     // virtual Group 1 enable
-inline constexpr std::uint64_t kVmcrVpmrAll = 0xFFULL << 24; // guest PMR: accept all
+inline constexpr std::uint64_t kVmcrVeng1   = NOVA_ICH_VMCR_VENG1;
+inline constexpr std::uint64_t kVmcrVpmrAll = std::uint64_t{NOVA_ICH_VMCR_VPMR_MASK} << NOVA_ICH_VMCR_VPMR_SHIFT;
 
 // ICH_VTR_EL2 fields. PRIbits and PREbits are minus-one encoded, the
 // same encoding their ICC_CTLR_EL1 counterparts use.
