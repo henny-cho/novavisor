@@ -29,6 +29,7 @@ function harness({ live = true } = {}) {
   const banner = element("div");
   const form = element("form");
   const input = element("input");
+  const sendButton = element("button");
   const focusButton = element("button");
   /* The link the input path answers to. `up` is writable so one test can
      lose it and get it back, which is the retry the console promises. */
@@ -48,13 +49,14 @@ function harness({ live = true } = {}) {
     banner,
     form,
     input,
+    sendButton,
     focusButton,
     send,
     onNotice,
   });
   if (live) consoleView.setState(LIVE);
 
-  return { consoleView, tabs, logs, banner, form, input, focusButton, link, sent, notices };
+  return { consoleView, tabs, logs, banner, form, input, sendButton, focusButton, link, sent, notices };
 }
 
 const submit = (form) => {
@@ -71,30 +73,28 @@ const press = (input, key, held = {}) => {
 
 describe("console multiplexer", () => {
   it("sends nothing before the wire has said anything", () => {
-    const { input, focusButton, form, sent } = harness({ live: false });
+    const { input, sendButton, focusButton, form, sent } = harness({ live: false });
 
     /* The markup ships the line live; a page that has not heard from the
        bridge has no machine for the bytes to reach. */
-    assert.equal(input.disabled, true);
-    assert.equal(focusButton.disabled, true);
+    for (const control of [input, sendButton, focusButton]) assert.equal(control.disabled, true);
     input.value = "ls";
     submit(form);
     assert.deepEqual(sent, []);
   });
 
   it("stands down where the bridge would refuse", () => {
-    const { consoleView, input, focusButton, form, sent } = harness();
+    const { consoleView, input, sendButton, focusButton, form, sent } = harness();
 
     consoleView.setState(DEAF);
-    assert.equal(input.disabled, true);
-    assert.equal(focusButton.disabled, true);
+    for (const control of [input, sendButton, focusButton]) assert.equal(control.disabled, true);
     input.value = "ls";
     submit(form);
     assert.deepEqual(sent, []);
 
     /* The machine runs again: the line is back, and what was typed with it. */
     consoleView.setState(LIVE);
-    assert.equal(input.disabled, false);
+    for (const control of [input, sendButton, focusButton]) assert.equal(control.disabled, false);
     submit(form);
     assert.deepEqual(sent, [["uart", { bytes: "ls\n" }]]);
   });

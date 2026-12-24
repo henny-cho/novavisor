@@ -12,7 +12,7 @@ const FOCUS_CYCLE = "\u0014";
    where typing goes now. */
 const FOCUS_NOTE = "마지막으로 관측된 입력 포커스 (현재 값 아님)";
 
-export function createConsole({ tabs, logs, banner, form, input, focusButton, send, onNotice }) {
+export function createConsole({ tabs, logs, banner, form, input, sendButton, focusButton, send, onNotice }) {
   const views = new Map();
   let active = MERGED;
   let signature = null;
@@ -184,8 +184,7 @@ export function createConsole({ tabs, logs, banner, form, input, focusButton, se
   let live = false;
   function setState(state) {
     live = state.can.includes("input");
-    input.disabled = !live;
-    focusButton.disabled = !live;
+    for (const control of [input, sendButton, focusButton]) control.disabled = !live;
   }
 
   function transmit(bytes) {

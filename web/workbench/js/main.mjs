@@ -107,6 +107,7 @@ const terminal = createConsole({
   banner: ref("banner"),
   form: ref("cin"),
   input: ref("cin-text"),
+  sendButton: ref("cin-send"),
   focusButton: ref("cin-focus"),
   send,
   onNotice,
