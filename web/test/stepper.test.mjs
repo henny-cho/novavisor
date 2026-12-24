@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 
 import { createStepper } from "../workbench/js/stepper.mjs";
 import { element, fire, installDom } from "./dom.mjs";
+import { fed } from "./fed.mjs";
 
 const CATALOGUE = [
   { id: "bind", label: "vGIC bind" },
@@ -39,8 +40,9 @@ function harness({ sends = true, fresh = true } = {}) {
   const notices = [];
   const state = { hold: null, can: [], pending: null };
 
-  const view = createStepper({
+  const { view, shapes: adopts } = fed(({ world }) => createStepper({
     ...nodes,
+    world,
     send: (topic, data) => {
       sent.push([topic, data]);
       return sends;
@@ -50,7 +52,10 @@ function harness({ sends = true, fresh = true } = {}) {
       view.setState(state);
     },
     onNotice: (message) => notices.push(message),
-  });
+  }));
+  /* A topology is whole every time, so what one said is kept beside what the next changes. */
+  const topology = {};
+  const shapes = (part) => adopts(Object.assign(topology, part));
 
   /* session.mjs's rule: anything the wire reports answers the request in
      flight, so this is also what re-arms a control. */
@@ -58,7 +63,7 @@ function harness({ sends = true, fresh = true } = {}) {
     Object.assign(state, patch, { pending: null });
     view.setState(state);
   };
-  return { view, at, running: () => at(FREE), sent, notices, state, ...nodes };
+  return { view, shapes, at, running: () => at(FREE), sent, notices, state, ...nodes };
 }
 
 const options = (node) => node.children.map((option) => option.value);
@@ -66,7 +71,7 @@ const options = (node) => node.children.map((option) => option.value);
 describe("stepper", () => {
   it("offers 정지 없음 and every catalogue entry the firmware can break on", () => {
     const kit = harness();
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
 
     assert.deepEqual(options(kit.pick), ["", "bind", "inject"]);
     assert.equal(kit.pick.children[0].textContent, "정지 없음");
@@ -76,29 +81,29 @@ describe("stepper", () => {
 
   it("keeps the reader's choice across a republish", () => {
     const kit = harness();
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
     kit.pick.value = "inject";
 
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
     assert.equal(kit.pick.value, "inject");
     assert.deepEqual(kit.view.chosen(), ["inject"]);
   });
 
   it("drops a choice the new catalogue no longer offers", () => {
     const kit = harness();
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
     kit.pick.value = "inject";
 
     /* Another image, without that symbol: keeping the choice would arm
        a launch at a stop the run can never reach. */
-    kit.view.setStops([{ id: "bind", label: "vGIC bind" }]);
+    kit.shapes({ stops: [{ id: "bind", label: "vGIC bind" }] });
     assert.equal(kit.pick.value, "");
     assert.deepEqual(kit.view.chosen(), []);
   });
 
   it("offers what the bridge would take, less what this page is still waiting on", () => {
     const kit = harness();
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
     kit.pick.value = "bind";
 
     for (const said of [FREE, HELD, GONE]) {
@@ -113,7 +118,7 @@ describe("stepper", () => {
 
   it("drives nothing before the wire has said anything", () => {
     const kit = harness();
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
     kit.pick.value = "bind";
 
     /* The markup ships the buttons live; a page that has not heard from
@@ -124,7 +129,7 @@ describe("stepper", () => {
 
   it("refuses to advance with no stop chosen, and says why", () => {
     const kit = harness();
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
     kit.running();
 
     fire(kit.advanceButton, "click");
@@ -135,7 +140,7 @@ describe("stepper", () => {
 
   it("runs to the chosen stop and stands down until the wire answers", () => {
     const kit = harness();
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
     kit.pick.value = "inject";
     kit.running();
 
@@ -157,7 +162,7 @@ describe("stepper", () => {
 
   it("steps by instructions with no stop chosen", () => {
     const kit = harness();
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
     kit.running();
 
     /* Stepping looks inside an event; it needs no event to aim at, and
@@ -173,15 +178,15 @@ describe("stepper", () => {
     /* 5000 is the bridge's clamp; a copy here would be free to drift
        from it, so the box has no bound until the topology brings one. */
     assert.equal(kit.countInput.max, undefined);
-    kit.view.setLimits({ buckets: 8192, steps: 5000 });
+    kit.shapes({ limits: { buckets: 8192, steps: 5000 } });
     assert.equal(kit.countInput.max, "5000");
-    kit.view.setLimits({ buckets: 8192, steps: 120 });
+    kit.shapes({ limits: { buckets: 8192, steps: 120 } });
     assert.equal(kit.countInput.max, "120");
   });
 
   it("sends the reader's count", () => {
     const kit = harness();
-    kit.view.setLimits({ steps: 5000 });
+    kit.shapes({ limits: { steps: 5000 } });
     kit.running();
 
     /* The use case: 400 instructions past a breakpoint to find where a
@@ -193,7 +198,7 @@ describe("stepper", () => {
 
   it("clamps a count outside the band before it is sent", () => {
     const kit = harness();
-    kit.view.setLimits({ steps: 5000 });
+    kit.shapes({ limits: { steps: 5000 } });
     kit.running();
 
     /* The bridge would cut it silently, and the reader would go on
@@ -211,12 +216,12 @@ describe("stepper", () => {
 
   it("holds a count the published ceiling has since dropped below", () => {
     const kit = harness();
-    kit.view.setLimits({ steps: 5000 });
+    kit.shapes({ limits: { steps: 5000 } });
     kit.countInput.value = "4000";
 
     /* Another bridge, a smaller bound: the box cannot keep offering a
        count that one would refuse. */
-    kit.view.setLimits({ steps: 100 });
+    kit.shapes({ limits: { steps: 100 } });
     assert.equal(kit.countInput.value, "100");
   });
 
@@ -231,8 +236,8 @@ describe("stepper", () => {
 
   it("stands the forward controls down for the whole batch", () => {
     const kit = harness();
-    kit.view.setStops(CATALOGUE);
-    kit.view.setLimits({ steps: 5000 });
+    kit.shapes({ stops: CATALOGUE });
+    kit.shapes({ limits: { steps: 5000 } });
     kit.running();
 
     /* 5000 steps are taken serially, each with its own timeout, so the
@@ -248,7 +253,7 @@ describe("stepper", () => {
 
   it("shows 중지 exactly while the bridge holds the machine", () => {
     const kit = harness();
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
     kit.pick.value = "bind";
     kit.running();
     assert.equal(kit.abortButton.hidden, true);
@@ -272,7 +277,7 @@ describe("stepper", () => {
 
   it("offers 중지 for a hold this page never asked for", () => {
     const kit = harness();
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
     kit.pick.value = "bind";
 
     /* A stop armed at launch, or a page reloaded mid-run: the connect
@@ -285,7 +290,7 @@ describe("stepper", () => {
 
   it("keeps 자동 pressed across the stops of its run and releases it with the hold", () => {
     const kit = harness();
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
     kit.pick.value = "bind";
     kit.running();
 
@@ -325,7 +330,7 @@ describe("stepper", () => {
 
   it("unpresses 자동 when the bridge refuses it before any hold", () => {
     const kit = harness();
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
     kit.pick.value = "bind";
     kit.running();
 
@@ -337,7 +342,7 @@ describe("stepper", () => {
 
   it("lets 자동 be taken back while its own request is in flight", () => {
     const kit = harness();
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
     kit.pick.value = "bind";
     kit.running();
 
@@ -352,7 +357,7 @@ describe("stepper", () => {
 
   it("ends 자동 with the machine it was stepping", () => {
     const kit = harness();
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
     kit.pick.value = "bind";
     kit.running();
     fire(kit.autoButton, "click");
@@ -364,7 +369,7 @@ describe("stepper", () => {
 
   it("says when the bridge is not there to take the request", () => {
     const kit = harness({ sends: false });
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
     kit.pick.value = "bind";
     kit.running();
 
@@ -377,7 +382,7 @@ describe("stepper", () => {
 
   it("stops at a mark the timeline picked", () => {
     const kit = harness();
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
     kit.running();
 
     assert.equal(kit.view.stopAt("inject"), true);
@@ -389,7 +394,7 @@ describe("stepper", () => {
 
   it("clears the note and 자동 at a run boundary", () => {
     const kit = harness();
-    kit.view.setStops(CATALOGUE);
+    kit.shapes({ stops: CATALOGUE });
     kit.pick.value = "bind";
     kit.running();
     fire(kit.autoButton, "click");

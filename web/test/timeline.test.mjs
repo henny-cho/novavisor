@@ -6,9 +6,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { blend } from "../workbench/js/format.mjs";
-import { createReadings } from "../workbench/js/readings.mjs";
 import { createTimeline } from "../workbench/js/timeline.mjs";
 import { element, fire, gesture, installDom } from "./dom.mjs";
+import { fed } from "./fed.mjs";
 
 /* One tick is one microsecond, so a gap and its printed delta are the
    same number and a wrong one cannot hide in the conversion. */
@@ -43,10 +43,8 @@ function harness(t) {
   const playButton = element("button");
   const asked = [];
   const chosen = [];
-  const readings = createReadings();
-  readings.setClock(FREQ); /* which the session learns from the same frames the strip is given */
-  const timeline = createTimeline({
-    readings,
+  const { view: timeline, shapes, readings } = fed((held) => createTimeline({
+    ...held,
     strip,
     canvas,
     foldButton,
@@ -56,8 +54,9 @@ function harness(t) {
     nextButton: element("button"),
     request: (data) => asked.push(data),
     onSelect: (choice) => chosen.push(choice),
-  });
-  timeline.setCatalogue(CATALOGUE);
+  }));
+  readings.setClock(FREQ); /* which the session learns from the same frames the strip is given */
+  shapes({ stops: CATALOGUE });
   const key = (name) => fire(canvas, "keydown", gesture({ key: name }));
   /* The strip's last question, answered as the bridge would: with these records, or with a density. */
   const answer = (said, question = asked.at(-1)) => {
@@ -72,7 +71,7 @@ function harness(t) {
     t.mock.timers.tick(250);
   };
   return {
-    timeline, asked, chosen, drawn, inked, canvas, strip, foldButton, followButton, key, answer, drains,
+    timeline, shapes, asked, chosen, drawn, inked, canvas, strip, foldButton, followButton, key, answer, drains,
     /* What a running machine leaves on a following strip: a drain, the question it raises, its answer. */
     fill: (records, { from = records[0].ts, to = records.at(-1).ts } = {}) => {
       drains(from, to);
@@ -121,9 +120,9 @@ const paint = () => {
 describe("timeline colours", () => {
   it("draws a lane in its layer's colour, and a further core's marks nearer the ink", (t) => {
     fake(t);
-    const { timeline, drawn, pick, fill } = harness(t);
+    const { shapes, drawn, pick, fill } = harness(t);
     paint();
-    timeline.setBoard({ cpus: 2 });
+    shapes({ stops: CATALOGUE, board: { cpus: 2 } });
     fill([{ ts: 1000, code: 1 }, { ts: 1300, code: 1, cpu: 1 }, { ts: 1700, code: 2 }]);
 
     const marks = ["#0000ff", blend("#0000ff", "#ffffff", 0.3), "#00ff00"];
@@ -137,8 +136,8 @@ describe("timeline colours", () => {
 describe("timeline bands", () => {
   it("draws a long stretch that ends beside a short one, and none twice in one pixel", (t) => {
     fake(t);
-    const { timeline, asked, drains, inked } = harness(t);
-    timeline.setCatalogue([{ id: "held", code: 1, layer: "el2", span: true }]);
+    const { timeline, shapes, asked, drains, inked } = harness(t);
+    shapes({ stops: [{ id: "held", code: 1, layer: "el2", span: true }] });
     drains(1000, 3_000_000);
     const { from, to } = asked.at(-1);
     const ends = [2_000_000, 2_000_100, 2_000_200, 2_000_300];
@@ -157,8 +156,8 @@ describe("timeline bands", () => {
 
   it("runs a stretch nobody saw open off the left edge, and draws an instant no band", (t) => {
     fake(t);
-    const { timeline, asked, drains, inked } = harness(t);
-    timeline.setCatalogue([{ id: "held", code: 1, layer: "el2", span: true }, { id: "bind", code: 2, layer: "ic" }]);
+    const { timeline, shapes, asked, drains, inked } = harness(t);
+    shapes({ stops: [{ id: "held", code: 1, layer: "el2", span: true }, { id: "bind", code: 2, layer: "ic" }] });
     drains(1000, 3_000_000);
     const { from, to } = asked.at(-1);
     inked.length = 0;
@@ -187,9 +186,9 @@ describe("timeline density", () => {
 
   it("is no core's, whichever core's mark was there before", (t) => {
     fake(t);
-    const { timeline, answer, canvas, fill, inked } = harness(t);
+    const { shapes, answer, canvas, fill, inked } = harness(t);
     paint();
-    timeline.setBoard({ cpus: 2 });
+    shapes({ stops: CATALOGUE, board: { cpus: 2 } });
     fill([{ ts: 1000, code: 1, cpu: 1 }, { ts: 2000, code: 1, cpu: 1 }]);
     fire(canvas, "dblclick");
     inked.length = 0;
@@ -373,8 +372,8 @@ describe("timeline following", () => {
 
   it("asks only for what has arrived since the last answer", (t) => {
     fake(t);
-    const { timeline, asked, answer, drains } = harness(t);
-    timeline.setLimits({ buckets: 1024 });
+    const { shapes, asked, answer, drains } = harness(t);
+    shapes({ stops: CATALOGUE, limits: { buckets: 1024 } });
 
     /* At first for what the strip shows of the past, and no more columns than it draws them in. */
     drains(0, 9_000_000);

@@ -4,7 +4,6 @@
    decided here and nowhere else. */
 
 import { describeStep, sealedFields } from "./format.mjs";
-import { setGuestSlots, setObservations } from "./world.mjs";
 
 const WIRE_FAULTS = {
   envelope: "잘못된 프레임",
@@ -50,27 +49,24 @@ function lifeDetail(data) {
 
 /* `ask(topic, data)` puts a question to the bridge, through whatever
    connection the page has by then. */
-export function createSession({ views, readings, ask }) {
+export function createSession({ views, world, readings, ask }) {
   const {
     header, readout, terminal, events, cards, board, panels, memory, timeline, topology, stepper, drive,
   } = views;
   const controls = [topology, stepper, terminal, drive, timeline, readout];
   /* Everything whose content is one run's: each starts over with the next. */
   const runViews = [terminal, cards, board, panels, memory, timeline, readout, stepper, drive];
+  /* Everything that draws what a run is made of. */
+  const shaped = [topology, terminal, cards, events, panels, board, memory, drive, stepper, timeline];
   const batched = [terminal, events, panels, board, cards, memory];
   const readers = [panels, board, memory, cards, terminal];
 
   /* The session as the bridge last stated it, taken whole: nothing here is worked out from events. `pending`
      alone is this page's own: the request it sent and has not heard back on. */
   const state = { phase: "idle", run_id: null, rest: null, hold: null, can: [], pending: null };
-  /* The world the bridge published this run: the catalogue a path is
-     turned into recorded moments with, and the vocabularies a run's
-     summary is named with. */
-  let world = {};
   let latestTs = 0;
   let wireFault = null;
 
-  const stopsOf = () => (Array.isArray(world.stops) ? world.stops : []);
   const notify = (message) => events.addNotice(latestTs, message, { dim: true });
 
   /* ---------------- the control state ---------------- */
@@ -101,35 +97,12 @@ export function createSession({ views, readings, ask }) {
   /* ---------------- the run on screen ---------------- */
 
   /* A new machine restarts its counters and its clock, so nothing measured
-     on the last one may stay beside this one's. A view that starts over has
-     let go of the world too, so telling it that is the other half. Returns
-     whether the run was another one. */
+     on the last one may stay beside this one's. */
   function enterRun(run) {
-    if (run === state.run_id) return false;
+    if (run === state.run_id) return;
     state.run_id = run;
     readings.newRun(); /* before the views, which draw as they start over */
     for (const view of runViews) view.newRun();
-    return true;
-  }
-
-  function tellWorld(topo) {
-    /* Before anything can mint a tab or a card: how many VM slots the
-       machine has is the board's, not a number typed into the client. */
-    setGuestSlots(topo.board);
-    setObservations(topo.observations);
-    topology.render(topo);
-    terminal.setTopology(topo);
-    cards.setTopology(topo);
-    events.setBadges(objectOr(topo.taxonomy, {}).badges);
-    panels.setTopology(topo);
-    board.setTopology(topo);
-    memory.setWorld(topo.memory);
-    drive.setWorld(topo);
-    stepper.setStops(topo.stops);
-    stepper.setLimits(topo.limits);
-    timeline.setCatalogue(topo.stops);
-    timeline.setLimits(topo.limits);
-    timeline.setBoard(topo.board);
   }
 
   /* What a run added up to: how many of each event, whether that is all of
@@ -137,21 +110,21 @@ export function createSession({ views, readings, ask }) {
   function noteSealed(ts, sealed) {
     events.addNotice(ts, `런 ${sealed.run_id} 봉인`, {
       severity: sealed.complete ? "INFO" : "WARN",
-      fields: sealedFields(sealed, stopsOf(), world.taxonomy, world.timers),
+      fields: sealedFields(sealed, world.stops(), world.taxonomy(), world.timers()),
     });
   }
 
   /* Only the topology a connection opens with carries the session. A run that began while this page was away is
      entered before the views hear of its world. */
   function onTopo({ session, ...topo }) {
-    world = topo;
+    const changed = world.adopt(topo);
     if (session) enterRun(session.run_id);
-    tellWorld(world);
+    for (const view of shaped) view.reshape(changed);
     if (session) adopt(session);
   }
 
   function onSession(next) {
-    if (enterRun(next.run_id)) tellWorld(world);
+    enterRun(next.run_id);
     adopt(next);
   }
 
@@ -378,7 +351,7 @@ export function createSession({ views, readings, ask }) {
         else onTraced(frame.ts, data);
         break;
       case "records":
-        readout.answer(data, asked, world.taxonomy);
+        readout.answer(data, asked);
         break;
       case "probe":
         memory.answer(data);
@@ -442,7 +415,7 @@ export function createSession({ views, readings, ask }) {
   /* Walk what actually went down a path: the board names it, the catalogue
      says which recorded moments light it, the strip walks the answer. */
   function tour(edge) {
-    const ids = stopsOf().filter((stop) => stop.edge === edge).map((stop) => stop.id);
+    const ids = world.stops().filter((stop) => stop.edge === edge).map((stop) => stop.id);
     if (!ids.length) {
       readout.say(`${edge} — 이 경로를 기록하는 훅이 없습니다`);
     } else if (!timeline.tour(ids)) {
@@ -484,6 +457,7 @@ export function createSession({ views, readings, ask }) {
     },
     /* The bridge restarted: nothing on screen describes the new session. */
     onReset() {
+      world.clear(); /* before the views, one of which asks about what it lists */
       enterRun(null);
       for (const view of [terminal, cards, events, header]) view.newSession();
       latestTs = 0;

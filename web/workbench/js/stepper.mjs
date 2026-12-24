@@ -23,16 +23,13 @@ export function createStepper({
   autoButton,
   abortButton,
   note,
+  world,
   send,
   onPending,
   onNotice,
 }) {
   let autoRunning = false;
   let lastArmed = null; /* the stops the current hold last armed, as one key */
-  /* How far one request may reach is the bridge's to say, and it says so
-     in the first frame of every connection. A number invented here to
-     hold until then would be the copy this reads from the wire to avoid. */
-  let ceiling = Infinity;
 
   /* One line beside the controls saying what the machine is doing right
      now. The event log keeps the history; this answers "is it stuck?",
@@ -78,10 +75,7 @@ export function createStepper({
     return again;
   }
 
-  /* The choices come from the bridge with the rest of the topology, the
-     same way badges and board blocks do. Naming a firmware function here
-     would put a second copy of the catalogue in the client. */
-  function setStops(stops) {
+  function fillStops() {
     const previous = pick.value;
     const offered = new Set([""]);
     clear(pick);
@@ -90,7 +84,7 @@ export function createStepper({
     const none = el("option", "", "정지 없음");
     none.value = "";
     pick.append(none);
-    for (const stop of stops || []) {
+    for (const stop of world.stops()) {
       /* One catalogue, two uses. Everything in it names a lane; only the
          entries backed by a firmware function name a place to halt, and
          the bridge says which those are rather than the client guessing
@@ -108,23 +102,20 @@ export function createStepper({
 
   const chosen = () => (pick.value ? [pick.value] : []);
 
-  /* The ceiling rides the topology beside the stop catalogue. Asking past
-     it would be answered by a silent clamp on the far side, so the box
-     stops offering it. */
-  function setLimits(limits) {
-    const steps = Math.trunc(Number(limits && limits.steps));
-    if (!(steps >= 1)) return;
-    ceiling = steps;
-    countInput.max = String(steps);
+  function reshape(parts) {
+    if (parts.has("stops")) fillStops();
+    if (!parts.has("limits")) return;
+    countInput.max = String(world.limits().steps ?? "");
     count();
   }
 
   /* The reader's count, held inside the band and written back, so an
      entry outside it is corrected where it was typed. An empty box is
-     not zero steps; it is the count they have not chosen. */
+     not zero steps; it is the count they have not chosen. How far one
+     request may reach is the bridge's to say, and nothing bounds it before. */
   function count() {
     const typed = Math.trunc(Number(countInput.value));
-    const held = Math.min(typed >= 1 ? typed : STEP_COUNT, ceiling);
+    const held = Math.min(typed >= 1 ? typed : STEP_COUNT, world.limits().steps ?? Infinity);
     countInput.value = String(held);
     return held;
   }
@@ -201,5 +192,5 @@ export function createStepper({
   countInput.value = load(STEP_KEY) || "";
   count();
 
-  return { setState, setStops, setLimits, chosen, say, stopAt, released, newRun: released, armed };
+  return { setState, reshape, chosen, say, stopAt, released, newRun: released, armed };
 }

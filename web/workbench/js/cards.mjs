@@ -4,20 +4,16 @@
    state is inferred here. */
 
 import { clear, el, elapsed, vmAccent, vmState } from "./format.mjs";
-import { expectTopics, hostsGuest } from "./world.mjs";
 
 const ACTIVE_MS = 700;
 const IDLE_TEXT = "출력 없음";
 const TOPICS = new Set(["smp.claim", "vm.generation", "smp.budget", "dev.heartbeat"]);
 
-export function createCards(root, readings) {
+export function createCards({ root, world, readings }) {
   const cards = new Map();
   /* Cards a line landed on since the last settle. */
   const touched = new Set();
   let stale = false; /* a reading a card shows has changed since the last settle */
-  let signature = null;
-  let taxonomy = null;
-  let restarts = null; /* warm resets allowed between cold starts, unknown to a recording older than the limit */
 
   function emptyState() {
     if (cards.size) return;
@@ -28,12 +24,10 @@ export function createCards(root, readings) {
   /* id is the VM slot the firmware tags console lines with. */
   function makeCard(id, name, vcpus) {
     if (!cards.size) clear(root); /* drop the empty state */
-    const label = `vm${id}`;
     const node = el("article", `card ${vmAccent(id)}`);
     const head = el("div", "ch");
-    head.append(el("span", "cvm", label));
-    /* Some manifests name a guest after its slot; repeating it adds nothing. */
-    if (name && name !== label) head.append(el("span", "cnm", name));
+    head.append(el("span", "cvm", `vm${id}`));
+    if (name) head.append(el("span", "cnm", name));
     head.append(el("span", "cvc", Number.isFinite(vcpus) ? `vCPU ${vcpus}` : "vCPU ?"));
     const state = el("span", "cst");
     head.append(state);
@@ -73,10 +67,11 @@ export function createCards(root, readings) {
     const generations = held("vm.generation");
     const spent = held("smp.budget");
     const deadlines = held("dev.heartbeat");
+    const { restarts } = world.limits(); /* warm resets allowed between cold starts, unsaid by an older recording */
     const limit = Number.isFinite(restarts) ? `/${restarts}` : "";
     for (const [id, card] of cards) {
       const claim = claims[id];
-      card.state.textContent = vmState(claim, taxonomy);
+      card.state.textContent = vmState(claim, world.taxonomy());
       card.life.textContent = [
         generations[id] ? `세대 ${generations[id]}` : "",
         Number.isFinite(spent[id]) ? `재시작 ${spent[id]}${limit}` : "",
@@ -90,24 +85,20 @@ export function createCards(root, readings) {
     stale ||= topics.some((topic) => TOPICS.has(topic));
   }
 
-  /* Rebuild only on a real topology change so a reconnect replay keeps the
-     counters it already accumulated. */
-  function setTopology(topology) {
-    expectTopics(TOPICS);
-    taxonomy = topology?.taxonomy;
-    restarts = topology?.limits?.restarts;
-    stale = true;
-    const list = Array.isArray(topology?.guests) ? topology.guests : [];
-    const next = list
-      .map((guest) => `${guest.slot}:${guest.name || ""}:${guest.vcpus || ""}`)
-      .join("|");
-    if (next === signature) return;
-    signature = next;
+  function dropCards() {
     for (const card of cards.values()) clearTimeout(card.timer);
     cards.clear();
     touched.clear();
     clear(root);
-    for (const guest of list) makeCard(guest.slot, String(guest.name || ""), Number(guest.vcpus));
+  }
+
+  /* A card is its guest's: what it has counted outlives any other change to the world. */
+  function reshape(parts) {
+    if (parts.has("observations")) world.expectTopics(TOPICS);
+    stale = true;
+    if (!parts.has("guests")) return;
+    dropCards();
+    for (const { slot, name, vcpus } of world.guests()) makeCard(slot, name, Number(vcpus));
     emptyState();
   }
 
@@ -116,7 +107,7 @@ export function createCards(root, readings) {
      Counting is the line's and writing is the batch's — a card shows a
      total and the last line, and a burst only ever paints its last. */
   function touch(vm, text) {
-    if (!hostsGuest(vm)) return;
+    if (!world.hosts(vm)) return;
     const card = ensure(vm);
     card.lines += 1;
     card.text = text === undefined || text === null ? "" : String(text);
@@ -152,17 +143,13 @@ export function createCards(root, readings) {
   }
 
   function newSession() {
-    for (const card of cards.values()) clearTimeout(card.timer);
-    cards.clear();
-    touched.clear();
-    signature = null;
-    clear(root);
+    dropCards();
     emptyState();
   }
 
   emptyState();
   return {
-    setTopology,
+    reshape,
     touch,
     arrived: (topic) => touchTopics([topic]),
     redraw: touchTopics,

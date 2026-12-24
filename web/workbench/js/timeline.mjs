@@ -30,15 +30,15 @@ const STEP_MIN_MS = 90;
 const STEP_MAX_MS = 900;
 
 export function createTimeline({
-  strip, canvas, foldButton, followButton, playButton, prevButton, nextButton, readings, request, onSelect,
+  strip, canvas, foldButton, followButton, playButton, prevButton, nextButton, world, readings, request, onSelect,
 }) {
   const context = canvas.getContext("2d");
   let byCode = new Map(); /* record code -> catalogue entry */
   let byId = new Map(); /* event id -> catalogue entry */
   let order = []; /* catalogue order, for stable lane placement */
   const lanes = []; /* event ids seen this run, in catalogue order */
-  let cpus = 1; /* cores the board published; a span lane holds one sub-lane each */
-  let ceiling = FALLBACK_BUCKETS; /* what the bridge will answer in */
+  const cpus = () => world.board()?.cpus ?? 1; /* a span lane holds one sub-lane per core */
+  const ceiling = () => world.limits().buckets ?? FALLBACK_BUCKETS; /* what the bridge will answer in */
   let span = null; /* what the bridge still holds */
   /* What the bridge answered, always as one shape: a stretch of the run, as its records or, where they
      are too many, as their density — {from, to, cols} or {from, to, hist}. */
@@ -57,27 +57,18 @@ export function createTimeline({
 
   /* ---------------- data in ---------------- */
 
-  function setLimits(limits) {
-    if (limits && limits.buckets) ceiling = limits.buckets;
-  }
-
   function setState({ phase }) {
     recorded = phase === "replay";
     followButton.disabled = recorded;
   }
 
-  /* How many cores to split a span lane across. The board publishes the
-     count, so a run on a wider machine divides its lanes differently
-     without a number being retyped here. */
-  function setBoard(board) {
-    cpus = Math.max(1, Number(board && board.cpus) || 1);
-  }
-
-  function setCatalogue(stops) {
+  /* The indexes over the catalogue a record is named by. */
+  function reshape(parts) {
+    if (!parts.has("stops")) return;
     byCode = new Map();
     byId = new Map();
     order = [];
-    for (const stop of stops || []) {
+    for (const stop of world.stops()) {
       if (!stop.code) continue;
       byCode.set(stop.code, stop);
       byId.set(stop.id, stop);
@@ -185,7 +176,7 @@ export function createTimeline({
        holds: a reader back from an old window, or one that just arrived, wants the present. */
     const from = Math.max(edge() + 1, span.from, span.to - live());
     if (from <= span.to) {
-      due = { op: "window", from, to: span.to, buckets: columnsFor(span.to - from), limit: ceiling };
+      due = { op: "window", from, to: span.to, buckets: columnsFor(span.to - from), limit: ceiling() };
       request(due);
     }
     schedule();
@@ -193,9 +184,9 @@ export function createTimeline({
 
   /* The columns `ticks` of the live window are drawn in: a density any finer is not seen. */
   function columnsFor(ticks) {
-    if (!readings.hz()) return ceiling;
+    if (!readings.hz()) return ceiling();
     const share = Math.ceil((geometry(1).plot * ticks) / live());
-    return Math.min(ceiling, Math.max(1, share));
+    return Math.min(ceiling(), Math.max(1, share));
   }
 
   function setFollow(on) {
@@ -255,10 +246,11 @@ export function createTimeline({
     const style = getComputedStyle(canvas);
     const token = (name, other = "#888888") => style.getPropertyValue(name).trim() || other;
     const ink = token("--ink");
+    const cores = cpus();
     /* A lane is in the colour of the layer whose work it is, and a further core's marks nearer the ink. */
     const marks = lanes.map((id) => {
       const hue = token(`--${byId.get(id)?.layer || "ink2"}`);
-      return Array.from({ length: cpus }, (_, cpu) => blend(hue, ink, (0.6 * cpu) / cpus));
+      return Array.from({ length: cores }, (_, cpu) => blend(hue, ink, (0.6 * cpu) / cores));
     });
     return { ink: token("--ink3"), line: token("--line"), act: token("--act"), marks, font: token("--mono", "monospace") };
   }
@@ -384,6 +376,7 @@ export function createTimeline({
     const inner = laneHeight - 4 * ratio;
     for (let lane = 0; lane < lanes.length; lane += 1) {
       const column = counts[lane];
+      const marks = colours.marks[lane];
       let peak = 0;
       for (const value of column) if (value > peak) peak = value;
       if (!peak) continue;
@@ -397,7 +390,7 @@ export function createTimeline({
         const share = peak > 1 ? 0.55 + 0.45 * (value / peak) : 1;
         const tall = inner * share;
         context.globalAlpha = peak > 1 ? 0.45 + 0.55 * (value / peak) : 1;
-        context.fillStyle = colours.marks[lane][owner[lane][index] % cpus];
+        context.fillStyle = marks[owner[lane][index] % marks.length];
         context.fillRect(
           gutter + index * bar,
           lane * laneHeight + laneHeight - 2 * ratio - tall,
@@ -429,7 +422,8 @@ export function createTimeline({
     if (!lanes.some((id) => byId.get(id)?.span)) return;
     const width = Math.max(1, window_.to - window_.from);
     const x = (ts) => at.gutter + ((ts - window_.from) / width) * at.plot;
-    const sub = (at.lane - 4 * at.scale) / cpus;
+    const cores = cpus();
+    const sub = (at.lane - 4 * at.scale) / cores;
     const last = new Map(); /* sub-lane -> the band drawn there last */
     for (const stretch of shown()) {
       const [lo, hi] = within(stretch, window_);
@@ -442,8 +436,8 @@ export function createTimeline({
         const end = Math.min(at.gutter + at.plot, x(stretch.from + ends[index]));
         /* Clamped because the count is 1 until a topology arrives, and a
            band has to stay inside its own lane. */
-        const cpu = Math.min(core[index], cpus - 1);
-        const row = lane * cpus + cpu;
+        const cpu = Math.min(core[index], cores - 1);
+        const row = lane * cores + cpu;
         const covered = last.get(row);
         if (covered && from >= covered.from && end <= covered.to) continue; /* thousands can share a pixel */
         const to = Math.max(from + 1, end);
@@ -672,7 +666,7 @@ export function createTimeline({
   function choose(from, to, { tour = false, ...filter } = {}) {
     const stretches = shown();
     setFollow(false);
-    const asked = { op: "window", from, to, buckets: ceiling, ...filter };
+    const asked = { op: "window", from, to, buckets: ceiling(), ...filter };
     view = { from, to, asked, stretches, tour };
     request(asked);
     draw();
@@ -780,5 +774,5 @@ export function createTimeline({
 
   new ResizeObserver(() => draw()).observe(canvas);
 
-  return { setCatalogue, setLimits, setBoard, setState, note, apply, refused, newRun, draw, tour };
+  return { reshape, setState, note, apply, refused, newRun, draw, tour };
 }

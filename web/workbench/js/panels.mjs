@@ -6,7 +6,6 @@ import { Cell, plain, read } from "./cursor.mjs";
 import { clear, el, elapsed, enumName, signed, stamp } from "./format.mjs";
 import { loadJson, save } from "./primitives/stored.mjs";
 import { BareCell, generic, note, section, table } from "./primitives/table.mjs";
-import { observationOf, observedTopics } from "./world.mjs";
 
 /* Which drawers were open, so a reload does not undo the choice. */
 const OPEN_KEY = "nv-wb-panels";
@@ -14,16 +13,12 @@ const OPEN_KEY = "nv-wb-panels";
 /* The subsystem a topic belongs to, and so the drawer it is drawn in. */
 const drawerOf = (topic) => topic.split(".")[0];
 
-export function createPanels({ tabs, host, readings }) {
+export function createPanels({ tabs, host, world, readings }) {
   /* The instant readings are placed against: the mark the reader selected, or
      none for the newest reading held, so a lagging panel shows. */
   let reference = null;
   const visible = new Set(); // drawers switched on; screen order is drawer order
   const dirty = new Set(); // drawers whose topics changed since the last settle
-  let timers = {};
-  /* The firmware's own vocabulary, for naming a code the bridge decoded
-     out of a register rather than decoding one here. */
-  let taxonomy = {};
   let ctxSlot = 0;
 
   /* The drawers a previous session left open, of those that exist. Read at
@@ -103,7 +98,7 @@ export function createPanels({ tabs, host, readings }) {
               .map((deadline, cpu) => {
                 const head = heads.get(cpu);
                 /* The image's name for the timer this core fires next, published once in the topology. */
-                const name = head.shown ? (timers[head.shown] ?? head.shown) : "—";
+                const name = head.shown ? (world.timers()[head.shown] ?? head.shown) : "—";
                 return [plain(cpu), deadline, new Cell(name, head.moved)];
               }),
           ),
@@ -178,7 +173,7 @@ export function createPanels({ tabs, host, readings }) {
         if (hit.shown) {
           const ec = hit.get("ec").shown;
           const said = [
-            `EC 0x${ec.toString(16)} ${enumName(taxonomy, "esr_ec", ec)}`.trim(),
+            `EC 0x${ec.toString(16)} ${enumName(world.taxonomy(), "esr_ec", ec)}`.trim(),
             `IL ${read(hit.get("il"))}`,
             `ISS ${read(hit.get("iss"))}`,
             `FAR ${read(hit.get("far"))}`,
@@ -253,7 +248,7 @@ export function createPanels({ tabs, host, readings }) {
                 return [
                   plain(index),
                   /* The firmware's own enum names the phase, published once in the topology. */
-                  new Cell(enumName(taxonomy, "lifecycle_phase", phase.shown), phase.moved),
+                  new Cell(enumName(world.taxonomy(), "lifecycle_phase", phase.shown), phase.moved),
                   word.get("on"),
                   word.get("stop"),
                   word.get("epoch"),
@@ -353,11 +348,11 @@ export function createPanels({ tabs, host, readings }) {
      its title and its place; every other prefix published gets a drawer
      named after itself. */
   function project() {
-    const topics = observedTopics();
+    const topics = Object.keys(world.observations() ?? {});
     /* A topic that dates another one is the header's own ±Δ, so it is
        drawn as no row anywhere — it still feeds that age and the
        placement, which is why it stays in the interest index. */
-    const dating = new Set(topics.map((topic) => observationOf(topic)?.as_of).filter(Boolean));
+    const dating = new Set(topics.map((topic) => world.observationOf(topic)?.as_of).filter(Boolean));
     const written = OVERRIDES.map((override) => override.id);
     const ids = [
       ...written,
@@ -388,9 +383,8 @@ export function createPanels({ tabs, host, readings }) {
     build(ids);
   }
 
-  /* Tabs and bodies, rebuilt only when the set of drawers changes. The
-     topology is republished whenever anything on it moves, and
-     rebuilding on each would clear what a reader had open. */
+  /* Tabs and bodies, rebuilt only when the set of drawers changes: two manifests can differ in a rate alone, and
+     rebuilding for that would clear what a reader had open. */
   function build(ids) {
     if (ids.join(" ") === [...bodies.keys()].join(" ")) return;
     clear(tabs);
@@ -472,7 +466,7 @@ export function createPanels({ tabs, host, readings }) {
      names which topic dates it; zero means the slot never held a guest. A topic read less often than its stamp
      can be up to one of its own periods older than this says. */
   function shadowAge(topic, slot) {
-    const dater = observationOf(topic)?.as_of;
+    const dater = world.observationOf(topic)?.as_of;
     if (!dater) return null;
     const stamps = at(dater).shown;
     const taken = Array.isArray(stamps) ? Number(stamps[slot]?.synced_at ?? 0) : 0;
@@ -532,7 +526,7 @@ export function createPanels({ tabs, host, readings }) {
           const held = at(topic);
           if (held.shown === undefined) continue;
           nodes.body.append(section(topic));
-          nodes.body.append(generic(held, observationOf(topic)?.as_of ? (index) => shadowAge(topic, index) : null));
+          nodes.body.append(generic(held, world.observationOf(topic)?.as_of ? (index) => shadowAge(topic, index) : null));
         }
       } catch (error) {
         /* Nothing escapes: a throw would leave the dirty set uncleared and
@@ -580,14 +574,15 @@ export function createPanels({ tabs, host, readings }) {
       reference = next;
       renderAll();
     },
-    setTopology(topo) {
-      timers = topo.timers && typeof topo.timers === "object" ? topo.timers : {};
-      taxonomy = topo.taxonomy && typeof topo.taxonomy === "object" ? topo.taxonomy : {};
-      /* The manifest states what is published, and its topic names say
-         which drawer each reading is drawn in. */
-      project();
-      sync(); /* a rebuilt strip starts with every body hidden */
-      renderAll(); /* owner labels may resolve without a new frame */
+    /* The manifest's topic names say which drawers there are; the vocabularies name what is in them. */
+    reshape(parts) {
+      if (parts.has("observations")) {
+        project();
+        sync(); /* a rebuilt strip starts with every body hidden */
+      } else if (!parts.has("timers") && !parts.has("taxonomy")) {
+        return;
+      }
+      renderAll();
     },
     newRun() {
       reference = null; /* it named a mark in a run that is over */

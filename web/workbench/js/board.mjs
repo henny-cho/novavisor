@@ -5,7 +5,6 @@
 import { read } from "./cursor.mjs";
 import { clear, el, elapsed, enumName, stamp, streamWords, vmAccent, wear } from "./format.mjs";
 import { load, save } from "./primitives/stored.mjs";
-import { expectTopics, observationOf } from "./world.mjs";
 
 const SIZE_KEY = "nv-wb-view-h";
 const FOLD_KEY = "nv-wb-view-folded";
@@ -72,7 +71,7 @@ function put(node, text) {
 
 const evidence = (label) => el("span", "src", label);
 
-export function createBoard({ view, board, bands, wires, split, foldButton, readings, onFocus, onTour }) {
+export function createBoard({ view, board, bands, wires, split, foldButton, world, readings, onFocus, onTour }) {
   /* Nodes the tick writes into, filled in while the skeleton is built.
      Rebuilding markup instead would drop hover, selection and focus. */
   let live = {};
@@ -87,8 +86,6 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
   let byId = new Map(); // path id -> the path, for measured stops
   const lit = new Set(); // topics that arrived this batch
   let focused = null; // anchor id the reader is looking at
-  let topology = null;
-  let signature = null;
   let userSized = false;
   let fitting = false;
 
@@ -98,7 +95,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
      demo checking it is a claim; one with a predicate is a guarantee,
      and a reader cannot tell them apart from the number alone. */
   const sampled = (topic) => {
-    const said = observationOf(topic);
+    const said = world.observationOf(topic);
     const badge = evidence(said?.rate ? `S ${said.rate}Hz` : "S");
     if (said?.asserted) {
       badge.classList.add("held");
@@ -386,7 +383,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
     byTopic = new Map();
     byBadge = new Map();
     byId = new Map();
-    const specs = topology?.board?.edges || [];
+    const specs = world.board()?.edges ?? [];
     /* Two paths may join the same pair of blocks in opposite directions
        — the guest's MMIO out and the vGIC's injection back. Drawn on one
        column they would be a single line, so each pair is counted and
@@ -542,7 +539,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
     if (edge.grade === "direct") return `${name} — 정지 가능 · 실측${seen}`;
     if (edge.grade === "console") return `${name} — 콘솔 이벤트 · 시각 정확${seen}`;
     if (edge.grade === "poll") {
-      const hz = observationOf(edge.topic)?.rate;
+      const hz = world.observationOf(edge.topic)?.rate;
       return `${name} — ${edge.topic} 표본${hz ? ` · S ${hz}Hz` : ""}${seen}`;
     }
     return `${name} — 관측 없음 · 구조만 표시`;
@@ -632,10 +629,8 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
     return metaNode;
   }
 
-  const guests = () => (Array.isArray(topology?.guests) ? topology.guests : []);
-
-  const stride = () => Number(topology?.board?.vcpu_stride) || 1;
-  const cpuCount = () => Number(topology?.board?.cpus) || 1;
+  const stride = () => world.board()?.vcpu_stride ?? 1;
+  const cpuCount = () => world.board()?.cpus ?? 1;
   const slotOf = (vm, index) => vm * stride() + index;
   const vmOfSlot = (slot) => Math.floor(slot / stride());
 
@@ -715,7 +710,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
 
   function buildGuests() {
     const band = layer("EL1", "GUEST", "guest-layer");
-    const list = guests();
+    const list = world.guests();
     live.guests = [];
     if (!list.length) {
       band.append(el("div", "empty c12", "게스트 없음 — 타깃을 실행하면 채워집니다."));
@@ -724,8 +719,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
     const span = list.length <= 2 ? "c6" : list.length === 3 ? "c4" : "c3";
     for (const guest of list) {
       const node = el("div", `blk vmc ${span} ${vmAccent(guest.slot)}`);
-      const name = String(guest.name || `vm${guest.slot}`);
-      const meta = blockHead(node, `VM${guest.slot} ${name}`, "", sampled("vm.generation"));
+      const meta = blockHead(node, `VM${guest.slot} ${guest.name}`.trim(), "", sampled("vm.generation"));
       /* Where the guest was loaded is a property of the run, not of any
          sample: it is written once here and never touched by a tick. */
       const placement = el("div", "bv");
@@ -801,7 +795,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
     live.cores = [];
     for (let cpu = 0; cpu < cpuCount(); cpu += 1) {
       const node = el("div", `blk ${span}`);
-      blockHead(node, `pCPU${cpu}`, topology?.board?.cpu || "", sampled("sched.cpu"));
+      blockHead(node, `pCPU${cpu}`, world.board().cpu || "", sampled("sched.cpu"));
       const body = el("div", "bv");
       const home = el("em", "", "없음");
       const rest = document.createTextNode("");
@@ -828,7 +822,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
   }
 
   function buildInterconnect() {
-    const blocks = (topology?.board?.blocks || []).filter((block) => block.layer === "ic");
+    const blocks = world.board().blocks.filter((block) => block.layer === "ic");
     const band = layer("IC", "INTERRUPT");
     const span = blocks.length <= 3 ? "c4" : "c3";
     for (const block of blocks) {
@@ -848,7 +842,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
   }
 
   function buildDevices() {
-    const blocks = (topology?.board?.blocks || []).filter((block) => block.layer === "dev");
+    const blocks = world.board().blocks.filter((block) => block.layer === "dev");
     const band = layer("DEV", "DEVICE");
     const span = blocks.length <= 3 ? "c4" : "c3";
     live.devices = [];
@@ -879,8 +873,8 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
   /* Split the board's guest window by what this run actually loaded, so
      the strip shows guests rather than one undivided block. */
   function physicalSegments() {
-    const regions = topology?.board?.regions?.pa || [];
-    const list = guests().filter((guest) => Number.isFinite(Number(guest.pa)));
+    const regions = world.board().regions.pa;
+    const list = world.guests().filter((guest) => Number.isFinite(Number(guest.pa)));
     const out = [];
     for (const region of regions) {
       const inside = list
@@ -901,7 +895,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
         if (base > cursor) {
           out.push({ base: cursor, size: base - cursor, kind: "hole", name: "" });
         }
-        out.push({ base, size, kind: "guest", name: `vm${guest.slot} ${guest.name || ""}`.trim(), slot: guest.slot });
+        out.push({ base, size, kind: "guest", name: `vm${guest.slot} ${guest.name}`.trim(), slot: guest.slot });
         cursor = base + size;
       }
       const end = region.base + region.size;
@@ -957,10 +951,10 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
     const mapping = { trap: KIND_TEXT.trap, assigned: KIND_TEXT.assigned };
     /* The map states the ABI's minimum guest window. What each guest
        actually got is per run, so the sizes come from the run. */
-    const windows = [...new Set(guests().map((guest) => Number(guest.size)).filter(Boolean))]
+    const windows = [...new Set(world.guests().map((guest) => Number(guest.size)).filter(Boolean))]
       .sort((a, b) => a - b)
       .map((size) => bytes(size));
-    const ipa = (topology?.board?.regions?.ipa || []).map((region) => ({
+    const ipa = world.board().regions.ipa.map((region) => ({
       ...region,
       name: mapping[region.kind] ? `${region.name} · ${mapping[region.kind]}` : region.name,
       sizeText: region.kind === "guest" && windows.length ? windows.join(" / ") : undefined,
@@ -968,14 +962,13 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
     strip(column, "IPA", ipa);
   }
 
-  /* Rebuild only when the machine or the guest set changed; every tick
-     after that writes text into the nodes this left behind. */
+  /* The skeleton; every tick after it writes text into the nodes this left behind. */
   function build() {
     if (focused) setFocus(null); /* the log was narrowed for a block about to go */
     clear(bands);
     bands.append(wires);
     live = { anchors: [] };
-    if (!topology?.board) {
+    if (!world.board()) {
       bands.append(el("div", "empty", "보드 정보를 기다리는 중입니다."));
       return;
     }
@@ -1033,7 +1026,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
       link.title =
         cpu === undefined
           ? ""
-          : `s${link.slot} 거주 @ pCPU${cpu} — vgic.resident[${cpu}] (S ${observationOf("vgic.resident")?.rate}Hz)`;
+          : `s${link.slot} 거주 @ pCPU${cpu} — vgic.resident[${cpu}] (S ${world.observationOf("vgic.resident")?.rate}Hz)`;
     }
   }
 
@@ -1099,7 +1092,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
     const lines = seen
       .slice(0, 2)
       .map((hit) =>
-        `s${hit.slot} EC 0x${hit.ec.toString(16)} ${enumName(topology?.taxonomy, "esr_ec", hit.ec)}`.trim(),
+        `s${hit.slot} EC 0x${hit.ec.toString(16)} ${enumName(world.taxonomy(), "esr_ec", hit.ec)}`.trim(),
       );
     if (seen.length > 2) lines[1] += ` +${seen.length - 2}`;
     return {
@@ -1211,7 +1204,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
   }
 
   function renderTimer(heads = []) {
-    const timers = topology?.timers || {};
+    const timers = world.timers();
     /* Per core, the timer it fires next as the image names it, without the namespaces a chip has no room for. */
     const next = heads.map(
       (head, cpu) => `cpu${cpu} ${head ? `next ${String(timers[head] ?? head).split("::").pop()}` : "idle"}`,
@@ -1428,29 +1421,17 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
         for (const link of live.links || []) showWire(link, false);
       }
     },
-    setTopology(topo) {
-      topology = topo && typeof topo === "object" ? topo : null;
-      /* Every topic this board holds a name for, asked of the manifest
-         that has just arrived. Before the signature below, which returns
-         early for a machine that has not changed while the manifest it
-         is described by may have. */
-      const sampledBy = (topology?.board?.edges ?? []).map(({ topic }) => topic).filter(Boolean);
-      expectTopics([...dirtiedBy.keys(), ...sampledBy]);
-      const next = JSON.stringify([
-        topology?.board?.name,
-        topology?.board?.cpus,
-        (topology?.guests || []).map((guest) => [
-          guest.slot,
-          guest.name,
-          guest.vcpus,
-          guest.pa,
-        ]),
-      ]);
-      if (next === signature) return;
-      signature = next;
-      build();
-      paintAll();
-      fitHeight();
+    /* The machine, its guests or its manifest rebuild the board; the vocabularies only reword it. */
+    reshape(parts) {
+      if (["board", "guests", "observations"].some((part) => parts.has(part))) {
+        const sampledBy = (world.board()?.edges ?? []).map(({ topic }) => topic).filter(Boolean);
+        world.expectTopics([...dirtiedBy.keys(), ...sampledBy]);
+        build();
+        paintAll();
+        fitHeight();
+      } else if (parts.has("taxonomy") || parts.has("timers")) {
+        paintAll();
+      }
     },
     newRun() {
       dirty.clear();

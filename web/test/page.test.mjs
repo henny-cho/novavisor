@@ -9,7 +9,7 @@ import { beforeEach, describe, it, mock } from "node:test";
 
 import { readings, snapshot } from "../perf/session.mjs";
 import { PROTOCOL_VERSION } from "../workbench/js/net.mjs";
-import { bubble, findAll, fire, gesture, installPage, layoutReads, walk } from "./dom.mjs";
+import { bubble, find, findAll, fire, gesture, installPage, layoutReads, walk } from "./dom.mjs";
 
 const HTML = readFileSync(new URL("../workbench/index.html", import.meta.url), "utf8");
 
@@ -167,6 +167,17 @@ describe("workbench page", () => {
     const { ref } = await page();
     const paths = walk(ref("wires")).filter((node) => node.getAttribute("class") === `edge ${EDGE.grade}`);
     assert.deepEqual(paths.map((line) => line.dataset.layer), [EDGE.layer]);
+  });
+
+  it("redraws the path the bridge grades anew, and leaves what the reader was typing", async () => {
+    const args = [{ kind: "plain", lo: 32, hi: 63, default: 32, free: false }];
+    const command = { ...WORLD.command, ops: [{ name: "spi", args }] };
+    const { bridge, ref } = await page(running(1), { command });
+    const typed = () => find(ref("drive"), "dnum");
+    typed().value = "40";
+    bridge.world({ command, board: { ...WORLD.board, edges: [{ ...EDGE, grade: "direct" }] } });
+    assert.ok(walk(ref("wires")).some((node) => node.getAttribute("class") === "edge direct"));
+    assert.equal(typed().value, "40");
   });
 
   /* What a page shows and offers, however it came to hear of it. */

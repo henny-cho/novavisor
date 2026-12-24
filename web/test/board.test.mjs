@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { createBoard } from "../workbench/js/board.mjs";
-import { setObservations } from "../workbench/js/world.mjs";
 import { element, findAll, installDom } from "./dom.mjs";
 import { fed } from "./fed.mjs";
 
@@ -34,8 +33,8 @@ function harness(observations, edges = []) {
   const spoke = console.error;
   console.error = (...parts) => said.push(parts.join(" "));
   try {
-    const { view: board, ...bridge } = fed((readings) => createBoard({
-      readings,
+    const { view: board, ...bridge } = fed((held) => createBoard({
+      ...held,
       view,
       board: element("div"),
       bands,
@@ -45,8 +44,7 @@ function harness(observations, edges = []) {
       onFocus: () => {},
       onTour: () => {},
     }));
-    setObservations(observations);
-    board.setTopology({ board: { ...BOARD, edges }, observations, guests: [{ slot: 0, name: "linux", vcpus: 2 }] });
+    bridge.shapes({ board: { ...BOARD, edges }, observations, guests: [{ slot: 0, name: "linux", vcpus: 2 }] });
     board.settle();
     return { board, bands, said, ...bridge };
   } finally {

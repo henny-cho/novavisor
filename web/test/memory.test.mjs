@@ -5,7 +5,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { setObservations } from "../workbench/js/world.mjs";
 import { createMemory } from "../workbench/js/memory.mjs";
 import { element, find, findAll, fire, gesture, installDom } from "./dom.mjs";
 import { fed } from "./fed.mjs";
@@ -23,9 +22,10 @@ function harness() {
     body: element("div"),
   };
   const asked = [];
-  const { view: memory, ...bridge } = fed((readings) =>
-    createMemory({ ...parts, readings, request: (data) => asked.push(data) }));
-  return { memory, asked, ...parts, ...bridge };
+  const { view: memory, ...bridge } = fed((held) =>
+    createMemory({ ...parts, ...held, request: (data) => asked.push(data) }));
+  const world = (regimes) => bridge.shapes({ memory: { regimes } });
+  return { memory, world, asked, ...parts, ...bridge };
 }
 
 /* The view reads two S-layer topics by name. A manifest that stopped
@@ -33,13 +33,12 @@ function harness() {
    name is asked of the manifest when a topology arrives. */
 describe("memory vocabulary", () => {
   function complaints(observations) {
-    const { memory } = harness();
-    setObservations(observations);
+    const { shapes } = harness();
     const said = [];
     const spoke = console.error;
     console.error = (...parts) => said.push(parts.join(" "));
     try {
-      memory.setWorld({ regimes: [] });
+      shapes({ observations, memory: { regimes: [] } });
     } finally {
       console.error = spoke;
     }
@@ -103,15 +102,13 @@ const CLOSED = {
   beside: [],
 };
 
-const world = (memory, regimes) => memory.setWorld({ regimes });
-
 describe("address view: the chain", () => {
   it("shows the hop through the translation beneath", () => {
     /* Half an answer is where the guest's own tables ended. The IPA is
        an input to the translation under it, and a reader holding the two
        apart is a reader doing the second walk. */
-    const { memory, body } = harness();
-    world(memory, [GUEST]);
+    const { memory, world, body } = harness();
+    world([GUEST]);
     memory.answer(CLOSED);
 
     const hop = find(body, "mbeside");
@@ -121,8 +118,8 @@ describe("address view: the chain", () => {
   });
 
   it("marks the hop as bad when the translation beneath faults", () => {
-    const { memory, body } = harness();
-    world(memory, [GUEST]);
+    const { memory, world, body } = harness();
+    world([GUEST]);
     memory.answer({
       ...CLOSED,
       through: {
@@ -139,8 +136,8 @@ describe("address view: the chain", () => {
 
 describe("address view: the recheck", () => {
   it("says a chain held still", () => {
-    const { memory, body } = harness();
-    world(memory, [GUEST]);
+    const { memory, world, body } = harness();
+    world([GUEST]);
     memory.answer(CLOSED);
     assert.ok(findAll(body, "mnote").some((node) => node.textContent.includes("두 번 걸어")));
   });
@@ -148,8 +145,8 @@ describe("address view: the recheck", () => {
   it("warns when the tables moved under the walk", () => {
     /* Not a retry: how many tries would settle it is not a number
        anyone knows, so the reading is that it moved. */
-    const { memory, body } = harness();
-    world(memory, [GUEST]);
+    const { memory, world, body } = harness();
+    world([GUEST]);
     memory.answer({ ...CLOSED, moving: true });
 
     const warned = findAll(body, "mwarn");
@@ -160,8 +157,8 @@ describe("address view: the recheck", () => {
     /* A regime walked once has no second answer to compare, so the
        reading is absent rather than false: reporting "walked twice, same
        answer" about one walk would be evidence nobody produced. */
-    const { memory, body } = harness();
-    world(memory, [CPU]);
+    const { memory, world, body } = harness();
+    world([CPU]);
     memory.answer({ regime: CPU.id, ground: "captured", root: "0x40000000", tree: { nodes: [] } });
     const said = [...findAll(body, "mnote"), ...findAll(body, "mwarn")];
     assert.deepEqual(
@@ -175,8 +172,8 @@ describe("address view: the root a walk started from", () => {
   it("names the table the answer was walked from", () => {
     /* A live regime is rooted per answer, so this is a fact about this
        walk — and the only place the TTBR it used is stated. */
-    const { memory, body } = harness();
-    world(memory, [GUEST]);
+    const { memory, world, body } = harness();
+    world([GUEST]);
     memory.answer(CLOSED);
     assert.ok(
       findAll(body, "mnote").some((node) => node.textContent === "뿌리 0x100000"),
@@ -193,9 +190,9 @@ describe("address view: the age of the root", () => {
     /* A guest's root is a shadow of a register, refreshed when the
        guest traps. An answer that showed only where it landed would be
        presenting a copy as the present. */
-    const { memory, body, says, clock } = harness();
+    const { memory, world, body, says, clock } = harness();
     clock(HZ);
-    world(memory, [GUEST]);
+    world([GUEST]);
     says(synced([{ synced_at: 1_000_000 - 62_500 }]));
     memory.answer(ROOTED);
 
@@ -208,26 +205,26 @@ describe("address view: the age of the root", () => {
   it("says nothing before the counter's rate is known", () => {
     /* Ticks drawn as a duration would be wrong by whatever the clock
        turns out to be. */
-    const { memory, body, says } = harness();
-    world(memory, [GUEST]);
+    const { memory, world, body, says } = harness();
+    world([GUEST]);
     says(synced([{ synced_at: 1_000_000 - 62_500 }]));
     memory.answer(ROOTED);
     assert.ok(!findAll(body, "mnote").some((node) => node.textContent.includes("뿌리는")));
   });
 
   it("says nothing for a slot that has never been synced", () => {
-    const { memory, body, says, clock } = harness();
+    const { memory, world, body, says, clock } = harness();
     clock(HZ);
-    world(memory, [GUEST]);
+    world([GUEST]);
     says(synced([{ synced_at: 0 }]));
     memory.answer(ROOTED);
     assert.ok(!findAll(body, "mnote").some((node) => node.textContent.includes("뿌리는")));
   });
 
   it("says nothing for an answer that carries no age", () => {
-    const { memory, body, says, clock } = harness();
+    const { memory, world, body, says, clock } = harness();
     clock(HZ);
-    world(memory, [GUEST]);
+    world([GUEST]);
     says(synced([{ synced_at: 1 }]));
     memory.answer(CLOSED);
     assert.ok(!findAll(body, "mnote").some((node) => node.textContent.includes("뿌리는")));
@@ -237,9 +234,9 @@ describe("address view: the age of the root", () => {
     /* The walk is the answer's to draw; a frame that arrived only marks
        the batch, so ten readings a second cost one redraw of the note.
        Until then the answer stands as it was drawn. */
-    const { memory, body, says, clock } = harness();
+    const { memory, world, body, says, clock } = harness();
     clock(HZ);
-    world(memory, [GUEST]);
+    world([GUEST]);
     says(synced([{ synced_at: 1_000_000 - 62_500 }]));
     memory.answer(ROOTED);
     assert.ok(findAll(body, "mnote").some((node) => node.textContent === "뿌리는 1.0ms 전 사본"));
@@ -259,8 +256,8 @@ describe("address view: what a live frame moves", () => {
   const streamFrame = (values) => ({ topic: "smmu.stream", kind: "snapshot", data: { values } });
 
   it("waits for the batch to redraw the stream strip", () => {
-    const { memory, body, says } = harness();
-    world(memory, [HOSTROOT]);
+    const { memory, world, body, says } = harness();
+    world([HOSTROOT]);
     says(streamFrame([{ stream: 0, state: "translate", vmid: 1, root: "0x100000" }]));
     memory.answer(CAPTURED);
     assert.ok(findAll(body, "mstream").some((node) => node.classes.has("on")));
@@ -277,8 +274,8 @@ describe("address view: what a live frame moves", () => {
   });
 
   it("shows a shut stream as shut alone in a regime that names no root", () => {
-    const { memory, body, says } = harness();
-    world(memory, [GUEST]);
+    const { memory, world, body, says } = harness();
+    world([GUEST]);
     says(streamFrame([{ stream: 16, state: "abort", vmid: null }]));
     memory.answer(CLOSED);
     assert.deepEqual(findAll(body, "mstream").map((node) => node.classes.has("off")), [true]);
@@ -291,22 +288,22 @@ describe("address view: an empty tree", () => {
        regime walked as it is asked has no map to make it with, and
        saying the first about the second is the claim this whole path
        exists to prevent. */
-    const { memory, body } = harness();
-    world(memory, [GUEST]);
+    const { memory, world, body } = harness();
+    world([GUEST]);
     memory.answer(CLOSED);
     assert.match(find(body, "mempty").textContent, /지도는 없다/);
   });
 
   it("says a captured regime with no rows has none", () => {
-    const { memory, body } = harness();
-    world(memory, [CPU]);
+    const { memory, world, body } = harness();
+    world([CPU]);
     memory.answer({ regime: CPU.id, ground: "captured", root: "0x40000000", tree: { nodes: [] } });
     assert.match(find(body, "mempty").textContent, /매핑된 구간이 없다/);
   });
 
   it("says a run that published no tables published none", () => {
-    const { memory, note, asked } = harness();
-    world(memory, []);
+    const { world, note, asked } = harness();
+    world([]);
     assert.match(note.textContent, /페이지 테이블/);
     assert.equal(asked.length, 0, "nothing to ask about");
   });
@@ -314,14 +311,14 @@ describe("address view: an empty tree", () => {
 
 describe("address view: what it asks for", () => {
   it("asks about the first regime as soon as a run publishes one", () => {
-    const { memory, asked } = harness();
-    world(memory, [GUEST, CPU]);
+    const { world, asked } = harness();
+    world([GUEST, CPU]);
     assert.deepEqual(asked, [{ regime: GUEST.id, address: "" }]);
   });
 
   it("ignores an answer about a regime the reader has moved off", () => {
-    const { memory, body } = harness();
-    world(memory, [GUEST, CPU]);
+    const { memory, world, body } = harness();
+    world([GUEST, CPU]);
     memory.answer({ ...CLOSED, regime: CPU.id });
     assert.equal(find(body, "mbeside"), null);
   });
@@ -329,8 +326,8 @@ describe("address view: what it asks for", () => {
 
 describe("address view: the probe box", () => {
   it("asks about the address the reader typed, trimmed", () => {
-    const { memory, form, input, asked } = harness();
-    world(memory, [GUEST]);
+    const { world, form, input, asked } = harness();
+    world([GUEST]);
     input.value = "  0xffff8000807c12a4  ";
 
     const event = gesture();
@@ -343,8 +340,8 @@ describe("address view: the probe box", () => {
   it("asks nothing before a run has published a regime", () => {
     /* An address with no regime is a question about nothing — the bridge
        would reject it on the run's topology. */
-    const { memory, form, input, asked } = harness();
-    world(memory, []);
+    const { world, form, input, asked } = harness();
+    world([]);
     input.value = "0x40000000";
 
     fire(form, "submit", gesture());
@@ -353,8 +350,8 @@ describe("address view: the probe box", () => {
   });
 
   it("asks again when the view is reopened, and an empty box asks for the map", () => {
-    const { memory, input, asked } = harness();
-    world(memory, [GUEST]);
+    const { memory, world, input, asked } = harness();
+    world([GUEST]);
 
     input.value = "0x40000000";
     memory.refresh();
@@ -367,8 +364,8 @@ describe("address view: the probe box", () => {
   });
 
   it("asks about the regime the reader picked and drops the answer on screen", () => {
-    const { memory, pick, body, asked } = harness();
-    world(memory, [GUEST, CPU]);
+    const { memory, world, pick, body, asked } = harness();
+    world([GUEST, CPU]);
     memory.answer(CLOSED);
     assert.ok(find(body, "mbeside"), "the first regime's answer is drawn");
 
@@ -379,8 +376,8 @@ describe("address view: the probe box", () => {
   });
 
   it("suggests the first address the machine mapped, not one typed into the page", () => {
-    const { memory, input } = harness();
-    world(memory, [CPU]);
+    const { memory, world, input } = harness();
+    world([CPU]);
     memory.answer({
       regime: CPU.id,
       ground: "captured",

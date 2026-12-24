@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 
 import { createEvents } from "../workbench/js/events.mjs";
 import { element, findAll, fire, installDom } from "./dom.mjs";
+import { fed } from "./fed.mjs";
 
 function harness() {
   installDom();
@@ -14,12 +15,12 @@ function harness() {
   const filters = element("div");
   const resetButton = element("button");
   const clearButton = element("button");
-  const events = createEvents({ list, filters, resetButton, clearButton });
-  events.setBadges([{ name: "GIC", layer: "ic" }, { name: "SMP", layer: "pe" }]);
+  const { view: events, shapes } = fed(({ world }) => createEvents({ list, filters, resetButton, clearButton, world }));
+  shapes({ taxonomy: { badges: [{ name: "GIC", layer: "ic" }, { name: "SMP", layer: "pe" }] } });
   events.addEvent(1e9, { badge: "GIC", message: "spi 33" });
   events.addEvent(2e9, { badge: "SMP", message: "cross" });
   events.addNotice(3e9, "연결됨");
-  return { events, list, filters, resetButton, clearButton };
+  return { events, shapes, list, filters, resetButton, clearButton };
 }
 
 const chip = (filters, name) =>
@@ -54,13 +55,13 @@ describe("event log filters", () => {
   });
 
   it("does not leave a vanished badge's rows hidden", () => {
-    const { events, list, filters } = harness();
+    const { shapes, list, filters } = harness();
     fire(chip(filters, "SMP"), "click");
     assert.deepEqual(showing(list), ["GIC", "LIFE"]);
 
     /* A new run publishes a vocabulary without it; its chip is gone, so
        there is nothing left to switch it back on with. */
-    events.setBadges([{ name: "GIC", layer: "ic" }]);
+    shapes({ taxonomy: { badges: [{ name: "GIC", layer: "ic" }] } });
     assert.equal(chip(filters, "SMP"), undefined);
     assert.deepEqual(showing(list), ["GIC", "SMP", "LIFE"]);
   });

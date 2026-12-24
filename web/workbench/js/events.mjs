@@ -5,7 +5,7 @@ const ROW_CAP = 2000;
 /* UI-local chip for lifecycle rows: not part of the bridge taxonomy. */
 const LIFE = "LIFE";
 
-export function createEvents({ list, filters, resetButton, clearButton }) {
+export function createEvents({ list, filters, resetButton, clearButton, world }) {
   /* Badges the user switched off. */
   const muted = new Set();
   /* Badges the board is asking to see, or null for "no narrowing". */
@@ -71,9 +71,10 @@ export function createEvents({ list, filters, resetButton, clearButton }) {
     return chip;
   }
 
-  /* Rebuild the filter row from the snapshot's vocabulary. */
-  function setBadges(badges) {
-    layers = new Map((badges ?? []).map(({ name, layer }) => [name, layer]));
+  /* The filter row is the bridge's badge vocabulary. */
+  function reshape(parts) {
+    if (!parts.has("taxonomy")) return;
+    layers = new Map((world.taxonomy().badges ?? []).map(({ name, layer }) => [name, layer]));
     const names = [...layers.keys()];
     for (const name of [...muted]) {
       /* Its chip is gone; its rows must not stay hidden. */
@@ -155,5 +156,5 @@ export function createEvents({ list, filters, resetButton, clearButton }) {
   clearButton.addEventListener("click", newSession);
 
   placeholder();
-  return { setBadges, addEvent, addNotice, settle, newSession, narrow, cutAt };
+  return { reshape, addEvent, addNotice, settle, newSession, narrow, cutAt };
 }

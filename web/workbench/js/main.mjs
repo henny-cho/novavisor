@@ -17,6 +17,7 @@ import { createSession } from "./session.mjs";
 import { createStepper } from "./stepper.mjs";
 import { createTimeline } from "./timeline.mjs";
 import { createTopology } from "./topology.mjs";
+import { createWorld } from "./world.mjs";
 import { load, save } from "./primitives/stored.mjs";
 
 const THEME_KEY = "nv-wb-theme";
@@ -41,17 +42,19 @@ const header = createHeader({
   clock: ref("clock"),
 });
 
+/* What a run is made of, and what its machine last said: the session writes both, the views below read them. */
+const world = createWorld();
+const readings = createReadings(world);
+
 const events = createEvents({
+  world,
   list: ref("elog"),
   filters: ref("filters"),
   resetButton: ref("ev-all"),
   clearButton: ref("ev-clear"),
 });
 
-/* What the machine last said: the session writes it, the views below read it. */
-const readings = createReadings();
-
-const cards = createCards(ref("cards"), readings);
+const cards = createCards({ root: ref("cards"), world, readings });
 
 const board = createBoard({
   view: ref("view"),
@@ -60,6 +63,7 @@ const board = createBoard({
   wires: ref("wires"),
   split: ref("split"),
   foldButton: ref("fold"),
+  world,
   readings,
   /* Focusing a block narrows the log to the subsystems that explain it.
      The board decides which those are, from the paths touching it; the
@@ -68,7 +72,7 @@ const board = createBoard({
   onTour: (edge) => session.tour(edge),
 });
 
-const panels = createPanels({ tabs: ref("panel-tabs"), host: ref("panels"), readings });
+const panels = createPanels({ tabs: ref("panel-tabs"), host: ref("panels"), world, readings });
 
 const memory = createMemory({
   pick: ref("mmap-pick"),
@@ -76,6 +80,7 @@ const memory = createMemory({
   input: ref("mmap-at"),
   note: ref("mmap-note"),
   body: ref("mmap-body"),
+  world,
   readings,
   /* Same topic out as in: the kind already says which direction a
      frame went. */
@@ -85,6 +90,7 @@ const memory = createMemory({
 const drive = createDrive({
   root: ref("drive"),
   note: ref("drive-note"),
+  world,
   send: (data) => send("cmd", data),
 });
 
@@ -92,6 +98,7 @@ const readout = createReadout({
   held: ref("tl-note"),
   picked: ref("tl-sel"),
   stopButton: ref("tl-stop"),
+  world,
   readings,
   request: (data) => ask("records", data),
   onStop: (event) => session.stopAt(event),
@@ -105,6 +112,7 @@ const timeline = createTimeline({
   playButton: ref("tl-play"),
   prevButton: ref("tl-prev"),
   nextButton: ref("tl-next"),
+  world,
   readings,
   request: (data) => ask("trace", data),
   onSelect: (choice) => session.picked(choice),
@@ -118,6 +126,7 @@ const terminal = createConsole({
   input: ref("cin-text"),
   sendButton: ref("cin-send"),
   focusButton: ref("cin-focus"),
+  world,
   readings,
   send,
   onNotice,
@@ -131,6 +140,7 @@ const stepper = createStepper({
   autoButton: ref("auto"),
   abortButton: ref("abort"),
   note: ref("stop-note"),
+  world,
   send,
   onPending,
   onNotice,
@@ -143,6 +153,7 @@ const topology = createTopology({
   runButton: ref("run"),
   pauseButton: ref("pause"),
   pane: ref("topo"),
+  world,
   send,
   /* The stepper's own read of the stop picker, so a stop armed at launch
      and one advanced to are always the same chosen event. */
@@ -156,6 +167,7 @@ session = createSession({
   views: {
     header, readout, terminal, events, cards, board, panels, memory, timeline, topology, stepper, drive,
   },
+  world,
   readings,
   ask,
 });

@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { createConsole } from "../workbench/js/console.mjs";
-import { setGuestSlots } from "../workbench/js/world.mjs";
 import { StreamLog } from "../workbench/js/primitives/stream_log.mjs";
 import { element, findAll, fire, gesture, installDom } from "./dom.mjs";
 import { fed } from "./fed.mjs";
@@ -45,8 +44,8 @@ function harness({ live = true } = {}) {
   const notices = [];
   const onNotice = (msg) => notices.push(msg);
 
-  const { view: consoleView, ...bridge } = fed((readings) =>
-    createConsole({ tabs, logs, banner, form, input, sendButton, focusButton, readings, send, onNotice }),
+  const { view: consoleView, ...bridge } = fed((held) =>
+    createConsole({ tabs, logs, banner, form, input, sendButton, focusButton, ...held, send, onNotice }),
   );
   if (live) consoleView.setState(LIVE);
 
@@ -105,9 +104,8 @@ describe("console multiplexer", () => {
   });
 
   it("dynamically manages guest tabs from topology", () => {
-    const { consoleView, tabs, logs } = harness();
-    setGuestSlots({ max_guests: 4 });
-    consoleView.setTopology({ guests: [{ slot: 0, name: "linux", vcpus: 1 }, { slot: 1, name: "zephyr", vcpus: 1 }] });
+    const { consoleView, shapes, tabs, logs } = harness();
+    shapes({ board: { max_guests: 4 }, guests: [{ slot: 0, name: "linux", vcpus: 1 }, { slot: 1, name: "zephyr", vcpus: 1 }] });
 
     const guestTabs = findAll(tabs, "tab");
     assert.equal(guestTabs.length, 3); // all + vm0 + vm1
@@ -125,10 +123,10 @@ describe("console multiplexer", () => {
   });
 
   it("mints nothing for a slot the board cannot host", () => {
-    const { consoleView, tabs, logs } = harness();
+    const { consoleView, shapes, tabs, logs } = harness();
     /* The tag is a firmware field, but a line claiming a slot this
        machine has no room for is guest text that looks like one. */
-    setGuestSlots({ max_guests: 2 });
+    shapes({ board: { max_guests: 2 } });
     consoleView.append({ vm: 5, text: "[vm5] a line that only looks tagged" }, 1e9);
     consoleView.settle();
 
@@ -154,9 +152,8 @@ describe("console multiplexer", () => {
   });
 
   it("keeps a pane nobody is looking at ready to be looked at", () => {
-    const { consoleView, logs } = harness();
-    setGuestSlots({ max_guests: 2 });
-    consoleView.setTopology({ guests: [{ slot: 0, name: "linux", vcpus: 1 }] });
+    const { consoleView, shapes, logs } = harness();
+    shapes({ board: { max_guests: 2 }, guests: [{ slot: 0, name: "linux", vcpus: 1 }] });
     /* The merged tab is active, so vm0's pane is hidden. What its groups
        declare is still owed: activating it pins to a bottom computed
        from those declarations. */
@@ -290,7 +287,7 @@ describe("console focus", () => {
   /* A page as one snapshot of the machine finds it, however late it joined. */
   const reading = (focus, claims = [ON, ON, ON]) => {
     const kit = harness();
-    kit.consoleView.setTopology(TOPOLOGY);
+    kit.shapes(TOPOLOGY);
     kit.says(snapshot("dev.focus", focus));
     kit.says(snapshot("smp.claim", claims));
     kit.settles();
@@ -299,8 +296,8 @@ describe("console focus", () => {
   const marked = (tabs) => findAll(tabs, "focused").map((tab) => [tab.textContent, tab.title]);
 
   it("says nothing of an image that publishes nothing", () => {
-    const { consoleView, tabs, input, settles } = harness();
-    consoleView.setTopology(TOPOLOGY);
+    const { shapes, tabs, input, settles } = harness();
+    shapes(TOPOLOGY);
     settles();
     assert.deepEqual(marked(tabs), []);
     assert.equal(input.placeholder, "입력");

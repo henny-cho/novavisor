@@ -3,27 +3,26 @@
 import assert from "node:assert/strict";
 import { beforeEach, describe, it } from "node:test";
 
-import { createReadings } from "../workbench/js/readings.mjs";
 import { createReadout } from "../workbench/js/readout.mjs";
 import { element, fire, installDom } from "./dom.mjs";
+import { fed } from "./fed.mjs";
 
 const mark = (id, stop, rest = {}) => ({ record: { id, stop, cpu: 0, ts: 10, ...rest }, dt: null });
 
 describe("readout", () => {
-  let asked, held, picked, readings, stopButton, stopped, readout;
+  let asked, held, picked, readings, shapes, stopButton, stopped, readout;
   beforeEach(() => {
     installDom();
     asked = [];
     held = element("span");
     picked = element("span");
-    readings = createReadings();
     stopButton = element("button");
     stopped = [];
-    readout = createReadout({
-      held, picked, stopButton, readings,
+    ({ view: readout, readings, shapes } = fed(({ world, readings: read }) => createReadout({
+      held, picked, stopButton, world, readings: read,
       request: (question) => asked.push(question),
       onStop: (event) => stopped.push(event),
-    });
+    })));
   });
 
   it("offers to stop at a mark the firmware can break on, where the bridge would run to it", () => {
@@ -53,7 +52,7 @@ describe("readout", () => {
   });
 
   it("says what the picked record holds once the bridge has decoded it", () => {
-    const taxonomy = { esr_ec: { 36: "kDataAbortLowerEl" } };
+    shapes({ taxonomy: { esr_ec: { 36: "kDataAbortLowerEl" } } });
     const records = [
       { event: "trap", cpu: 1, ts: 10, ec: 1 },
       { event: "late", cpu: 0, ts: 10, ticks: 5, timer: "g_slice[1]" },
@@ -62,12 +61,12 @@ describe("readout", () => {
     readout.record(mark("trap", true));
     const line = picked.textContent;
     assert.deepEqual(asked, [{ from: 10, to: 10 }]);
-    readout.answer({ records }, asked[0], taxonomy);
+    readout.answer({ records }, asked[0]);
     assert.equal(picked.textContent, `${line} · ec=DataAbortLowerEl far=0xffff800012345678 prev=—`);
 
     readings.setClock(1e6);
     readout.record(mark("late", false));
-    readout.answer({ records }, asked[1], taxonomy);
+    readout.answer({ records }, asked[1]);
     assert.match(picked.textContent, /ticks=5us timer=g_slice\[1\]$/u);
   });
 

@@ -3,7 +3,6 @@
    nothing here knows a descriptor's encoding. */
 
 import { clear, el, elapsed, streamWords } from "./format.mjs";
-import { expectTopics } from "./world.mjs";
 
 /* S-layer topics this view reads, held to the manifest by a test that
    reads this table and by the asking below. The stream table is polled
@@ -30,17 +29,18 @@ function slot(row) {
   return `L${row.level}[${row.count === 1 ? row.index : `${row.index}..${last}`}]`;
 }
 
-export function createMemory({ pick, form, input, note, body, readings, request }) {
-  let regimes = [];
+export function createMemory({ pick, form, input, note, body, world, readings, request }) {
   let chosen = null;
   let shown = null; /* the last answer, for the regime it was asked about */
-  let told = false; /* whether this run has said anything about its regimes */
+  let listed = null; /* the ids on the picker, null until this run has been asked for its own */
   /* The two pieces a live frame can move, as slots the answer left
      behind. Written at answer time; a batch only ever touches these two,
      so the walk itself is never rebuilt per snapshot. */
   let liveAge = null;
   let liveStreams = null;
   let touched = false;
+
+  const regimes = () => world.memory()?.regimes ?? [];
 
   /* An absent address is the map alone — what the walk reads an empty one
      as too, so callers pass whatever the box holds, and this is the only
@@ -61,7 +61,7 @@ export function createMemory({ pick, form, input, note, body, readings, request 
 
   function renderPick() {
     clear(pick);
-    for (const regime of regimes) {
+    for (const regime of regimes()) {
       const button = el("button", "chip", regime.label);
       button.type = "button";
       button.dataset.role = regime.role;
@@ -222,7 +222,7 @@ export function createMemory({ pick, form, input, note, body, readings, request 
   }
 
   /* The regime a live section reads, by the id the answer names. */
-  const regimeOf = (id) => regimes.find((entry) => entry.id === id);
+  const regimeOf = (id) => regimes().find((entry) => entry.id === id);
 
   function renderAnswer() {
     clear(body);
@@ -311,41 +311,29 @@ export function createMemory({ pick, form, input, note, body, readings, request 
     ask(input.value.trim());
   });
 
+  /* The regimes this run has, opened on the first. One that published none is said to have none rather than left
+     empty, and the reader's choice stands while the same ones are listed. */
+  function list() {
+    const ids = regimes().map(({ id }) => id).join(" ");
+    if (ids === listed) return;
+    listed = ids;
+    chosen = null;
+    shown = null;
+    clear(body);
+    renderPick();
+    noteProbe(null);
+    if (ids) choose(regimes()[0].id);
+    else note.textContent = "이 실행은 아직 페이지 테이블을 발행하지 않았다";
+  }
+
   return {
     newRun() {
-      regimes = [];
-      chosen = null;
-      shown = null;
-      told = false;
-      touched = false;
-      clear(body);
-      renderPick();
-      note.textContent = "";
+      listed = null; /* the same ids on another machine are other tables */
+      list();
     },
-    /* The regimes a run has, from the topology. A run that published
-       none leaves the view saying so rather than empty. */
-    setWorld(memory) {
-      /* A topology has arrived, so the manifest is answerable: ask it for
-         what this view reads, and a topic it dropped is named now rather
-         than by a view waiting forever for a reading. */
-      expectTopics(TOPICS);
-      const listed = Array.isArray(memory?.regimes) ? memory.regimes : [];
-      /* The first word a run says about its regimes is drawn even when
-         it is "none": a client joining before EL2 has built its tables
-         would otherwise get an empty view with nothing saying why. */
-      const same =
-        told &&
-        listed.length === regimes.length &&
-        listed.every((regime, index) => regime.id === regimes[index].id);
-      told = true;
-      regimes = listed;
-      if (same) return;
-      chosen = null;
-      shown = null;
-      clear(body);
-      renderPick();
-      note.textContent = listed.length ? "" : "이 실행은 아직 페이지 테이블을 발행하지 않았다";
-      if (listed.length) choose(listed[0].id);
+    reshape(parts) {
+      if (parts.has("observations")) world.expectTopics(TOPICS);
+      if (parts.has("memory")) list();
     },
 
     answer(data) {

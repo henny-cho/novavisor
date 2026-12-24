@@ -7,7 +7,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { createCards } from "../workbench/js/cards.mjs";
-import { setGuestSlots, setObservations } from "../workbench/js/world.mjs";
 import { element, find, findAll, installDom } from "./dom.mjs";
 import { fed } from "./fed.mjs";
 
@@ -17,6 +16,8 @@ const GUESTS = [
 ];
 
 const TOPOLOGY = {
+  board: { max_guests: 4 },
+  observations: { "smp.claim": {}, "vm.generation": {}, "smp.budget": {}, "dev.heartbeat": { stamps: [""] } },
   guests: GUESTS,
   limits: { restarts: 3 },
   taxonomy: { lifecycle_phase: { 0: "kIdle", 1: "kReserved", 2: "kQuiescing", 3: "kBooting", 4: "kIsolated" } },
@@ -24,14 +25,10 @@ const TOPOLOGY = {
 
 function harness({ slots = 4 } = {}) {
   installDom();
-  setGuestSlots({ max_guests: slots });
   const root = element("div");
-  const { view, ...bridge } = fed((readings) => createCards(root, readings));
-  setObservations({
-    "smp.claim": {}, "vm.generation": {}, "smp.budget": {}, "dev.heartbeat": { stamps: [""] },
-  });
-  view.setTopology(TOPOLOGY);
-  return { view, root, ...bridge };
+  const kit = fed((held) => createCards({ root, ...held }));
+  kit.shapes({ ...TOPOLOGY, board: { max_guests: slots } });
+  return { root, ...kit };
 }
 
 const cards = (root) => findAll(root, "card");
@@ -122,7 +119,7 @@ describe("vm cards", () => {
 
     /* A recording made before the bridge said the limit. */
     const older = harness();
-    older.view.setTopology({ ...TOPOLOGY, limits: {} });
+    older.shapes({ ...TOPOLOGY, limits: {} });
     assert.equal(life(states(older, [claim({}), claim({})], { "smp.budget": [1, 0] })[0]), "재시작 1");
   });
 

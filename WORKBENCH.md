@@ -496,8 +496,9 @@ build input, read by `novakit/image/elfsym.py`.
 
 UI modules (`web/workbench/js/`): `main.mjs` (wiring), `net.mjs`
 (reconnect + seq dedup), `session.mjs` (what a frame means to the page, and
-when the views start over), `readings.mjs` (what the machine last said, one
-copy for every view), `header.mjs` (the top bar), `readout.mjs` (the
+when the views start over), `world.mjs` (what a run is made of) and
+`readings.mjs` (what its machine last said), each one copy for every view,
+`header.mjs` (the top bar), `readout.mjs` (the
 line under the time axis), `topology.mjs` (the launch group and the guest
 rail), `stepper.mjs` (the stop picker and the three ways to reach one),
 `console.mjs`, `cards.mjs`, `events.mjs`, `panels.mjs` (the panel
@@ -782,6 +783,11 @@ Rules the tests enforce and the design assumes:
   views: `arrived(topic)` is new evidence and lights a path, `redraw(topics)`
   is the same reading drawn again (a cursor moved, the rate arrived, the
   present an instant is read against moved on).
+- **One world** — what the topology says (guests, board, manifest,
+  vocabularies) is held by `world.mjs` alone, by the same rule: the session
+  writes it, then tells each view which parts changed with `reshape(parts)`.
+  Whether a part changed is asked there once; a view compares only the list
+  it drew, where drawing it anew would drop what the reader chose.
 - **Thin client** — subsystem vocabulary (badges, and the layer each badge, path
   and moment belongs to) arrives in the topo snapshot;
   UI modules must not hard-code taxonomy strings, which `web/eslint.config.mjs`

@@ -6,12 +6,10 @@ import { clear, el } from "./format.mjs";
 
 const usText = (us) => (us >= 1000 ? `${Math.round(us / 1000)} ms` : `${us} us`);
 
-export function createDrive({ root, note, send }) {
-  let world = null; /* what this run says it accepts, or null */
-  let contract = ""; /* the wait it promised, kept beside every verdict */
+export function createDrive({ root, note, world, send }) {
   let counter = 0; /* which mark this is, so two are distinguishable */
   let live = false; /* whether the bridge would take a command now */
-  const buttons = []; /* the issuing controls of the current world */
+  const buttons = []; /* the issuing controls on screen */
 
   const issue = (op, a = 0, b = 0) => send({ op, a, b });
 
@@ -28,13 +26,12 @@ export function createDrive({ root, note, send }) {
   /* A select rather than a number: EL2 refuses a VM that is not
      running, and being refused for typing 9 is a poor way to learn the
      machine has two. */
-  function vmPicker(arg, guests) {
+  function vmPicker(arg) {
     const pick = el("select", "pick sm");
     pick.setAttribute("aria-label", "대상 VM");
-    for (const { slot, name } of guests) {
+    for (const { slot, name } of world.guests()) {
       if (slot < arg.lo || slot > arg.hi) continue;
-      const label = `vm${slot}`;
-      const option = el("option", "", name && name !== label ? `${label} · ${name}` : label);
+      const option = el("option", "", [`vm${slot}`, name].filter(Boolean).join(" · "));
       option.value = String(slot);
       pick.append(option);
     }
@@ -59,7 +56,7 @@ export function createDrive({ root, note, send }) {
   /* One control per row: as many inputs as the op reads, each dressed
      by what its argument means. Nothing here knows an opcode — an op
      this build added arrives as a row and gets a control for free. */
-  function renderOp(into, op, guests) {
+  function renderOp(into, op) {
     /* The row names itself; an op the bridge sent without prose is
        drawn under the word the machine uses for it. */
     const labelText = op.label || op.name;
@@ -67,7 +64,7 @@ export function createDrive({ root, note, send }) {
     const row = el("div", "drow");
     row.append(el("span", "dlabel", labelText));
     const fields = op.args.map((arg) =>
-      arg.kind === "vm" ? vmPicker(arg, guests) : numberInput(arg),
+      arg.kind === "vm" ? vmPicker(arg) : numberInput(arg),
     );
     row.append(...fields);
     const bounds = op.args
@@ -90,16 +87,15 @@ export function createDrive({ root, note, send }) {
     into.append(row);
   }
 
-  function render() {
-    clear(root);
-    buttons.length = 0;
-    if (!world) return;
-    for (const op of world.ops) renderOp(root, op, world.guests);
+  /* The wait the run promised and the depth of its ring, which a refusal is read against. */
+  function contract() {
+    const command = world.command();
+    return command ? `≤${usText(command.period_us)} · ${command.slots}칸` : "이 실행은 명령을 받지 않는다";
   }
 
   function sayContract() {
     note.classList.remove("bad");
-    note.textContent = contract || "이 실행은 명령을 받지 않는다";
+    note.textContent = contract();
   }
 
   return {
@@ -110,31 +106,15 @@ export function createDrive({ root, note, send }) {
       for (const control of buttons) control.disabled = !live;
     },
 
-    /* What this run accepts, from the topology; absent means no command ring,
-       and the panel says so. Rebuilt only when that answer changes, since the
-       topology republishes often and a rebuild clears a typed INTID. */
-    setWorld(topology) {
-      const command = topology?.command;
-      const ops = Array.isArray(command?.ops) ? command.ops : null;
-      const next = ops
-        ? {
-            ops,
-            guests: topology.guests || [],
-            /* Compared because it is drawn: a run that changed only its
-               drain period would otherwise return early here and leave
-               the previous wait on screen for the rest of the session. */
-            period: command.period_us,
-            /* The ring refuses when it is full, so its depth is what a
-               refusal is read against. */
-            slots: command.slots,
-          }
-        : null;
-      if (JSON.stringify(next) === JSON.stringify(world)) return;
-      world = next;
-      contract = world ? `≤${usText(world.period)} · ${world.slots}칸` : "";
-      root.hidden = !world;
+    /* What this run accepts; no command ring is an answer too. Nothing else on the topology rebuilds the rows,
+       since that would clear a typed INTID. */
+    reshape(parts) {
+      if (!parts.has("command") && !parts.has("guests")) return;
+      root.hidden = !world.command();
       sayContract();
-      render();
+      clear(root);
+      buttons.length = 0;
+      for (const op of world.command()?.ops ?? []) renderOp(root, op);
     },
 
     /* The verdict beside the contract was the last run's. */
@@ -143,12 +123,12 @@ export function createDrive({ root, note, send }) {
     /* EL2's own verdict, shown beside the wait. Trailing zero arguments are
        dropped and interior ones kept: `spi 0 33` names VM 0. */
     answered(record) {
-      if (!record || !world) return;
+      if (!record || !world.command()) return;
       const args = [record.a, record.b];
       while (args.length && !args[args.length - 1]) args.pop();
       note.classList.toggle("bad", record.result !== "ok");
       note.textContent =
-        `${contract} · ${record.op}${args.length ? ` ${args.join(" ")}` : ""} → ${record.result}`;
+        `${contract()} · ${record.op}${args.length ? ` ${args.join(" ")}` : ""} → ${record.result}`;
     },
   };
 }

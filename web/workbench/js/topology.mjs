@@ -1,7 +1,6 @@
-/* The launch group — target picker, variant, verify, run/stop and pause
-   — and the guest topology summary. The picker and the rail are driven
-   by the topo snapshot: the catalog fills one, the guest list the other.
-   Every control the group owns follows the shared control state. */
+/* The launch group (target picker, variant, verify, run/stop and pause) and
+   the summary of what is running. Every control the group owns follows the
+   shared control state. */
 
 import { clear, el, vmAccent } from "./format.mjs";
 import { loadJson, save } from "./primitives/stored.mjs";
@@ -31,13 +30,13 @@ export function createTopology({
   runButton,
   pauseButton,
   pane,
+  world,
   send,
   stops,
   onStart,
   onPending,
   onNotice,
 }) {
-  let catalogKey = null;
   /* One button, two meanings. Its text is the machine's presence and its
      click is whichever of launch and stop that presence leaves open. */
   let active = false;
@@ -47,7 +46,6 @@ export function createTopology({
      made or saw. Held here for the picker, stored for the next reload. */
   let held = stored();
   let adoptedRun; /* the run whose launch the picker last took as its own */
-  let shown = null; /* the launch the world on screen describes, as 실행 would send it */
   const variants = new Map();
   verifyBox.checked = Boolean(held.verify);
 
@@ -55,9 +53,6 @@ export function createTopology({
     held = choice;
     store(choice);
   }
-
-  const variantsOf = (item) =>
-    (Array.isArray(item && item.variants) ? item.variants : []).map(String);
 
   /* A demo's own variants, or nothing to pick between: the catalogue
      names only real ones, so a plain manifest hides the picker. */
@@ -75,79 +70,60 @@ export function createTopology({
     variantSelect.hidden = !names.length;
   }
 
-  function fillPicker(catalog) {
-    const list = Array.isArray(catalog) ? catalog : [];
-    const key = list
-      .map((item) => `${item && item.id}:${item && item.name}:${variantsOf(item)}`)
-      .join("|");
-    if (key === catalogKey) return;
-    catalogKey = key;
+  function fillPicker() {
     const keep = select.value || held.demo;
     clear(select);
     variants.clear();
-    for (const item of list) {
-      const name = String((item && item.name) || "");
-      if (!name) continue;
-      const id = (item && item.id) || "-";
+    for (const { id, name, variants: named } of world.catalog()) {
       const option = el("option", "", `${id} · ${name}`);
       option.value = name;
       select.append(option);
-      variants.set(name, variantsOf(item));
+      variants.set(name, named);
     }
     if (keep) select.value = keep;
     if (!select.value && select.options.length) select.selectedIndex = 0;
     fillVariants(select.value);
   }
 
-  function describe(topo, catalog) {
+  function describe() {
     clear(pane);
-    const demo = topo.demo ? String(topo.demo) : "";
+    const demo = world.demo();
     if (!demo) {
-      const count = Array.isArray(catalog) ? catalog.length : 0;
       pane.append(
-        el("div", "empty", `실행 중인 타깃이 없습니다. 데모 ${count}개 중 하나를 선택해 실행하세요.`),
+        el("div", "empty", `실행 중인 타깃이 없습니다. 데모 ${world.catalog().length}개 중 하나를 선택해 실행하세요.`),
       );
       return;
     }
-    const entry = (Array.isArray(catalog) ? catalog : []).find(
-      (item) => item && String(item.name) === demo,
-    );
-    const variant = topo.variant ? ` · variant ${topo.variant}` : "";
-    pane.append(el("div", "demo-id", `ID ${(entry && entry.id) || "-"}${variant}`));
+    const entry = world.catalog().find((item) => item.name === demo);
+    const variant = world.variant() ? ` · variant ${world.variant()}` : "";
+    pane.append(el("div", "demo-id", `ID ${entry?.id ?? "-"}${variant}`));
     pane.append(el("div", "demo-name", demo));
-    if (topo.description) pane.append(el("div", "demo-desc", topo.description));
+    if (world.description()) pane.append(el("div", "demo-desc", world.description()));
 
-    const guests = Array.isArray(topo.guests) ? topo.guests : [];
+    const guests = world.guests();
     pane.append(el("div", "rail-sec", `게스트 ${guests.length}`));
     if (!guests.length) {
       pane.append(el("div", "empty", "게스트 정의 없음"));
       return;
     }
     const glist = el("div", "glist");
-    for (const guest of guests) {
-      const slot = `vm${guest.slot}`;
-      const item = el("div", `gitem ${vmAccent(guest.slot)}`);
-      item.append(el("span", "gi", slot));
-      const name = String(guest.name || "");
-      /* Some manifests name a guest after its slot; repeating it adds nothing. */
-      if (name && name !== slot) {
+    for (const { slot, name, vcpus } of guests) {
+      const item = el("div", `gitem ${vmAccent(slot)}`);
+      item.append(el("span", "gi", `vm${slot}`));
+      if (name) {
         const label = el("span", "gn", name);
         label.title = name;
         item.append(label);
       }
-      const vcpus = Number(guest.vcpus);
-      item.append(el("span", "gv", Number.isFinite(vcpus) ? `vCPU ${vcpus}` : "vCPU ?"));
+      item.append(el("span", "gv", `vCPU ${vcpus ?? "?"}`));
       glist.append(item);
     }
     pane.append(glist);
   }
 
-  function render(topo) {
-    const data = topo && typeof topo === "object" ? topo : {};
-    fillPicker(data.catalog);
-    describe(data, data.catalog);
-    const demo = data.demo ? String(data.demo) : "";
-    shown = variants.has(demo) ? { demo, variant: data.variant ? String(data.variant) : null, verify: false } : null;
+  function reshape(parts) {
+    if (parts.has("catalog")) fillPicker();
+    if (["catalog", "demo", "variant", "description", "guests"].some((part) => parts.has(part))) describe();
   }
 
   /* Whoever launched the machine — this page, another, the CLI — its
@@ -156,11 +132,12 @@ export function createTopology({
      machine is a launch to repeat: not a verify run, nor one read back
      from a file. */
   function adoptLaunch({ phase, run_id }) {
-    if (phase !== "running" || run_id === adoptedRun || !shown) return;
+    const demo = world.demo();
+    if (phase !== "running" || run_id === adoptedRun || !variants.has(demo)) return;
     adoptedRun = run_id;
-    remember(shown);
-    select.value = shown.demo;
-    fillVariants(shown.demo, shown.variant || "");
+    remember({ demo, variant: world.variant() || null, verify: false });
+    select.value = demo;
+    fillVariants(demo, world.variant());
     verifyBox.checked = false;
   }
 
@@ -230,5 +207,5 @@ export function createTopology({
     }
   });
 
-  return { render, setState };
+  return { reshape, setState };
 }

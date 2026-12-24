@@ -1,5 +1,4 @@
 import { clear, el, vmAccent, vmState } from "./format.mjs";
-import { expectTopics, hostsGuest } from "./world.mjs";
 import { StreamLog } from "./primitives/stream_log.mjs";
 
 
@@ -12,13 +11,10 @@ const FOCUS = "dev.focus";
 const CLAIM = "smp.claim";
 const TOPICS = new Set([FOCUS, CLAIM]);
 
-export function createConsole({ tabs, logs, banner, form, input, sendButton, focusButton, readings, send, onNotice }) {
+export function createConsole({ tabs, logs, banner, form, input, sendButton, focusButton, world, readings, send, onNotice }) {
   const prompt = input.placeholder;
   const views = new Map();
   let active = MERGED;
-  let signature = null;
-  let guests = [];
-  let taxonomy = null;
   let stale = false; /* what says where typing goes has changed since the last settle */
 
   function makeView(key, label, name, accent) {
@@ -65,31 +61,23 @@ export function createConsole({ tabs, logs, banner, form, input, sendButton, foc
     }
   }
 
-  /* Rebuild the guest tabs only when the guest set actually changed, so a
-     reconnect replay of the same topology keeps every buffer intact. Tabs
-     are keyed by VM slot — the same id the console frames carry. */
-  function setTopology(topology) {
-    expectTopics(TOPICS);
-    guests = Array.isArray(topology?.guests) ? topology.guests : [];
-    taxonomy = topology?.taxonomy;
-    stale = true;
-    const next = guests
-      .map((guest) => `${guest.slot}:${guest.name || ""}`)
-      .join("|");
-    if (next === signature) return;
-    signature = next;
+  function dropGuestTabs() {
     for (const [key, view] of views) {
       if (key === MERGED) continue;
       view.tab.remove();
       view.pane.remove();
       views.delete(key);
     }
-    merged();
-    for (const guest of guests) {
-      const label = `vm${guest.slot}`;
-      const name = String(guest.name || "");
-      makeView(guest.slot, label, name === label ? "" : name, vmAccent(guest.slot));
-    }
+  }
+
+  /* The tabs are the guests', keyed by the VM slot a console frame carries; every buffer outlives any other
+     change to the world. */
+  function reshape(parts) {
+    if (parts.has("observations")) world.expectTopics(TOPICS);
+    stale = true;
+    if (!parts.has("guests")) return;
+    dropGuestTabs();
+    for (const { slot, name } of world.guests()) makeView(slot, `vm${slot}`, name, vmAccent(slot));
     activate(active);
   }
 
@@ -98,9 +86,9 @@ export function createConsole({ tabs, logs, banner, form, input, sendButton, foc
   function drawFocus() {
     stale = false;
     const focus = readings.at(FOCUS).shown;
-    const guest = guests.find(({ slot }) => slot === focus);
+    const guest = world.guests().find(({ slot }) => slot === focus);
     const claim = readings.at(CLAIM).shown?.[focus];
-    const reach = guest?.uart === "vuart" ? vmState(claim, taxonomy) : "콘솔 없음";
+    const reach = guest?.uart === "vuart" ? vmState(claim, world.taxonomy()) : "콘솔 없음";
     const target = guest ? [`vm${focus}`, reach].filter(Boolean).join(" · ") : "";
     for (const [key, view] of views) {
       const on = key === guest?.slot;
@@ -149,7 +137,7 @@ export function createConsole({ tabs, logs, banner, form, input, sendButton, foc
     push(merged(), vm, line.text, ts);
     /* A tab is a slot the board can host; guest text that merely looks
        like a tag stays in the merged log and mints nothing. */
-    if (hostsGuest(vm)) push(guestView(vm), vm, line.text, ts);
+    if (world.hosts(vm)) push(guestView(vm), vm, line.text, ts);
   }
 
   /* Session divider in the merged log, so two runs never read as one. */
@@ -174,16 +162,8 @@ export function createConsole({ tabs, logs, banner, form, input, sendButton, foc
   }
 
   function newSession() {
-    signature = null;
-    for (const [key, view] of views) {
-      if (key === MERGED) {
-        view.stream.clear();
-        continue;
-      }
-      view.tab.remove();
-      view.pane.remove();
-      views.delete(key);
-    }
+    dropGuestTabs();
+    merged().stream.clear();
     activate(MERGED);
   }
 
@@ -227,6 +207,6 @@ export function createConsole({ tabs, logs, banner, form, input, sendButton, foc
   return {
     arrived: (topic) => touch([topic]),
     redraw: touch,
-    setState, setTopology, append, mark, setBanner, settle, newRun, newSession, cutAt,
+    setState, reshape, append, mark, setBanner, settle, newRun, newSession, cutAt,
   };
 }

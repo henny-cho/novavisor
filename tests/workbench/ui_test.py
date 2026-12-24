@@ -16,7 +16,7 @@ from tests import REPO
 UI = REPO / "web" / "workbench"
 
 HTML_REFERENCE = re.compile(r'(?:src|href)="([^"]+)"')
-MODULE_IMPORT = re.compile(r'(?:import|from)\s+"(\./[^"]+)"')
+MODULE_IMPORT = re.compile(r'(?:import|from)\s+"(\.{1,2}/[^"]+)"')
 CUSTOM_PROPERTY = re.compile(r"(--[\w-]+)\s*:\s*([^;]+);")
 PROTOCOL_CONST = re.compile(r"PROTOCOL_VERSION\s*=\s*(\d+)")
 
@@ -46,7 +46,7 @@ class UiStructureTest(unittest.TestCase):
                 self.assertTrue((UI / reference).is_file(), reference)
 
     def test_every_module_import_resolves(self):
-        modules = sorted((UI / "js").glob("*.mjs"))
+        modules = sorted((UI / "js").rglob("*.mjs"))
         self.assertTrue(modules, "no UI modules found")
         for module in modules:
             for target in MODULE_IMPORT.findall(module.read_text()):

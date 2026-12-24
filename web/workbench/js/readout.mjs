@@ -5,7 +5,7 @@ import { budgetWords, elapsed, enumName } from "./format.mjs";
 
 const WAITING = "트레이스 대기";
 
-export function createReadout({ held, picked, stopButton, readings, request, onStop }) {
+export function createReadout({ held, picked, stopButton, world, readings, request, onStop }) {
   let marked = null; /* the event a picked mark names, for "stop here" */
   let chosen = null; /* the mark on the line, and the question asked about it */
 
@@ -15,13 +15,13 @@ export function createReadout({ held, picked, stopButton, readings, request, onS
 
   /* What the bridge decoded, as `name=value`. A duration reads as one, an exception class by its name, and a
      field holding nothing says so. */
-  function said(name, value, taxonomy) {
+  function said(name, value) {
     if (value === null) return "—";
     if (name === "ticks") {
       const us = readings.micros(value);
       return us === null ? value : elapsed(us);
     }
-    return (name === "ec" && enumName(taxonomy, "esr_ec", value)) || value;
+    return (name === "ec" && enumName(world.taxonomy(), "esr_ec", value)) || value;
   }
 
   function mark(event) {
@@ -77,13 +77,13 @@ export function createReadout({ held, picked, stopButton, readings, request, onS
       mark(record.stop ? record.id : null);
     },
     /* The records of one instant: the picked one is told from the rest by its kind and its core. */
-    answer({ records = [] }, asked, taxonomy) {
+    answer({ records = [] }, asked) {
       if (!chosen || asked !== chosen.asked) return;
       const { id, cpu } = chosen.record;
       const found = records.find((record) => record.event === id && record.cpu === cpu);
       const words = Object.entries(found ?? {})
         .filter(([name]) => !["event", "cpu", "ts"].includes(name))
-        .map(([name, value]) => `${name}=${said(name, value, taxonomy)}`);
+        .map(([name, value]) => `${name}=${said(name, value)}`);
       if (words.length) picked.textContent += ` · ${words.join(" ")}`;
       chosen = null;
     },

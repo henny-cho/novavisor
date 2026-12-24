@@ -7,6 +7,7 @@ import { describe, it } from "node:test";
 
 import { createDrive } from "../workbench/js/drive.mjs";
 import { element, find, findAll, fire, installDom } from "./dom.mjs";
+import { fed } from "./fed.mjs";
 
 const band = (kind, lo, hi, dflt = 0) => ({ kind, lo, hi, default: dflt, free: lo > hi });
 const free = (kind = "plain") => band(kind, 1, 0);
@@ -53,9 +54,9 @@ function harness({ live = true } = {}) {
   const root = element("div");
   const note = element("div");
   const sent = [];
-  const drive = createDrive({ root, note, send: (data) => sent.push(data) });
+  const { view: drive, shapes } = fed(({ world }) => createDrive({ root, note, world, send: (data) => sent.push(data) }));
   if (live) drive.setState(LIVE);
-  return { drive, root, note, sent };
+  return { drive, shapes, root, note, sent };
 }
 
 const issuers = (root) => findAll(root, "btn");
@@ -68,8 +69,8 @@ const press = (root, label) =>
 
 describe("drive panel", () => {
   it("issues nothing before the wire has said anything", () => {
-    const { drive, root, sent } = harness({ live: false });
-    drive.setWorld(RUN);
+    const { shapes, root, sent } = harness({ live: false });
+    shapes(RUN);
 
     /* The rows are drawn from the topology, but a page that has not
        heard from the bridge has no machine to issue to. */
@@ -79,15 +80,15 @@ describe("drive panel", () => {
   });
 
   it("stands down where the bridge would refuse and comes back with the machine", () => {
-    const { drive, root, sent } = harness();
-    drive.setWorld(RUN);
+    const { drive, shapes, root, sent } = harness();
+    shapes(RUN);
     assert.ok(issuers(root).every((control) => !control.disabled));
 
     drive.setState(DEAF);
     assert.ok(issuers(root).every((control) => control.disabled));
     press(root, "주입");
     /* A world rebuilt meanwhile draws its controls in the same standing. */
-    drive.setWorld(again({ period_us: 3000 }));
+    shapes(again({ period_us: 3000 }));
     assert.ok(issuers(root).every((control) => control.disabled));
     press(root, "주입");
     assert.deepEqual(sent, []);
@@ -98,8 +99,8 @@ describe("drive panel", () => {
   });
 
   it("builds a control for each op the run declares and no other", () => {
-    const { drive, root } = harness();
-    drive.setWorld(again({ ops: [RUN.command.ops[0]] }));
+    const { shapes, root } = harness();
+    shapes(again({ ops: [RUN.command.ops[0]] }));
 
     assert.deepEqual(
       findAll(root, "dlabel").map((label) => label.textContent),
@@ -112,8 +113,8 @@ describe("drive panel", () => {
     /* The point of the rows: a firmware that added an opcode gets a
        control here without this file moving. Unlabelled, so it shows
        the machine's own word rather than a stale translation. */
-    const { drive, root, sent } = harness();
-    drive.setWorld(
+    const { shapes, root, sent } = harness();
+    shapes(
       again({ ops: [{ name: "stop", code: 4, args: [band("vm", 0, 1)] }] }),
     );
 
@@ -127,8 +128,8 @@ describe("drive panel", () => {
   });
 
   it("offers a VM by its slot, not its place in the list", () => {
-    const { drive, root } = harness();
-    drive.setWorld(RUN);
+    const { shapes, root } = harness();
+    shapes(RUN);
     assert.deepEqual(
       findAll(root, "pick")[0].children.map((option) => [option.value, option.textContent]),
       [["0", "vm0 · ping"], ["2", "vm2 · pong"]],
@@ -136,8 +137,8 @@ describe("drive panel", () => {
   });
 
   it("bounds the SPI control by the range the run declares", () => {
-    const { drive, root, sent } = harness();
-    drive.setWorld(RUN);
+    const { shapes, root, sent } = harness();
+    shapes(RUN);
 
     const intid = intidField(root);
     assert.equal(intid.min, "32");
@@ -154,8 +155,8 @@ describe("drive panel", () => {
   });
 
   it("offers the quantum's own band and starts at the value it booted with", () => {
-    const { drive, root, sent } = harness();
-    drive.setWorld(RUN);
+    const { shapes, root, sent } = harness();
+    shapes(RUN);
 
     const quantum = findAll(root, "dnum")[2];
     assert.equal(quantum.min, "500");
@@ -170,8 +171,8 @@ describe("drive panel", () => {
   it("numbers each mark, so two of them are distinguishable", () => {
     /* The count follows the free tag, not the opcode: an argument with
        no band is a tag, and a tag nobody varies brackets nothing. */
-    const { drive, root, sent } = harness();
-    drive.setWorld(RUN);
+    const { shapes, root, sent } = harness();
+    shapes(RUN);
 
     press(root, "남기기");
     press(root, "남기기");
@@ -182,25 +183,25 @@ describe("drive panel", () => {
   });
 
   it("keeps what a reader typed when the run repeats what it accepts", () => {
-    const { drive, root } = harness();
-    drive.setWorld(RUN);
+    const { shapes, root } = harness();
+    shapes(RUN);
     const intid = intidField(root);
     intid.value = "40";
 
-    drive.setWorld(again());
+    shapes(again());
 
     assert.equal(intidField(root), intid, "rebuilt on an unchanged answer");
     assert.equal(intidField(root).value, "40");
   });
 
   it("rebuilds when the run changes what it accepts", () => {
-    const { drive, root } = harness();
-    drive.setWorld(RUN);
+    const { shapes, root } = harness();
+    shapes(RUN);
     intidField(root).value = "40";
 
     const widened = structuredClone(RUN.command.ops);
     widened[1].args[1] = band("plain", 32, 95, 32);
-    drive.setWorld(again({ ops: widened }));
+    shapes(again({ ops: widened }));
 
     const intid = intidField(root);
     assert.equal(intid.max, "95");
@@ -208,10 +209,10 @@ describe("drive panel", () => {
   });
 
   it("says so when a run takes no commands at all", () => {
-    const { drive, root, note } = harness();
-    drive.setWorld(RUN);
+    const { drive, shapes, root, note } = harness();
+    shapes(RUN);
 
-    drive.setWorld({ guests: RUN.guests });
+    shapes({ guests: RUN.guests });
 
     assert.equal(root.hidden, true);
     assert.equal(findAll(root, "drow").length, 0);
@@ -221,8 +222,8 @@ describe("drive panel", () => {
 
 describe("drive verdict", () => {
   it("reports nothing until the machine answers", () => {
-    const { drive, root, note } = harness();
-    drive.setWorld(RUN);
+    const { shapes, root, note } = harness();
+    shapes(RUN);
     press(root, "남기기");
     /* The wait and the ring's depth: the ring refuses when it is full,
        so the depth is the number a refusal is read against. */
@@ -230,8 +231,8 @@ describe("drive verdict", () => {
   });
 
   it("keeps the wait beside what the machine did with it", () => {
-    const { drive, note } = harness();
-    drive.setWorld(RUN);
+    const { drive, shapes, note } = harness();
+    shapes(RUN);
 
     drive.answered({ op: "spi", a: 0, b: 33, result: "ok" });
     /* Trailing zeros dropped, interior ones kept: `spi 0 33` names VM 0,

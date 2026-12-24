@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 
 import { createTopology } from "../workbench/js/topology.mjs";
 import { element, fire, installDom } from "./dom.mjs";
+import { fed } from "./fed.mjs";
 
 /* Every control the launch group owns, for the states that answer for
    all of them at once. */
@@ -41,7 +42,8 @@ function harness({ stops = () => [], storage = null } = {}) {
      it: a request stands until the next thing the bridge reports. */
   const state = { phase: "idle", rest: null, can: CAN.idle, pending: null };
 
-  const view = createTopology({
+  const { view, shapes } = fed(({ world }) => createTopology({
+    world,
     select,
     variantSelect,
     verifyBox,
@@ -59,7 +61,7 @@ function harness({ stops = () => [], storage = null } = {}) {
       view.setState(state);
     },
     onNotice: (message) => notices.push(message),
-  });
+  }));
 
   const at = (patch) => {
     Object.assign(state, patch, { pending: null });
@@ -69,6 +71,7 @@ function harness({ stops = () => [], storage = null } = {}) {
 
   return {
     view,
+    shapes,
     at,
     select,
     variantSelect,
@@ -86,8 +89,8 @@ const options = (node) => node.children.map((option) => option.value);
 
 describe("target picker", () => {
   it("offers the chosen demo's variants and hides when it has none", () => {
-    const { view, select, variantSelect } = harness();
-    view.render(topo());
+    const { shapes, select, variantSelect } = harness();
+    shapes(topo());
 
     /* The first catalogue entry has none, so there is nothing to pick. */
     assert.equal(select.value, "02_timer");
@@ -104,8 +107,8 @@ describe("target picker", () => {
   });
 
   it("sends demo, variant and verify as they are chosen", () => {
-    const { view, select, variantSelect, verifyBox, runButton, sent } = harness();
-    view.render(topo());
+    const { shapes, select, variantSelect, verifyBox, runButton, sent } = harness();
+    shapes(topo());
 
     select.value = "12_zephyr";
     fire(select, "change");
@@ -117,8 +120,8 @@ describe("target picker", () => {
   });
 
   it("sends no variant for a demo that has none, and no verify unasked", () => {
-    const { view, runButton, sent } = harness();
-    view.render(topo());
+    const { shapes, runButton, sent } = harness();
+    shapes(topo());
     fire(runButton, "click");
 
     assert.deepEqual(sent, [["target", { demo: "02_timer", variant: null, verify: false }]]);
@@ -126,8 +129,8 @@ describe("target picker", () => {
 
   it("carries the chosen stop so it is armed at launch", () => {
     const held = [];
-    const { view, at, runButton, sent } = harness({ stops: () => held });
-    view.render(topo());
+    const { shapes, at, runButton, sent } = harness({ stops: () => held });
+    shapes(topo());
 
     /* Nothing chosen: a run that is meant to keep going says nothing
        about stops rather than arming an empty list. */
@@ -143,7 +146,7 @@ describe("target picker", () => {
 
   it("comes back up on the choice it was left with", () => {
     const first = harness();
-    first.view.render(topo());
+    first.shapes(topo());
     first.select.value = "12_zephyr";
     fire(first.select, "change");
     first.variantSelect.value = "dma";
@@ -153,7 +156,7 @@ describe("target picker", () => {
     /* A new page against the same storage: the run button alone has to
        repeat the last launch, so what it sends must survive the reload. */
     const again = harness({ storage: globalThis.localStorage });
-    again.view.render(topo());
+    again.shapes(topo());
     assert.equal(again.select.value, "12_zephyr");
     assert.equal(again.variantSelect.value, "dma");
     assert.equal(again.verifyBox.checked, true);
@@ -164,8 +167,8 @@ describe("target picker", () => {
   });
 
   it("takes the machine's launch as what 실행 sends next, once per run", () => {
-    const { view, at, select, variantSelect, verifyBox } = harness();
-    view.render(topo({ demo: "12_zephyr", variant: "dma" }));
+    const { shapes, at, select, variantSelect, verifyBox } = harness();
+    shapes(topo({ demo: "12_zephyr", variant: "dma" }));
     at({ phase: "running", run_id: 1 });
     assert.equal(select.value, "12_zephyr");
     assert.equal(variantSelect.value, "dma");
@@ -175,14 +178,14 @@ describe("target picker", () => {
        — page tables landed, an edge regraded — is not a launch. */
     select.value = "02_timer";
     fire(select, "change");
-    view.render(topo({ demo: "12_zephyr", variant: "dma", description: "Zephyr" }));
+    shapes(topo({ demo: "12_zephyr", variant: "dma", description: "Zephyr" }));
     at({ rest: "trap" });
     assert.equal(select.value, "02_timer");
   });
 
   it("relaunches the machine it saw stopped, whoever launched it", () => {
-    const { view, at, runButton, sent } = harness();
-    view.render(topo({ demo: "12_zephyr", variant: "heartbeat" }));
+    const { shapes, at, runButton, sent } = harness();
+    shapes(topo({ demo: "12_zephyr", variant: "heartbeat" }));
     at({ phase: "running", run_id: 3 });
     /* The stop: no machine, the same run number. */
     at({ phase: "idle" });
@@ -192,23 +195,23 @@ describe("target picker", () => {
   });
 
   it("takes a relaunch of the same demo as a boundary too", () => {
-    const { view, at, select } = harness();
-    view.render(topo({ demo: "12_zephyr", variant: "dma" }));
+    const { shapes, at, select } = harness();
+    shapes(topo({ demo: "12_zephyr", variant: "dma" }));
     at({ phase: "running", run_id: 1 });
     at({ phase: "idle" });
     select.value = "02_timer";
     fire(select, "change");
 
-    view.render(topo({ demo: "12_zephyr", variant: "dma" }));
+    shapes(topo({ demo: "12_zephyr", variant: "dma" }));
     at({ phase: "running", run_id: 2 });
     assert.equal(select.value, "12_zephyr");
   });
 
   it("leaves the pick alone for a run that is no launch to repeat", () => {
     for (const phase of ["replay", "verifying", "exited"]) {
-      const { view, at, select, verifyBox } = harness();
+      const { shapes, at, select, verifyBox } = harness();
       verifyBox.checked = true;
-      view.render(topo({ demo: "12_zephyr", variant: "dma" }));
+      shapes(topo({ demo: "12_zephyr", variant: "dma" }));
       at({ phase, run_id: 3 });
       assert.equal(select.value, "02_timer", phase);
       assert.equal(verifyBox.checked, true, phase);
@@ -216,20 +219,20 @@ describe("target picker", () => {
   });
 
   it("leaves the pick alone for a machine the catalogue does not offer", () => {
-    const { view, at, select } = harness();
-    view.render(topo());
+    const { shapes, at, select } = harness();
+    shapes(topo());
     select.value = "02_timer";
     fire(select, "change");
 
     /* A measurement-only demo runs from the CLI: 실행 could not send it. */
-    view.render(topo({ demo: "19_irq_latency" }));
+    shapes(topo({ demo: "19_irq_latency" }));
     at({ phase: "running", run_id: 1 });
     assert.equal(select.value, "02_timer");
   });
 
   it("outranks the launch a previous page remembered, and is remembered in turn", () => {
     const first = harness();
-    first.view.render(topo());
+    first.shapes(topo());
     first.select.value = "02_timer";
     fire(first.select, "change");
     first.verifyBox.checked = true;
@@ -239,21 +242,21 @@ describe("target picker", () => {
        over what this browser launched yesterday, and the run that
        happened was not a verify. */
     const again = harness({ storage: globalThis.localStorage });
-    again.view.render(topo({ demo: "12_zephyr", variant: "dma" }));
+    again.shapes(topo({ demo: "12_zephyr", variant: "dma" }));
     again.at({ phase: "running", run_id: 7 });
     assert.equal(again.select.value, "12_zephyr");
     assert.equal(again.variantSelect.value, "dma");
     assert.equal(again.verifyBox.checked, false);
 
     const third = harness({ storage: globalThis.localStorage });
-    third.view.render(topo());
+    third.shapes(topo());
     assert.equal(third.select.value, "12_zephyr");
     assert.equal(third.variantSelect.value, "dma");
   });
 
   it("reads 정지 while a machine is building, running or verifying and 실행 otherwise", () => {
-    const { view, at, runButton } = harness();
-    view.render(topo());
+    const { shapes, at, runButton } = harness();
+    shapes(topo());
 
     for (const phase of ["building", "running", "verifying"]) {
       at({ phase });
@@ -266,8 +269,8 @@ describe("target picker", () => {
   });
 
   it("fills only the button to press next", () => {
-    const { view, at, runButton, pauseButton } = harness();
-    view.render(topo());
+    const { shapes, at, runButton, pauseButton } = harness();
+    shapes(topo());
     const filled = () => [runButton, pauseButton].filter((button) => button.classList.contains("primary")).map((button) => button.textContent);
 
     at({ phase: "idle" });
@@ -281,8 +284,8 @@ describe("target picker", () => {
   });
 
   it("sends stop while active and target while idle", () => {
-    const { view, at, runButton, sent, notices } = harness();
-    view.render(topo());
+    const { shapes, at, runButton, sent, notices } = harness();
+    shapes(topo());
 
     at({ phase: "running" });
     fire(runButton, "click");
@@ -296,8 +299,8 @@ describe("target picker", () => {
   });
 
   it("is disabled after a click until the wire answers it", () => {
-    const { view, at, runButton, sent } = harness();
-    view.render(topo());
+    const { shapes, at, runButton, sent } = harness();
+    shapes(topo());
 
     fire(runButton, "click");
     assert.equal(runButton.disabled, true);
@@ -311,8 +314,8 @@ describe("target picker", () => {
   });
 
   it("stays disabled while a stop it sent is still in flight", () => {
-    const { view, at, runButton, sent } = harness();
-    view.render(topo());
+    const { view, at, runButton, sent, shapes } = harness();
+    shapes(topo());
 
     at({ phase: "building" });
     fire(runButton, "click");
@@ -327,7 +330,7 @@ describe("target picker", () => {
 
   it("refuses every control it owns in a replay", () => {
     const kit = harness();
-    kit.view.render(topo());
+    kit.shapes(topo());
 
     kit.at({ phase: "replay" });
     /* A knob left live in a replay reads as a choice the reader can
@@ -342,8 +345,8 @@ describe("target picker", () => {
   });
 
   it("offers 일시정지 only for a running machine, and 재개 once it is", () => {
-    const { view, at, pauseButton } = harness();
-    view.render(topo());
+    const { shapes, at, pauseButton } = harness();
+    shapes(topo());
 
     at({ phase: "running" });
     assert.equal(pauseButton.hidden, false);
@@ -360,8 +363,8 @@ describe("target picker", () => {
   });
 
   it("stands 일시정지 down while the bridge holds the machine for a command", () => {
-    const { view, at, runButton, pauseButton } = harness();
-    view.render(topo());
+    const { shapes, at, runButton, pauseButton } = harness();
+    shapes(topo());
 
     at({ phase: "running" });
     assert.equal(pauseButton.disabled, false);
@@ -376,8 +379,8 @@ describe("target picker", () => {
   });
 
   it("halts and releases the machine with the one button", () => {
-    const { view, at, pauseButton, sent } = harness();
-    view.render(topo());
+    const { shapes, at, pauseButton, sent } = harness();
+    shapes(topo());
 
     at({ phase: "running" });
     fire(pauseButton, "click");
@@ -389,8 +392,8 @@ describe("target picker", () => {
   });
 
   it("says a stop during a build applies once the build has finished", () => {
-    const { view, at, runButton, notices } = harness();
-    view.render(topo());
+    const { shapes, at, runButton, notices } = harness();
+    shapes(topo());
 
     /* A build is not cut short, so the stop waits for its end, and the
        button alone implies none of that. */
@@ -404,8 +407,8 @@ describe("target picker", () => {
   });
 
   it("shows the running variant beside the demo it belongs to", () => {
-    const { view, pane } = harness();
-    view.render(topo({ demo: "12_zephyr", variant: "dma", description: "Zephyr" }));
+    const { shapes, pane } = harness();
+    shapes(topo({ demo: "12_zephyr", variant: "dma", description: "Zephyr" }));
 
     assert.match(pane.textContent, /ID 12 · variant dma/u);
   });

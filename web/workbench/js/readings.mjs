@@ -4,9 +4,8 @@
 
 import { Cursor } from "./cursor.mjs";
 import { elapsed, micros as lengthOf, signed } from "./format.mjs";
-import { observationOf } from "./world.mjs";
 
-export function createReadings() {
+export function createReadings(world) {
   const values = new Map(); /* topic -> the value as decoded */
   const samples = new Map(); /* topic -> {ts, at, src}: when it was taken, and by which layer */
   const moved = new Map(); /* topic -> the mask of what moved, true only of the two stops it was measured across */
@@ -28,7 +27,7 @@ export function createReadings() {
      or the newest held, a duration is the length it counts. Raw ticks stay in the tooltip, and in the cell until
      the clock's rate is known: dividing by no frequency is a guess. */
   function wordsFor(topic, against) {
-    const { stamps = [], durations = [] } = observationOf(topic) ?? {};
+    const { stamps = [], durations = [] } = world.observationOf(topic) ?? {};
     if (!stamps.length && !durations.length) return null;
     const from = stamps.length ? (against ?? now()) : null;
     return (key, shown) => {
@@ -80,7 +79,7 @@ export function createReadings() {
       const at = now();
       if (at === reckoned) return [];
       reckoned = at;
-      return [...values.keys()].filter((topic) => observationOf(topic)?.stamps);
+      return [...values.keys()].filter((topic) => world.observationOf(topic)?.stamps);
     },
 
     /* The clock goes too: the next machine says its own, and until then ticks are ticks. */

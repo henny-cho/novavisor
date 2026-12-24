@@ -8,7 +8,6 @@ import { describe, it } from "node:test";
 import { createPanels } from "../workbench/js/panels.mjs";
 import { Cursor, plain } from "../workbench/js/cursor.mjs";
 import { BareCell, table } from "../workbench/js/primitives/table.mjs";
-import { setObservations } from "../workbench/js/world.mjs";
 import { element, find, findAll, fire, installDom, movedIn, rowsOf, walk } from "./dom.mjs";
 import { fed } from "./fed.mjs";
 
@@ -19,11 +18,7 @@ function harness(open) {
   if (open) localStorage.setItem("nv-wb-panels", JSON.stringify(open));
   const tabs = element("div");
   const host = element("div");
-  const { view: panels, ...bridge } = fed((readings) => createPanels({ tabs, host, readings }));
-  const world = (topo) => {
-    setObservations(topo.observations);
-    panels.setTopology(topo);
-  };
+  const { view: panels, shapes: world, ...bridge } = fed((held) => createPanels({ tabs, host, ...held }));
   return { panels, tabs, host, document, world, ...bridge };
 }
 
