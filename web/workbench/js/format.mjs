@@ -45,10 +45,11 @@ export function streamWords({ stream, state, vmid }) {
 }
 
 /* A measured duration, at the precision it deserves: past a millisecond
-   the microseconds are noise. Unsigned, because a caller that shows a
-   direction says so in its own words. */
+   the microseconds are noise, and past a second the milliseconds are.
+   Unsigned, because a caller that shows a direction says so in its own words. */
 export function elapsed(us) {
   const size = Math.abs(us);
+  if (size >= 999_950) return `${(size / 1e6).toFixed(1)}s`; /* below it a millisecond still rounds to under 1000 */
   return size >= 1000 ? `${(size / 1000).toFixed(1)}ms` : `${size}us`;
 }
 
@@ -85,6 +86,7 @@ const GROUP_WORD = {
   trap: (arg, { taxonomy }) => enumName(taxonomy, "esr_ec", arg) || `EC ${arg}`,
   "timer.late": (arg, { timers }) => timerName(timers, arg),
   "vm.lifecycle": (arg) => `vm${arg}`,
+  "vcpu.wait": (arg) => `s${arg}`,
 };
 
 /* One counted key — the code and the word it was broken down by — as

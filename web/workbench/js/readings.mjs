@@ -11,6 +11,7 @@ export function createReadings() {
   const samples = new Map(); /* topic -> {ts, at, src}: when it was taken, and by which layer */
   const moved = new Map(); /* topic -> the mask of what moved, true only of the two stops it was measured across */
   let rate = 0;
+  let reckoned = null; /* the instant the words on screen count from */
 
   const micros = (ticks) => lengthOf(ticks, rate);
 
@@ -73,10 +74,20 @@ export function createReadings() {
       return [...values.keys()];
     },
 
+    /* The topics that hold an instant, once now() has moved since this was last asked: each is a length from it,
+       and grows while its own topic says nothing. */
+    aged() {
+      const at = now();
+      if (at === reckoned) return [];
+      reckoned = at;
+      return [...values.keys()].filter((topic) => observationOf(topic)?.stamps);
+    },
+
     /* The clock goes too: the next machine says its own, and until then ticks are ticks. */
     newRun() {
       for (const store of [values, samples, moved]) store.clear();
       rate = 0;
+      reckoned = null;
     },
 
     /* The only way into a value, and never a bare one: what moved in it and how it reads as time come along. */

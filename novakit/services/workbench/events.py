@@ -185,6 +185,11 @@ EVENTS: tuple[Event, ...] = (
     Event("sched.switch", "nova::vcpu::(anonymous)::switch_to", "", ("", "next"),
           "vCPU 전환", layer=Layer.EL2, code=_CODES["NOVA_TRACE_EV_SCHED_SWITCH"],
           fields=("next", "since", "prev"), span="ts", empty={"prev": _NO_VCPU}),
+    # Between two residencies of a vCPU, or within one: a waiting vCPU keeps its core until another wants it.
+    Event("vcpu.wait", "nova::vcpu::end_wait", "", ("slot", "end"),
+          "vCPU 대기 종료", layer=Layer.EL2, code=_CODES["NOVA_TRACE_EV_VCPU_WAIT"],
+          fields=("slot|end", "since", ""), span="ts", group="slot",
+          names={"end": (abi.TRACE_RING, "NOVA_TRACE_WAIT_")}),
     # Moments EL2 records itself rather than ones read off console text or
     # a snapshot delta. Each sits on the normal path, not on an error
     # branch: an edge whose evidence only appears when something breaks

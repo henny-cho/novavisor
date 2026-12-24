@@ -3,7 +3,7 @@
    `topo.board`, and what is not observed says so rather than being guessed. */
 
 import { read } from "./cursor.mjs";
-import { clear, el, enumName, stamp, streamWords, vmAccent, wear } from "./format.mjs";
+import { clear, el, elapsed, enumName, stamp, streamWords, vmAccent, wear } from "./format.mjs";
 import { load, save } from "./primitives/stored.mjs";
 import { expectTopics, observationOf } from "./world.mjs";
 
@@ -1037,6 +1037,15 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
     }
   }
 
+  /* How long a waiting vCPU has waited, by the newest instant any reading was taken at. Each of those is a floor,
+     so one that has only just stopped can lie ahead of them all. */
+  function waited(vcpu) {
+    const now = readings.now();
+    if (vcpu?.state !== "kBlocked" || !vcpu.blocked_at || now === null) return "";
+    const us = readings.micros(now - vcpu.blocked_at);
+    return us === null ? "" : ` ${elapsed(Math.max(0, us))}`;
+  }
+
   function renderRoutes(cpus = [], resident = [], online = [], run = []) {
     (live.routes || []).forEach((entry, index) => {
       const cpu = cpus[index];
@@ -1046,7 +1055,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
       put(entry.who, current === null ? "—" : `vm${vmOfSlot(current)}.s${current}`);
       /* A core holding no vCPU waits in its idle loop; nothing else empties it. A vCPU keeps its core while it
          waits, so holding one is not running it. */
-      const held = run[current]?.state === "kBlocked" ? "대기" : "RUN";
+      const held = run[current]?.state === "kBlocked" ? `대기${waited(run[current])}` : "RUN";
       put(entry.state, current !== null ? held : online[index] === false ? "offline" : "idle — 대기 중");
       const fp = cpu && present(cpu.fp) ? `FP s${cpu.fp}` : "FP —";
       put(entry.detail, `${fp}${cpu?.fp_trap ? " · trap" : ""}`);
@@ -1072,7 +1081,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, read
       for (const vcpu of entry.vcpus) {
         const cpu = where.get(vcpu.slot);
         const state = run[vcpu.slot]?.state ?? "—";
-        put(vcpu.state, String(state).replace(/^k/, ""));
+        put(vcpu.state, `${String(state).replace(/^k/, "")}${waited(run[vcpu.slot])}`);
         const home = affinity[vcpu.slot]; /* the core it is pinned to; core 0 is one */
         put(vcpu.affinity, cpu !== undefined ? `@pCPU${cpu}` : present(home) ? `core ${home}` : "");
         vcpu.row.classList.toggle("off", cpu === undefined);

@@ -50,6 +50,17 @@ describe("the newest values", () => {
     assert.equal(readings.now(), 50, "the present is no later than what is still held");
   });
 
+  it("names what counts from now once now has moved, though it said nothing", () => {
+    setObservations({ "a.since": { stamps: [""] }, "a.count": {} });
+    const readings = createReadings();
+    readings.apply(said("a.since", 40, { ts: 90 }));
+    readings.apply(said("a.count", 1, { ts: 90 }));
+    assert.deepEqual(readings.aged(), ["a.since"]);
+    assert.deepEqual(readings.aged(), [], "nothing is older than when it was last asked");
+    readings.apply(said("a.count", 2, { ts: 95 }));
+    assert.deepEqual(readings.aged(), ["a.since"]);
+  });
+
   it("starts the next run with nothing of the last, its clock included", () => {
     const readings = createReadings();
     readings.apply(said("a.b", 1, { ts: 90, changed: true }));

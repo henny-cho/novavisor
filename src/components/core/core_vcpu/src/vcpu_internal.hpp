@@ -6,6 +6,7 @@
 #include "hal/cpu.hpp"
 #include "hal/per_cpu.hpp"
 #include "nova/abi/guest.hpp"
+#include "nova/abi/trace_ring.h"
 #include "soft_timer/soft_timer.hpp"
 
 #include <atomic>
@@ -93,7 +94,15 @@ inline void publish_cntvoff(VmId vm, std::uint64_t value) noexcept {
 // Each vCPU's parked-CNTV wake-up, armed and cancelled on its affinity core.
 extern DomainArray<VcpuSlot, soft_timer::Timer> g_cntv_wake;
 
+// What ended a vCPU's wait, in the trace ring's vocabulary.
+enum class WaitEnd : std::uint8_t {
+  kTimer = NOVA_TRACE_WAIT_TIMER,
+  kVirq  = NOVA_TRACE_WAIT_VIRQ,
+  kOff   = NOVA_TRACE_WAIT_OFF,
+};
+
 // Scheduler services the lifecycle transitions reach (sched.cpp).
+void end_wait(VcpuSlot slot, WaitEnd how) noexcept; // owner core, slot kBlocked: record the wait it leaves
 void reschedule_slice() noexcept;
 void seed_fp_trap(bool trap) noexcept;
 void request_switch(sched::SwitchIntent intent) noexcept;

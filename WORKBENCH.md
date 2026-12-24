@@ -141,7 +141,9 @@ is in its layer's colour and a further core's marks are nearer the ink.
 
 Panels render firmware globals decoded straight out of guest RAM while the
 machine runs. Field names come from the firmware's own debug info; values
-refresh at each topic's polling rate and only when they change.
+arrive at each topic's polling rate and only when they change. An instant is
+read against the newest one held, so it is drawn again as that moves on, though
+its own topic says nothing.
 
 **Which drawer a reading lands in is its own topic name.** Every topic is
 spelled `subsystem.thing`, so the prefix is the drawer: a topic the bridge
@@ -188,7 +190,8 @@ Reading values:
 - Booleans render as `●` / `·`.
 - A counter value reads as the time it names: an instant as `±Δ` from the
   reference — the newest reading held, or a mark picked on the strip — and a
-  length as a duration. The raw ticks stay in the tooltip.
+  length as a duration. The raw ticks stay in the tooltip. The board counts a
+  waiting vCPU's wait the same way (`대기 3.2s`).
 - A reading that shadows registers living in hardware carries in its heading
   how long ago this slot's copy became true, on the machine's own clock.
 - Each drawer's freshness line shows the source layer (`src S` / `src H`) and
@@ -341,15 +344,18 @@ An interrupt bound, injected 111 µs later, completed 325 µs after that.
 Neither sampling nor a halt can produce that: one misses it, the other
 shows a single instant rather than a sequence.
 
-**What the ring records.** The catalogue is one list with two uses: 23
-record kinds, 21 of which are also places the machine can be stopped.
-Five cover a stretch rather than an instant — `sched.switch` is the
-outgoing vCPU's residency, `timer.late` how late a timer was serviced,
+**What the ring records.** The catalogue is one list with two uses: 24
+record kinds, 22 of which are also places the machine can be stopped.
+Six cover a stretch rather than an instant — `sched.switch` is the
+outgoing vCPU's residency, `vcpu.wait` how long a vCPU waited and what ended
+it, `timer.late` how late a timer was serviced,
 `irq.latency` a guest's IRQ entry delay, `vm.lifecycle` how long a VM was
 out or took to start, and `trace.gap` the part of the axis nothing was
 watching. The strip draws those as bands, one sub-lane per core, so
 stretches that overlap in time read as a gantt of who held which core
-rather than as a solid block.
+rather than as a solid block. Two vCPUs of one core can wait at once, and
+those two bands do lie over each other: the record a mark opens says whose
+each is.
 
 The two that are not stop points are the two with no instruction to break
 on. `panic` is the first EL2 failure and the caller that raised it:
@@ -367,7 +373,8 @@ a blocking STE by a fault or a detach.
 closing, a target replaced, the machine exiting on its own — the run's
 records are added up and published as one event-log row (`런 N 봉인`):
 how many of each kind, broken down where the kind alone is too coarse to
-act on (traps by EC, `timer.late` by timer, `vm.lifecycle` by VM), whether
+act on (traps by EC, `timer.late` by timer, `vm.lifecycle` by VM,
+`vcpu.wait` by vCPU slot), whether
 the trace is whole, and for each counted span row the p99.9 its own
 samples support. A quantile is claimed only for a complete run, because
 a lost record is a lost sample. The row is part of the run's log, so a
@@ -764,7 +771,8 @@ Rules the tests enforce and the design assumes:
   rate, so frame order and rate never matter. Never accumulate frames, and
   keep no second copy. The session alone writes it, and only then tells the
   views: `arrived(topic)` is new evidence and lights a path, `redraw(topics)`
-  is the same reading drawn again (a cursor moved, the rate arrived).
+  is the same reading drawn again (a cursor moved, the rate arrived, the
+  present an instant is read against moved on).
 - **Thin client** — subsystem vocabulary (badges, and the layer each badge, path
   and moment belongs to) arrives in the topo snapshot;
   UI modules must not hard-code taxonomy strings, which `web/eslint.config.mjs`

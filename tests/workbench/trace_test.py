@@ -27,6 +27,7 @@ L = abi.read_defines(
     ],
 )
 LIFECYCLE = abi.read_define_family(abi.TRACE_RING, "NOVA_TRACE_LC_")
+WAIT = abi.read_define_family(abi.TRACE_RING, "NOVA_TRACE_WAIT_")
 # A fixture states its own T-layer budget: a few rings of CAPACITY, since the
 # arithmetic under test is `pa - ram_base` and a real board's would be megabytes.
 REGION_SIZE = 0x10000
@@ -628,6 +629,7 @@ class DecodeTest(unittest.TestCase):
     WORDS = {
         "trap": {"a": 0x24 | 5 << L["NOVA_TRACE_PAIR_A_SHIFT"]},
         "mmio": {"a": 0x102 | 5 << L["NOVA_TRACE_PAIR_A_SHIFT"]},
+        "vcpu.wait": {"a": 5 | WAIT["NOVA_TRACE_WAIT_VIRQ"] << L["NOVA_TRACE_PAIR_A_SHIFT"]},
         "smmu.fault": {"a": 16 | 0x10 << L["NOVA_TRACE_PAIR_A_SHIFT"], "c": 1 | 7 << L["NOVA_TRACE_PAIR_SHIFT"]},
         "command": {"a": commands.OPS["mark"] | commands.RESULTS["state"] << L["NOVA_TRACE_PAIR_A_SHIFT"]},
         "vm.lifecycle": {
@@ -653,6 +655,7 @@ class DecodeTest(unittest.TestCase):
         # Deliberate: `b` is the residency start, so this decodes as a span.
         "sched.switch": {"event": "sched.switch", "cpu": 3, "ts": 30064771328, "next": 258,
                          "prev": 30064771200, "ticks": 223},
+        "vcpu.wait": {"event": "vcpu.wait", "cpu": 3, "ts": 30064771328, "ticks": 223, "slot": 5, "end": "virq"},
         "gic.ack": {"event": "gic.ack", "cpu": 3, "ts": 30064771328, "intid": 258},
         "smp.cross": {"event": "smp.cross", "cpu": 3, "ts": 30064771328, "from": 258,
                       "owner": 30064771105},

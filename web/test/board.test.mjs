@@ -99,7 +99,7 @@ describe("board vocabulary", () => {
 /* What the bridge says, in the board's words. Two cores, one guest with a vCPU for each. */
 describe("board readings", () => {
   const shown = (values) => {
-    const kit = harness({ "sched.slice": { rate: 10, durations: [""] } });
+    const kit = harness({ "sched.slice": { rate: 10, durations: [""] }, "sched.run": { rate: 20, stamps: ["blocked_at"] } });
     kit.clock(1e6);
     for (const [topic, value] of Object.entries(values)) {
       kit.says({ kind: "snapshot", topic, ts: 1, src: "S", data: { values: value } });
@@ -108,12 +108,29 @@ describe("board readings", () => {
     return kit;
   };
 
-  it("says a core's vCPU waits while it does, though it keeps the core", () => {
+  it("says a core's vCPU waits while it does, though it keeps the core, and not since when before the present is known", () => {
     const states = (run) => {
       const { bands } = shown({ "vgic.resident": [0, 1], "smp.online": [true, true], "sched.run": run });
       return findAll(bands, "route-state").map((node) => node.textContent);
     };
-    assert.deepEqual(states([{ state: "kBlocked" }, { state: "kRunning" }]), ["대기", "RUN"]);
+    assert.deepEqual(states([{ state: "kBlocked", blocked_at: 1000 }, { state: "kRunning" }]), ["대기", "RUN"]);
+  });
+
+  it("lets a wait grow while nothing about it is said", () => {
+    const kit = shown({ "vgic.resident": [0, null], "sched.run": [{ state: "kBlocked", blocked_at: 1000 }, { state: "kReady", blocked_at: 9 }] });
+    const at = (ts) => {
+      kit.says({ kind: "snapshot", topic: "timer.queue", ts: 2, src: "S", data: { ts, values: [] } });
+      kit.settles();
+      return [findAll(kit.bands, "route-state")[0].textContent, /Blocked ([^@]+)@/u.exec(kit.bands.textContent)?.[1]];
+    };
+    assert.deepEqual(at(5400), ["대기 4.4ms", "4.4ms"]);
+    assert.deepEqual(at(3_201_000), ["대기 3.2s", "3.2s"]);
+    assert.doesNotMatch(kit.bands.textContent, /Ready \d/u);
+
+    /* The instants are floors: one that has only just stopped can lie ahead of them. */
+    kit.says({ kind: "snapshot", topic: "sched.run", ts: 3, src: "S", data: { ts: 3_201_500, values: [{ state: "kBlocked", blocked_at: 3_201_600 }] } });
+    kit.settles();
+    assert.equal(findAll(kit.bands, "route-state")[0].textContent, "대기 0us");
   });
 
   it("names the core a vCPU is pinned to, core 0 like any other, and none for a slot without one", () => {

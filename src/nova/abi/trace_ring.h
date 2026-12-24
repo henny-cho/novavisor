@@ -134,6 +134,14 @@
  * failed on follows in the console report. `a`, `c` unused. */
 #define NOVA_TRACE_EV_PANIC 22
 
+/* A vCPU's wait (WFI or CPU_SUSPEND) that ended. `a` pairs the vCPU slot with what ended it, and `b` is when it
+ * began, so the record is a span. It ends where the vCPU may run again: the next SCHED_SWITCH says it did. */
+#define NOVA_TRACE_EV_VCPU_WAIT 23
+
+#define NOVA_TRACE_WAIT_TIMER 0 /* the virtual timer it left armed came due */
+#define NOVA_TRACE_WAIT_VIRQ  1 /* an interrupt became deliverable first, a timer's own among them */
+#define NOVA_TRACE_WAIT_OFF   2 /* it was switched off while it waited */
+
 /* Codes the host writes into the same stream, a separate family far above the firmware's. A drain knows both
  * ends of a hole, so it writes the hole as a record that sorts, decodes and lands in a lane like any other. */
 #define NOVA_TRACE_HOST_CODE_BASE 0x8000

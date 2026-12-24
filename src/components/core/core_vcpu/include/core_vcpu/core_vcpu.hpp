@@ -38,7 +38,9 @@ struct Vcpu {
   // Publisher turn at which `ctx` and `el1` were last synced, a lower bound on their age; zero before the first
   // turn. The publish stamp cannot say this: it dates the copy of this struct, not the registers.
   std::uint64_t synced_at = 0;
-  State         state     = State::kOff;
+  // When it last stopped to wait, on the trace ring's clock and never cleared: `state` says whether it waits now.
+  std::uint64_t blocked_at = 0;
+  State         state      = State::kOff;
 };
 
 } // namespace nova
@@ -67,11 +69,6 @@ void yield_current() noexcept;
 // WFI and PSCI CPU_SUSPEND: return at once when a vIRQ is deliverable, otherwise park `self` as kBlocked
 // (an armed CNTV is mirrored into a soft-timer wake-up) and leave the core at the exit.
 void wait_for_interrupt(VcpuSlot self) noexcept;
-
-// kBlocked → kReady (no-op for other states). Called when a
-// deliverable vIRQ is posted and when the mirrored CNTV deadline
-// expires; cancels the soft-timer mirror either way.
-void wake(VcpuSlot index) noexcept;
 
 // A vCPU of this core runs or is ready to.
 [[nodiscard]] auto core_in_demand() noexcept -> bool;

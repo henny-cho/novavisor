@@ -61,13 +61,14 @@ class ObservationWireTest(unittest.TestCase):
         "timer.programmed": {"stamps": [""]},
         "dev.dma": {"stamps": ["deadline"]},
         "sched.cpu": {"stamps": ["since"]},
+        "sched.run": {"stamps": ["blocked_at"]},
         "sched.slice": {"durations": [""]},
         "timer.cntvoff": {"durations": [""]},
     }
 
     def test_only_what_a_reader_consumes_travels(self):
         wire = observations.observation_rates()
-        self.assertEqual(set(wire["sched.run"]), {"rate", "asserted"})
+        self.assertEqual(set(wire["sched.slots"]), {"rate", "asserted"})
         self.assertEqual(wire["ctx.el1"]["as_of"], "ctx.synced")
         for topic, info in wire.items():
             with self.subTest(topic=topic):
@@ -84,7 +85,7 @@ class ObservationWireTest(unittest.TestCase):
         for topic, words in self.WORDS.items():
             with self.subTest(topic=topic):
                 self.assertEqual({key: wire[topic][key] for key in words}, words)
-        for topic in ("sched.run", "vgic.lr", "ctx.syndrome", "timer.queue"):
+        for topic in ("sched.slots", "vgic.lr", "ctx.syndrome", "timer.queue"):
             self.assertNotIn("stamps", wire[topic])
             self.assertNotIn("durations", wire[topic])
 

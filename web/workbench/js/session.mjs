@@ -501,6 +501,7 @@ export function createSession({ views, readings, ask }) {
     /* End of one 50ms flush window: settle the work the views deferred —
        one layout and one card write per batch instead of one per line. */
     onBatch() {
+      redraw(readings.aged());
       for (const view of batched) view.settle();
     },
   };

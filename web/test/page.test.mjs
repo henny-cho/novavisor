@@ -407,6 +407,17 @@ describe("workbench page", () => {
     assert.match(ref("panels").textContent, /slice: 10000/u);
   });
 
+  it("lets a time on screen pass while its own topic says nothing", async () => {
+    const observations = { ...WORLD.observations, "sched.cpu": { stamps: ["since"] } };
+    const { bridge, ref } = await page(running(1), { observations });
+    const says = (topic, ts, values) => bridge.says(topic, { ts, values }, { kind: "snapshot", src: "S" });
+    bridge.says("trace", { span: { n: 1, from: 1, to: 9, freq_hz: 1e6 } });
+    says("sched.cpu", 5000, [{ current: 0, since: 1000 }]);
+    assert.match(ref("panels").textContent, /-4\.0ms/u);
+    says("smp.online", 9000, [true]);
+    assert.match(ref("panels").textContent, /-8\.0ms/u);
+  });
+
   /* A view draws as it is told, so one told before the values were let go would show the last run's. */
   it("never draws the last run's readings beside the next run", async () => {
     const { bridge, ref } = await page(running(1));

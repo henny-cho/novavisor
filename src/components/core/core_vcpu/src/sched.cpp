@@ -173,12 +173,23 @@ void switch_to(TrapContext* frame, VcpuSlot next_slot) noexcept {
   reschedule_slice();
 }
 
+// Owner core: kBlocked → kReady, cancelling the soft-timer mirror; no-op for any other state.
+void wake(VcpuSlot slot, WaitEnd how) noexcept {
+  if (g_vcpus[slot].state != sched::State::kBlocked) {
+    return;
+  }
+  end_wait(slot, how);
+  g_vcpus[slot].state = sched::State::kReady;
+  soft_timer::cancel(g_cntv_wake[slot]);
+  reschedule_slice(); // the resident VCPU just gained a competitor
+}
+
 // Soft-timer callback: the mirrored CNTV deadline of a blocked VCPU
 // passed — make it runnable. Injection happens naturally once it is
 // resident again: the restored CNTV meets its condition and fires the
 // physical PPI (single delivery path, no duplication).
 void on_cntv_wake(VcpuSlot slot) noexcept {
-  wake(slot);
+  wake(slot, WaitEnd::kTimer);
 }
 
 // This core's preemption quantum.
@@ -340,7 +351,8 @@ namespace {
 
 // Park `self` as kBlocked and leave the core at the exit.
 void block_current(VcpuSlot self) noexcept {
-  g_vcpus[self].state = sched::State::kBlocked;
+  g_vcpus[self].blocked_at = hyp_timer::now_relaxed();
+  g_vcpus[self].state      = sched::State::kBlocked;
 
   // A parked CNTV can never fire, so mirror an armed, unmasked one into a soft-timer wake-up at the same
   // deadline, re-based from virtual to physical time through the VM's CNTVOFF.
@@ -364,13 +376,10 @@ void wait_for_interrupt(VcpuSlot self) noexcept {
   block_current(self);
 }
 
-void wake(VcpuSlot index) noexcept {
-  if (g_vcpus[index].state != sched::State::kBlocked) {
-    return;
-  }
-  g_vcpus[index].state = sched::State::kReady;
-  soft_timer::cancel(g_cntv_wake[index]);
-  reschedule_slice(); // the resident VCPU just gained a competitor
+void end_wait(VcpuSlot slot, WaitEnd how) noexcept {
+  trace_emit(NOVA_TRACE_EV_VCPU_WAIT,
+             trace::pair_a(static_cast<std::uint16_t>(slot.raw()), static_cast<std::uint16_t>(how)),
+             g_vcpus[slot].blocked_at);
 }
 
 auto core_in_demand() noexcept -> bool {
@@ -390,8 +399,8 @@ void reevaluate_virq(VcpuSlot slot) noexcept {
   if (owner(slot) != cpu::id() || g_vcpus[slot].state == sched::State::kOff) {
     return;
   }
-  if (vgic::reevaluate(slot) && g_vcpus[slot].state == sched::State::kBlocked) {
-    wake(slot);
+  if (vgic::reevaluate(slot)) {
+    wake(slot, WaitEnd::kVirq);
   }
 }
 

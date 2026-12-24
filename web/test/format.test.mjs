@@ -92,13 +92,16 @@ describe("micros", () => {
 });
 
 describe("elapsed", () => {
-  it("reads microseconds below a millisecond and milliseconds above", () => {
+  it("reads microseconds below a millisecond, milliseconds above and seconds past a thousand of those", () => {
     assert.equal(elapsed(812), "812us");
     assert.equal(elapsed(1400), "1.4ms");
+    assert.equal(elapsed(999_949), "999.9ms");
+    assert.equal(elapsed(999_950), "1.0s");
   });
 
   it("is unsigned: the direction belongs to whoever shows it", () => {
     assert.equal(elapsed(-1400), "1.4ms");
+    assert.equal(elapsed(3_200_000), "3.2s");
   });
 });
 
@@ -121,6 +124,7 @@ const STOPS = [
   { code: 1, id: "trap" },
   { code: 18, id: "timer.late" },
   { code: 20, id: "vm.lifecycle" },
+  { code: 23, id: "vcpu.wait" },
 ];
 const TAXONOMY = { esr_ec: { 22: "kHvcAa64" } };
 const TIMERS = { "0x1": "nova::vm_power::g_quiesce_timer[0]" };
@@ -132,7 +136,7 @@ const SEALED = {
   tail_drained: true,
   producer_dead: true,
   absent: false,
-  events: { "1:22": 314, "18:1": 2, "20:0": 1 },
+  events: { "1:22": 314, "18:1": 2, "20:0": 1, "23:4": 6 },
   latency: { "18:1": 62_500, "20:0": 1_250_000 },
 };
 
@@ -204,6 +208,7 @@ describe("sealedFields", () => {
       "trap HvcAa64": 314,
       "timer.late nova::vm_power::g_quiesce_timer[0]": 2,
       "vm.lifecycle vm0": 1,
+      "vcpu.wait s4": 6,
       "timer.late nova::vm_power::g_quiesce_timer[0] p99.9": "1.0ms",
       "vm.lifecycle vm0 p99.9": "20.0ms",
     });

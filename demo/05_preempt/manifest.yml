@@ -33,6 +33,10 @@ steps:
   - event: "sched.switch"
     where: { next: 2, prev: 0 }
     within_seconds: 5
+  # The next wait of the sleeper's while busy holds the core, closed by the timer it armed.
+  - event: "vcpu.wait"
+    where: { slot: 2, end: "timer" }
+    within_seconds: 5
   - pattern: "preempt: wfi done"
     within_seconds: 25
   - pattern: "demo_exit code=0"

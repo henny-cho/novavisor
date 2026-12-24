@@ -180,6 +180,9 @@ void retire_vcpu(VcpuSlot slot) noexcept {
     cancel_start(slot); // quiesce also cancels an accepted CPU_ON not yet executed
     return;
   }
+  if (g_vcpus[slot].state == sched::State::kBlocked) {
+    end_wait(slot, WaitEnd::kOff);
+  }
   const bool was_current = vgic::resident() == slot;
   g_vcpus[slot].state    = sched::State::kOff;
   publish_power(slot, PowerState::kOff);

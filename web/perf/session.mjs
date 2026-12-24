@@ -5,6 +5,7 @@
 import { PROTOCOL_VERSION } from "../workbench/js/net.mjs";
 
 const US = 1_000;
+const NOW = 4_000_000; /* the counter as the run opens, past every instant staged below */
 let seq = 0;
 
 const frame = (topic, data, kind = "event", src = "B") => ({
@@ -18,7 +19,7 @@ const frame = (topic, data, kind = "event", src = "B") => ({
 });
 
 export const snapshot = (topic, values, src = "S") =>
-  frame(topic, { values }, "snapshot", src);
+  frame(topic, { values, ts: NOW + seq * US }, "snapshot", src);
 
 const GUESTS = [
   { slot: 0, name: "vm0", vcpus: 2, pa: 0x48000000, ipa: 0x40000000, size: 64 << 20, uart: "pl011" },
@@ -97,7 +98,8 @@ export function readings() {
   return {
     "sched.cpu": [{ since: 3_990_000, fp: 0, fp_trap: false },
                   { since: 3_995_000, fp: null, fp_trap: true }],
-    "sched.run": Array.from({ length: slots }, (_, i) => (i % 4 ? null : { state: "kRunning" })),
+    "sched.run": Array.from({ length: slots }, (_, i) => [{ state: "kRunning" }, null, null, null,
+                                                       { state: "kBlocked", blocked_at: 3_990_000 }][i] ?? null),
     "sched.slots": Array.from({ length: slots }, (_, i) => (i % 4 ? "kOff" : "kOn")),
     "sched.slice": 10,
     "sched.affinity": Array.from({ length: slots }, (_, i) => (i % 4 === 0 ? 3 : null)),

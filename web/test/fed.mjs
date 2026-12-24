@@ -14,5 +14,9 @@ export function fed(create) {
     clock: (hz) => view.redraw(readings.setClock(hz)),
     forgets: (topics) => view.redraw(readings.forget(topics)),
     resumes: () => view.redraw(readings.clearMoved()),
+    settles() {
+      view.redraw(readings.aged());
+      view.settle();
+    },
   };
 }
