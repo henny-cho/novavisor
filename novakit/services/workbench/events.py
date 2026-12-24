@@ -176,6 +176,10 @@ EVENTS: tuple[Event, ...] = (
     Event("trap", "nova::trap::route_lower_sync", paths.EDGE_TRAP, (),
           "EL1에서 EL2로 동기 예외", code=_CODES["NOVA_TRACE_EV_TRAP"],
           fields=("ec|slot", "esr", "far"), hex=("esr", "far"), group="ec"),
+    # No edge: a path that ended in a fault is no evidence that it works.
+    Event("guest.fault", "nova::vcpu::handle_guest_fault", "", ("", "slot"),
+          "게스트 폴트", layer=Layer.EL2, code=_CODES["NOVA_TRACE_EV_GUEST_FAULT"],
+          fields=("slot|ec", "elr", "far"), hex=("elr", "far")),
     Event("mmio", "nova::trap::dispatch_data_abort", paths.EDGE_MMIO, (),
           "게스트 MMIO 접근 트랩", code=_CODES["NOVA_TRACE_EV_MMIO"],
           fields=("access|slot", "ipa", "value"), hex=("ipa", "value")),

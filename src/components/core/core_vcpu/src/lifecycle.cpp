@@ -10,7 +10,10 @@
 #include "hal/cpu.hpp"
 #include "hal/panic.hpp"
 #include "hal/timer.hpp"
+#include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
+#include "nova/arch/esr.hpp"
+#include "nova/arch/trap_context.hpp"
 #include "nova/sync.hpp"
 #include "soft_timer/soft_timer.hpp"
 #include "vcpu_internal.hpp"
@@ -197,7 +200,10 @@ void retire_vcpu(VcpuSlot slot) noexcept {
 
 // The recovery claims the VM while `self` still counts as on, so no idle core sees the VM all-off and
 // unclaimed in between; `self` then retires unless the recovery already did, and never resumes.
-void handle_guest_fault(VcpuSlot self) noexcept {
+void handle_guest_fault(const TrapContext& frame, VcpuSlot self) noexcept {
+  trace_emit(NOVA_TRACE_EV_GUEST_FAULT,
+             trace::pair_a(static_cast<std::uint16_t>(self.raw()), static_cast<std::uint16_t>(esr::get_ec(frame.esr))),
+             frame.elr, frame.far);
   console::line("[core_vcpu] guest fault in VM ", console::Dec{vm_of(self).raw()}, " vCPU ",
                 console::Dec{vcpu_of(self)}, "\n");
   VmFaultCall fault{.vm = vm_of(self)};

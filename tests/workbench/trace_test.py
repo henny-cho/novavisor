@@ -629,6 +629,7 @@ class DecodeTest(unittest.TestCase):
     WORDS = {
         "trap": {"a": 0x24 | 5 << L["NOVA_TRACE_PAIR_A_SHIFT"]},
         "mmio": {"a": 0x102 | 5 << L["NOVA_TRACE_PAIR_A_SHIFT"]},
+        "guest.fault": {"a": 5 | 0x24 << L["NOVA_TRACE_PAIR_A_SHIFT"]},
         "vcpu.wait": {"a": 5 | WAIT["NOVA_TRACE_WAIT_VIRQ"] << L["NOVA_TRACE_PAIR_A_SHIFT"]},
         "smmu.fault": {"a": 16 | 0x10 << L["NOVA_TRACE_PAIR_A_SHIFT"], "c": 1 | 7 << L["NOVA_TRACE_PAIR_SHIFT"]},
         "command": {"a": commands.OPS["mark"] | commands.RESULTS["state"] << L["NOVA_TRACE_PAIR_A_SHIFT"]},
@@ -650,6 +651,8 @@ class DecodeTest(unittest.TestCase):
                      "vintid": 33, "pintid": 7, "generation": 30064771200},
         "trap": {"event": "trap", "cpu": 3, "ts": 30064771328, "ec": 0x24, "slot": 5,
                  "esr": "0x700000021", "far": "0x700000080"},
+        "guest.fault": {"event": "guest.fault", "cpu": 3, "ts": 30064771328, "slot": 5, "ec": 0x24,
+                        "elr": "0x700000021", "far": "0x700000080"},
         "mmio": {"event": "mmio", "cpu": 3, "ts": 30064771328, "size": 2, "write": True, "slot": 5,
                  "ipa": "0x700000021", "value": "0x700000080"},
         # Deliberate: `b` is the residency start, so this decodes as a span.

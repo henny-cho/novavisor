@@ -21,7 +21,7 @@ void report_unclaimed_hvc(VcpuSlot self, UnclaimedHvc unclaimed) noexcept {
                           " — SMCCC NOT_SUPPORTED");
 }
 
-void finish_trap(VcpuSlot self, TrapExit exit) noexcept {
+void finish_trap(const TrapContext& frame, VcpuSlot self, TrapExit exit) noexcept {
   switch (exit) {
   case TrapExit::kDone:
     return;
@@ -35,7 +35,7 @@ void finish_trap(VcpuSlot self, TrapExit exit) noexcept {
     claim_fp(self);
     return;
   case TrapExit::kGuestFault:
-    handle_guest_fault(self);
+    handle_guest_fault(frame, self);
     return;
   }
 }
@@ -48,7 +48,7 @@ extern "C" void el2_trap_lower_sync(nova::TrapContext* ctx) noexcept {
   const nova::TrapOutcome outcome = nova::trap::route_lower_sync(ctx, self);
   static_assert(std::variant_size_v<nova::TrapOutcome> == 2, "every outcome alternative is handled below");
   if (const auto* exit = std::get_if<nova::TrapExit>(&outcome)) {
-    nova::vcpu::finish_trap(self, *exit);
+    nova::vcpu::finish_trap(*ctx, self, *exit);
   } else if (const auto* unclaimed = std::get_if<nova::UnclaimedHvc>(&outcome)) {
     nova::vcpu::report_unclaimed_hvc(self, *unclaimed);
   }

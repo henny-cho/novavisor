@@ -142,6 +142,11 @@
 #define NOVA_TRACE_WAIT_VIRQ  1 /* an interrupt became deliverable first, a timer's own among them */
 #define NOVA_TRACE_WAIT_OFF   2 /* it was switched off while it waited */
 
+/* A guest exception nothing could emulate, before its VM's recovery is decided. `a` pairs the vCPU slot with the
+ * exception class, `b` is the instruction it struck and `c` FAR_EL2, which not every class sets: an abort does,
+ * a trapped register access does not. */
+#define NOVA_TRACE_EV_GUEST_FAULT 24
+
 /* Codes the host writes into the same stream, a separate family far above the firmware's. A drain knows both
  * ends of a hole, so it writes the hole as a record that sorts, decodes and lands in a lane like any other. */
 #define NOVA_TRACE_HOST_CODE_BASE 0x8000

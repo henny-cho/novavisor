@@ -344,8 +344,8 @@ An interrupt bound, injected 111 µs later, completed 325 µs after that.
 Neither sampling nor a halt can produce that: one misses it, the other
 shows a single instant rather than a sequence.
 
-**What the ring records.** The catalogue is one list with two uses: 24
-record kinds, 22 of which are also places the machine can be stopped.
+**What the ring records.** The catalogue is one list with two uses: 25
+record kinds, 23 of which are also places the machine can be stopped.
 Six cover a stretch rather than an instant — `sched.switch` is the
 outgoing vCPU's residency, `vcpu.wait` how long a vCPU waited and what ended
 it, `timer.late` how late a timer was serviced,
@@ -362,7 +362,9 @@ on. `panic` is the first EL2 failure and the caller that raised it:
 console text and the ring cannot be ordered against each other, so this
 is what says which records the machine wrote before it died. `trace.gap`
 the reader writes itself, where records it could not recover would have
-been. Of the rest, `vm.lifecycle` names how a VM's lifecycle ended —
+been. Of the rest, `guest.fault` names the vCPU nothing could emulate for, the
+exception class, the instruction it struck and, for an abort, the address,
+`vm.lifecycle` names how a VM's lifecycle ended —
 `stopped`, `restarted`, `left_stopped`, `dma_failed`, `started` —
 whichever of the things that begin one did, `smmu.fault` names the stream,
 the SMMU's event type and the address the device asked for beside the VM and
