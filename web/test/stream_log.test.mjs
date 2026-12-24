@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { StreamLog } from "../workbench/js/primitives/stream_log.mjs";
-import { element, findAll, fire, installDom } from "./dom.mjs";
+import { element, findAll, fire, installDom, resized } from "./dom.mjs";
 
 /* A scroller with room to scroll, and frames the test releases itself
    rather than the fake DOM's synchronous ones. The bottom is
@@ -29,12 +29,16 @@ function harness() {
     log.settle();
   };
   const frame = () => frames.shift()();
+  /* Every frame asked for, so that a later pin is nobody's but the one under test. */
+  const rest = () => {
+    while (frames.length) frame();
+  };
   /* The reader scrolls, and the browser tells the log so. */
   const scrollTo = (top) => {
     container.scrollTop = top;
     fire(container, "scroll");
   };
-  return { log, container, frames, batch, frame, scrollTo };
+  return { log, container, frames, batch, frame, rest, scrollTo };
 }
 
 describe("stream log pin", () => {
@@ -52,16 +56,16 @@ describe("stream log pin", () => {
     frame();
     assert.equal(container.scrollTop, 600);
     container.scrollHeight = 740;
+    resized(container.lastElementChild);
     frame();
     assert.equal(container.scrollTop, 640);
     assert.equal(frames.length, 0);
   });
 
   it("follows the bottom a moved cut leaves", () => {
-    const { log, container, frame, batch } = harness();
+    const { log, container, frame, rest, batch } = harness();
     batch(1, 600);
-    frame();
-    frame();
+    rest();
     log.cutTo(0, (row, past) => {
       row.hidden = past;
     });
@@ -122,6 +126,49 @@ describe("stream log pin", () => {
     assert.equal(container.scrollTop, 600);
   });
 
+  it("keeps following when rows land before the browser reports the move", () => {
+    const { container, batch, rest } = harness();
+    batch(1, 600);
+    rest(); /* pinned at 500 */
+
+    /* The clamp's scroll event waits for the next frame, and more rows are in by then: the position is
+       neither where the log left it nor the bottom any more. Either report may come first. */
+    for (const reports of [["scroll", "size"], ["size", "scroll"]]) {
+      const listening = container.handlers.get("scroll");
+      container.handlers.set("scroll", []);
+      container.clientHeight += 100;
+      container.scrollHeight += 40;
+      container.handlers.set("scroll", listening);
+      for (const report of reports) {
+        if (report === "size") resized(container);
+        else fire(container, "scroll");
+      }
+      rest();
+      assert.equal(container.scrollTop, container.scrollHeight - container.clientHeight, reports.join());
+    }
+  });
+
+  it("stays at the bottom of a pane that shrinks, which scrolls nothing", () => {
+    const { container, batch, rest } = harness();
+    batch(1, 600);
+    rest();
+    container.clientHeight = 40;
+    resized(container);
+    rest();
+    assert.equal(container.scrollTop, 560);
+  });
+
+  it("leaves a reader who scrolled up alone when the pane changes size", () => {
+    const { container, batch, rest, scrollTo } = harness();
+    batch(1, 600);
+    rest();
+    scrollTo(100);
+    container.clientHeight = 200;
+    resized(container);
+    rest();
+    assert.equal(container.scrollTop, 100);
+  });
+
   it("does not drag a reader reading forward past what they have not seen", () => {
     const { container, batch, frame, scrollTo } = harness();
     batch(1, 600);
@@ -151,18 +198,60 @@ describe("stream log pin", () => {
     assert.equal(container.scrollTop, 1100);
   });
 
-  it("pins a pane shown for the first time twice, once its rows have rendered", () => {
-    const { log, container, frames, frame } = harness();
-    container.scrollHeight = 600;
-    log.pin({ recheck: true });
-    frame();
-    assert.equal(container.scrollTop, 500);
-    /* The rows that came into view were taller than their estimate. */
-    container.scrollHeight = 660;
-    assert.equal(frames.length, 1);
-    frame();
-    assert.equal(container.scrollTop, 560);
+  it("keeps following when rows are hidden and others land before the browser reports the move", () => {
+    const { container, batch, rest } = harness();
+    batch(1, 900);
+    rest(); /* pinned at 800 */
+    const listening = container.handlers.get("scroll");
+    container.handlers.set("scroll", []);
+    container.scrollHeight = 500; /* less to scroll: the position is clamped to 400 */
+    container.handlers.set("scroll", listening);
+    resized(container.lastElementChild);
+
+    batch(2, 620);
+    fire(container, "scroll");
+    rest();
+    assert.equal(container.scrollTop, 520);
+  });
+
+  it("hears a reader who jumps twice to the same place, with a height changed in between", () => {
+    const { container, batch, rest, scrollTo } = harness();
+    batch(1, 600);
+    rest();
+    scrollTo(0);
+    resized(container.lastElementChild);
+    scrollTo(500);
+    scrollTo(0);
+
+    batch(2, 900);
+    rest();
+    assert.equal(container.scrollTop, 0);
+  });
+
+  it("leaves a hidden pane alone, however its box is told of", () => {
+    const { log, container, frames, batch, rest } = harness();
+    batch(1, 600);
+    rest();
+    container.hidden = true;
+    resized(container);
+    batch(2, 900);
     assert.equal(frames.length, 0);
+    container.hidden = false;
+    log.pin();
+    rest();
+    assert.equal(container.scrollTop, 800);
+  });
+
+  it("follows again when the reader comes back to the very place the log had left", () => {
+    const { container, batch, rest, scrollTo } = harness();
+    batch(1, 600);
+    rest();
+    scrollTo(100);
+    scrollTo(500); /* where the last pin was, and still the bottom */
+
+    batch(2, 900);
+    rest();
+    assert.equal(container.scrollTop, 800);
   });
 });
 
@@ -195,6 +284,19 @@ describe("stream log chunks", () => {
     assert.equal(rows[0].textContent, "line 200");
     assert.deepEqual(chunks().map(rowsDeclared), [100, 100, 100, 100, 20]);
     assert.equal(container.children.length, 5);
+  });
+
+  it("watches the height of the groups it holds and of no other", () => {
+    const { log, container, chunks } = filled(200);
+    const [oldest, newest] = chunks();
+    assert.deepEqual([oldest, newest].map(({ observers }) => observers.length), [1, 1]);
+    log.lineCap = 150;
+    log.append(element("div"), 1);
+    assert.equal(oldest.parentNode, null);
+    assert.deepEqual([oldest, newest].map(({ observers }) => observers.length), [0, 1]);
+    log.clear();
+    assert.equal(newest.observers.length, 0);
+    assert.equal(container.observers.length, 1);
   });
 
   it("never drops the group rows are arriving in", () => {

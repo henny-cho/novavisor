@@ -58,7 +58,7 @@ export function createConsole({ tabs, logs, banner, form, input, sendButton, foc
       const on = id === active;
       view.pane.hidden = !on;
       view.tab.setAttribute("aria-selected", String(on));
-      if (on) view.stream.pin({ recheck: true });
+      if (on) view.stream.pin();
     }
   }
 

@@ -39,15 +39,14 @@ export class StreamLog {
        chunk opens. */
     this.lineCap = lineCap;
     this.slack = slack;
-    /* Following means the reader has not scrolled up from the bottom. The
-       log's own pin scrolls too, and its event can arrive after more rows
-       landed and the bottom moved on — so a scroll found where the pin
-       left the position is not the reader's, and changes nothing. */
-    this.stick = true;
-    this.pinnedTop = 0;
+    /* Where the log stands while it follows, null once the reader has left the
+       bottom. The log's own scroll can be heard after more rows moved the
+       bottom on, so one found where the log stands is not the reader's; nor
+       is one from a box whose new height has yet to be told. */
+    this.place = 0;
+    this.box = container.clientHeight;
     this.dirty = false;
     this.pinning = false; /* a pin already waiting for the frame */
-    this.recheck = false; /* pin once more, on rendered rather than estimated heights */
     /* Where in the run the reader is looking, and the first row past
        it. `null` edge is "none is"; `undefined` is "not known", which
        one full pass answers. */
@@ -60,10 +59,23 @@ export class StreamLog {
        declared it. */
     this.touched = new Set();
 
+    /* The box's height and every chunk's, whose first one is an estimate. */
+    this.heights = new ResizeObserver(() => this.#laidOut());
+    this.heights.observe(container);
     this.container.addEventListener("scroll", () => {
-      if (this.container.scrollTop === this.pinnedTop) return;
-      this.stick = atBottom(this.container, this.slack);
+      const { scrollTop, clientHeight } = this.container;
+      if (this.place !== null && (scrollTop === this.place || clientHeight !== this.box)) return;
+      this.place = atBottom(this.container, this.slack) ? scrollTop : null;
     });
+  }
+
+  /* A height changed, and the browser may have moved the position to fit: a log that is following stands
+     where that landed, and finds the bottom again. */
+  #laidOut() {
+    this.box = this.container.clientHeight;
+    if (this.place === null) return;
+    this.place = this.container.scrollTop;
+    this.pin();
   }
 
   *#all() {
@@ -106,6 +118,7 @@ export class StreamLog {
     }
     const fresh = el("div", "chunk");
     this.container.append(fresh);
+    this.heights.observe(fresh);
     return fresh;
   }
 
@@ -116,6 +129,7 @@ export class StreamLog {
     if (!chunk || chunk === this.container.lastElementChild) return false;
     this.held -= chunk.childElementCount;
     this.container.removeChild(chunk);
+    this.heights.unobserve(chunk);
     this.touched.delete(chunk);
     return true;
   }
@@ -229,22 +243,15 @@ export class StreamLog {
   }
 
   /* Back to the bottom, where a stream the reader has not scrolled away
-     from belongs — after a batch, and when a hidden pane is shown. In the
-     frame: reading the scroll height here would force the batch's layout
-     now; the frame does it once, and one pin answers every ask before it. */
-  pin({ recheck = false } = {}) {
-    this.recheck ||= recheck;
-    if (this.pinning) return;
+     from belongs — after a batch, a changed height, and when a hidden pane is
+     shown. In the frame: reading the scroll height here would force the
+     layout now; the frame does it once, and one pin answers every ask before it. */
+  pin() {
+    if (this.pinning || this.container.hidden) return;
     this.pinning = true;
     requestAnimationFrame(() => {
       this.pinning = false;
-      const again = this.recheck;
-      this.recheck = false;
-      if (!this.stick) return;
-      this.pinnedTop = toBottom(this.container);
-      /* A pane shown for the first time was pinned on estimated row
-         heights; the rows now in view take their rendered ones. */
-      if (again) this.pin();
+      if (this.place !== null) this.place = toBottom(this.container);
     });
   }
 
@@ -255,17 +262,15 @@ export class StreamLog {
     this.#recount();
     if (!this.dirty) return;
     this.dirty = false;
-    /* Chunks out of view stand at estimated heights, so the first pin can
-       land short of a bottom that only then takes its real one. */
-    if (!this.container.hidden) this.pin({ recheck: true });
+    this.pin();
   }
 
   clear() {
+    for (const chunk of this.#all()) this.heights.unobserve(chunk);
     while (this.container.firstChild) {
       this.container.removeChild(this.container.firstChild);
     }
-    this.stick = true;
-    this.pinnedTop = 0;
+    this.place = 0;
     this.dirty = false;
     this.cut = null;
     this.edge = undefined;

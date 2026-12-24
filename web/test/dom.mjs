@@ -345,6 +345,11 @@ class Storage {
   }
 }
 
+/* What the browser tells whoever watches a node's size, once the frame has laid it out. */
+export const resized = (node) => {
+  for (const observer of node.observers ?? []) observer.notify([]);
+};
+
 /* Frames run where they were asked for: nothing under test paints, so a
    deferred frame would only make a test wait to observe the same thing.
    A test about the deferral itself replaces this with a queue. */
@@ -363,7 +368,17 @@ export function installDom() {
     return 0;
   };
   globalThis.ResizeObserver = class {
-    observe() {}
+    constructor(notify) {
+      this.notify = notify;
+    }
+
+    observe(node) {
+      (node.observers ??= []).push(this);
+    }
+
+    unobserve(node) {
+      node.observers = node.observers.filter((other) => other !== this);
+    }
 
     disconnect() {}
   };

@@ -827,6 +827,12 @@ import itself.
   may read layout (the page test delivers a snapshot of everything and counts
   the reads); the log's own scroll pin measures in the animation frame, where
   the layout happens anyway.
+- **A log finds its bottom again whenever a height changes**, not only when
+  rows arrive: a taller panel, rows a filter hides, or a group taking its
+  rendered height all make the browser move the position. A `ResizeObserver`
+  on the box and on each group hears of it in the frame that lays it out,
+  before the scroll it causes is reported, so that move is not taken for the
+  reader scrolling away.
 - The served UI lives in `web/workbench/`; the design mock it came from
   (`web_sim/novavisor-sim.html`) is local-only and never tracked, so
   `tokens.css` is the authoritative palette.
