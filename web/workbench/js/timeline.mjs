@@ -4,7 +4,7 @@
  * held here: the canvas is output, never storage.
  */
 
-import { blend, micros } from "./format.mjs";
+import { blend } from "./format.mjs";
 
 /* How often following asks for what has arrived since last time. */
 const FOLLOW_MS = 250;
@@ -30,7 +30,7 @@ const STEP_MIN_MS = 90;
 const STEP_MAX_MS = 900;
 
 export function createTimeline({
-  strip, canvas, foldButton, followButton, playButton, prevButton, nextButton, request, onSelect,
+  strip, canvas, foldButton, followButton, playButton, prevButton, nextButton, readings, request, onSelect,
 }) {
   const context = canvas.getContext("2d");
   let byCode = new Map(); /* record code -> catalogue entry */
@@ -38,7 +38,6 @@ export function createTimeline({
   let endOf = []; /* record code -> where its band ends */
   let order = []; /* catalogue order, for stable lane placement */
   const lanes = []; /* event ids seen this run, in catalogue order */
-  let freq = 0; /* CNTFRQ, for the microsecond axis */
   let cpus = 1; /* cores the board published; a span lane holds one sub-lane each */
   let ceiling = FALLBACK_BUCKETS; /* what the bridge will answer in */
   let span = null; /* what the bridge still holds */
@@ -54,7 +53,7 @@ export function createTimeline({
 
   const shown = () => (view ? view.stretches : tail);
   const edge = () => tail.at(-1)?.to ?? -Infinity; /* how far the tail has been answered */
-  const live = () => (freq ? LIVE_SECONDS * freq : Infinity);
+  const live = () => LIVE_SECONDS * readings.hz() || Infinity;
   const folded = () => strip.classList.contains("folded");
 
   /* ---------------- data in ---------------- */
@@ -145,13 +144,8 @@ export function createTimeline({
   /* The bridge's per-drain summary. Only the span matters here: it says
      what still exists to be asked about, and where the newest edge is. */
   function note(data) {
-    if (!data || !data.span) return;
-    const next = data.span;
-    span = next;
-    /* The clock those timestamps are in travels with them: a range of
-       counter values is not a duration without it, and the live window
-       is stated in seconds. */
-    if (next.freq_hz) freq = next.freq_hz;
+    if (!data?.span) return;
+    span = data.span;
     schedule();
   }
 
@@ -169,7 +163,6 @@ export function createTimeline({
       if (stretch.cols) dropSelection(); /* other records answer for this window now */
     } else return;
     if (data.span) span = data.span;
-    if (data.window.freq_hz) freq = data.window.freq_hz;
     noteLanes(stretch);
     draw();
     /* A tour's answer is walked from its first passage, by the same cursor as everything else. */
@@ -214,7 +207,7 @@ export function createTimeline({
 
   /* The columns `ticks` of the live window are drawn in: a density any finer is not seen. */
   function columnsFor(ticks) {
-    if (!freq) return ceiling;
+    if (!readings.hz()) return ceiling;
     const share = Math.ceil((geometry(1).plot * ticks) / live());
     return Math.min(ceiling, Math.max(1, share));
   }
@@ -631,8 +624,8 @@ export function createTimeline({
       total: rows.n,
       next: rows.follows(at + 1) ? named(rows.read(at + 1)) : null,
       /* The gap from the previous mark, in real microseconds. */
-      dt: rows.follows(at) ? micros(record.ts - rows.tsAt(at - 1), freq) : null,
-      micros: micros(record.ts - (bounds()?.from ?? record.ts), freq),
+      dt: rows.follows(at) ? readings.micros(record.ts - rows.tsAt(at - 1)) : null,
+      micros: readings.micros(record.ts - (bounds()?.from ?? record.ts)),
     });
     draw();
     return true;
@@ -662,7 +655,7 @@ export function createTimeline({
       const landed = step(+1);
       if (!landed || landed.at >= landed.rows.n - 1) return stop();
       const gap = landed.rows.tsAt(landed.at + 1) - landed.rows.tsAt(landed.at);
-      const real = freq ? (gap * 1000) / freq : STEP_MIN_MS;
+      const real = readings.hz() ? (gap * 1000) / readings.hz() : STEP_MIN_MS;
       playing = setTimeout(tick, Math.min(STEP_MAX_MS, Math.max(STEP_MIN_MS, real)));
     };
     playing = setTimeout(tick, STEP_MIN_MS);
@@ -753,7 +746,7 @@ export function createTimeline({
     if (index < 0) return;
     if (event.shiftKey && marked) {
       const hit = named(rows.read(index));
-      onSelect({ kind: "delta", from: marked, to: hit, micros: micros(hit.ts - marked.ts, freq) });
+      onSelect({ kind: "delta", from: marked, to: hit, micros: readings.micros(hit.ts - marked.ts) });
       return;
     }
     /* Through the cursor, not around it: a click is one of the three

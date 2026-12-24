@@ -11,6 +11,7 @@ import { createEvents } from "./events.mjs";
 import { createHeader } from "./header.mjs";
 import { createMemory } from "./memory.mjs";
 import { createPanels } from "./panels.mjs";
+import { createReadings } from "./readings.mjs";
 import { createReadout } from "./readout.mjs";
 import { createSession } from "./session.mjs";
 import { createStepper } from "./stepper.mjs";
@@ -49,6 +50,9 @@ const events = createEvents({
 
 const cards = createCards(ref("cards"));
 
+/* What the machine last said: the session writes it, the views below read it. */
+const readings = createReadings();
+
 const board = createBoard({
   view: ref("view"),
   board: ref("board"),
@@ -56,6 +60,7 @@ const board = createBoard({
   wires: ref("wires"),
   split: ref("split"),
   foldButton: ref("fold"),
+  readings,
   /* Focusing a block narrows the log to the subsystems that explain it.
      The board decides which those are, from the paths touching it; the
      log keeps that separate from what the reader muted by hand. */
@@ -63,7 +68,7 @@ const board = createBoard({
   onTour: (edge) => session.tour(edge),
 });
 
-const panels = createPanels({ tabs: ref("panel-tabs"), host: ref("panels") });
+const panels = createPanels({ tabs: ref("panel-tabs"), host: ref("panels"), readings });
 
 const memory = createMemory({
   pick: ref("mmap-pick"),
@@ -71,6 +76,7 @@ const memory = createMemory({
   input: ref("mmap-at"),
   note: ref("mmap-note"),
   body: ref("mmap-body"),
+  readings,
   /* Same topic out as in: the kind already says which direction a
      frame went. */
   request: (data) => ask("probe", data),
@@ -97,6 +103,7 @@ const timeline = createTimeline({
   playButton: ref("tl-play"),
   prevButton: ref("tl-prev"),
   nextButton: ref("tl-next"),
+  readings,
   request: (data) => ask("trace", data),
   onSelect: (choice) => session.picked(choice),
 });
@@ -146,6 +153,7 @@ session = createSession({
   views: {
     header, readout, terminal, events, cards, board, panels, memory, timeline, topology, stepper, drive,
   },
+  readings,
   ask,
 });
 

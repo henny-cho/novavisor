@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { blend } from "../workbench/js/format.mjs";
+import { createReadings } from "../workbench/js/readings.mjs";
 import { createTimeline } from "../workbench/js/timeline.mjs";
 import { element, fire, gesture, installDom } from "./dom.mjs";
 
@@ -42,7 +43,10 @@ function harness(t) {
   const playButton = element("button");
   const asked = [];
   const chosen = [];
+  const readings = createReadings();
+  readings.setClock(FREQ); /* which the session learns from the same frames the strip is given */
   const timeline = createTimeline({
+    readings,
     strip,
     canvas,
     foldButton,
@@ -59,12 +63,12 @@ function harness(t) {
   const answer = (said, question = asked.at(-1)) => {
     const { from, to } = question;
     timeline.apply({
-      window: { from, to, freq_hz: FREQ },
+      window: { from, to },
       ...(Array.isArray(said) ? { cols: columns(said, from) } : { hist: said }),
     }, question);
   };
   const drains = (from, to) => {
-    timeline.note({ span: { from, to, n: 4, freq_hz: FREQ } });
+    timeline.note({ span: { from, to, n: 4 } });
     t.mock.timers.tick(250);
   };
   return {
@@ -142,7 +146,7 @@ describe("timeline bands", () => {
     const since = [1_999_900, 2_000_000, 2_000_100, 1_000_000];
     inked.length = 0;
     timeline.apply({
-      window: { from, to, freq_hz: FREQ },
+      window: { from, to },
       cols: {
         ts: ends.map((ts) => ts - from), code: [1, 1, 1, 1], cpu: [0, 0, 0, 0],
         a: [0, 0, 0, 0], b: since, c: [0, 0, 0, 0],
@@ -490,7 +494,7 @@ describe("timeline of a recording", () => {
     const kit = harness(t);
     kit.timeline.newRun();
     kit.timeline.setState({ phase: "replay" });
-    for (const to of [2000, 9000]) kit.timeline.note({ span: { from: 1000, to, n: 4, freq_hz: FREQ } });
+    for (const to of [2000, 9000]) kit.timeline.note({ span: { from: 1000, to, n: 4 } });
     return kit;
   };
 
@@ -524,7 +528,7 @@ describe("timeline of a recording", () => {
     t.mock.timers.tick(250);
     timeline.newRun();
     timeline.setState({ phase: "running" });
-    timeline.note({ span: { from: 1000, to: 9000, n: 4, freq_hz: FREQ } });
+    timeline.note({ span: { from: 1000, to: 9000, n: 4 } });
     t.mock.timers.tick(250);
     assert.equal(followButton.disabled, false);
     assert.deepEqual(asked.at(-1), { op: "window", from: 1000, to: 9000, buckets: 2, limit: 4096 });
@@ -535,7 +539,7 @@ describe("timeline tour", () => {
   it("is a filtered window walked by the one cursor", (t) => {
     fake(t);
     const { timeline, asked, answer, chosen, strip, playing } = harness(t);
-    timeline.note({ span: { from: 1000, to: 9000, n: 40, freq_hz: FREQ } });
+    timeline.note({ span: { from: 1000, to: 9000, n: 40 } });
 
     assert.equal(timeline.tour(["bind"]), true);
     assert.equal(strip.dataset.follow, "off", "a tour is not the present");

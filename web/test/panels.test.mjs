@@ -6,8 +6,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { createPanels } from "../workbench/js/panels.mjs";
-import { BareCell, Cursor, plain, table } from "../workbench/js/primitives/table.mjs";
+import { Cursor, plain } from "../workbench/js/cursor.mjs";
+import { BareCell, table } from "../workbench/js/primitives/table.mjs";
+import { setObservations } from "../workbench/js/world.mjs";
 import { element, find, findAll, fire, installDom, movedIn, rowsOf, walk } from "./dom.mjs";
+import { fed } from "./fed.mjs";
 
 /* `open` is what a previous session left in storage, which is the only
    way into the restore path. */
@@ -16,7 +19,12 @@ function harness(open) {
   if (open) localStorage.setItem("nv-wb-panels", JSON.stringify(open));
   const tabs = element("div");
   const host = element("div");
-  return { panels: createPanels({ tabs, host }), tabs, host, document };
+  const { view: panels, ...bridge } = fed((readings) => createPanels({ tabs, host, readings }));
+  const world = (topo) => {
+    setObservations(topo.observations);
+    panels.setTopology(topo);
+  };
+  return { panels, tabs, host, document, world, ...bridge };
 }
 
 const snapshot = (topic, values, changed) => ({
@@ -100,9 +108,9 @@ describe("provenance kit", () => {
 
 describe("panel drawer", () => {
   it("lights the cells the mask named and no others", () => {
-    const { panels, host } = harness();
-    panels.apply(SCHED);
-    panels.apply(RESIDENT);
+    const { panels, host, says } = harness();
+    says(SCHED);
+    says(RESIDENT);
     panels.settle();
 
     const cores = findAll(host, "ptable")[0];
@@ -116,8 +124,8 @@ describe("panel drawer", () => {
   });
 
   it("counts the moved leaves on the tab, so a shut drawer says to open", () => {
-    const { panels, tabs, host } = harness();
-    panels.apply(SCHED);
+    const { panels, tabs, host, says, resumes } = harness();
+    says(SCHED);
     panels.settle();
 
     const chip = chipNamed(tabs, "Scheduler");
@@ -125,32 +133,26 @@ describe("panel drawer", () => {
     assert.equal(chip.classes.has("moved"), true);
 
     /* A delta belongs to the pair of stops it was measured across. */
-    panels.clearMoved();
+    resumes();
+    panels.settle();
     assert.equal(find(chip, "tmoved").textContent, "");
     assert.equal(chip.classes.has("moved"), false);
     assert.deepEqual(findAll(host, "moved"), [], "the cells still carried the mark");
   });
 
   it("draws nothing for a topic the run had not read yet", () => {
-    const { panels, host } = harness();
-    panels.apply(SCHED);
+    const { panels, host, says, forgets } = harness();
+    says(SCHED);
     panels.settle();
 
-    panels.setUnread(["sched.cpu"]);
+    forgets(["sched.cpu"]);
     panels.settle();
     assert.deepEqual(findAll(host, "ptable").flatMap(rowsOf), []);
 
     /* A cursor moved back is answered with what the run had read by then. */
-    panels.apply(SCHED);
+    says(SCHED);
     panels.settle();
     assert.equal(rowsOf(findAll(host, "ptable")[0]).length, 2);
-  });
-
-  it("only accepts a snapshot", () => {
-    const { panels, host } = harness();
-    panels.apply({ ...SCHED, kind: "delta" });
-    panels.settle();
-    assert.equal(findAll(host, "ptable").length, 0);
   });
 });
 
@@ -162,8 +164,8 @@ describe("drawers from the manifest", () => {
   const TOPO = (observations) => ({ observations, timers: {} });
 
   it("names a drawer after every prefix the manifest publishes", () => {
-    const { panels, tabs } = harness();
-    panels.setTopology(TOPO({ "sched.cpu": {}, "vgic.lr": {}, "novel.thing": {} }));
+    const { tabs, world } = harness();
+    world(TOPO({ "sched.cpu": {}, "vgic.lr": {}, "novel.thing": {} }));
 
     /* The hand-written drawers keep their titles and their order;
        everything else the bridge publishes follows, named after itself.
@@ -173,27 +175,27 @@ describe("drawers from the manifest", () => {
       tabs.children.map((chip) => chip.textContent),
       ["Scheduler", "Timer", "Context", "IVC", "PSCI·SMP", "Devices", "Sysreg", "novel", "vgic"],
     );
-    assert.equal(panels.accepts("novel.thing"), true);
   });
 
   it("draws the topic that dates another one as no row at all", () => {
-    const { panels, tabs, host } = harness();
-    panels.setTopology(TOPO({ "novel.thing": { as_of: "novel.stamp" }, "novel.stamp": {} }));
+    const { panels, tabs, host, says, clock, world } = harness();
+    world(TOPO({ "novel.thing": { as_of: "novel.stamp" }, "novel.stamp": {} }));
     fire(chipNamed(tabs, "novel"), "click");
-    panels.apply(snapshot("novel.thing", { alpha: 1 }));
-    panels.apply(snapshot("novel.stamp", [{ synced_at: 5 }]));
+    says(snapshot("novel.thing", { alpha: 1 }));
+    clock(1e6);
+    says({ ...snapshot("novel.stamp"), data: { values: [{ synced_at: 5 }], ts: 5_000_000 } });
     panels.settle();
 
     /* The header already says how old the reading is; the stamp behind
        that is not a second row. It still reaches the drawer, which is
        what the age and the placement are computed from. */
     assert.deepEqual(titles(host, "psec-h"), ["novel.thing"]);
-    assert.equal(panels.accepts("novel.stamp"), true);
+    assert.match(find(host, "pfresh").textContent, /최신 \+0us/);
   });
 
   it("draws an override's own picture and then whatever it left", () => {
-    const { panels, host } = harness(["ctx"]);
-    panels.setTopology(
+    const { panels, host, says, world } = harness(["ctx"]);
+    world(
       TOPO({
         "ctx.trap": { as_of: "ctx.synced" },
         "ctx.el1": { as_of: "ctx.synced" },
@@ -201,8 +203,8 @@ describe("drawers from the manifest", () => {
         "ctx.novel": {},
       }),
     );
-    panels.apply(snapshot("ctx.el1", [{ el1: { sctlr: "0x1" } }]));
-    panels.apply(snapshot("ctx.novel", [{ ec: 36, far: "0x9000000" }]));
+    says(snapshot("ctx.el1", [{ el1: { sctlr: "0x1" } }]));
+    says(snapshot("ctx.novel", [{ ec: 36, far: "0x9000000" }]));
     panels.settle();
 
     /* The slot picker is the override speaking; a topic no renderer
@@ -217,9 +219,9 @@ describe("drawers from the manifest", () => {
   });
 
   it("redraws a drawer for the topic its override reads elsewhere", () => {
-    const { panels, host } = harness(["ctx"]);
-    panels.setTopology(TOPO({ "ctx.el1": {}, "sched.affinity": {} }));
-    panels.apply(snapshot("ctx.el1", [{ el1: { sctlr: "0x1" } }, { el1: { sctlr: "0x2" } }]));
+    const { panels, host, says, world } = harness(["ctx"]);
+    world(TOPO({ "ctx.el1": {}, "sched.affinity": {} }));
+    says(snapshot("ctx.el1", [{ el1: { sctlr: "0x1" } }, { el1: { sctlr: "0x2" } }]));
     panels.settle();
     assert.equal(findAll(host, "pslot").length, 2);
     assert.deepEqual(findAll(host, "pslot").map((pick) => pick.classes.has("off")), [false, false]);
@@ -228,19 +230,19 @@ describe("drawers from the manifest", () => {
        mark a slot that holds no vCPU. A drawer watching only its own
        prefix would sit still on this frame — the regression this
        union exists to prevent. */
-    panels.apply(snapshot("sched.affinity", [null, null]));
+    says(snapshot("sched.affinity", [null, null]));
     panels.settle();
     assert.deepEqual(findAll(host, "pslot").map((pick) => pick.classes.has("off")), [true, true]);
   });
 
   it("leaves a guest's generation to the drawer whose topic it is", () => {
-    const { panels, host } = harness(["timer"]);
-    panels.setTopology({
+    const { panels, host, says, world } = harness(["timer"]);
+    world({
       observations: { "timer.cntvoff": { rate: 10 }, "vm.generation": { rate: 10 } },
       timers: {},
     });
-    panels.apply(snapshot("timer.cntvoff", ["0x0", "0x100"]));
-    panels.apply(snapshot("vm.generation", [7, 9]));
+    says(snapshot("timer.cntvoff", ["0x0", "0x100"]));
+    says(snapshot("vm.generation", [7, 9]));
     panels.settle();
 
     /* Drawers derive from the topic prefix, so `vm.generation` is the
@@ -253,15 +255,15 @@ describe("drawers from the manifest", () => {
   });
 
   it("reads each VM's quiesce tracker as its pending mask", () => {
-    const { panels, host } = harness(["smp"]);
-    panels.setTopology(TOPO({ "smp.lifecycle": {}, "smp.claim": {}, "smp.online": {}, "smp.budget": {} }));
-    panels.apply(snapshot("smp.online", [true, true]));
-    panels.apply(snapshot("smp.claim", [
+    const { panels, host, says, world } = harness(["smp"]);
+    world(TOPO({ "smp.lifecycle": {}, "smp.claim": {}, "smp.online": {}, "smp.budget": {} }));
+    says(snapshot("smp.online", [true, true]));
+    says(snapshot("smp.claim", [
       { phase: 2, stop: false, on: true, epoch: 3 },
       { phase: 0, stop: false, on: true, epoch: 0 },
     ]));
-    panels.apply(snapshot("smp.budget", [1, 3]));
-    panels.apply(snapshot("smp.lifecycle", [2, 0]));
+    says(snapshot("smp.budget", [1, 3]));
+    says(snapshot("smp.lifecycle", [2, 0]));
     panels.settle();
 
     /* The tracker holds only the mask, so the image decodes each VM's as
@@ -273,10 +275,10 @@ describe("drawers from the manifest", () => {
   });
 
   it("flattens a list per core into one table", () => {
-    const { panels, tabs, host } = harness();
-    panels.setTopology(TOPO({ "novel.lr": {} }));
+    const { panels, tabs, host, says, world } = harness();
+    world(TOPO({ "novel.lr": {} }));
     fire(chipNamed(tabs, "novel"), "click");
-    panels.apply(
+    says(
       snapshot("novel.lr", [[{ slot: 0, vintid: 27 }], [{ slot: 2, vintid: 33 }]], {
         1: { 0: { vintid: true } },
       }),
@@ -294,10 +296,10 @@ describe("drawers from the manifest", () => {
   });
 
   it("keeps a list of plain values as itself", () => {
-    const { panels, tabs, host } = harness();
-    panels.setTopology(TOPO({ "novel.programmed": {} }));
+    const { panels, tabs, host, says, world } = harness();
+    world(TOPO({ "novel.programmed": {} }));
     fire(chipNamed(tabs, "novel"), "click");
-    panels.apply(snapshot("novel.programmed", ["0x5000", "0x6000"]));
+    says(snapshot("novel.programmed", ["0x5000", "0x6000"]));
     panels.settle();
 
     // A per-core u64 has no fields to spread into columns.
@@ -308,18 +310,18 @@ describe("drawers from the manifest", () => {
   });
 
   it("rebuilds the strip only when the set of drawers changes", () => {
-    const { panels, tabs, host } = harness(["ctx"]);
-    panels.setTopology(TOPO({ "ctx.el1": {} }));
+    const { tabs, host, world } = harness(["ctx"]);
+    world(TOPO({ "ctx.el1": {} }));
     const before = chipNamed(tabs, "Context");
     assert.equal(before.getAttribute("aria-pressed"), "true");
 
     /* A topology is republished whenever anything on it moves. Same
        drawers, same strip — and the same chip, so nothing a reader had
        open or hovered is thrown away. */
-    panels.setTopology(TOPO({ "ctx.el1": {}, "ctx.trap": {} }));
+    world(TOPO({ "ctx.el1": {}, "ctx.trap": {} }));
     assert.equal(chipNamed(tabs, "Context"), before);
 
-    panels.setTopology(TOPO({ "ctx.el1": {}, "novel.thing": {} }));
+    world(TOPO({ "ctx.el1": {}, "novel.thing": {} }));
     assert.notEqual(chipNamed(tabs, "Context"), before, "a new drawer rebuilt the strip");
     assert.equal(chipNamed(tabs, "Context").getAttribute("aria-pressed"), "true");
     /* The placeholder sits after the bodies, so a rebuilt host still
@@ -328,13 +330,13 @@ describe("drawers from the manifest", () => {
   });
 
   it("drops a persisted drawer that no longer exists", () => {
-    const { panels, tabs } = harness(["other", "ctx"]);
+    const { tabs, world } = harness(["other", "ctx"]);
     assert.equal(chipNamed(tabs, "기타"), undefined);
     assert.equal(chipNamed(tabs, "Context").getAttribute("aria-pressed"), "true");
 
     /* One that does not exist *yet* is a different answer: the derived
        drawers arrive with the topology, and the choice waits for them. */
-    panels.setTopology(TOPO({ "novel.thing": {} }));
+    world(TOPO({ "novel.thing": {} }));
     assert.equal(chipNamed(tabs, "Context").getAttribute("aria-pressed"), "true");
     assert.equal(chipNamed(tabs, "novel").getAttribute("aria-pressed"), "false");
   });
@@ -364,10 +366,10 @@ describe("a counter value as the time it names", () => {
   });
 
   it("places a stamp against the reference and keeps the ticks behind it", () => {
-    const { panels, host } = harness(["timer"]);
-    panels.setTopology(TIMER);
-    panels.setClock(1e6); // a microsecond a tick, so the arithmetic is readable
-    panels.apply(stamped("timer.programmed", [5_014_200], 5_000_000));
+    const { panels, host, says, clock, world } = harness(["timer"]);
+    world(TIMER);
+    clock(1e6); // a microsecond a tick, so the arithmetic is readable
+    says(stamped("timer.programmed", [5_014_200], 5_000_000));
     panels.settle();
 
     const cell = findAll(host, "ptable")[0].children[1].children[1];
@@ -376,9 +378,9 @@ describe("a counter value as the time it names", () => {
   });
 
   it("keeps a tick count as itself until the clock's rate arrives", () => {
-    const { panels, host } = harness(["timer"]);
-    panels.setTopology(TIMER);
-    panels.apply(stamped("timer.programmed", [5_014_200], 5_000_000));
+    const { panels, host, says, world } = harness(["timer"]);
+    world(TIMER);
+    says(stamped("timer.programmed", [5_014_200], 5_000_000));
     panels.settle();
 
     // A difference between two counter values is not a duration yet.
@@ -386,10 +388,10 @@ describe("a counter value as the time it names", () => {
   });
 
   it("names the timer each core fires next as the image does", () => {
-    const { panels, host } = harness(["timer"]);
-    panels.setTopology(TIMER);
-    panels.apply(stamped("timer.queue", ["0x40080000", null], 5_000_000));
-    panels.apply(stamped("timer.programmed", [5_014_200, null], 5_000_000));
+    const { panels, host, says, world } = harness(["timer"]);
+    world(TIMER);
+    says(stamped("timer.queue", ["0x40080000", null], 5_000_000));
+    says(stamped("timer.programmed", [5_014_200, null], 5_000_000));
     panels.settle();
 
     const rows = findAll(host, "ptable")[0].children;
@@ -398,12 +400,12 @@ describe("a counter value as the time it names", () => {
   });
 
   it("reads the whole reading where the manifest names no field", () => {
-    const { panels, host } = harness(["timer", "sched"]);
-    panels.setTopology(TIMER);
-    panels.setClock(1e6);
-    panels.apply(stamped("timer.queue", [null], 5_000_000));
-    panels.apply(stamped("timer.programmed", [4_998_000], 5_000_000));
-    panels.apply(stamped("sched.slice", 10_000, 5_000_000));
+    const { panels, host, says, clock, world } = harness(["timer", "sched"]);
+    world(TIMER);
+    clock(1e6);
+    says(stamped("timer.queue", [null], 5_000_000));
+    says(stamped("timer.programmed", [4_998_000], 5_000_000));
+    says(stamped("sched.slice", 10_000, 5_000_000));
     panels.settle();
 
     /* "" is the value itself: one core's programmed deadline is a
@@ -416,11 +418,11 @@ describe("a counter value as the time it names", () => {
   });
 
   it("gives a derived table the same words as an override's", () => {
-    const { panels, tabs, host } = harness();
-    panels.setTopology(TIMER);
-    panels.setClock(1e6);
+    const { panels, tabs, host, says, clock, world } = harness();
+    world(TIMER);
+    clock(1e6);
     fire(chipNamed(tabs, "novel"), "click");
-    panels.apply(stamped("novel.dma", [{ deadline: 5_001_000 }], 5_000_000));
+    says(stamped("novel.dma", [{ deadline: 5_001_000 }], 5_000_000));
     panels.settle();
 
     /* No renderer claims this topic, and the generic table it falls to
@@ -430,12 +432,12 @@ describe("a counter value as the time it names", () => {
   });
 
   it("names the class of the trap the picked slot took", () => {
-    const { panels, host } = harness(["ctx"]);
-    panels.setTopology({
+    const { panels, host, says, world } = harness(["ctx"]);
+    world({
       observations: { "ctx.syndrome": { rate: 10 } },
       taxonomy: { esr_ec: { 22: "kHvcAa64" } },
     });
-    panels.apply(
+    says(
       snapshot("ctx.syndrome", [
         null,
         { esr: "0x5a000000", ec: 22, il: 1, iss: "0x0", far: "0x80b0100", elr: "0x50000214" },
@@ -459,8 +461,8 @@ describe("a counter value as the time it names", () => {
 
 describe("panel faults", () => {
   it("does not file a renderer's own fault as an unreadable value", () => {
-    const { panels, host, document } = harness();
-    panels.apply(SCHED);
+    const { panels, host, document, says } = harness();
+    says(SCHED);
     /* A cell with no provenance is this file's bug, not the machine's,
        and it says so — while still leaving the drawer able to draw the
        next batch. */
@@ -472,21 +474,21 @@ describe("panel faults", () => {
   });
 
   it("keeps drawing after a panel faulted", () => {
-    const { panels, host, document } = harness();
-    panels.apply(SCHED);
+    const { panels, host, document, says } = harness();
+    says(SCHED);
     document.failOn("table", new BareCell("bare"));
     panels.settle();
 
     /* The fault must not latch: a throw escaping settle() would leave
        the dirty set uncleared and refault on every batch from here on. */
-    panels.apply(SCHED);
+    says(SCHED);
     panels.settle();
     assert.ok(findAll(host, "ptable").length > 0);
   });
 
   it("names what failed instead of blaming the machine for it", () => {
-    const { panels, host, document } = harness();
-    panels.apply(SCHED);
+    const { panels, host, document, says } = harness();
+    says(SCHED);
     document.failOn("table", new RangeError("decoded out of live guest RAM"));
 
     panels.settle();
@@ -513,18 +515,18 @@ describe("readings on the machine's clock", () => {
   const header = (host) => find(host, "pfresh").textContent;
 
   it("places a reading against the newest one held", () => {
-    const { panels, host } = harness();
-    panels.setClock(1e6); // a microsecond a tick, so the arithmetic is readable
-    panels.apply(stamped("sched.cpu", 5_000_000));
+    const { panels, host, says, clock } = harness();
+    clock(1e6); // a microsecond a tick, so the arithmetic is readable
+    says(stamped("sched.cpu", 5_000_000));
     panels.settle();
     // The only reading held is the newest, so it sits on the reference.
     assert.match(header(host), /최신 \+0us/);
   });
 
   it("places it against the mark a reader selected", () => {
-    const { panels, host } = harness();
-    panels.setClock(1e6);
-    panels.apply(stamped("sched.cpu", 5_000_000));
+    const { panels, host, says, clock } = harness();
+    clock(1e6);
+    says(stamped("sched.cpu", 5_000_000));
     panels.settle();
     panels.setReference(4_998_000); // the mark is 2ms earlier
     assert.match(header(host), /선택 \+2\.0ms/);
@@ -533,16 +535,16 @@ describe("readings on the machine's clock", () => {
   });
 
   it("falls back to arrival where nothing stamped the reading", () => {
-    const { panels, host } = harness();
-    panels.setClock(1e6);
-    panels.apply(SCHED); // a provider with no publisher behind it
+    const { panels, host, says, clock } = harness();
+    clock(1e6);
+    says(SCHED); // a provider with no publisher behind it
     panels.settle();
     assert.doesNotMatch(header(host), /최신|선택/);
   });
 
   it("says nothing about a clock it has not been told", () => {
-    const { panels, host } = harness();
-    panels.apply(stamped("sched.cpu", 5_000_000));
+    const { panels, host, says } = harness();
+    says(stamped("sched.cpu", 5_000_000));
     panels.settle();
     // A difference between two counter values is not a duration until
     // the rate arrives with the trace summary.

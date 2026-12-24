@@ -14,10 +14,7 @@ export function setGuestSlots(board) {
 
 export const hostsGuest = (vm) => Number.isInteger(vm) && vm >= 0 && vm < guestSlots;
 
-/* The topics the manifest declares, and a name the screen asks for that
-   is not among them — undeclared reads exactly like declared without a
-   rate, so a renamed topic draws an ordinary surface that never fills.
-   Said once per name per manifest, and the screen goes on drawing. */
+/* The topics the manifest declares; null until one has arrived. */
 let declared = null;
 const unknown = new Set();
 
@@ -26,12 +23,19 @@ export function setObservations(observations) {
   unknown.clear();
 }
 
-export function observationOf(topic) {
-  if (declared === null) return undefined;
-  const said = declared[topic];
-  if (said === undefined && !unknown.has(topic)) {
+export const observedTopics = () => Object.keys(declared ?? {});
+
+export const observationOf = (topic) => declared?.[topic];
+
+/* A view names what it reads, once a manifest has arrived. An undeclared
+   topic reads exactly like one declared without a rate, so a renamed one
+   would draw an ordinary surface that never fills: it is said once per
+   name per manifest, and the screen goes on drawing. */
+export function expectTopics(topics) {
+  if (declared === null) return;
+  for (const topic of topics) {
+    if (topic in declared || unknown.has(topic)) continue;
     unknown.add(topic);
     console.error(`the screen asks about ${topic}, which the manifest does not declare`);
   }
-  return said;
 }

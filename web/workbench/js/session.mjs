@@ -50,7 +50,7 @@ function lifeDetail(data) {
 
 /* `ask(topic, data)` puts a question to the bridge, through whatever
    connection the page has by then. */
-export function createSession({ views, ask }) {
+export function createSession({ views, readings, ask }) {
   const {
     header, readout, terminal, events, cards, board, panels, memory, timeline, topology, stepper, drive,
   } = views;
@@ -93,6 +93,11 @@ export function createSession({ views, ask }) {
     tellControls();
   }
 
+  /* What was read is unchanged, or gone: draw it again, as no new evidence. */
+  function redraw(topics) {
+    if (topics.length) for (const view of readers) view.redraw(topics);
+  }
+
   /* ---------------- the run on screen ---------------- */
 
   /* A new machine restarts its counters and its clock, so nothing measured
@@ -102,6 +107,7 @@ export function createSession({ views, ask }) {
   function enterRun(run) {
     if (run === state.run_id) return false;
     state.run_id = run;
+    readings.newRun(); /* before the views, which draw as they start over */
     for (const view of runViews) view.newRun();
     return true;
   }
@@ -191,7 +197,7 @@ export function createSession({ views, ask }) {
         break;
       case "resumed":
         stepper.released();
-        panels.clearMoved(); /* a delta is true only of the stops it was measured across */
+        redraw(readings.clearMoved()); /* a delta is true only of the stops it was measured across */
         events.addNotice(ts, "머신 재개");
         break;
       /* Stopped *at* something, rather than wherever the reader clicked.
@@ -219,7 +225,7 @@ export function createSession({ views, ask }) {
       case "armed": {
         const stops = Array.isArray(data.stops) ? data.stops : [];
         const again = stepper.armed(stops);
-        panels.clearMoved();
+        redraw(readings.clearMoved());
         stepper.say(`무장 · ${stops.join(", ")}`);
         events.addNotice(ts, `정지 지점 무장 — ${stops.join(", ")}`, { dim: again });
         break;
@@ -329,19 +335,16 @@ export function createSession({ views, ask }) {
   }
 
   /* The T layer's summary of one drain: it lights the board, tells the strip
-     what may be asked for, and carries the rate the drawers need before a
+     what may be asked for, and carries the rate every view needs before a
      difference between two counter values is a duration. */
   function onTraced(ts, data) {
+    redraw(readings.setClock(data.span?.freq_hz));
     board.traced(ts, data);
     timeline.note(data);
     /* The one record that answers rather than reports: it goes back to the
        control that asked for it. */
     drive.answered(data.command);
     if (data.span) readout.summary(data);
-    if (data.span?.freq_hz) {
-      panels.setClock(data.span.freq_hz);
-      memory.setClock(data.span.freq_hz);
-    }
     header.noteLoss(data.dropped);
   }
 
@@ -390,7 +393,7 @@ export function createSession({ views, ask }) {
       case "cursor":
         terminal.cutAt(data.wire ?? null);
         events.cutAt(data.wire ?? null);
-        for (const view of readers) view.setUnread(data.unread || []);
+        redraw(readings.forget(data.unread || []));
         break;
       /* One carried step of a --verify run; index is 1-based. The kind
          travels with it, so a step this build does not know still reads as
@@ -402,9 +405,9 @@ export function createSession({ views, ask }) {
         );
         break;
       default:
-        /* S-layer topics are the manifest's own strings; each view says
+        /* S-layer topics are the manifest's own strings; each view knows
            which it reads. */
-        for (const view of readers) if (view.accepts(frame.topic)) view.apply(frame);
+        for (const topic of readings.apply(frame)) for (const view of readers) view.arrived(topic);
     }
   }
 

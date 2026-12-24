@@ -359,6 +359,65 @@ describe("workbench page", () => {
     assert.deepEqual(shown(), unread);
   });
 
+  it("lights a path for a reading that arrived, and not for one drawn again", async () => {
+    const poll = { ...EDGE, id: "mail", grade: "poll", badges: [], topic: "smp.mail" };
+    const { bridge, ref } = await page({ phase: "replay", run_id: 3, can: ["seek"] }, {
+      board: { ...WORLD.board, edges: [poll] },
+    });
+    const lit = () => walk(ref("wires")).filter(({ classList }) => classList.contains("lit-a") || classList.contains("lit-b"));
+    const { data, kind, src } = snapshot("smp.mail", [{ req: { count: 1 } }]);
+    bridge.says("smp.mail", data, { kind, src });
+    assert.equal(lit().length, 1);
+
+    for (const line of lit()) line.classList.remove("lit-a", "lit-b"); /* its pulse has ended */
+    bridge.says("trace", { span: { n: 1, from: 1, to: 9, freq_hz: 1000 } }); /* the clock: every topic is drawn again */
+    bridge.says("cursor", { ts: 1, wire: 1, unread: ["smp.mail"] });
+    assert.deepEqual(lit(), []);
+  });
+
+  it("reads ticks as time once this run's drains say the counter's rate", async () => {
+    const observations = { ...WORLD.observations, "sched.slice": { durations: [""] } };
+    const { bridge, ref } = await page(running(1), { observations });
+    const says = () => bridge.says("sched.slice", { values: 10_000 }, { kind: "snapshot", src: "S" });
+    says();
+    assert.match(ref("panels").textContent, /slice: 10000/u);
+    bridge.says("trace", { span: { n: 1, from: 1, to: 9, freq_hz: 1e6 } });
+    assert.match(ref("panels").textContent, /slice: 10\.0ms/u);
+
+    /* The next machine's clock is its own to say, as a page opened on it would have it. */
+    bridge.is(running(2));
+    says();
+    assert.match(ref("panels").textContent, /slice: 10000/u);
+  });
+
+  /* A view draws as it is told, so one told before the values were let go would show the last run's. */
+  it("never draws the last run's readings beside the next run", async () => {
+    const { bridge, ref } = await page(running(1));
+    for (const tab of ref("panel-tabs").children) if (tab.getAttribute("aria-pressed") === "false") fire(tab, "click");
+    const empty = ref("panels").textContent;
+    for (const [topic, values] of Object.entries(readings())) {
+      const { data, kind, src } = snapshot(topic, values);
+      bridge.says(topic, data, { kind, src });
+    }
+    assert.notEqual(ref("panels").textContent, empty);
+
+    /* The run changes and nothing settles after it: what is on screen is what the change itself drew. */
+    let drew = null;
+    const proto = Object.getPrototypeOf(ref("panels"));
+    const { append } = proto;
+    proto.append = function spied(...nodes) {
+      if (nodes.some((node) => /^src S/u.test(node?.textContent ?? ""))) drew = nodes[0].textContent;
+      return append.apply(this, nodes);
+    };
+    try {
+      bridge.is(running(2));
+    } finally {
+      proto.append = append;
+    }
+    assert.equal(drew, null, "a drawer was drawn from the run that had ended");
+    assert.equal(ref("panels").textContent, empty);
+  });
+
   /* Twenty times a second, with every drawer open: a value that made the
      browser reflow would be the whole cost of the page. */
   it("draws a reading without measuring the page", async () => {

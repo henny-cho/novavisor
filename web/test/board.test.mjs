@@ -9,6 +9,7 @@ import { describe, it } from "node:test";
 import { createBoard } from "../workbench/js/board.mjs";
 import { setObservations } from "../workbench/js/world.mjs";
 import { element, installDom } from "./dom.mjs";
+import { fed } from "./fed.mjs";
 
 const BOARD = {
   name: "qemu-virt", cpus: 2, cpu: "cortex-a57", vcpu_stride: 4, max_guests: 4,
@@ -22,9 +23,8 @@ const BOARD = {
 
 /* The board reads its own height from the element it hangs in, so the
    view needs a parent the way it has one on the page. */
-function harness(observations) {
+function harness(observations, edges = []) {
   installDom();
-  setObservations(observations);
   const host = element("div");
   const view = element("div");
   host.append(view);
@@ -32,7 +32,8 @@ function harness(observations) {
   const spoke = console.error;
   console.error = (...parts) => said.push(parts.join(" "));
   try {
-    const board = createBoard({
+    const { view: board } = fed((readings) => createBoard({
+      readings,
       view,
       board: element("div"),
       bands: element("div"),
@@ -41,8 +42,9 @@ function harness(observations) {
       foldButton: element("button"),
       onFocus: () => {},
       onTour: () => {},
-    });
-    board.setTopology({ board: BOARD, observations, guests: [{ slot: 0, name: "linux", vcpus: 1 }] });
+    }));
+    setObservations(observations);
+    board.setTopology({ board: { ...BOARD, edges }, observations, guests: [{ slot: 0, name: "linux", vcpus: 1 }] });
     board.settle();
   } finally {
     console.error = spoke;
@@ -71,6 +73,15 @@ describe("board vocabulary", () => {
   it("says it once for a name, however often it is asked", () => {
     const named = harness({}).map(nameOf);
     assert.deepEqual([...new Set(named)], named);
+  });
+
+  it("names the topic a path is sampled by, and nothing for a path that has none", () => {
+    const path = { from: "band:el1", to: "band:el2", layer: "el2", badges: [] };
+    const named = harness({}, [
+      { ...path, id: "mail", grade: "poll", topic: "novel.mail" },
+      { ...path, id: "trap", grade: "console", topic: "" },
+    ]).map(nameOf);
+    assert.ok(named.includes("novel.mail"));
   });
 
   it("says nothing about the topics the manifest declares", () => {

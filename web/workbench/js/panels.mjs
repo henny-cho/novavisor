@@ -2,19 +2,11 @@
    topic. A topic's prefix names its drawer, overrides join several topics,
    and drawers toggle independently; only visible ones a change feeds render. */
 
-import { clear, el, elapsed, enumName, micros, signed, stamp } from "./format.mjs";
+import { Cell, plain, read } from "./cursor.mjs";
+import { clear, el, elapsed, enumName, signed, stamp } from "./format.mjs";
 import { loadJson, save } from "./primitives/stored.mjs";
-import {
-  BareCell,
-  Cell,
-  Cursor,
-  generic,
-  note,
-  plain,
-  read,
-  section,
-  table,
-} from "./primitives/table.mjs";
+import { BareCell, generic, note, section, table } from "./primitives/table.mjs";
+import { observationOf, observedTopics } from "./world.mjs";
 
 /* Which drawers were open, so a reload does not undo the choice. */
 const OPEN_KEY = "nv-wb-panels";
@@ -22,21 +14,13 @@ const OPEN_KEY = "nv-wb-panels";
 /* The subsystem a topic belongs to, and so the drawer it is drawn in. */
 const drawerOf = (topic) => topic.split(".")[0];
 
-export function createPanels({ tabs, host }) {
-  const latest = new Map(); // topic -> {value, ts, at, src}
-  /* Readings are placed on the firmware's own counter, against the selected
-     mark or, with none, the newest reading held, so a lagging panel shows. */
-  let counterHz = 0;
+export function createPanels({ tabs, host, readings }) {
+  /* The instant readings are placed against: the mark the reader selected, or
+     none for the newest reading held, so a lagging panel shows. */
   let reference = null;
-  /* Per topic, the mask of what moved between the last two stops.
-     Cleared when the machine resumes: a delta is only true of the pair
-     it came from. Beside `latest` because the two are read together and
-     never apart — that pairing is the whole design here. */
-  const moved = new Map();
   const visible = new Set(); // drawers switched on; screen order is drawer order
   const dirty = new Set(); // drawers whose topics changed since the last settle
   let timers = {};
-  let observations = {};
   /* The firmware's own vocabulary, for naming a code the bridge decoded
      out of a register rather than decoding one here. */
   let taxonomy = {};
@@ -55,31 +39,7 @@ export function createPanels({ tabs, host }) {
     save(OPEN_KEY, JSON.stringify([...visible]));
   }
 
-  /* The only way into a reading. There is deliberately no accessor
-     that hands back a bare value: one existed, every renderer used it,
-     and the mask arrived at the panel with nowhere to be applied. */
-  const at = (topic) =>
-    new Cursor(latest.get(topic)?.value, moved.get(topic), counterWords(topic));
-
-  /* How a topic's counter values read, in the manifest's own words: a
-     stamp is an instant against the header's reference, a duration is the
-     length it counts. Raw ticks stay in the tooltip, and in the cell until
-     the clock's rate is known — dividing by no frequency is a guess. */
-  function counterWords(topic) {
-    const { stamps = [], durations = [] } = observations[topic] || {};
-    if (!stamps.length && !durations.length) return null;
-    const against = reference ?? newestInstant();
-    return (key, shown) => {
-      const instant = stamps.includes(key);
-      if (typeof shown !== "number" || !(instant || durations.includes(key))) return null;
-      /* Nothing has been at a stamp of zero, and no stamp can be placed
-         at all until some reading carries an instant of its own. */
-      if (instant && (!shown || against === null)) return null;
-      const us = micros(instant ? shown - against : shown, counterHz);
-      if (us === null) return null;
-      return { text: instant ? signed(us) : elapsed(us), title: `${shown}틱` };
-    };
-  }
+  const at = (topic) => readings.at(topic, reference);
 
   /* Drawings a drawer does itself. Each is a join (Scheduler crosses four
      topics into one table), so the unit is the drawer, not the topic.
@@ -392,11 +352,11 @@ export function createPanels({ tabs, host }) {
      its title and its place; every other prefix published gets a drawer
      named after itself. */
   function project() {
-    const topics = Object.keys(observations);
+    const topics = observedTopics();
     /* A topic that dates another one is the header's own ±Δ, so it is
        drawn as no row anywhere — it still feeds that age and the
        placement, which is why it stays in the interest index. */
-    const dating = new Set(topics.map((topic) => observations[topic]?.as_of).filter(Boolean));
+    const dating = new Set(topics.map((topic) => observationOf(topic)?.as_of).filter(Boolean));
     const written = OVERRIDES.map((override) => override.id);
     const ids = [
       ...written,
@@ -500,34 +460,25 @@ export function createPanels({ tabs, host }) {
   function markMoved() {
     for (const [id, nodes] of bodies) {
       let count = 0;
-      for (const topic of drawers.get(id).watch) count += movedCount(moved.get(topic));
+      for (const topic of drawers.get(id).watch) count += movedCount(at(topic).mask);
       const badge = nodes.tab.querySelector(".tmoved");
       if (badge) badge.textContent = count ? String(count) : "";
       nodes.tab.classList.toggle("moved", count > 0);
     }
   }
 
-  /* The newest firmware instant the drawer holds, across every topic. */
-  function newestInstant() {
-    let found = null;
-    for (const reading of latest.values()) {
-      if (reading.at !== undefined && (found === null || reading.at > found)) found = reading.at;
-    }
-    return found;
-  }
-
   /* How old a shadow of hardware registers is against the copy that carried
      it. The manifest names which topic dates it; zero means the slot never
      held a guest. */
   function shadowAge(topic, slot) {
-    const dater = observations[topic]?.as_of;
+    const dater = observationOf(topic)?.as_of;
     if (!dater) return null;
-    const held = latest.get(topic);
-    const stamps = latest.get(dater)?.value;
+    const held = readings.sample(topic);
+    const stamps = at(dater).shown;
     const taken = Array.isArray(stamps) ? Number(stamps[slot]?.synced_at ?? 0) : 0;
     if (!taken) return "관측된 적 없음";
     if (held?.at === undefined) return null;
-    const us = micros(held.at - taken, counterHz);
+    const us = readings.micros(held.at - taken);
     if (us === null || us < 0) return null; /* the stamp is newer than the copy: mid-turn */
     return `${elapsed(us)} 전`;
   }
@@ -539,12 +490,12 @@ export function createPanels({ tabs, host }) {
   function placement(topics) {
     let mine = null;
     for (const topic of topics) {
-      const at = latest.get(topic)?.at;
-      if (at !== undefined && (mine === null || at > mine)) mine = at;
+      const taken = readings.sample(topic)?.at;
+      if (taken !== undefined && (mine === null || taken > mine)) mine = taken;
     }
-    const against = reference ?? newestInstant();
+    const against = reference ?? readings.now();
     if (mine === null || against === null) return null;
-    const us = micros(mine - against, counterHz);
+    const us = readings.micros(mine - against);
     if (us === null) return null;
     return `${reference === null ? "최신" : "선택"} ${signed(us)}`;
   }
@@ -555,7 +506,7 @@ export function createPanels({ tabs, host }) {
     const drawer = drawers.get(id);
     clear(nodes.body);
     const newest = drawer.watch
-      .map((topic) => latest.get(topic))
+      .map((topic) => readings.sample(topic))
       .filter(Boolean)
       .reduce((a, b) => (a && a.ts > b.ts ? a : b), null);
     /* Stacked drawers need to name themselves; the freshness stamp rides
@@ -602,47 +553,26 @@ export function createPanels({ tabs, host }) {
     dirty.clear();
   }
 
+  /* Coalesced to one render per flush window, and only for the drawers these
+     topics feed: their own bundle and every override that reads them. */
+  function touch(topics) {
+    for (const topic of topics) {
+      for (const id of interest.get(topic) ?? []) if (visible.has(id)) dirty.add(id);
+    }
+  }
+
   project();
   sync();
   renderAll();
 
   return {
-    accepts: (topic) => interest.has(topic),
-    apply(frame) {
-      /* Snapshots only: a future delta would clobber the whole value. */
-      if (frame.kind !== "snapshot") return;
-      const data = frame.data && typeof frame.data === "object" ? frame.data : null;
-      if (!data || data.values === undefined) return;
-      latest.set(frame.topic, {
-        value: data.values,
-        ts: frame.ts,
-        /* The firmware clock this reading is of: the publisher's stamp
-           for a polled copy, the stop's floor for a halt sweep. Absent
-           when neither is known, and absent is not zero. */
-        at: typeof data.ts === "number" ? data.ts : undefined,
-        src: frame.src,
-      });
-      /* Absent on the first stop of a run; `false` or `{}` when a stop
-         genuinely moved nothing, which is a different answer. */
-      if (data.changed !== undefined) moved.set(frame.topic, data.changed);
-      /* Coalesced to one render per flush window, and only for the drawers
-         this topic feeds: its own bundle and every override that reads it. */
-      for (const id of interest.get(frame.topic) ?? []) {
-        if (visible.has(id)) dirty.add(id);
-      }
-    },
+    arrived: (topic) => touch([topic]),
+    redraw: touch,
     settle() {
       markMoved();
       if (!dirty.size) return;
       for (const id of dirty) render(id);
       dirty.clear();
-    },
-    /* The rate the stamps are in, from the trace summary. Without it a
-       stamp is a number, not a moment. */
-    setClock(hz) {
-      if (!hz || hz === counterHz) return;
-      counterHz = hz;
-      renderAll();
     },
     /* The instant to place readings against. Null puts them back
        against the newest reading held. */
@@ -652,26 +582,8 @@ export function createPanels({ tabs, host }) {
       reference = next;
       renderAll();
     },
-    /* Topics the run had not read yet at the cursor, dropped so no later value
-       shows at that moment. A seek forward republishes what it has. */
-    setUnread(topics) {
-      for (const topic of topics) {
-        if (!latest.delete(topic)) continue;
-        moved.delete(topic);
-        for (const id of interest.get(topic) ?? []) if (visible.has(id)) dirty.add(id);
-      }
-    },
-    /* A delta belongs to the pair of stops it was measured across, so
-       resuming retires it rather than leaving a stale count on a tab. */
-    clearMoved() {
-      if (!moved.size) return;
-      moved.clear();
-      markMoved();
-      renderAll();
-    },
     setTopology(topo) {
       timers = topo.timers && typeof topo.timers === "object" ? topo.timers : {};
-      observations = topo.observations || {};
       taxonomy = topo.taxonomy && typeof topo.taxonomy === "object" ? topo.taxonomy : {};
       /* The manifest states what is published, and its topic names say
          which drawer each reading is drawn in. */
@@ -680,8 +592,6 @@ export function createPanels({ tabs, host }) {
       renderAll(); /* owner labels may resolve without a new frame */
     },
     newRun() {
-      latest.clear();
-      moved.clear();
       reference = null; /* it named a mark in a run that is over */
       ctxSlot = 0; /* the new run may not have the old slot */
       renderAll();

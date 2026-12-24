@@ -2,8 +2,8 @@
    tables the run built. Rows arrive decoded and folded by the bridge, so
    nothing here knows a descriptor's encoding. */
 
-import { clear, el, elapsed, micros } from "./format.mjs";
-import { observationOf } from "./world.mjs";
+import { clear, el, elapsed } from "./format.mjs";
+import { expectTopics } from "./world.mjs";
 
 /* S-layer topics this view reads, held to the manifest by a test that
    reads this table and by the asking below. The stream table is polled
@@ -30,13 +30,11 @@ function slot(row) {
   return `L${row.level}[${row.count === 1 ? row.index : `${row.index}..${last}`}]`;
 }
 
-export function createMemory({ pick, form, input, note, body, request }) {
+export function createMemory({ pick, form, input, note, body, readings, request }) {
   let regimes = [];
   let chosen = null;
   let shown = null; /* the last answer, for the regime it was asked about */
   let told = false; /* whether this run has said anything about its regimes */
-  const readings = new Map(); /* topic -> values, as last polled */
-  let counterHz = 0;
   /* The two pieces a live frame can move, as slots the answer left
      behind. Written at answer time; a batch only ever touches these two,
      so the walk itself is never rebuilt per snapshot. */
@@ -120,7 +118,7 @@ export function createMemory({ pick, form, input, note, body, request }) {
      tables has one answer. */
   function renderStreams(regime, into) {
     const root = regime?.root;
-    const streams = readings.get("smmu.stream") ?? [];
+    const streams = readings.at("smmu.stream").shown ?? [];
     const mine = streams.filter((entry) => entry.root === root);
     const shut = streams.filter((entry) => entry.state === "abort");
     if (!mine.length && !shut.length) return;
@@ -179,11 +177,11 @@ export function createMemory({ pick, form, input, note, body, request }) {
      root is a shadow refreshed when the guest traps, so showing only where
      the walk landed would present a copy as the present. */
   function rootAge(rooted) {
-    if (!rooted || !counterHz) return null;
-    const stamps = readings.get(rooted.as_of);
+    if (!rooted) return null;
+    const stamps = readings.at(rooted.as_of).shown;
     const taken = Array.isArray(stamps) ? Number(stamps[rooted.slot]?.synced_at ?? 0) : 0;
     if (!taken) return null;
-    const us = micros(rooted.at - taken, counterHz);
+    const us = readings.micros(rooted.at - taken);
     return us === null || us < 0 ? null : elapsed(us);
   }
 
@@ -306,6 +304,12 @@ export function createMemory({ pick, form, input, note, body, request }) {
     note.textContent = `${probe.address} → ${probe.output} · L${probe.level} ${attrs}`;
   }
 
+  /* Noted and never drawn here: only the batch's settle paints, redrawing two
+     small sections rather than the walk. */
+  function touch(topics) {
+    if (topics.some((topic) => TOPICS.has(topic))) touched = true;
+  }
+
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     ask(input.value.trim());
@@ -317,7 +321,6 @@ export function createMemory({ pick, form, input, note, body, request }) {
       chosen = null;
       shown = null;
       told = false;
-      readings.clear();
       touched = false;
       clear(body);
       renderPick();
@@ -329,7 +332,7 @@ export function createMemory({ pick, form, input, note, body, request }) {
       /* A topology has arrived, so the manifest is answerable: ask it for
          what this view reads, and a topic it dropped is named now rather
          than by a view waiting forever for a reading. */
-      for (const topic of TOPICS) observationOf(topic);
+      expectTopics(TOPICS);
       const listed = Array.isArray(memory?.regimes) ? memory.regimes : [];
       /* The first word a run says about its regimes is drawn even when
          it is "none": a client joining before EL2 has built its tables
@@ -356,22 +359,8 @@ export function createMemory({ pick, form, input, note, body, request }) {
       noteProbe(data.probe || null);
     },
 
-    accepts: (topic) => TOPICS.has(topic),
-
-    /* An S-layer reading, stored and never drawn here: only the batch's
-       settle paints, redrawing two small sections rather than the walk. */
-    apply(frame) {
-      if (frame.kind !== "snapshot") return;
-      const values = frame.data?.values;
-      if (!Array.isArray(values)) return;
-      readings.set(frame.topic, values);
-      touched = true;
-    },
-
-    /* As every view of a moment: nothing read later than the cursor stays. */
-    setUnread(topics) {
-      for (const topic of topics) if (readings.delete(topic)) touched = true;
-    },
+    arrived: (topic) => touch([topic]),
+    redraw: touch,
 
     /* End of a flush window: only the live sections move, inside the
        slots the answer left behind. The walk itself is the answer's. */
@@ -382,17 +371,6 @@ export function createMemory({ pick, form, input, note, body, request }) {
       renderRooted(shown.rooted, liveAge);
       clear(liveStreams);
       renderStreams(regimeOf(chosen), liveStreams);
-    },
-
-    /* The counter's rate, learned with the first trace window. Until it
-       arrives an age is a tick count, which is wrong by whatever the
-       clock turns out to be. The note appears the moment the rate is
-       known rather than with the next frame that happened to arrive. */
-    setClock(hz) {
-      const next = Number(hz) || 0;
-      if (next === counterHz) return;
-      counterHz = next;
-      touched = true;
     },
 
     /* Asked again when the view opens: a run that started since the

@@ -4,7 +4,7 @@
 
 import { clear, el, enumName, stamp, vmAccent, wear } from "./format.mjs";
 import { load, save } from "./primitives/stored.mjs";
-import { observationOf } from "./world.mjs";
+import { expectTopics, observationOf } from "./world.mjs";
 
 const SIZE_KEY = "nv-wb-view-h";
 const FOLD_KEY = "nv-wb-view-folded";
@@ -71,8 +71,7 @@ function put(node, text) {
 
 const evidence = (label) => el("span", "src", label);
 
-export function createBoard({ view, board, bands, wires, split, foldButton, onFocus, onTour }) {
-  const latest = new Map(); // topic -> value
+export function createBoard({ view, board, bands, wires, split, foldButton, readings, onFocus, onTour }) {
   /* Nodes the tick writes into, filled in while the skeleton is built.
      Rebuilding markup instead would drop hover, selection and focus. */
   let live = {};
@@ -1301,13 +1300,18 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     }
   }
 
+  function touch(topics) {
+    for (const topic of topics) for (const section of dirtiedBy.get(topic) || []) dirty.add(section);
+  }
+
   function paint(sections) {
     if (folded() || !live.routes) return;
-    const moved = residency(latest.get(RESIDENCY) ?? undefined);
+    const reading = (topic) => readings.at(topic).shown ?? undefined;
+    const moved = residency(reading(RESIDENCY));
     for (const name of sections) {
       const { render, topics } = painters[name];
       /* None read and read as none draw alike: the painter's own default. */
-      render(...topics.map((topic) => latest.get(topic) ?? undefined));
+      render(...topics.map(reading));
     }
     /* A vCPU that is nowhere loses its wire until the next switch-in. */
     if (moved) {
@@ -1361,10 +1365,6 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
   });
 
   return {
-    /* Some topics are read for their value, some only as evidence that a
-       path was used, and some for both. `smp.mail` paints nothing and
-       still has to arrive, or the crosscall never lights. */
-    accepts: (topic) => dirtiedBy.has(topic) || byTopic.has(topic),
     /* A path named from somewhere else — a timeline mark, say. The
        board focuses by anchor, so pointing at the path's source is what
        leaves it lit with everything not touching it dimmed; the focus
@@ -1385,20 +1385,20 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     note,
     stopped,
     traced,
-    apply(frame) {
-      if (frame.kind !== "snapshot") return;
-      const data = frame.data && typeof frame.data === "object" ? frame.data : null;
-      if (!data || data.values === undefined) return;
-      latest.set(frame.topic, data.values);
-      /* A folded board costs nothing: no paint, layout, wires or
-         animation. Unfolding repaints every section from `latest`, so
-         skipping the section tracking while hidden loses nothing. */
+    /* New evidence. Some topics are read for their value, some only as the sign
+       that a path was used, and some for both: `smp.mail` paints nothing and
+       still has to arrive, or the crosscall never lights. */
+    arrived(topic) {
+      /* A folded board costs nothing: no paint, layout, wires or animation.
+         Unfolding repaints every section, so skipping them loses nothing. */
       if (folded()) return;
-      for (const section of dirtiedBy.get(frame.topic) || []) dirty.add(section);
+      touch([topic]);
       /* Arrival is the delta. The bridge's change gate only sends a
          topic whose value moved, so there is nothing to compare here. */
-      if (byTopic.has(frame.topic)) lit.add(frame.topic);
+      if (byTopic.has(topic)) lit.add(topic);
     },
+    /* The same readings, to be drawn again: nothing has happened on a path. */
+    redraw: touch,
     settle() {
       /* At most one pulse per path per batch, which falls out of the
          batch being the unit: fifty milliseconds of evidence is one
@@ -1426,9 +1426,8 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
          that has just arrived. Before the signature below, which returns
          early for a machine that has not changed while the manifest it
          is described by may have. */
-      for (const painter of Object.values(painters)) {
-        for (const topic of painter.topics) observationOf(topic);
-      }
+      const sampledBy = (topology?.board?.edges ?? []).map(({ topic }) => topic).filter(Boolean);
+      expectTopics([...dirtiedBy.keys(), ...sampledBy]);
       const next = JSON.stringify([
         topology?.board?.name,
         topology?.board?.cpus,
@@ -1445,17 +1444,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
       paintAll();
       fitHeight();
     },
-    /* Topics the run had not read yet at the cursor, removed so no later value
-       shows at that moment. Absent is every session's starting state, and a
-       seek forward republishes what it has. */
-    setUnread(topics) {
-      for (const topic of topics) {
-        if (!latest.delete(topic)) continue;
-        for (const section of dirtiedBy.get(topic) || []) dirty.add(section);
-      }
-    },
     newRun() {
-      latest.clear();
       dirty.clear();
       lit.clear();
       /* The topology may come back identical, in which case the paths

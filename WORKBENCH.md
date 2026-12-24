@@ -477,13 +477,15 @@ build input, read by `novakit/image/elfsym.py`.
 
 UI modules (`web/workbench/js/`): `main.mjs` (wiring), `net.mjs`
 (reconnect + seq dedup), `session.mjs` (what a frame means to the page, and
-when the views start over), `header.mjs` (the top bar), `readout.mjs` (the
+when the views start over), `readings.mjs` (what the machine last said, one
+copy for every view), `header.mjs` (the top bar), `readout.mjs` (the
 line under the time axis), `topology.mjs` (the launch group and the guest
 rail), `stepper.mjs` (the stop picker and the three ways to reach one),
 `console.mjs`, `cards.mjs`, `events.mjs`, `panels.mjs` (the panel
 drawers), `board.mjs` (the machine drawn as layers), `memory.mjs` (what
 an address means on this machine), `drive.mjs` (the command ring),
-`timeline.mjs` (the time axis), `format.mjs`, and `primitives/` — the
+`timeline.mjs` (the time axis), `cursor.mjs` (one reading as a view takes
+it), `format.mjs`, and `primitives/` — the
 table and stream-log widgets the views share.
 
 ### The time axis
@@ -752,8 +754,12 @@ naming what it draws and what it reads:
 
 Rules the tests enforce and the design assumes:
 
-- **Latest-value re-render** — drawers re-render from a `topic → latest value`
-  map, so frame order and rate never matter. Never accumulate frames.
+- **Latest-value re-render** — every view draws from `readings.mjs`, which
+  holds the newest value of each topic, what moved in it and the counter's
+  rate, so frame order and rate never matter. Never accumulate frames, and
+  keep no second copy. The session alone writes it, and only then tells the
+  views: `arrived(topic)` is new evidence and lights a path, `redraw(topics)`
+  is the same reading drawn again (a cursor moved, the rate arrived).
 - **Thin client** — subsystem vocabulary (badges, and the layer each badge, path
   and moment belongs to) arrives in the topo snapshot;
   UI modules must not hard-code taxonomy strings, which `web/eslint.config.mjs`

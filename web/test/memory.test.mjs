@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import { setObservations } from "../workbench/js/world.mjs";
 import { createMemory } from "../workbench/js/memory.mjs";
 import { element, find, findAll, fire, gesture, installDom } from "./dom.mjs";
+import { fed } from "./fed.mjs";
 
 /* A machine's counter, the same rate the board declares. */
 const HZ = 62_500_000;
@@ -22,8 +23,9 @@ function harness() {
     body: element("div"),
   };
   const asked = [];
-  const memory = createMemory({ ...parts, request: (data) => asked.push(data) });
-  return { memory, asked, ...parts };
+  const { view: memory, ...bridge } = fed((readings) =>
+    createMemory({ ...parts, readings, request: (data) => asked.push(data) }));
+  return { memory, asked, ...parts, ...bridge };
 }
 
 /* The view reads two S-layer topics by name. A manifest that stopped
@@ -191,10 +193,10 @@ describe("address view: the age of the root", () => {
     /* A guest's root is a shadow of a register, refreshed when the
        guest traps. An answer that showed only where it landed would be
        presenting a copy as the present. */
-    const { memory, body } = harness();
-    memory.setClock(HZ);
+    const { memory, body, says, clock } = harness();
+    clock(HZ);
     world(memory, [GUEST]);
-    memory.apply(synced([{ synced_at: 1_000_000 - 62_500 }]));
+    says(synced([{ synced_at: 1_000_000 - 62_500 }]));
     memory.answer(ROOTED);
 
     assert.ok(
@@ -206,27 +208,27 @@ describe("address view: the age of the root", () => {
   it("says nothing before the counter's rate is known", () => {
     /* Ticks drawn as a duration would be wrong by whatever the clock
        turns out to be. */
-    const { memory, body } = harness();
+    const { memory, body, says } = harness();
     world(memory, [GUEST]);
-    memory.apply(synced([{ synced_at: 1_000_000 - 62_500 }]));
+    says(synced([{ synced_at: 1_000_000 - 62_500 }]));
     memory.answer(ROOTED);
     assert.ok(!findAll(body, "mnote").some((node) => node.textContent.includes("뿌리는")));
   });
 
   it("says nothing for a slot that has never been synced", () => {
-    const { memory, body } = harness();
-    memory.setClock(HZ);
+    const { memory, body, says, clock } = harness();
+    clock(HZ);
     world(memory, [GUEST]);
-    memory.apply(synced([{ synced_at: 0 }]));
+    says(synced([{ synced_at: 0 }]));
     memory.answer(ROOTED);
     assert.ok(!findAll(body, "mnote").some((node) => node.textContent.includes("뿌리는")));
   });
 
   it("says nothing for an answer that carries no age", () => {
-    const { memory, body } = harness();
-    memory.setClock(HZ);
+    const { memory, body, says, clock } = harness();
+    clock(HZ);
     world(memory, [GUEST]);
-    memory.apply(synced([{ synced_at: 1 }]));
+    says(synced([{ synced_at: 1 }]));
     memory.answer(CLOSED);
     assert.ok(!findAll(body, "mnote").some((node) => node.textContent.includes("뿌리는")));
   });
@@ -235,14 +237,14 @@ describe("address view: the age of the root", () => {
     /* The walk is the answer's to draw; a frame that arrived only marks
        the batch, so ten readings a second cost one redraw of the note.
        Until then the answer stands as it was drawn. */
-    const { memory, body } = harness();
-    memory.setClock(HZ);
+    const { memory, body, says, clock } = harness();
+    clock(HZ);
     world(memory, [GUEST]);
-    memory.apply(synced([{ synced_at: 1_000_000 - 62_500 }]));
+    says(synced([{ synced_at: 1_000_000 - 62_500 }]));
     memory.answer(ROOTED);
     assert.ok(findAll(body, "mnote").some((node) => node.textContent === "뿌리는 1.0ms 전 사본"));
 
-    memory.apply(synced([{ synced_at: 1_000_000 - 3 * 62_500 }]));
+    says(synced([{ synced_at: 1_000_000 - 3 * 62_500 }]));
     assert.ok(findAll(body, "mnote").some((node) => node.textContent === "뿌리는 1.0ms 전 사본"));
     assert.ok(!findAll(body, "mnote").some((node) => node.textContent.includes("3.0ms")));
 
@@ -257,13 +259,13 @@ describe("address view: what a live frame moves", () => {
   const streamFrame = (values) => ({ topic: "smmu.stream", kind: "snapshot", data: { values } });
 
   it("waits for the batch to redraw the stream strip", () => {
-    const { memory, body } = harness();
+    const { memory, body, says } = harness();
     world(memory, [HOSTROOT]);
-    memory.apply(streamFrame([{ stream: 0, state: "translate", vmid: 1, root: "0x100000" }]));
+    says(streamFrame([{ stream: 0, state: "translate", vmid: 1, root: "0x100000" }]));
     memory.answer(CAPTURED);
     assert.ok(findAll(body, "mstream").some((node) => node.classes.has("on")));
 
-    memory.apply(streamFrame([{ stream: 0, state: "abort", vmid: 1 }]));
+    says(streamFrame([{ stream: 0, state: "abort", vmid: 1 }]));
     /* The strip is the batch's, not the frame's: the answer stands
        until the window that carried the frame settles. */
     assert.ok(findAll(body, "mstream").some((node) => node.classes.has("on")));
