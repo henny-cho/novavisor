@@ -85,6 +85,7 @@ OBSERVED: tuple[Want, ...] = (
     # quarantined stream shows as the hardware has it.
     Want("smmu.stream", "nova::smmu::(anonymous)::g_stream_table"),
     Want("dev.watchdog", "nova::(anonymous)::g_update_sequence"),
+    Want("dev.heartbeat", "nova::(anonymous)::g_heartbeat", ("queue_", "deadline_")),
 )
 
 

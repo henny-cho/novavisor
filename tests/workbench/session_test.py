@@ -22,6 +22,7 @@ from novakit.image import observe
 from novakit.services import expect, manifest, spawn, surfaces
 from novakit.services.surfaces import Surfaces
 from novakit.services.workbench import (
+    derive,
     events,
     halt,
     hardware,
@@ -615,7 +616,8 @@ class InitialTopologyTest(unittest.TestCase):
         from novakit.services.workbench.session import initial_topology
 
         self.assertEqual(
-            initial_topology()["limits"], {"buckets": MAX_BUCKETS, "steps": MAX_STEPS}
+            initial_topology()["limits"],
+            {"buckets": MAX_BUCKETS, "steps": MAX_STEPS, "restarts": derive.MAX_RESTARTS},
         )
 
 

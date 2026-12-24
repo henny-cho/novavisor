@@ -60,6 +60,7 @@ class ObservationWireTest(unittest.TestCase):
     WORDS = {
         "timer.programmed": {"stamps": [""]},
         "dev.dma": {"stamps": ["deadline"]},
+        "dev.heartbeat": {"stamps": [""]},
         "sched.cpu": {"stamps": ["since"]},
         "sched.run": {"stamps": ["blocked_at"]},
         "sched.slice": {"durations": [""]},

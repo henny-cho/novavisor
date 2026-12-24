@@ -58,7 +58,7 @@ export function createSession({ views, readings, ask }) {
   /* Everything whose content is one run's: each starts over with the next. */
   const runViews = [terminal, cards, board, panels, memory, timeline, readout, stepper, drive];
   const batched = [terminal, events, panels, board, cards, memory];
-  const readers = [panels, board, memory];
+  const readers = [panels, board, memory, cards];
 
   /* The session as the bridge last stated it, taken whole: nothing here is worked out from events. `pending`
      alone is this page's own: the request it sent and has not heard back on. */
@@ -120,7 +120,7 @@ export function createSession({ views, readings, ask }) {
     topology.render(topo);
     const guests = Array.isArray(topo.guests) ? topo.guests : [];
     terminal.setGuests(guests);
-    cards.setGuests(guests);
+    cards.setTopology(topo);
     events.setBadges(objectOr(topo.taxonomy, {}).badges);
     panels.setTopology(topo);
     board.setTopology(topo);

@@ -114,6 +114,8 @@ POLICY: dict[str, Policy] = {
     # publish rate, as a stream's pass through `translate` is too brief for 5 Hz.
     "smmu.stream": Policy(rate_hz=PUBLISH_HZ, shape=derive.smmu_streams),
     "dev.watchdog": Policy(rate_hz=2),
+    # As often as the present it is counted from: an older one would read as missed on a VM that has just renewed it.
+    "dev.heartbeat": Policy(rate_hz=20, shape=derive.armed_deadlines, stamps=("",)),
 }
 
 # IVC panel — the shared page is guest memory, not an EL2 global.

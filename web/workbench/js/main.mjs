@@ -48,10 +48,10 @@ const events = createEvents({
   clearButton: ref("ev-clear"),
 });
 
-const cards = createCards(ref("cards"));
-
 /* What the machine last said: the session writes it, the views below read it. */
 const readings = createReadings();
+
+const cards = createCards(ref("cards"), readings);
 
 const board = createBoard({
   view: ref("view"),

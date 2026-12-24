@@ -603,6 +603,9 @@ b{font-weight:700}
 .card .cvm{font-family:var(--mono);font-size:var(--fs-body);font-weight:700;color:var(--vmc)}
 .card .cnm{font-size:var(--fs-title);font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .card .cvc{font-family:var(--mono);font-size:var(--fs-meta);color:var(--ink3);flex:none}
+.card .cst{margin-left:auto;flex:none;font-size:var(--fs-meta);color:var(--ink2)}
+.card .cs{padding:3px 10px 0;font-size:var(--fs-meta);color:var(--ink3)}
+.card .cs:empty{display:none}
 .card .cl{
   margin:5px 10px 0;padding:4px 7px;border-radius:6px;background:var(--sunken);
   font-family:var(--mono);font-size:var(--fs-meta);color:var(--ink2);

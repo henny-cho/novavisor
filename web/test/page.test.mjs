@@ -40,7 +40,7 @@ const WORLD = {
   board: { name: "qemu-virt", cpus: 1, max_guests: 4, vcpu_stride: 4, blocks: [], edges: [EDGE], regions: { pa: [], ipa: [] } },
   observations: Object.fromEntries(Object.keys(readings()).map((topic) => [topic, { rate: 10 }])),
   guests: [{ slot: 0, name: "linux", vcpus: 1 }],
-  taxonomy: { badges: [] }, timers: {}, limits: { steps: 100, buckets: 64 },
+  taxonomy: { badges: [] }, timers: {}, limits: { steps: 100, buckets: 64, restarts: 3 },
   stops: [{ id: "bind", code: 1, edge: "trap", label: "bind", stop: true }],
   catalog: [{ id: "01", name: "one", variants: [] }],
   command: { period_us: 250, slots: 8, ops: [{ name: "mark", label: "표식", action: "표식", args: [] }] },
@@ -423,11 +423,13 @@ describe("workbench page", () => {
     const { bridge, ref } = await page(running(1));
     for (const tab of ref("panel-tabs").children) if (tab.getAttribute("aria-pressed") === "false") fire(tab, "click");
     const empty = ref("panels").textContent;
+    const blank = ref("cards").textContent;
     for (const [topic, values] of Object.entries(readings())) {
       const { data, kind, src } = snapshot(topic, values);
       bridge.says(topic, data, { kind, src });
     }
     assert.notEqual(ref("panels").textContent, empty);
+    assert.notEqual(ref("cards").textContent, blank);
 
     /* The run changes and nothing settles after it: what is on screen is what the change itself drew. */
     let drew = null;
@@ -444,6 +446,7 @@ describe("workbench page", () => {
     }
     assert.equal(drew, null, "a drawer was drawn from the run that had ended");
     assert.equal(ref("panels").textContent, empty);
+    assert.equal(ref("cards").textContent, blank);
   });
 
   /* Twenty times a second, with every drawer open: a value that made the

@@ -165,6 +165,10 @@ _CLAIM = abi.read_constexprs(
     config.component_dir("vm_power") / "include" / "vm_power" / "claim_model.hpp",
     wanted={"kPhaseShift", "kStopBit", "kOnBit", "kOriginShift", "kOriginMask", "kEpochMask"},
 )
+# How many warm resets a VM may spend between cold starts, which `smp.budget` counts up to.
+MAX_RESTARTS = abi.read_constexprs(
+    config.component_dir("vm_power") / "include" / "vm_power" / "lifecycle_model.hpp", wanted={"kMaxRestarts"}
+)["kMaxRestarts"]
 _ORIGINS = abi.read_names(abi.TRACE_RING, "NOVA_TRACE_BY_")
 
 
@@ -223,6 +227,13 @@ def timer_heads(value: object, info: elfsym.TypeInfo) -> object:
     """
     del info
     return [f"{head:#x}" if head else None for head in value]
+
+
+def armed_deadlines(value: object, info: elfsym.TypeInfo) -> object:
+    """Each timer as the deadline it will fire at, None where it will not: no queue holds it, though it keeps its last
+    one, or it is armed for never."""
+    deadline = next(field.type for field in info.element.fields if field.name == "deadline_")
+    return [none_if_unset(timer["deadline_"], deadline) if timer["queue_"] else None for timer in value]
 
 
 def smmu_streams(value: object, info: elfsym.TypeInfo) -> object:

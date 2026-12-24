@@ -116,8 +116,9 @@ void watchdog_component::on_vcpu_reset(VcpuResetCall* call) noexcept {
   }
 }
 
-// The heartbeat each guest is judged against.
+// The heartbeat each guest is judged against, and the deadline it has to come by.
 void watchdog_component::telemetry(TelemetryCall* call) noexcept {
+  call->declare(&g_heartbeat, sizeof g_heartbeat);
   call->declare(&g_update_sequence, sizeof g_update_sequence);
 }
 

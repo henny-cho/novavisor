@@ -113,7 +113,9 @@ client — the bridge and QEMU keep running for the next connection.
   the last observed switch named — not a live reading: the firmware re-routes
   focus by itself when the focused VM dies without printing a line. Each run
   boundary clears it.
-- **VM cards** — per-VM lifecycle summaries built from classified events.
+- **VM cards** — per VM: its power state, how many lives and warm resets it has
+  had, who asked for the last lifecycle, how long until the heartbeat it owes,
+  and the last line it printed.
 - **Measurement panels** — live firmware state; see below.
 - **Event log** — console lines classified into subsystem badges
   (TRAP, IRQ, SCHED, SMP, …) with severity; badges act as filters. A badge is
@@ -164,7 +166,7 @@ carries how many values in its drawer moved since the previous stop — which
 is what says which drawer to open next.
 
 The topology advertises **what this run's image can answer**, and the drawers
-follow it. A full profile publishes 30 observation topics, which with the halt
+follow it. A full profile publishes 31 observation topics, which with the halt
 layer's `sysreg` make the ten below; a profile composing no SMMU resolves
 neither `smmu.stream` nor `dev.dma`, so its runs offer no **smmu** drawer at
 all and **Devices** without the DMA device.
@@ -176,7 +178,7 @@ all and **Devices** without the DMA device.
 | **Context** | one vCPU slot at a time (picker `s0…s7`): the trap frame `x0–x30, sp, elr, spsr, esr, far` from the last EL2 entry, why it was taken as one line (`EC` and its name, `IL`, `ISS`, `FAR`, `ELR`), and the saved EL1 register bank |
 | **IVC** | both shared-memory rings at PA `0x6000_0000`: write/read indices and a 16-cell occupancy strip |
 | **PSCI·SMP** | per-VM lifecycle (claim phase, stop, on, epoch, pending core mask, restart budget, who asked for the last one) and per-core online/mailbox state |
-| **Devices** | vUART FIFO head/count/IMSC, the DMA device (owner, state, generation, deadline), watchdog update sequences |
+| **Devices** | vUART FIFO head/count/IMSC, the DMA device (owner, state, generation, deadline), watchdog update sequences and the heartbeat deadline each VM owes |
 | **Sysreg** | H-layer ground truth captured by the pause button (see below) |
 | **smmu** | the stream table entries a run configured: translating through a VM's own Stage 2 root, or aborted so every transaction is refused |
 | **vgic** | list registers in flight with their EoI tokens, SPI tokens bound but not yet taken into one, the INTIDs the emulated distributor has set, the resident slot per core, the LR count |

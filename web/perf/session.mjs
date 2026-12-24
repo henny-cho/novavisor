@@ -123,6 +123,7 @@ export function readings() {
     "dev.uart": [{ count: 3, head: 1, imsc: "0x10" }, { count: 0, head: 0, imsc: "0x0" }],
     "dev.dma": { owner: 0, state: "kActive", generation: 1, deadline: 0 },
     "dev.watchdog": [7, 7],
+    "dev.heartbeat": [4_020_000, null],
     "smmu.stream": [{ stream: 0, state: "translate", vmid: 1, root: "0x41000000" },
                     { stream: 1, state: "abort" }],
     "ivc.page": { a2b: { widx: "0x5", ridx: "0x2", slots: [0, 0, 0, 0] } },

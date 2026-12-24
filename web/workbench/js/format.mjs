@@ -65,6 +65,15 @@ export function enumName(taxonomy, family, value) {
   return String(taxonomy?.[family]?.[value] || "").replace(/^k/, "");
 }
 
+/* A VM's power state as its claim word says it: on or off while no lifecycle owns it, else how far that one is. */
+export function vmState(word, taxonomy) {
+  if (!word) return "";
+  const phase = enumName(taxonomy, "lifecycle_phase", word.phase);
+  if (phase === "Idle") return word.on ? "켜짐" : "꺼짐";
+  if (phase === "Isolated") return "격리됨";
+  return phase ? `전환 중 · ${phase}` : `phase ${word.phase}`; /* no image to name it by */
+}
+
 /* A soft timer's address as the image names its holder; one it does not name stays an address. */
 function timerName(timers, address) {
   const key = `0x${Number(address).toString(16)}`;

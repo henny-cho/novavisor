@@ -107,7 +107,7 @@ def world(view: observe.View | None, elf: Path | None) -> dict:
         # the address.
         "timers": {} if view is None else {f"{address:#x}": label for address, label in view.timers.items()},
         "observations": observation_rates(view),
-        "limits": {"buckets": MAX_BUCKETS, "steps": MAX_STEPS},
+        "limits": {"buckets": MAX_BUCKETS, "steps": MAX_STEPS, "restarts": derive.MAX_RESTARTS},
         # Which build this is, by content. A report joining a run's
         # counts to an image's structure has to be able to refuse two
         # different images, and a path cannot tell them apart: a rebuild
