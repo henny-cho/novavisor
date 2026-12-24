@@ -15,7 +15,7 @@
 
 /* 'NVTRACE\0' little-endian, and the version of everything below it. */
 #define NOVA_TRACE_MAGIC   0x004543415254564E
-#define NOVA_TRACE_VERSION 3
+#define NOVA_TRACE_VERSION 4
 
 /* Region header (64 B, one cache line). */
 #define NOVA_TRACE_MAGIC_OFF   0x00
@@ -58,14 +58,17 @@
  * against it before sizing anything. */
 #define NOVA_TRACE_MAX_RINGS 4
 
-/* A word carrying two values (`x|y` in the catalogue): the first in the low half, the second above this
- * shift. */
-#define NOVA_TRACE_PAIR_SHIFT 32
-#define NOVA_TRACE_PAIR_MASK  0xFFFFFFFF
+/* A word carrying two values (`x|y` in the catalogue): the first in the low half, the second above the
+ * shift. `a` is half the width of the other two words, so its halves are too. */
+#define NOVA_TRACE_PAIR_A_SHIFT 16
+#define NOVA_TRACE_PAIR_A_MASK  0xFFFF
+#define NOVA_TRACE_PAIR_SHIFT   32
+#define NOVA_TRACE_PAIR_MASK    0xFFFFFFFF
 
 /* Event kinds. The bridge's event catalogue names the same moments for
  * its breakpoints; a stop point and a trace hook are one fact about the
  * firmware, so the numbering here and the names there stay together. */
+/* TRAP and MMIO pair `a` with the vCPU slot it happened on, in the high half: a core runs many. */
 #define NOVA_TRACE_EV_TRAP         1
 #define NOVA_TRACE_EV_VGIC_BIND    2
 #define NOVA_TRACE_EV_VGIC_POST    3
@@ -90,7 +93,8 @@
 #define NOVA_TRACE_EV_SMMU_ATTACH  15
 #define NOVA_TRACE_EV_DMA_START    16
 
-/* A host command and what became of it: EL2's only answer to the host, on one clock with its effects. */
+/* A host command and what became of it: EL2's only answer to the host, on one clock with its effects. `a` pairs
+ * the opcode, zero when it is too wide for its half, with the result; `b` and `c` are its two arguments. */
 #define NOVA_TRACE_EV_COMMAND 17
 
 /* A soft timer serviced late. `b` is the deadline it was armed for, `c` the

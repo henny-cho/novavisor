@@ -69,7 +69,7 @@ enum class LifecycleOutcome : std::uint8_t {
 // One record per lifecycle, spanning from its start to now.
 void record_lifecycle_end(VmId vm, LifecycleOutcome outcome) noexcept {
   trace_emit(NOVA_TRACE_EV_VM_LIFECYCLE, static_cast<std::uint32_t>(vm.raw()), g_lifecycle_since[vm],
-             static_cast<std::uint64_t>(outcome) | (vcpu::generation(vm) << NOVA_TRACE_PAIR_SHIFT));
+             trace::pair(static_cast<std::uint32_t>(outcome), static_cast<std::uint32_t>(vcpu::generation(vm))));
 }
 
 void finish(VmId vm) noexcept;

@@ -191,13 +191,18 @@ class RoundTripTest(Recorded):
         with self.assertRaises(recording.Unreadable):
             recording.load(self.directory)
 
-    def test_a_future_version_is_refused_rather_than_decoded(self):
+    def test_another_version_is_refused_rather_than_decoded(self):
+        """The recording's own, or that of the ring records it holds as they were."""
         recorder = self.recorder({})
         recorder.close()
-        meta = recorder.directory / recording.META
-        meta.write_text(json.dumps({"v": recording.VERSION + 1}))
-        with self.assertRaises(recording.Unreadable):
-            recording.load(self.directory)
+        path = recorder.directory / recording.META
+        meta = json.loads(path.read_text())
+        recording.load(self.directory)
+        for other in ({"v": recording.VERSION + 1}, {"trace": trace.VERSION - 1}, {"trace": None}):
+            with self.subTest(other=other):
+                path.write_text(json.dumps(meta | other))
+                with self.assertRaises(recording.Unreadable):
+                    recording.load(self.directory)
 
     def test_a_directory_that_is_not_a_recording_says_so(self):
         with self.assertRaises(recording.Unreadable):

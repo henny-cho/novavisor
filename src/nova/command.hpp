@@ -12,6 +12,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 
 namespace nova::command {
@@ -79,10 +80,6 @@ static_assert(NOVA_CMD_RECORDS_OFF + NOVA_CMD_SLOTS * NOVA_CMD_REC_SIZE <= NOVA_
 static_assert(NOVA_CMD_RECORDS_OFF + 2 * NOVA_CMD_SLOTS * NOVA_CMD_REC_SIZE > NOVA_CMD_PAGE,
               "the page holds more commands than this ring offers");
 
-// The answering record's two halves, tied so they cannot overlap: the
-// mask is exactly what fits below the shift.
-static_assert(NOVA_CMD_ANSWER_MASK == (1U << NOVA_CMD_ANSWER_SHIFT) - 1);
-
 // One argument word's meaning and band, declared by its reader. `kind` is a meaning, not a width (a VM index,
 // a duration); lo > hi accepts any value.
 struct Arg {
@@ -122,7 +119,7 @@ public:
   }
 
   [[nodiscard]] auto dispatch(Record command) const noexcept -> std::uint64_t {
-    if (command.op > NOVA_CMD_ANSWER_MASK) {
+    if (command.op > std::numeric_limits<std::uint16_t>::max()) {
       return NOVA_CMD_RESULT_UNKNOWN; // too wide to name, so nothing claims it
     }
     const Op* entry = find(static_cast<std::uint16_t>(command.op));

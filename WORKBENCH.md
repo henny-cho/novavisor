@@ -724,19 +724,19 @@ so interrupt/list-register truth remains an S-layer concern.
 hook are one fact about the firmware: "here is a moment worth naming". An
 entry names the symbol a breakpoint lands on, the `code` the firmware writes a
 record under, what the record's three words hold (`fields`, with `x|y` where
-one word carries a packed pair), which of them are addresses (`hex`), which
+one word carries two values), which of them are addresses (`hex`), which
 word ends the stretch a record covers (`span`), which one a run's totals are
-broken down by (`group`), the ABI define family that names a coded word
-(`names`), and the value a field holds when it holds nothing (`empty`). An
-entry with no symbol is a record kind and not a stop — the two that have none
-say so by omission rather than by a second table.
+broken down by (`group`, one value and never a pair), the ABI define family
+that names a coded one (`names`), and the value a field holds when it holds
+nothing (`empty`). An entry with no symbol is a record kind and not a stop —
+the two that have none say so by omission rather than by a second table.
 
 **Adding a record kind is that one entry.** `decode()` is derived from the
 spellings rather than branching per event, so nothing downstream has to learn
 a layout: the picker offers it if it has a symbol, the strip gives it a lane
 (a band, if it has a span), a picked mark says its fields, and a run's seal
-counts it — broken down by `group` where it has one. Only two irregular words
-are left as branches, mmio's flag word and command's paired vocabularies.
+counts it — broken down by `group` where it has one. Only one irregular word
+is left as a branch, mmio's flags.
 
 ### UI drawers
 

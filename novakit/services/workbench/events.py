@@ -7,6 +7,9 @@ path a hit is evidence for; `args` names the AAPCS64 argument registers in order
 from __future__ import annotations
 
 from dataclasses import KW_ONLY, dataclass, field
+from functools import cached_property
+from pathlib import Path
+from typing import NamedTuple
 
 from ...image import abi
 from . import paths
@@ -20,7 +23,28 @@ _CODES = abi.read_define_family(abi.TRACE_RING, "NOVA_TRACE_EV_")
 # continuation: the list above is "what the firmware emits", and this
 # one inside it would read as a hook nobody implemented.
 _HOST_CODES = abi.read_define_family(abi.TRACE_RING, "NOVA_TRACE_HOST_EV_")
-_NO_VCPU = abi.read_defines(abi.TRACE_RING, ["NOVA_TRACE_NO_VCPU"])["NOVA_TRACE_NO_VCPU"]
+_LAYOUT = abi.read_defines(
+    abi.TRACE_RING,
+    ["NOVA_TRACE_NO_VCPU", "NOVA_TRACE_PAIR_A_SHIFT", "NOVA_TRACE_PAIR_A_MASK",
+     "NOVA_TRACE_PAIR_SHIFT", "NOVA_TRACE_PAIR_MASK"],
+)
+_NO_VCPU = _LAYOUT["NOVA_TRACE_NO_VCPU"]
+
+
+class Place(NamedTuple):
+    """Where a record keeps one named value: which of its three words, and which bits of it."""
+
+    word: int
+    shift: int
+    mask: int
+
+    def of(self, record) -> int:
+        return (record.a, record.b, record.c)[self.word] >> self.shift & self.mask
+
+
+_WHOLE = (1 << 64) - 1
+_PAIR_A = (_LAYOUT["NOVA_TRACE_PAIR_A_SHIFT"], _LAYOUT["NOVA_TRACE_PAIR_A_MASK"])
+_PAIR = (_LAYOUT["NOVA_TRACE_PAIR_SHIFT"], _LAYOUT["NOVA_TRACE_PAIR_MASK"])
 
 
 @dataclass(frozen=True)
@@ -40,7 +64,7 @@ class Event:
     # Whose work a moment on no path is, None where nobody's; one on a path takes the path's.
     layer: Layer | None = None
     # What the record's three argument words hold, in order (a stop reads `args`).
-    # A packed word is spelled `x|y`; decode() splits it at the ABI's pair shift.
+    # A word carrying two values is spelled `low|high`; `places` says where each is.
     fields: tuple[str, str, str] = ("", "", "")
     # Which of `fields` travel as hex strings: addresses and bit
     # patterns, which read as nothing in decimal (the pair of Policy.hex).
@@ -55,12 +79,12 @@ class Event:
     # it needs it back, and knowing which entry that is belongs here
     # with every other per-event fact.
     reply: bool = False
-    # Which of `fields` a run's totals break down by, when one count per event is
+    # Which value a run's totals break down by, when one count per event is
     # too coarse to act on. Named rather than indexed, so it cannot drift from `fields`.
     group: str = ""
-    # For a field that holds a code, the ABI define prefix whose family
+    # For a field that holds a code, the ABI header and define prefix whose family
     # names it: decode() reports the member's name, not the number.
-    names: dict[str, str] = field(default_factory=dict)
+    names: dict[str, tuple[Path, str]] = field(default_factory=dict)
     # The field holding a soft timer's address, which decode() names from
     # the image's timer table: the image says who owns which timer.
     timer: str = ""
@@ -70,39 +94,31 @@ class Event:
     def __post_init__(self) -> None:
         if self.edge and self.layer:
             raise ValueError(f"{self.id}: its layer is that of the path {self.edge!r}")
-        if self.span and self.span != "ts" and self.span not in self.fields:
+        if self.span and self.span != "ts" and self.span not in self.places:
             raise ValueError(
                 f"{self.id}: a span ending at {self.span!r} names neither the stamp "
-                f"('ts') nor one of its fields {self.fields}"
+                f"('ts') nor one of the values it holds, {tuple(self.places)}"
             )
-        if self.timer and self.timer not in self.fields:
-            raise ValueError(f"{self.id}: timer names {self.timer!r}, not one of its fields {self.fields}")
-        for name in self.hex:
-            if name not in self.fields:
-                raise ValueError(
-                    f"{self.id}: hex names {name!r}, not one of its fields {self.fields}"
-                )
-        halves = {half for word in self.fields for half in word.split("|")}
-        for name in self.names:
-            if name not in halves:
-                raise ValueError(
-                    f"{self.id}: names {name!r}, which is neither a field nor half of "
-                    f"a packed one {self.fields}"
-                )
-        for name in self.empty:
-            if name not in halves or name in self.hex:
-                raise ValueError(f"{self.id}: empty names {name!r}, which is no plain value among {self.fields}")
-        if not self.group:
-            return
-        if self.group not in self.fields:
-            raise ValueError(
-                f"{self.id}: group {self.group!r} is not one of its fields {self.fields}"
-            )
-        if "|" in self.group:
-            raise ValueError(
-                f"{self.id}: {self.group!r} is a packed pair, so grouping by it would "
-                "count packings rather than values; unpacking belongs in decode()"
-            )
+        if self.span and "|" in self.fields[1]:
+            raise ValueError(f"{self.id}: a span begins at the whole of its second word, not at {self.fields[1]!r}")
+        # A pair counted or named whole would be its packing, so what these name is one value each.
+        single = [name for name in (self.group, self.timer) if name]
+        for name in (*self.hex, *self.names, *self.empty, *single):
+            if name not in self.places:
+                raise ValueError(f"{self.id}: {name!r} is not one of the values it holds, {tuple(self.places)}")
+
+    @cached_property
+    def places(self) -> dict[str, Place]:
+        """Where each named value is: the one reading of `fields`, whoever wants a value."""
+        found = {}
+        for word, name in enumerate(self.fields):
+            low, paired, high = name.partition("|")
+            shift, mask = _PAIR_A if word == 0 else _PAIR
+            if low:
+                found[low] = Place(word, 0, mask if paired else _WHOLE)
+            if high:
+                found[high] = Place(word, shift, mask)
+        return found
 
     def span_start(self, record) -> int | None:
         """When the stretch this record covers began, None when it opened before anything was recorded."""
@@ -116,12 +132,7 @@ class Event:
         """
         if self.span == "ts":
             return record.ts
-        return (record.a, record.b, record.c)[self.fields.index(self.span)]
-
-    @property
-    def group_index(self) -> int:
-        """Which record word holds the breakdown, or -1 for none."""
-        return self.fields.index(self.group) if self.group else -1
+        return self.places[self.span].of(record)
 
     @property
     def drawn_in(self) -> Layer | None:
@@ -164,10 +175,10 @@ EVENTS: tuple[Event, ...] = (
           fields=("slot", "vintid|pintid", "generation")),
     Event("trap", "nova::trap::route_lower_sync", paths.EDGE_TRAP, (),
           "EL1에서 EL2로 동기 예외", code=_CODES["NOVA_TRACE_EV_TRAP"],
-          fields=("ec", "esr", "far"), hex=("esr", "far"), group="ec"),
+          fields=("ec|slot", "esr", "far"), hex=("esr", "far"), group="ec"),
     Event("mmio", "nova::trap::dispatch_data_abort", paths.EDGE_MMIO, (),
           "게스트 MMIO 접근 트랩", code=_CODES["NOVA_TRACE_EV_MMIO"],
-          fields=("access", "ipa", "value"), hex=("ipa", "value")),
+          fields=("access|slot", "ipa", "value"), hex=("ipa", "value")),
     # The record is the outgoing vCPU's residency, so a run reads as a
     # gantt of who held which core. The first residency on a core has a
     # start like every other: enter_cpu stamps it on the first entry.
@@ -220,7 +231,8 @@ EVENTS: tuple[Event, ...] = (
     # clock and makes a refusal as visible as an acceptance.
     Event("command", "nova::command::execute", "", (),
           "호스트 명령을 EL2가 실행", layer=Layer.EL2, code=_CODES["NOVA_TRACE_EV_COMMAND"],
-          fields=("op|result", "a", "b"), reply=True),
+          fields=("op|result", "a", "b"), reply=True,
+          names={"op": (abi.COMMAND_RING, "NOVA_CMD_OP_"), "result": (abi.COMMAND_RING, "NOVA_CMD_RESULT_")}),
     # A latency sample. The band the UI draws from `b` to `ts` is how late
     # the timer was serviced, and the totals break it down per timer so a
     # late slice is told apart from a late watchdog.
@@ -241,7 +253,7 @@ EVENTS: tuple[Event, ...] = (
     Event("vm.lifecycle", "nova::vm_power::(anonymous)::record_lifecycle_end", "", ("vm", "outcome"),
           "VM 수명주기 종결", layer=Layer.EL2, code=_CODES["NOVA_TRACE_EV_VM_LIFECYCLE"],
           fields=("vm", "since", "outcome|generation"), span="ts", group="vm",
-          names={"outcome": "NOVA_TRACE_LC_"}),
+          names={"outcome": (abi.TRACE_RING, "NOVA_TRACE_LC_")}),
     # The first failure. Console text and the ring cannot be ordered
     # against each other, so this is what says which records the machine
     # wrote before it died. No symbol: announce() is a header template

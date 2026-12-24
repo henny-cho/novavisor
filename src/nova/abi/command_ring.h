@@ -73,11 +73,6 @@
 #define NOVA_CMD_OP_RESET 5 /* a: VM index */
 #define NOVA_CMD_OP_START 6 /* a: VM index */
 
-/* The answering trace record's first word: opcode in the low half, result in the high half, declared once for
- * writer and reader. An opcode too wide for its half is reported as zero, which no opcode is. */
-#define NOVA_CMD_ANSWER_SHIFT 16
-#define NOVA_CMD_ANSWER_MASK  0xFFFF
-
 /* What became of a command, carried beside the opcode in the answering record. FULL is producer-side: no slot,
  * so EL2 never saw the command, but it shares the vocabulary. */
 #define NOVA_CMD_RESULT_OK      0

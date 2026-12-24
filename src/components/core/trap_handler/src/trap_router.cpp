@@ -97,7 +97,8 @@ auto trap::route_lower_sync(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOut
   const auto ec = esr::get_ec(ctx->esr);
   // Before the ELR policy moves anything: the syndrome and fault address
   // as the exception arrived, not as the handler left them.
-  trace_emit(NOVA_TRACE_EV_TRAP, static_cast<std::uint32_t>(ec), ctx->esr, ctx->far);
+  trace_emit(NOVA_TRACE_EV_TRAP, trace::pair_a(static_cast<std::uint16_t>(ec), static_cast<std::uint16_t>(self.raw())),
+             ctx->esr, ctx->far);
 
   // Only the conduits that trap with ELR at the instruction (SMC, WFx) are stepped over before dispatch; an
   // HVC or a data abort stepped here would skip the next instruction or the access being emulated.

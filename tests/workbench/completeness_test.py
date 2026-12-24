@@ -206,8 +206,7 @@ class CountingDimensionTest(unittest.TestCase):
         for event in grouped:
             with self.subTest(event=event.id):
                 record = self.record(event.code)
-                expected = (record.a, record.b, record.c)[event.group_index]
-                self.assertEqual(trace.key_of(record), (event.code, expected))
+                self.assertEqual(trace.key_of(record), (event.code, event.places[event.group].of(record)))
 
     def test_an_event_with_no_breakdown_counts_under_its_code_alone(self):
         plain = next(event for event in events.EVENTS if event.code and not event.group)
@@ -215,9 +214,15 @@ class CountingDimensionTest(unittest.TestCase):
 
     def test_the_breakdown_map_is_exactly_what_the_catalogue_declares(self):
         self.assertEqual(
-            set(trace._GROUP_WORD),
+            set(trace._GROUPED),
             {event.code for event in events.EVENTS if event.code and event.group},
         )
+
+    def test_a_total_is_per_value_and_not_per_vcpu_it_came_with(self):
+        """Two vCPUs taking one kind of trap are one line, which is the key a measured baseline holds."""
+        trap = events.BY_ID["trap"].code
+        keys = {trace.key_of(trace.Record(ts=1, code=trap, cpu=0, a=0x16 | slot << 16, b=0, c=0)) for slot in (0, 5)}
+        self.assertEqual(keys, {(trap, 0x16)})
 
     def test_the_two_breakdowns_the_audit_asked_for_are_declared(self):
         """A trap count is a number; a trap count per EC is a cause."""

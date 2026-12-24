@@ -35,7 +35,6 @@ RESULTS: dict[str, int] = _family(_RESULT_PREFIX)
 ARGS: dict[str, int] = _family(_ARG_PREFIX)
 
 _OP_BY_CODE = {code: name for name, code in OPS.items()}
-_RESULT_BY_CODE = {code: name for name, code in RESULTS.items()}
 _ARG_BY_CODE = {code: name for name, code in ARGS.items()}
 
 COMMAND_META: dict[str, dict[str, str]] = {
@@ -50,17 +49,8 @@ COMMAND_META: dict[str, dict[str, str]] = {
 
 
 def op_name(code: int) -> str:
-    """The opcode's name, or the number when this build has no such op.
-
-    An unnamed code is not an error: EL2 refuses what it cannot carry
-    out and says so in the same record, and stopping here would drop the
-    very record explaining the refusal.
-    """
+    """The opcode's name, or the number when this reader's header has no such op: a newer image may offer one."""
     return _OP_BY_CODE.get(code, str(code))
-
-
-def result_name(code: int) -> str:
-    return _RESULT_BY_CODE.get(code, str(code))
 
 
 def arg_name(code: int) -> str:
@@ -77,8 +67,6 @@ _LAYOUT = abi.read_defines(
     [
         "NOVA_CMD_MAGIC",
         "NOVA_CMD_VERSION",
-        "NOVA_CMD_ANSWER_SHIFT",
-        "NOVA_CMD_ANSWER_MASK",
         "NOVA_CMD_PAGE",
         "NOVA_CMD_SLOTS",
         "NOVA_CMD_REC_SIZE",
@@ -108,11 +96,6 @@ _LAYOUT = abi.read_defines(
 )
 MAGIC = _LAYOUT["NOVA_CMD_MAGIC"]
 VERSION = _LAYOUT["NOVA_CMD_VERSION"]
-# How the answering record packs the opcode and the verdict into one
-# word. Read rather than restated: a shift spelled on both sides is a
-# reader that keeps decoding after the writer moved the halves.
-ANSWER_SHIFT = _LAYOUT["NOVA_CMD_ANSWER_SHIFT"]
-ANSWER_MASK = _LAYOUT["NOVA_CMD_ANSWER_MASK"]
 # Public: the write window is exactly this, and a test says so.
 PAGE = _LAYOUT["NOVA_CMD_PAGE"]
 SLOTS = _LAYOUT["NOVA_CMD_SLOTS"]
@@ -224,7 +207,9 @@ class Full(RuntimeError):
 # every other reason is a code in the answering record, and this one has
 # no record, so the word is all a reader gets. A reason renamed in the
 # header fails here rather than leaving the old word behind.
-_FULL = result_name(RESULTS["full"])
+_FULL = "full"
+if _FULL not in RESULTS:
+    raise SystemExit(f"nova workbench: the command ring's header has no {_RESULT_PREFIX}{_FULL.upper()}")
 
 
 @dataclass(frozen=True)

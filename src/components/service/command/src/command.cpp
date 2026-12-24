@@ -9,6 +9,7 @@
 
 #include <cib/top.hpp>
 #include <cstdint>
+#include <limits>
 
 namespace nova::command {
 namespace {
@@ -54,12 +55,12 @@ void on_tick() noexcept {
 } // namespace
 
 void execute(Record command) noexcept {
-  const std::uint64_t result = g_ops.dispatch(command);
-  // The answer is a trace record, on one axis with the command's effects: both argument words unchanged, the
-  // opcode and verdict sharing the first. An opcode too wide for its half goes out as zero.
-  const std::uint64_t named = command.op <= NOVA_CMD_ANSWER_MASK ? command.op : 0;
-  trace_emit(NOVA_TRACE_EV_COMMAND, static_cast<std::uint32_t>(named | (result << NOVA_CMD_ANSWER_SHIFT)), command.a,
-             command.b);
+  const auto result = static_cast<std::uint16_t>(g_ops.dispatch(command));
+  // The answer is a trace record, on one axis with the command's effects. An opcode too wide for its half goes out
+  // as zero.
+  const bool fits = command.op <= std::numeric_limits<std::uint16_t>::max();
+  const auto op   = static_cast<std::uint16_t>(fits ? command.op : 0U);
+  trace_emit(NOVA_TRACE_EV_COMMAND, trace::pair_a(op, result), command.a, command.b);
 }
 
 void start() noexcept {

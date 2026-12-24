@@ -56,18 +56,16 @@ ALL_OPS = tuple(commands.Op(code=code, words=1) for code in commands.OPS.values(
 
 class VocabularyTest(unittest.TestCase):
     def test_an_opcode_this_build_does_not_know_still_reads(self):
-        # EL2 refuses what it cannot carry out and says so in the same
-        # record. A reader that stopped on the unknown number would drop
-        # the very record explaining the refusal.
+        # A newer image may offer an op this header does not name; the rest of its page is still good.
         unknown = max(commands.OPS.values()) + 1000
-        self.assertEqual(commands.op_name(unknown), str(unknown))
+        self.assertEqual(commands.Op(code=unknown, words=1).name, str(unknown))
 
 
 class RecordTest(unittest.TestCase):
     """EL2 answers a command with a trace record and nothing else."""
 
     def _record(self, op: int, result: int, a: int = 0, b: int = 0) -> trace.Record:
-        word = op | (result << commands.ANSWER_SHIFT)
+        word = op | result << events.BY_ID["command"].places["result"].shift
         return trace.Record(ts=1, code=events.BY_ID["command"].code, cpu=0, a=word, b=a, c=b)
 
     def test_an_opcode_too_wide_for_its_half_is_reported_as_none(self):

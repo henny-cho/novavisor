@@ -32,7 +32,8 @@ auto dispatch_data_abort(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcom
                   .value = da.write && has_x ? esr::extend_mmio_read(ctx->x[da.srt], da.size, false, true) : 0U,
                   .self  = self};
   // The access as the guest made it, before any device model sees it.
-  trace_emit(NOVA_TRACE_EV_MMIO, static_cast<std::uint32_t>(da.size) | (da.write ? 0x100U : 0U), call.ipa, call.value);
+  const auto access = static_cast<std::uint16_t>(da.size | (da.write ? 0x100U : 0U));
+  trace_emit(NOVA_TRACE_EV_MMIO, trace::pair_a(access, static_cast<std::uint16_t>(self.raw())), call.ipa, call.value);
 
   const MmioHandler handler = g_mmio_routes.find(call.ipa);
   if (handler == nullptr || handler(call) == Emulation::kUnclaimed) {

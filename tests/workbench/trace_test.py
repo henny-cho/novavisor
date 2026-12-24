@@ -22,6 +22,7 @@ L = abi.read_defines(
         "NOVA_TRACE_HEADER_SIZE",
         "NOVA_TRACE_RECORDS_OFF",
         "NOVA_TRACE_REC_SIZE",
+        "NOVA_TRACE_PAIR_A_SHIFT",
         "NOVA_TRACE_PAIR_SHIFT",
     ],
 )
@@ -622,11 +623,13 @@ class DecodeTest(unittest.TestCase):
     # carries mmio's flag byte (2 bytes, a write), `b` is a packed pair,
     # and `ts`/`c` sit above `b` so a span comes out a positive width.
     TS, A, B, C = 0x7_0000_0100, 0x102, 0x7_0000_0021, 0x7_0000_0080
-    # Where a shared word would name nothing: `command`'s first word is
-    # two vocabulary codes, and `vm.lifecycle`'s third pairs an outcome
+    # Where a shared word would name nothing: the first word of `trap` and
+    # `mmio` pairs the vCPU slot, `command`'s is two vocabulary codes, and `vm.lifecycle`'s third pairs an outcome
     # code with the generation the lifecycle left behind.
     WORDS = {
-        "command": {"a": commands.OPS["mark"] | commands.RESULTS["state"] << commands.ANSWER_SHIFT},
+        "trap": {"a": 0x24 | 5 << L["NOVA_TRACE_PAIR_A_SHIFT"]},
+        "mmio": {"a": 0x102 | 5 << L["NOVA_TRACE_PAIR_A_SHIFT"]},
+        "command": {"a": commands.OPS["mark"] | commands.RESULTS["state"] << L["NOVA_TRACE_PAIR_A_SHIFT"]},
         "vm.lifecycle": {
             "c": LIFECYCLE["NOVA_TRACE_LC_RESTARTED"] | 7 << L["NOVA_TRACE_PAIR_SHIFT"]
         },
@@ -643,9 +646,9 @@ class DecodeTest(unittest.TestCase):
                         "vintid": 33, "lr": 7, "generation": 30064771200},
         "vgic.eoi": {"event": "vgic.eoi", "cpu": 3, "ts": 30064771328, "slot": 258,
                      "vintid": 33, "pintid": 7, "generation": 30064771200},
-        "trap": {"event": "trap", "cpu": 3, "ts": 30064771328, "ec": 258,
+        "trap": {"event": "trap", "cpu": 3, "ts": 30064771328, "ec": 0x24, "slot": 5,
                  "esr": "0x700000021", "far": "0x700000080"},
-        "mmio": {"event": "mmio", "cpu": 3, "ts": 30064771328, "size": 2, "write": True,
+        "mmio": {"event": "mmio", "cpu": 3, "ts": 30064771328, "size": 2, "write": True, "slot": 5,
                  "ipa": "0x700000021", "value": "0x700000080"},
         # Deliberate: `b` is the residency start, so this decodes as a span.
         "sched.switch": {"event": "sched.switch", "cpu": 3, "ts": 30064771328, "next": 258,

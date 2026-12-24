@@ -289,7 +289,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         bridge = self.bridge(stamps=[])
         late = events.BY_ID["timer.late"].code
         bridge._history.append([
-            trace.Record(ts=10, code=TRAP, cpu=1, a=0x24, b=0x9200_0046, c=0xFFFF_8000_1234_5678),
+            trace.Record(ts=10, code=TRAP, cpu=1, a=0x24 | 5 << 16, b=0x9200_0046, c=0xFFFF_8000_1234_5678),
             trace.Record(ts=10, code=late, cpu=0, a=0, b=4, c=0x4008_0040),
             trace.Record(ts=11, code=TRAP, cpu=0, a=0, b=0, c=0),
         ])
@@ -300,7 +300,8 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(frame["data"], {
             "window": {"from": 10, "to": 10, "n": 2},
             "records": [
-                {"event": "trap", "cpu": 1, "ts": 10, "ec": 0x24, "esr": "0x92000046", "far": "0xffff800012345678"},
+                {"event": "trap", "cpu": 1, "ts": 10, "ec": 0x24, "slot": 5,
+                 "esr": "0x92000046", "far": "0xffff800012345678"},
                 {"event": "timer.late", "cpu": 0, "ts": 10, "ticks": 6, "timer": "g_slice[1]"},
             ],
         })

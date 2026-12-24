@@ -187,6 +187,17 @@ TEST(TraceRing, EmitRoundTrips) {
   EXPECT_EQ(out.lost, 0U);
 }
 
+// Each value comes back whole beside a neighbour whose bits are all set.
+TEST(TraceRing, APairKeepsItsHalvesApart) {
+  EXPECT_EQ(nova::trace::pair_a(0xFFFF, 0) & NOVA_TRACE_PAIR_A_MASK, 0xFFFFU);
+  EXPECT_EQ(nova::trace::pair_a(0xFFFF, 0) >> NOVA_TRACE_PAIR_A_SHIFT, 0U);
+  EXPECT_EQ(nova::trace::pair_a(0x24, 0xFFFF) & NOVA_TRACE_PAIR_A_MASK, 0x24U);
+  EXPECT_EQ(nova::trace::pair_a(0x24, 0xFFFF) >> NOVA_TRACE_PAIR_A_SHIFT, 0xFFFFU);
+  EXPECT_EQ(nova::trace::pair(0xFFFF'FFFF, 0) >> NOVA_TRACE_PAIR_SHIFT, 0U);
+  EXPECT_EQ(nova::trace::pair(37, 0xFFFF'FFFF) & NOVA_TRACE_PAIR_MASK, 37U);
+  EXPECT_EQ(nova::trace::pair(37, 0xFFFF'FFFF) >> NOVA_TRACE_PAIR_SHIFT, 0xFFFF'FFFFU);
+}
+
 TEST(TraceRing, RingsAreIndependent) {
   Region<2> region;
   region.format(1'000'000);

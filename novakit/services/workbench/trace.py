@@ -18,7 +18,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from ...image import abi
-from . import commands, events
+from . import events
 from .regions import LayoutMismatch, NotYet, ram_file
 
 _LAYOUT = abi.read_defines(
@@ -46,8 +46,6 @@ _LAYOUT = abi.read_defines(
         "NOVA_TRACE_C_OFF",
         "NOVA_TRACE_MAX_RINGS",
         "NOVA_TRACE_HORIZON_MS",
-        "NOVA_TRACE_PAIR_SHIFT",
-        "NOVA_TRACE_PAIR_MASK",
     ],
 )
 MAGIC = _LAYOUT["NOVA_TRACE_MAGIC"]
@@ -59,20 +57,15 @@ REC_SIZE = _LAYOUT["NOVA_TRACE_REC_SIZE"]
 _HEADER_SIZE = _LAYOUT["NOVA_TRACE_HEADER_SIZE"]
 _HEAD_OFF = _LAYOUT["NOVA_TRACE_HEAD_OFF"]
 _RECORDS_OFF = _LAYOUT["NOVA_TRACE_RECORDS_OFF"]
-# How a word carrying two values splits, read from the header the writer
-# packs by, so a catalogue field spelled `x|y` unpacks the way it was packed.
-_PAIR_SHIFT = _LAYOUT["NOVA_TRACE_PAIR_SHIFT"]
-_PAIR_MASK = _LAYOUT["NOVA_TRACE_PAIR_MASK"]
 
-# The name families a catalogue field points at, value -> member name
-# without its prefix. Read once from the prefixes the catalogue actually
+# The name families the catalogue's values point at, code -> member name
+# without its prefix. Read once from the families the catalogue actually
 # uses, so a vocabulary that grows in the header needs no second list.
 _VOCABULARY = {
-    prefix: {
-        value: name[len(prefix) :].lower()
-        for name, value in abi.read_define_family(abi.TRACE_RING, prefix).items()
+    (header, prefix): {
+        code: name[len(prefix) :].lower() for name, code in abi.read_define_family(header, prefix).items()
     }
-    for prefix in {prefix for entry in events.EVENTS for prefix in entry.names.values()}
+    for header, prefix in {family for entry in events.EVENTS for family in entry.names.values()}
 }
 
 # The code this reader writes where records should have been. Taken from
@@ -699,12 +692,10 @@ class RunLedger:
         return self._sealed
 
 
-# Which record word each code's totals are broken down by, derived from
+# Where each code keeps the value its totals are broken down by, derived from
 # the catalogue rather than restated: the fields' meaning has one owner,
 # and a second list here is what lets the ABI and the report disagree.
-_GROUP_WORD = {
-    event.code: event.group_index for event in events.EVENTS if event.code and event.group
-}
+_GROUPED = {event.code: event.places[event.group] for event in events.EVENTS if event.code and event.group}
 
 # The entries whose records cover a stretch, so the ledger knows which
 # ones are a latency sample without asking the catalogue per record.
@@ -734,10 +725,8 @@ def key_of(record: Record) -> tuple[int, int]:
     alone, which is the same key shape with the argument fixed at zero —
     so a reader never has to ask which kind of key it is holding.
     """
-    word = _GROUP_WORD.get(record.code)
-    if word is None:
-        return (record.code, 0)
-    return (record.code, (record.a, record.b, record.c)[word])
+    place = _GROUPED.get(record.code)
+    return (record.code, place.of(record) if place else 0)
 
 
 def wire_key(key: tuple[int, int]) -> str:
@@ -836,55 +825,35 @@ def window(
 def decode(record: Record, timers: dict[int, str] | None = None) -> dict:
     """Return a record as its event with named arguments, spelled by the catalogue's fields.
 
-    `x|y` splits at the ABI pair shift, a span reports `ticks` (None when nobody saw it begin), a name family
-    gives the member's name, a field holding nothing is None, and a timer address is named from `timers`.
+    A pair is two values, a span reports `ticks` (None when nobody saw it begin), a name family gives the member's
+    name, a field holding nothing is None, and a timer address is named from `timers`.
     """
     entry = events.BY_CODE.get(record.code)
     out: dict = {"event": entry.id if entry else str(record.code), "cpu": record.cpu, "ts": record.ts}
     if entry is None:
         return out
-    if entry.id == "command":
-        # EL2 packs the opcode and the verdict into one word; the halves
-        # and their names both come from the ABI header, so a refusal
-        # says what kind it was rather than which number it was.
-        return out | {
-            "op": commands.op_name(record.a & commands.ANSWER_MASK),
-            "result": commands.result_name(record.a >> commands.ANSWER_SHIFT),
-            "a": record.b,
-            "b": record.c,
-        }
-    words = list(zip((record.a, record.b, record.c), entry.fields, strict=True))
+    said = {name: place.of(record) for name, place in entry.places.items()}
     if entry.span:
         # The width, not the endpoints: both are raw counter values no
-        # reader can use. Any other word decodes as usual.
-        ends = {1} if entry.span == "ts" else {1, entry.fields.index(entry.span)}
-        words = [word for index, word in enumerate(words) if index not in ends]
+        # reader can use.
+        for end in (entry.fields[1], entry.span):
+            said.pop(end, None)
         start = entry.span_start(record)
         out["ticks"] = None if start is None else entry.span_end(record) - start
     if entry.id == "mmio":
-        # The access is a flag word rather than a value: width in the low
-        # byte, direction in the bit above it. The other two words are regular.
-        out |= {"size": record.a & 0xFF, "write": bool(record.a & 0x100)}
-        words = words[1:]
-    for word, name in words:
-        if not name:
-            continue
-        if "|" in name:
-            low, high = name.split("|")
-            out[low], out[high] = word & _PAIR_MASK, word >> _PAIR_SHIFT
-        else:
-            out[name] = f"{word:#x}" if name in entry.hex else word
-    if entry.timer and timers:
-        address = (record.a, record.b, record.c)[entry.fields.index(entry.timer)]
-        out[entry.timer] = timers.get(address, out[entry.timer])
-    for name, nothing in entry.empty.items():
-        if out[name] == nothing:
+        # A flag word rather than a value: width in the low byte, direction in the bit above it.
+        access = said.pop("access")
+        out |= {"size": access & 0xFF, "write": bool(access & 0x100)}
+    for name, value in said.items():
+        if name in entry.names:
+            # A member this reader does not know stays the number: not an error, a newer build.
+            out[name] = _VOCABULARY[entry.names[name]].get(value, str(value))
+        elif value == entry.empty.get(name):
             out[name] = None
-    for name, prefix in entry.names.items():
-        # A code becomes the name its family gives it, and an unnamed
-        # one stays the number: a build the reader does not know a
-        # vocabulary member of is not an error, it is a newer build.
-        out[name] = _VOCABULARY[prefix].get(out[name], str(out[name]))
+        elif name == entry.timer and timers and value in timers:
+            out[name] = timers[value]
+        else:
+            out[name] = f"{value:#x}" if name in entry.hex else value
     return out
 
 

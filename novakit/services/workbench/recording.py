@@ -31,7 +31,7 @@ from .state import RECORDED
 
 # Bumped whenever a recorded shape changes; load() refuses any other version
 # rather than misdraw an old file.
-VERSION = 11
+VERSION = 12
 META = "meta.json"
 WIRE = "wire.jsonl"
 RECORDS = "trace.bin"
@@ -183,6 +183,7 @@ class Recorder:
         """
         meta = {
             "v": VERSION,
+            "trace": trace.VERSION,  # the records are the ring's own bytes
             "started": self._started,
             "complete": complete,
             **self._meta,
@@ -416,9 +417,11 @@ def _checked_meta(path: Path) -> dict:
         meta = json.loads(path.read_bytes())
     except _MALFORMED as error:
         raise Unreadable(f"{path}: {error}") from error
-    version = meta.get("v") if isinstance(meta, dict) else None
-    if version != VERSION:
-        raise Unreadable(f"recording version {version}, expected {VERSION}")
+    if not isinstance(meta, dict):
+        raise Unreadable(f"{path}: no recording's meta")
+    for name, what, expected in (("v", "recording", VERSION), ("trace", "trace record", trace.VERSION)):
+        if meta.get(name) != expected:
+            raise Unreadable(f"{what} version {meta.get(name)}, expected {expected}")
     for name in ("run_id", "freq_hz"):
         if type(meta.get(name, 0)) is not int:
             raise Unreadable(f"{path}: {name} is {meta[name]!r}, not a whole number")

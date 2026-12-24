@@ -7,6 +7,7 @@
 #include <atomic>
 #include <cstdint>
 #include <gtest/gtest.h>
+#include <limits>
 #include <thread>
 #include <vector>
 
@@ -128,7 +129,7 @@ TEST(CommandOpTable, AnOpNobodyClaimedIsUnknownRatherThanCarriedOut) {
   EXPECT_EQ(ops.dispatch(command(NOVA_CMD_OP_SPI, 0, 32)), NOVA_CMD_RESULT_OK);
   EXPECT_EQ(ops.dispatch(command(NOVA_CMD_OP_SLICE)), NOVA_CMD_RESULT_UNKNOWN);
   // Too wide to name in the answering record, so it cannot be claimed either.
-  EXPECT_EQ(ops.dispatch(command(NOVA_CMD_ANSWER_MASK + 1)), NOVA_CMD_RESULT_UNKNOWN);
+  EXPECT_EQ(ops.dispatch(command(std::numeric_limits<std::uint16_t>::max() + 1ULL)), NOVA_CMD_RESULT_UNKNOWN);
 }
 
 TEST(CommandOpTable, AnArgumentOutsideTheBandItsRowOffersNeverReachesTheHandler) {

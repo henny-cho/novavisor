@@ -87,8 +87,7 @@ void drain_eois(VcpuSlot index) noexcept {
   }
   for (std::size_t i = 0; i < harvest.count; ++i) {
     trace_emit(NOVA_TRACE_EV_VGIC_EOI, static_cast<std::uint32_t>(index.raw()),
-               harvest.tokens[i].virtual_intid |
-                   (static_cast<std::uint64_t>(harvest.tokens[i].physical_intid) << NOVA_TRACE_PAIR_SHIFT),
+               trace::pair(harvest.tokens[i].virtual_intid, harvest.tokens[i].physical_intid),
                harvest.tokens[i].generation);
     VirtualEoiCall call{
         .slot          = index,
@@ -319,8 +318,7 @@ auto reevaluate(VcpuSlot index) noexcept -> bool {
       // The generation says whether a physical interrupt is behind this
       // one: refill moves the token here, so its presence is the answer.
       trace_emit(NOVA_TRACE_EV_VGIC_INJECT, static_cast<std::uint32_t>(index.raw()),
-                 lr_vintid(cpu.lr[i]) | (static_cast<std::uint64_t>(i) << NOVA_TRACE_PAIR_SHIFT),
-                 cpu.lr_token[i].generation);
+                 trace::pair(lr_vintid(cpu.lr[i]), static_cast<std::uint32_t>(i)), cpu.lr_token[i].generation);
     }
   }
   const std::uint64_t hcr = gic_virt::kIchHcrBase | (refilled.overflow ? gic_virt::kIchHcrUie : 0U);
@@ -417,8 +415,8 @@ auto post_spi_tracked(VmId vm, std::uint32_t vintid, std::uint32_t physical_inti
     route = pend_spi(g_dist[vm], vintid, guest_of(vm).vcpus);
   }
   // Both INTIDs in one word, physical in the high half: the binding is the whole content of this event.
-  trace_emit(NOVA_TRACE_EV_VGIC_BIND, static_cast<std::uint32_t>(vm.raw()),
-             vintid | (static_cast<std::uint64_t>(physical_intid) << NOVA_TRACE_PAIR_SHIFT), generation);
+  trace_emit(NOVA_TRACE_EV_VGIC_BIND, static_cast<std::uint32_t>(vm.raw()), trace::pair(vintid, physical_intid),
+             generation);
   if (const std::optional<VcpuSlot> target = route ? vcpu_slot(vm, *route) : std::nullopt) {
     request_reevaluate(*target);
   }

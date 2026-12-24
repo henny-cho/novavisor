@@ -295,29 +295,25 @@ class StopCatalogueTest(unittest.TestCase):
         ids = [event.id for event in events.EVENTS]
         self.assertEqual(len(set(ids)), len(ids))
 
-    def test_a_group_names_one_of_the_entry_s_own_fields(self):
-        for event in events.EVENTS:
-            with self.subTest(event=event.id):
-                if not event.group:
-                    self.assertEqual(event.group_index, -1)
-                    continue
-                self.assertEqual(event.fields[event.group_index], event.group)
-
     def test_a_group_that_names_nothing_in_the_table_is_refused(self):
         """At construction, not at the first record it miscounts."""
         with self.assertRaises(ValueError):
             events.Event("x", "sym", fields=("ec", "esr", "far"), group="intid")
 
-    def test_a_packed_word_cannot_be_grouped_by(self):
+    def test_half_a_packed_word_can_be_grouped_by_and_the_whole_cannot(self):
+        """The whole would count packings rather than values."""
+        entry = events.Event("x", "sym", fields=("ec|slot", "vintid|lr", ""), group="ec")
+        record = trace.Record(ts=0, code=0, cpu=0, a=0x24 | 5 << 16, b=33 | 7 << 32, c=0)
+        self.assertEqual({name: place.of(record) for name, place in entry.places.items()},
+                         {"ec": 0x24, "slot": 5, "vintid": 33, "lr": 7})
         with self.assertRaises(ValueError):
             events.Event("x", "sym", fields=("slot", "vintid|lr", ""), group="vintid|lr")
 
-    def test_an_empty_value_belongs_to_a_field_read_as_a_number(self):
-        """A name that is not there would surface at the first record decoded, and one spelled in hex would
-        compare text with a number and never match."""
-        for fields, hexed in ((("slot", "since", "prev"), ("prev",)), (("slot", "since", ""), ())):
-            with self.subTest(fields=fields), self.assertRaises(ValueError):
-                events.Event("x", "sym", fields=fields, hex=hexed, empty={"prev": 1})
+    def test_a_value_named_where_the_record_holds_none_is_refused(self):
+        """At construction, not at the first record decoded."""
+        for named in ({"empty": {"prev": 1}}, {"hex": ("prev",)}, {"timer": "prev"}):
+            with self.subTest(named=named), self.assertRaises(ValueError):
+                events.Event("x", "sym", fields=("slot", "since", ""), **named)
 
     def test_a_span_ends_at_its_stamp_or_at_a_word_it_holds(self):
         for event in events.EVENTS:
@@ -328,8 +324,10 @@ class StopCatalogueTest(unittest.TestCase):
     def test_a_span_ending_where_the_record_holds_nothing_is_refused(self):
         """At construction: a band drawn to a word that is not there
         would run to zero, and zero is a time."""
-        with self.assertRaises(ValueError):
-            events.Event("x", "sym", fields=("slot", "deadline", ""), span="entry")
+        for fields, end in ((("slot", "deadline", ""), "entry"), (("slot", "deadline", "x|y"), "x|y"),
+                            (("slot", "since|x", ""), "ts")):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                events.Event("x", "sym", fields=fields, span=end)
 
     def test_a_measured_end_is_read_from_its_word_not_from_the_stamp(self):
         """The stamp is when EL2 wrote the record, which for a guest's

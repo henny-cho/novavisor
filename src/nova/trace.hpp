@@ -11,6 +11,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 namespace nova::trace {
 
@@ -36,6 +37,21 @@ static_assert(offsetof(Record, flags) == NOVA_TRACE_FLAG_OFF);
 static_assert(offsetof(Record, a) == NOVA_TRACE_A_OFF);
 static_assert(offsetof(Record, b) == NOVA_TRACE_B_OFF);
 static_assert(offsetof(Record, c) == NOVA_TRACE_C_OFF);
+
+// Each mask is exactly what fits below its shift and all a half can hold, so the halves of a word cannot overlap.
+static_assert(NOVA_TRACE_PAIR_A_MASK == (1ULL << NOVA_TRACE_PAIR_A_SHIFT) - 1);
+static_assert(NOVA_TRACE_PAIR_A_MASK == std::numeric_limits<std::uint16_t>::max());
+static_assert(NOVA_TRACE_PAIR_MASK == (1ULL << NOVA_TRACE_PAIR_SHIFT) - 1);
+static_assert(NOVA_TRACE_PAIR_MASK == std::numeric_limits<std::uint32_t>::max());
+
+// Two values in a record's first word, and in either of the other two. A total is broken down by `low`.
+[[nodiscard]] constexpr auto pair_a(std::uint16_t low, std::uint16_t high) noexcept -> std::uint32_t {
+  return static_cast<std::uint32_t>(low) | static_cast<std::uint32_t>(high) << NOVA_TRACE_PAIR_A_SHIFT;
+}
+
+[[nodiscard]] constexpr auto pair(std::uint32_t low, std::uint32_t high) noexcept -> std::uint64_t {
+  return static_cast<std::uint64_t>(low) | static_cast<std::uint64_t>(high) << NOVA_TRACE_PAIR_SHIFT;
+}
 
 struct Header {
   std::uint64_t magic       = 0;
