@@ -62,9 +62,7 @@ _RECORDS_OFF = _LAYOUT["NOVA_TRACE_RECORDS_OFF"]
 # without its prefix. Read once from the families the catalogue actually
 # uses, so a vocabulary that grows in the header needs no second list.
 _VOCABULARY = {
-    (header, prefix): {
-        code: name[len(prefix) :].lower() for name, code in abi.read_define_family(header, prefix).items()
-    }
+    (header, prefix): abi.read_names(header, prefix)
     for header, prefix in {family for entry in events.EVENTS for family in entry.names.values()}
 }
 

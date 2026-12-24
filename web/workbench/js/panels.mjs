@@ -243,7 +243,7 @@ export function createPanels({ tabs, host, readings }) {
         body.append(section("VM 라이프사이클"));
         body.append(
           table(
-            ["vm", "phase", "on", "stop", "epoch", "pending", "budget"],
+            ["vm", "phase", "on", "stop", "epoch", "pending", "budget", "by"],
             at("smp.lifecycle")
               .rows()
               /* The quiesce tracker is its pending mask alone, so it decodes as the number. */
@@ -265,6 +265,7 @@ export function createPanels({ tabs, host, readings }) {
                     pending.moved,
                   ),
                   budget.get(index),
+                  word.get("by"),
                 ];
               }),
           ),

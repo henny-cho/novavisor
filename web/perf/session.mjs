@@ -128,7 +128,7 @@ export function readings() {
     "ivc.page": { a2b: { widx: "0x5", ridx: "0x2", slots: [0, 0, 0, 0] } },
     "smp.online": [true, true],
     "smp.lifecycle": [0],
-    "smp.claim": [{ phase: 0, stop: false, on: true, epoch: 1 }, { phase: 0, stop: false, on: false, epoch: 0 }],
+    "smp.claim": [{ phase: 0, stop: false, on: true, epoch: 1, by: "boot" }, { phase: 0, stop: false, on: false, epoch: 0, by: null }],
     "smp.mail": [{ req: { count: 0, items: [] } }, { req: { count: 2, items: [] } }],
     "smp.budget": [3, 3],
     "vm.table": [{ vm: 0 }, { vm: 1 }],

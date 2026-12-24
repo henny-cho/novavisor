@@ -124,6 +124,11 @@ def read_define_family(path: Path, prefix: str) -> dict[str, int]:
     return {name: value for name, value in _define_values(path)[0].items() if name.startswith(prefix)}
 
 
+def read_names(path: Path, prefix: str) -> dict[int, str]:
+    """A family whose members name codes, as code -> the member's name without its prefix, lowercased."""
+    return {code: name[len(prefix) :].lower() for name, code in read_define_family(path, prefix).items()}
+
+
 # An integer `inline constexpr` at file scope. The type spellings are a
 # whitelist, so a constexpr of another kind is skipped rather than
 # folded into a number it never was; a skipped name that mattered

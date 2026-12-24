@@ -28,6 +28,7 @@ L = abi.read_defines(
 )
 LIFECYCLE = abi.read_define_family(abi.TRACE_RING, "NOVA_TRACE_LC_")
 WAIT = abi.read_define_family(abi.TRACE_RING, "NOVA_TRACE_WAIT_")
+BY = abi.read_define_family(abi.TRACE_RING, "NOVA_TRACE_BY_")
 # A fixture states its own T-layer budget: a few rings of CAPACITY, since the
 # arithmetic under test is `pa - ram_base` and a real board's would be megabytes.
 REGION_SIZE = 0x10000
@@ -634,6 +635,7 @@ class DecodeTest(unittest.TestCase):
         "smmu.fault": {"a": 16 | 0x10 << L["NOVA_TRACE_PAIR_A_SHIFT"], "c": 1 | 7 << L["NOVA_TRACE_PAIR_SHIFT"]},
         "command": {"a": commands.OPS["mark"] | commands.RESULTS["state"] << L["NOVA_TRACE_PAIR_A_SHIFT"]},
         "vm.lifecycle": {
+            "a": 1 | BY["NOVA_TRACE_BY_WATCHDOG"] << L["NOVA_TRACE_PAIR_A_SHIFT"],
             "c": LIFECYCLE["NOVA_TRACE_LC_RESTARTED"] | 7 << L["NOVA_TRACE_PAIR_SHIFT"]
         },
     }
@@ -683,7 +685,7 @@ class DecodeTest(unittest.TestCase):
         "irq.latency": {"event": "irq.latency", "cpu": 3, "ts": 30064771328, "vintid": 258,
                         "ticks": 95},
         "vm.lifecycle": {"event": "vm.lifecycle", "cpu": 3, "ts": 30064771328, "ticks": 223,
-                         "vm": 258, "outcome": "restarted", "generation": 7},
+                         "vm": 1, "by": "watchdog", "outcome": "restarted", "generation": 7},
         "panic": {"event": "panic", "cpu": 3, "ts": 30064771328, "caller": "0x700000021"},
         "trace.gap": {"event": "trace.gap", "cpu": 3, "ts": 30064771328, "count": 258,
                       "ticks": 223},
@@ -713,11 +715,11 @@ class DecodeTest(unittest.TestCase):
         carries a value like any other record's, and a span that dropped
         it would arrive on the wire with nothing but a duration."""
         record = trace.Record(ts=self.TS, code=events.BY_ID["vm.lifecycle"].code, cpu=0,
-                              a=1, b=self.B,
+                              a=1 | BY["NOVA_TRACE_BY_BOOT"] << L["NOVA_TRACE_PAIR_A_SHIFT"], b=self.B,
                               c=LIFECYCLE["NOVA_TRACE_LC_STARTED"] | 3 << L["NOVA_TRACE_PAIR_SHIFT"])
         self.assertEqual(trace.decode(record),
                          {"event": "vm.lifecycle", "cpu": 0, "ts": self.TS,
-                          "ticks": self.TS - self.B, "vm": 1, "outcome": "started",
+                          "ticks": self.TS - self.B, "vm": 1, "by": "boot", "outcome": "started",
                           "generation": 3})
 
     def test_a_core_that_stood_empty_names_no_outgoing_vcpu(self):

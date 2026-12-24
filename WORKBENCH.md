@@ -175,7 +175,7 @@ all and **Devices** without the DMA device.
 | **Timer** | per-CPU programmed deadline and the soft timer it fires next, named as the image names its holder (`nova::vcpu::g_slice[0]`, `nova::g_heartbeat[1]`, …); per-VM CNTVOFF |
 | **Context** | one vCPU slot at a time (picker `s0…s7`): the trap frame `x0–x30, sp, elr, spsr, esr, far` from the last EL2 entry, why it was taken as one line (`EC` and its name, `IL`, `ISS`, `FAR`, `ELR`), and the saved EL1 register bank |
 | **IVC** | both shared-memory rings at PA `0x6000_0000`: write/read indices and a 16-cell occupancy strip |
-| **PSCI·SMP** | per-VM lifecycle (claim phase, stop, on, epoch, pending core mask, restart budget) and per-core online/mailbox state |
+| **PSCI·SMP** | per-VM lifecycle (claim phase, stop, on, epoch, pending core mask, restart budget, who asked for the last one) and per-core online/mailbox state |
 | **Devices** | vUART FIFO head/count/IMSC, the DMA device (owner, state, generation, deadline), watchdog update sequences |
 | **Sysreg** | H-layer ground truth captured by the pause button (see below) |
 | **smmu** | the stream table entries a run configured: translating through a VM's own Stage 2 root, or aborted so every transaction is refused |
@@ -362,14 +362,17 @@ on. `panic` is the first EL2 failure and the caller that raised it:
 console text and the ring cannot be ordered against each other, so this
 is what says which records the machine wrote before it died. `trace.gap`
 the reader writes itself, where records it could not recover would have
-been. Of the rest, `guest.fault` names the vCPU nothing could emulate for, the
-exception class, the instruction it struck and, for an abort, the address,
-`vm.lifecycle` names how a VM's lifecycle ended —
-`stopped`, `restarted`, `left_stopped`, `dma_failed`, `started` —
-whichever of the things that begin one did, `smmu.fault` names the stream,
-the SMMU's event type and the address the device asked for beside the VM and
-the generation it is charged to, and `smmu.abort` is a stream being shut into
-a blocking STE by a fault or a detach.
+been. Of the rest:
+
+- `guest.fault` names the vCPU nothing could emulate for, the exception class,
+  the instruction it struck and, for an abort, the address.
+- `vm.lifecycle` names how a VM's lifecycle ended — `stopped`, `restarted`,
+  `left_stopped`, `dma_failed`, `started` — and who asked for it — `boot`,
+  `host`, `manager`, `guest`, `watchdog`, `vcpu_fault`, `dma_fault`.
+- `smmu.fault` names the stream, the SMMU's event type and the address the
+  device asked for, beside the VM and the generation it is charged to.
+- `smmu.abort` is a stream being shut into a blocking STE by a fault or a
+  detach.
 
 **A run is sealed once.** Whichever boundary arrives first — the bridge
 closing, a target replaced, the machine exiting on its own — the run's

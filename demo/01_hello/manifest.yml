@@ -15,6 +15,9 @@ guests:
     memory_size: 0x00100000
 
 steps: &steps
+  - event: "vm.lifecycle"
+    where: { vm: 0, outcome: "started", by: "boot" }
+    within_seconds: 5
   - pattern: "Hello from EL1 guest!"
     within_seconds: 5
   - pattern: "demo_exit code=0"

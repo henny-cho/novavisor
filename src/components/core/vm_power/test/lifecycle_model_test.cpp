@@ -94,7 +94,7 @@ TEST(FinishAction, ADeviceThatWouldNotStopIsolatesWhateverElseHolds) {
 
 TEST(FinishVerdict, OnlyAQuiescingLifecycleEnds) {
   using namespace nova::lifecycle;
-  const std::uint64_t reserved  = *claim_idle(kOnBit, Lifecycle::kReset);
+  const std::uint64_t reserved  = *claim_idle(kOnBit, Lifecycle::kReset, Origin::kHost);
   const std::uint64_t quiescing = enter(reserved, Phase::kQuiescing);
   EXPECT_EQ(finish_verdict(quiescing, true, DmaGate::kNone, true), FinishAction::kRestore);
   EXPECT_EQ(finish_verdict(claim_or_mark_stop(quiescing), true, DmaGate::kNone, true), FinishAction::kStop);

@@ -255,14 +255,12 @@ EVENTS: tuple[Event, ...] = (
     Event("irq.latency", "nova::diag_hvc_component::record_irq_sample", "", (),
           "게스트 IRQ 진입 지연", layer=Layer.IC, code=_CODES["NOVA_TRACE_EV_IRQ_LATENCY"],
           fields=("vintid", "deadline", "entry"), span="entry", group="vintid"),
-    # How a VM lifecycle ended; its width is how long a reset or stop
-    # kept the VM out, or how long a start took. What begins one after
-    # boot has a record already (psci.call, command, trap, smmu.fault,
-    # timer.late on a watchdog timer). No edge: a terminal lights no path.
-    Event("vm.lifecycle", "nova::vm_power::(anonymous)::record_lifecycle_end", "", ("vm", "outcome"),
+    # How a VM lifecycle ended and who asked for it; its width is how long a reset
+    # or stop kept the VM out, or how long a start took. No edge: a terminal lights no path.
+    Event("vm.lifecycle", "nova::vm_power::(anonymous)::record_lifecycle_end", "", ("vm", "outcome", "by"),
           "VM 수명주기 종결", layer=Layer.EL2, code=_CODES["NOVA_TRACE_EV_VM_LIFECYCLE"],
-          fields=("vm", "since", "outcome|generation"), span="ts", group="vm",
-          names={"outcome": (abi.TRACE_RING, "NOVA_TRACE_LC_")}),
+          fields=("vm|by", "since", "outcome|generation"), span="ts", group="vm",
+          names={"outcome": (abi.TRACE_RING, "NOVA_TRACE_LC_"), "by": (abi.TRACE_RING, "NOVA_TRACE_BY_")}),
     # The first failure. Console text and the ring cannot be ordered
     # against each other, so this is what says which records the machine
     # wrote before it died. No symbol: announce() is a header template

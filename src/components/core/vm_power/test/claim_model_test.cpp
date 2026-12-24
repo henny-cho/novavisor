@@ -16,31 +16,31 @@ constexpr std::uint64_t kOff = 0; // boot state: idle, off, epoch 0
 constexpr std::uint64_t kOn  = kOnBit;
 
 TEST(ClaimModel, AStartClaimsOnlyAnOffVmAndAResetOrStopOnlyARunningOne) {
-  const std::optional<std::uint64_t> start = claim_idle(kOff, Lifecycle::kStart);
-  const std::optional<std::uint64_t> stop  = claim_idle(kOn, Lifecycle::kStop);
+  const std::optional<std::uint64_t> start = claim_idle(kOff, Lifecycle::kStart, Origin::kHost);
+  const std::optional<std::uint64_t> stop  = claim_idle(kOn, Lifecycle::kStop, Origin::kHost);
   ASSERT_TRUE(start.has_value());
   ASSERT_TRUE(stop.has_value());
   EXPECT_EQ(phase_of(*start), Phase::kReserved);
   EXPECT_FALSE(stop_of(*start));
   EXPECT_TRUE(stop_of(*stop));
   EXPECT_EQ(epoch_of(*start), 1U);
-  EXPECT_TRUE(claim_idle(kOn, Lifecycle::kReset).has_value());
-  EXPECT_EQ(claim_idle(kOn, Lifecycle::kStart), std::nullopt);
-  EXPECT_EQ(claim_idle(kOff, Lifecycle::kReset), std::nullopt);
-  EXPECT_EQ(claim_idle(kOff, Lifecycle::kStop), std::nullopt);
+  EXPECT_TRUE(claim_idle(kOn, Lifecycle::kReset, Origin::kHost).has_value());
+  EXPECT_EQ(claim_idle(kOn, Lifecycle::kStart, Origin::kHost), std::nullopt);
+  EXPECT_EQ(claim_idle(kOff, Lifecycle::kReset, Origin::kHost), std::nullopt);
+  EXPECT_EQ(claim_idle(kOff, Lifecycle::kStop, Origin::kHost), std::nullopt);
 }
 
 TEST(ClaimModel, AnOwnedVmIsClaimedForNothing) {
-  const std::uint64_t reserved = *claim_idle(kOn, Lifecycle::kReset);
+  const std::uint64_t reserved = *claim_idle(kOn, Lifecycle::kReset, Origin::kHost);
   for (const Phase phase : {Phase::kReserved, Phase::kQuiescing, Phase::kBooting, Phase::kIsolated}) {
     for (const Lifecycle kind : {Lifecycle::kStart, Lifecycle::kReset, Lifecycle::kStop}) {
-      EXPECT_EQ(claim_idle(enter(reserved, phase), kind), std::nullopt);
+      EXPECT_EQ(claim_idle(enter(reserved, phase), kind, Origin::kHost), std::nullopt);
     }
   }
 }
 
 TEST(ClaimModel, AStopMarkedOnALifecycleInFlightSurvivesItsPhasesAndIsConsumedBySettling) {
-  const std::uint64_t reserved = *claim_idle(kOn, Lifecycle::kReset);
+  const std::uint64_t reserved = *claim_idle(kOn, Lifecycle::kReset, Origin::kHost);
   const std::uint64_t marked   = claim_or_mark_stop(reserved); // SYSTEM_OFF during a reset
   EXPECT_EQ(phase_of(marked), Phase::kReserved);
   EXPECT_TRUE(stop_of(marked));
@@ -57,22 +57,48 @@ TEST(ClaimModel, AStopMarkedOnALifecycleInFlightSurvivesItsPhasesAndIsConsumedBy
 }
 
 TEST(ClaimModel, AGuestStopClaimsItsRunningVmForAStop) {
-  const std::uint64_t claimed = claim_or_mark_stop(settle(*claim_idle(kOff, Lifecycle::kStart), true));
+  const std::uint64_t claimed = claim_or_mark_stop(settle(*claim_idle(kOff, Lifecycle::kStart, Origin::kHost), true));
   EXPECT_EQ(phase_of(claimed), Phase::kReserved);
   EXPECT_TRUE(stop_of(claimed));
+  EXPECT_EQ(origin_of(claimed), Origin::kGuest);
   EXPECT_EQ(epoch_of(claimed), 2U);
 }
 
 TEST(ClaimModel, TheEpochWrapsPastZeroWithoutTouchingTheFlags) {
-  const std::uint64_t last = word(Phase::kIdle, false, kEpochMask);
-  const std::uint64_t next = *claim_idle(last, Lifecycle::kStart);
+  const std::uint64_t last = word(Phase::kIdle, false, Origin::kDmaFault, kEpochMask);
+  const std::uint64_t next = *claim_idle(last, Lifecycle::kStart, Origin::kHost);
   EXPECT_EQ(epoch_of(next), 1U); // zero never names a lifecycle
+  EXPECT_EQ(origin_of(next), Origin::kHost);
   EXPECT_FALSE(on_of(next));
   EXPECT_FALSE(stop_of(next));
 }
 
+TEST(ClaimModel, WhoeverAskedIsNamedThroughEveryPhaseAndAfterIt) {
+  EXPECT_EQ(origin_of(kOff), Origin::kNone);
+  const std::uint64_t reserved = *claim_idle(kOn, Lifecycle::kReset, Origin::kWatchdog);
+  EXPECT_EQ(claim_idle(reserved, Lifecycle::kReset, Origin::kHost), std::nullopt); // the late one changes nothing
+  const std::uint64_t quiescing = enter(reserved, Phase::kQuiescing);
+  EXPECT_EQ(origin_of(quiescing), Origin::kWatchdog);
+  EXPECT_EQ(origin_of(enter(quiescing, Phase::kIsolated)), Origin::kWatchdog);
+  EXPECT_EQ(origin_of(settle(quiescing, true)), Origin::kWatchdog);
+}
+
+TEST(ClaimModel, AGuestAnswersForTheResetItTurnsIntoAStopButNotForAnotherOnesStop) {
+  const std::uint64_t reset = enter(*claim_idle(kOn, Lifecycle::kReset, Origin::kWatchdog), Phase::kQuiescing);
+  EXPECT_EQ(origin_of(claim_or_mark_stop(reset)), Origin::kGuest);
+  EXPECT_EQ(phase_of(claim_or_mark_stop(reset)), Phase::kQuiescing);
+  EXPECT_EQ(epoch_of(claim_or_mark_stop(reset)), epoch_of(reset));
+
+  const std::uint64_t stop = enter(*claim_idle(kOn, Lifecycle::kStop, Origin::kHost), Phase::kQuiescing);
+  EXPECT_EQ(claim_or_mark_stop(stop), stop);
+  const std::uint64_t off      = settle(stop, false);
+  const std::uint64_t isolated = enter(reset, Phase::kIsolated);
+  EXPECT_EQ(claim_or_mark_stop(off), off);
+  EXPECT_EQ(claim_or_mark_stop(isolated), isolated);
+}
+
 TEST(ClaimModel, AVmIsAtRestOnlyOffAndUnowned) {
-  const std::uint64_t reserved = *claim_idle(kOff, Lifecycle::kStart);
+  const std::uint64_t reserved = *claim_idle(kOff, Lifecycle::kStart, Origin::kHost);
   EXPECT_TRUE(at_rest(kOff));
   EXPECT_FALSE(at_rest(kOn));
   EXPECT_FALSE(at_rest(reserved));
@@ -84,14 +110,14 @@ TEST(ClaimModel, AVmIsAtRestOnlyOffAndUnowned) {
 
 // What makes two equal reads one view: a VM that went on and off in between comes back under another epoch.
 TEST(ClaimModel, ALifeBetweenTwoReadsNeverReturnsToTheSameWord) {
-  const std::uint64_t ran  = settle(*claim_idle(kOff, Lifecycle::kStart), true);
-  const std::uint64_t died = settle(*claim_idle(ran, Lifecycle::kStop), false);
+  const std::uint64_t ran  = settle(*claim_idle(kOff, Lifecycle::kStart, Origin::kHost), true);
+  const std::uint64_t died = settle(*claim_idle(ran, Lifecycle::kStop, Origin::kHost), false);
   EXPECT_TRUE(at_rest(died));
   EXPECT_NE(died, kOff);
 }
 
 TEST(ClaimModel, OnlyTheLifecycleStillQuiescingUnderItsEpochHearsAMessage) {
-  const std::uint64_t reserved  = *claim_idle(kOn | 6U, Lifecycle::kReset);
+  const std::uint64_t reserved  = *claim_idle(kOn | 6U, Lifecycle::kReset, Origin::kHost);
   const std::uint64_t quiescing = enter(reserved, Phase::kQuiescing);
   EXPECT_TRUE(quiescing_in(quiescing, 7));
   EXPECT_TRUE(quiescing_in(claim_or_mark_stop(quiescing), 7));      // a stop marked on it is the same lifecycle
@@ -103,7 +129,7 @@ TEST(ClaimModel, OnlyTheLifecycleStillQuiescingUnderItsEpochHearsAMessage) {
 
 // A SYSTEM_OFF or EXIT racing a reset: the finish the coordinator computes is a stop, never a restore.
 TEST(ClaimModel, AStopMarkedWhileReservedTurnsTheResetIntoAStop) {
-  const std::uint64_t reserved  = *claim_idle(kOn, Lifecycle::kReset);
+  const std::uint64_t reserved  = *claim_idle(kOn, Lifecycle::kReset, Origin::kHost);
   const std::uint64_t quiescing = enter(claim_or_mark_stop(reserved), Phase::kQuiescing);
   EXPECT_EQ(finish_verdict(quiescing, /*all_acked=*/true, DmaGate::kNone, /*budget_left=*/true), FinishAction::kStop);
 }
@@ -111,12 +137,14 @@ TEST(ClaimModel, AStopMarkedWhileReservedTurnsTheResetIntoAStop) {
 TEST(ClaimModel, AStopDuringAQuiescingResetTurnsItsFinishIntoAStop) {
   QuiesceTracker<2> tracker;
   tracker.begin(0b11U);
-  const std::uint64_t marked = claim_or_mark_stop(enter(*claim_idle(kOn, Lifecycle::kReset), Phase::kQuiescing));
+  const std::uint64_t marked =
+      claim_or_mark_stop(enter(*claim_idle(kOn, Lifecycle::kReset, Origin::kHost), Phase::kQuiescing));
   EXPECT_EQ(tracker.acknowledge(0), AckResult::kPending);
   EXPECT_EQ(finish_verdict(marked, tracker.ready(), DmaGate::kNone, true), FinishAction::kWait);
   EXPECT_EQ(tracker.acknowledge(1), AckResult::kReady);
   EXPECT_EQ(finish_verdict(marked, tracker.ready(), DmaGate::kNone, true), FinishAction::kStop);
-  EXPECT_FALSE(stop_of(*claim_idle(settle(marked, true), Lifecycle::kReset))); // never leaks into the next reset
+  EXPECT_FALSE(
+      stop_of(*claim_idle(settle(marked, true), Lifecycle::kReset, Origin::kHost))); // never leaks into the next reset
 }
 
 } // namespace

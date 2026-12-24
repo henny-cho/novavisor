@@ -23,7 +23,7 @@ steps:
   - pattern: "W: life 1"
     within_seconds: 12
   - event: "vm.lifecycle"
-    where: { vm: 1, outcome: "started" }
+    where: { vm: 1, outcome: "started", by: "manager" }
     within_seconds: 12
   - pattern: "all VCPUs off"
     within_seconds: 15

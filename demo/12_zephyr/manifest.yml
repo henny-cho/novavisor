@@ -56,6 +56,10 @@ variants:
       - event: "smmu.abort"
         where: { stream: 16, vmid: 1 }
         within_seconds: 10
+      # Each of the three commands ends a lifecycle charged to the host.
+      - event: "vm.lifecycle"
+        where: { vm: 0, outcome: "stopped", by: "host" }
+        within_seconds: 10
       # No fault happened, so EL2's own recovery never ran: the only
       # thing that could have moved this entry is the command above.
       - observe: "smmu.stream"
@@ -67,6 +71,9 @@ variants:
       - event: "smmu.attach"
         where: { stream: 16 }
         within_seconds: 15
+      - event: "vm.lifecycle"
+        where: { vm: 0, outcome: "started", by: "host" }
+        within_seconds: 10
       - observe: "smmu.stream"
         where: { stream: 16 }
         equals: { state: "translate" }
@@ -92,5 +99,8 @@ variants:
       - event: "smmu.attach"
         where: { stream: 16 }
         within_seconds: 30
+      - event: "vm.lifecycle"
+        where: { vm: 0, outcome: "restarted", by: "host" }
+        within_seconds: 10
       - pattern: "Booting Zephyr OS build"
         within_seconds: 40

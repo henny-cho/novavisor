@@ -21,6 +21,7 @@ variants:
       - { pattern: "guest fault in VM 0 vCPU 0", within_seconds: 5 }
       # The data abort on the page this VM was not given, with the address it was after.
       - { event: "guest.fault", where: { slot: 0, ec: 36, far: "0x60000000" }, within_seconds: 5 }
+      - { event: "vm.lifecycle", where: { vm: 0, outcome: "restarted", by: "vcpu_fault" }, within_seconds: 5 }
       - { pattern: "restart budget exhausted", within_seconds: 10 }
       - { pattern: "all VCPUs off", within_seconds: 12 }
   # No console HVC and no VM recovery here: the forbidden sysreg line proves RAZ/WI, the default fatal

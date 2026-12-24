@@ -37,12 +37,15 @@ variants:
       # And how that reset ended. One record per lifecycle, so the
       # restart is EL2's account of it and its width is the outage.
       - event: "vm.lifecycle"
-        where: { vm: 0, outcome: "restarted" }
+        where: { vm: 0, outcome: "restarted", by: "guest" }
         within_seconds: 5
       - pattern: "demo_exit code=0"
         within_seconds: 14
       - pattern: "missed its heartbeat window"
         within_seconds: 20
+      - event: "vm.lifecycle"
+        where: { vm: 1, outcome: "restarted", by: "watchdog" }
+        within_seconds: 5
       - pattern: "B: boot 2"
         within_seconds: 22
       - pattern: "B: done"

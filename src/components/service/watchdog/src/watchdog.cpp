@@ -102,7 +102,8 @@ void on_expiry(VmId vm) noexcept {
     return;
   }
   console::line("[watchdog] VM ", console::Dec{vm.raw()}, " missed its heartbeat window — resetting\n");
-  static_cast<void>(vm_power::reset(vm)); // accepted, covered by a lifecycle in flight, or nothing runs
+  // accepted, covered by a lifecycle in flight, or nothing runs
+  static_cast<void>(vm_power::reset(vm, lifecycle::Origin::kWatchdog));
   disarm(vm);
 }
 

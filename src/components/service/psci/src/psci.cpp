@@ -72,7 +72,7 @@ void psci_component::handle_hvc(const HvcCall& call) noexcept {
     // fresh boot context, or the caller is retired. A request collision
     // can still report INTERNAL_FAILURE to the guest.
     log_power_event(vm, " system_reset\n");
-    if (vm_power::reset(vm) != vm_power::LifecycleResult::kAccepted) {
+    if (vm_power::reset(vm, lifecycle::Origin::kGuest) != vm_power::LifecycleResult::kAccepted) {
       call.ctx->x[0] = static_cast<std::uint64_t>(PSCI_INTERNAL_FAILURE);
     }
     return;

@@ -13,6 +13,7 @@
 #include "contracts/vm_fault.hpp"
 #include "nova/abi/guest.hpp"
 #include "trap_handler/hvc.hpp"
+#include "vm_power/claim_model.hpp"
 
 #include <cib/top.hpp>
 #include <cstdint>
@@ -31,9 +32,9 @@ enum class LifecycleResult : std::uint8_t {
 enum class StartResult : std::uint8_t { kAccepted, kAlreadyOn, kOnPending, kDenied, kFailed };
 
 // Start a VM that is off, on the boot image. True once queued; a boot that then fails is reported on the console.
-[[nodiscard]] auto start(VmId vm) noexcept -> bool;
+[[nodiscard]] auto start(VmId vm, lifecycle::Origin by) noexcept -> bool;
 // Watchdog, DMA fault, SYSTEM_RESET, host command. A caller resident in `vm` retires; its exit switches.
-[[nodiscard]] auto reset(VmId vm) noexcept -> LifecycleResult;
+[[nodiscard]] auto reset(VmId vm, lifecycle::Origin by) noexcept -> LifecycleResult;
 // SYSTEM_OFF and EXIT: the calling vCPU retires and never resumes; a lifecycle in flight ends as a stop.
 void               stop_current(VcpuSlot self) noexcept;
 [[nodiscard]] auto cpu_on(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) noexcept -> StartResult;

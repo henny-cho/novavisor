@@ -163,12 +163,14 @@ def trap_syndrome(value: object, info: elfsym.TypeInfo) -> object:
 # The VM power-state word's fields, from the header whose pure transitions are the only writers.
 _CLAIM = abi.read_constexprs(
     config.component_dir("vm_power") / "include" / "vm_power" / "claim_model.hpp",
-    wanted={"kPhaseShift", "kStopBit", "kOnBit", "kEpochMask"},
+    wanted={"kPhaseShift", "kStopBit", "kOnBit", "kOriginShift", "kOriginMask", "kEpochMask"},
 )
+_ORIGINS = abi.read_names(abi.TRACE_RING, "NOVA_TRACE_BY_")
 
 
 def claim_words(value: object, info: elfsym.TypeInfo) -> object:
-    """Each VM's power state as its fields: the phase number (named by the topology), stop, on, epoch."""
+    """Each VM's power state as its fields: the phase number (named by the topology), stop, on, epoch, and who
+    asked for the lifecycle it is in or last went through, None before the first."""
     del info
     return [
         {
@@ -176,6 +178,7 @@ def claim_words(value: object, info: elfsym.TypeInfo) -> object:
             "stop": bool(word & _CLAIM["kStopBit"]),
             "on": bool(word & _CLAIM["kOnBit"]),
             "epoch": word & _CLAIM["kEpochMask"],
+            "by": _ORIGINS[origin] if (origin := word >> _CLAIM["kOriginShift"] & _CLAIM["kOriginMask"]) else None,
         }
         for word in value
     ]

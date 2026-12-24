@@ -259,8 +259,8 @@ describe("drawers from the manifest", () => {
     world(TOPO({ "smp.lifecycle": {}, "smp.claim": {}, "smp.online": {}, "smp.budget": {} }));
     says(snapshot("smp.online", [true, true]));
     says(snapshot("smp.claim", [
-      { phase: 2, stop: false, on: true, epoch: 3 },
-      { phase: 0, stop: false, on: true, epoch: 0 },
+      { phase: 2, stop: false, on: true, epoch: 3, by: "watchdog" },
+      { phase: 0, stop: false, on: true, epoch: 0, by: null },
     ]));
     says(snapshot("smp.budget", [1, 3]));
     says(snapshot("smp.lifecycle", [2, 0]));
@@ -272,6 +272,7 @@ describe("drawers from the manifest", () => {
       rowsOf(findAll(host, "ptable")[0]).map((row) => row[5]),
       ["0b10", "0b00"],
     );
+    assert.deepEqual(rowsOf(findAll(host, "ptable")[0]).map((row) => row[7]), ["watchdog", "—"]);
   });
 
   it("flattens a list per core into one table", () => {

@@ -15,7 +15,7 @@
 
 /* 'NVTRACE\0' little-endian, and the version of everything below it. */
 #define NOVA_TRACE_MAGIC   0x004543415254564E
-#define NOVA_TRACE_VERSION 5
+#define NOVA_TRACE_VERSION 6
 
 /* Region header (64 B, one cache line). */
 #define NOVA_TRACE_MAGIC_OFF   0x00
@@ -110,10 +110,9 @@
  * wrote the record, which is after both, so the ring stays sorted. */
 #define NOVA_TRACE_EV_IRQ_LATENCY 19
 
-/* A VM lifecycle that ended. `a` is the VM and `b` when it began, so the
- * record is a span: how long a reset or stop kept the VM out, or how long
- * a start took. `c` pairs how it ended with the generation it left behind.
- * What began it has a record of its own, except the start at boot. */
+/* A VM lifecycle that ended. `a` pairs the VM with who asked for it and `b` is when it began, so the record is a
+ * span: how long a reset or stop kept the VM out, or how long a start took. `c` pairs how it ended with the
+ * generation it left behind. */
 #define NOVA_TRACE_EV_VM_LIFECYCLE 20
 
 /* How a lifecycle ended, read as a name family by its prefix the way
@@ -122,7 +121,17 @@
 #define NOVA_TRACE_LC_RESTARTED    1
 #define NOVA_TRACE_LC_LEFT_STOPPED 2
 #define NOVA_TRACE_LC_DMA_FAILED   3
-#define NOVA_TRACE_LC_STARTED      5 /* 4 stays unused: recordings of this version carry another meaning */
+#define NOVA_TRACE_LC_STARTED      4
+
+/* Who asked for a VM's lifecycle, a name family like the one above. */
+#define NOVA_TRACE_BY_NONE       0 /* no lifecycle has touched the VM */
+#define NOVA_TRACE_BY_BOOT       1 /* the image starts it on its own */
+#define NOVA_TRACE_BY_HOST       2 /* a host command */
+#define NOVA_TRACE_BY_MANAGER    3 /* a VM granted authority over it */
+#define NOVA_TRACE_BY_GUEST      4 /* the VM itself */
+#define NOVA_TRACE_BY_WATCHDOG   5 /* it missed its heartbeat window */
+#define NOVA_TRACE_BY_VCPU_FAULT 6 /* one of its vCPUs faulted */
+#define NOVA_TRACE_BY_DMA_FAULT  7 /* a device of its own faulted */
 
 /* A stream's STE set to abort: quarantined after a fault, or detached.
  * The counterpart of SMMU_ATTACH, and the other runtime writer of the

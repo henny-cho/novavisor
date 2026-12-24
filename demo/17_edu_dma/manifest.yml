@@ -54,7 +54,7 @@ steps:
   # recovery actually reached, carried by the machine's own record of
   # the lifecycle it ended.
   - event: "vm.lifecycle"
-    where: { vm: 0, generation: 3 }
+    where: { vm: 0, generation: 3, by: "dma_fault" }
     within_seconds: 5
   - pattern: "edu dma: recovery round-trip and 2 irqs ok"
     within_seconds: 5
