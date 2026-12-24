@@ -623,12 +623,12 @@ class DecodeTest(unittest.TestCase):
     # carries mmio's flag byte (2 bytes, a write), `b` is a packed pair,
     # and `ts`/`c` sit above `b` so a span comes out a positive width.
     TS, A, B, C = 0x7_0000_0100, 0x102, 0x7_0000_0021, 0x7_0000_0080
-    # Where a shared word would name nothing: the first word of `trap` and
-    # `mmio` pairs the vCPU slot, `command`'s is two vocabulary codes, and `vm.lifecycle`'s third pairs an outcome
-    # code with the generation the lifecycle left behind.
+    # Where the shared word would name nothing: a pair needs both of its values in range, and a vocabulary code
+    # needs a name.
     WORDS = {
         "trap": {"a": 0x24 | 5 << L["NOVA_TRACE_PAIR_A_SHIFT"]},
         "mmio": {"a": 0x102 | 5 << L["NOVA_TRACE_PAIR_A_SHIFT"]},
+        "smmu.fault": {"a": 16 | 0x10 << L["NOVA_TRACE_PAIR_A_SHIFT"], "c": 1 | 7 << L["NOVA_TRACE_PAIR_SHIFT"]},
         "command": {"a": commands.OPS["mark"] | commands.RESULTS["state"] << L["NOVA_TRACE_PAIR_A_SHIFT"]},
         "vm.lifecycle": {
             "c": LIFECYCLE["NOVA_TRACE_LC_RESTARTED"] | 7 << L["NOVA_TRACE_PAIR_SHIFT"]
@@ -662,8 +662,8 @@ class DecodeTest(unittest.TestCase):
                       "arg": "0x700000021", "action": 30064771200},
         "uart.line": {"event": "uart.line", "cpu": 3, "ts": 30064771328, "slot": 258,
                       "bytes": 30064771105},
-        "smmu.fault": {"event": "smmu.fault", "cpu": 3, "ts": 30064771328, "stream": 258,
-                       "vm": 30064771105, "generation": 30064771200},
+        "smmu.fault": {"event": "smmu.fault", "cpu": 3, "ts": 30064771328, "stream": 16, "type": "0x10",
+                       "address": "0x700000021", "vm": 1, "generation": 7},
         "dma.start": {"event": "dma.start", "cpu": 3, "ts": 30064771328, "vm": 258,
                       "address": "0x700000021", "bytes": 30064771200},
         "smmu.attach": {"event": "smmu.attach", "cpu": 3, "ts": 30064771328, "stream": 258,

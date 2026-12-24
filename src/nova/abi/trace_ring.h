@@ -15,7 +15,7 @@
 
 /* 'NVTRACE\0' little-endian, and the version of everything below it. */
 #define NOVA_TRACE_MAGIC   0x004543415254564E
-#define NOVA_TRACE_VERSION 4
+#define NOVA_TRACE_VERSION 5
 
 /* Region header (64 B, one cache line). */
 #define NOVA_TRACE_MAGIC_OFF   0x00
@@ -89,9 +89,11 @@
 #define NOVA_TRACE_EV_IVC_DOORBELL 11
 #define NOVA_TRACE_EV_PSCI         12
 #define NOVA_TRACE_EV_UART_LINE    13
-#define NOVA_TRACE_EV_SMMU_FAULT   14
-#define NOVA_TRACE_EV_SMMU_ATTACH  15
-#define NOVA_TRACE_EV_DMA_START    16
+/* A DMA fault charged to a VM. `a` pairs the stream with the SMMU event type, `b` is the address the device
+ * asked for, and `c` pairs the VM with the generation that faulted. */
+#define NOVA_TRACE_EV_SMMU_FAULT  14
+#define NOVA_TRACE_EV_SMMU_ATTACH 15
+#define NOVA_TRACE_EV_DMA_START   16
 
 /* A host command and what became of it: EL2's only answer to the host, on one clock with its effects. `a` pairs
  * the opcode, zero when it is too wide for its half, with the result; `b` and `c` are its two arguments. */

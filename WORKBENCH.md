@@ -358,8 +358,10 @@ is what says which records the machine wrote before it died. `trace.gap`
 the reader writes itself, where records it could not recover would have
 been. Of the rest, `vm.lifecycle` names how a VM's lifecycle ended —
 `stopped`, `restarted`, `left_stopped`, `dma_failed`, `started` —
-whichever of the things that begin one did, and `smmu.abort` is a stream
-being shut into a blocking STE by a fault or a detach.
+whichever of the things that begin one did, `smmu.fault` names the stream,
+the SMMU's event type and the address the device asked for beside the VM and
+the generation it is charged to, and `smmu.abort` is a stream being shut into
+a blocking STE by a fault or a detach.
 
 **A run is sealed once.** Whichever boundary arrives first — the bridge
 closing, a target replaced, the machine exiting on its own — the run's

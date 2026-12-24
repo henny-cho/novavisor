@@ -66,17 +66,24 @@ template <std::size_t MaxStreams>
 // recovery side can name it without depending on this component.
 using FaultNotice = dma::FaultNotice;
 
-// One notice per stream with a live owner; the batch has the streams' capacity, so it never fills.
-template <std::size_t Capacity, typename Quarantine>
-[[nodiscard]] auto collect_fault_notices(const BoundedVec<std::uint32_t, Capacity>& stream_ids,
-                                         Quarantine quarantine) noexcept -> BoundedVec<FaultNotice, Capacity> {
-  BoundedVec<FaultNotice, Capacity> notices;
-  for (const std::uint32_t stream_id : stream_ids.span()) {
-    if (const std::optional<FaultNotice> notice = quarantine(stream_id)) {
-      static_cast<void>(notices.push(*notice)); // at most one per stream
+// A notice and the fault it answers.
+template <typename Fault>
+struct ChargedFault {
+  FaultNotice notice;
+  Fault       fault;
+};
+
+// One notice per stream with a live owner; the batch has the faults' capacity, so it never fills.
+template <typename Fault, std::size_t Capacity, typename Quarantine>
+[[nodiscard]] auto charge_faults(const BoundedVec<Fault, Capacity>& faults, Quarantine quarantine) noexcept
+    -> BoundedVec<ChargedFault<Fault>, Capacity> {
+  BoundedVec<ChargedFault<Fault>, Capacity> charged;
+  for (const Fault& fault : faults.span()) {
+    if (const std::optional<FaultNotice> notice = quarantine(fault.stream_id)) {
+      static_cast<void>(charged.push({.notice = *notice, .fault = fault})); // at most one per fault
     }
   }
-  return notices;
+  return charged;
 }
 
 // Only a live attachment has an owner to notify; any other binding yields no notice.

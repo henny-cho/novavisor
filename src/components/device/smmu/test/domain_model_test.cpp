@@ -47,11 +47,19 @@ TEST(SmmuDomain, UnconfiguredBindingHasNoFaultOwner) {
 TEST(SmmuDomain, CoalescesRepeatedStreamFaultsBeforeRecovery) {
   StreamBinding binding{.owner_vm = kVm0};
   ASSERT_TRUE(mark_attached(binding, 2));
-  nova::BoundedVec<std::uint32_t, 2> streams;
-  ASSERT_TRUE(streams.push(0x10));
-  ASSERT_TRUE(streams.push(0x10));
+  struct Fault {
+    std::uint32_t stream_id = 0;
+    std::uint32_t what      = 0;
+  };
+  nova::BoundedVec<Fault, 3> faults;
+  ASSERT_TRUE(faults.push({.stream_id = 0x11, .what = 1})); // a stream nobody owns: no notice, and no shift
+  ASSERT_TRUE(faults.push({.stream_id = 0x10, .what = 2}));
+  ASSERT_TRUE(faults.push({.stream_id = 0x10, .what = 3}));
 
-  const auto notices = collect_fault_notices(streams, [&](std::uint32_t stream_id) {
+  const auto charged = charge_faults(faults, [&](std::uint32_t stream_id) -> std::optional<FaultNotice> {
+    if (stream_id != 0x10) {
+      return std::nullopt;
+    }
     const std::optional<FaultNotice> notice = snapshot_fault(binding, stream_id);
     if (notice) {
       EXPECT_TRUE(mark_quarantined(binding));
@@ -59,10 +67,11 @@ TEST(SmmuDomain, CoalescesRepeatedStreamFaultsBeforeRecovery) {
     return notice;
   });
 
-  ASSERT_EQ(notices.size(), 1);
-  EXPECT_EQ(notices.span()[0].owner_vm, kVm0);
-  EXPECT_EQ(notices.span()[0].stream_id, 0x10);
-  EXPECT_EQ(notices.span()[0].generation, 2);
+  ASSERT_EQ(charged.size(), 1);
+  EXPECT_EQ(charged.span()[0].notice.owner_vm, kVm0);
+  EXPECT_EQ(charged.span()[0].notice.stream_id, 0x10);
+  EXPECT_EQ(charged.span()[0].notice.generation, 2);
+  EXPECT_EQ(charged.span()[0].fault.what, 2) << "the first fault is the one the notice answers";
   EXPECT_EQ(binding.state, DomainState::kQuarantined);
 }
 

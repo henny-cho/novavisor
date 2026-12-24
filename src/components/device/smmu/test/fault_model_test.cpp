@@ -64,6 +64,27 @@ TEST(SmmuFault, DecoderPreservesUnknownEvents) {
   EXPECT_EQ(static_cast<std::uint8_t>(decoded.type), 0x55);
 }
 
+// The address the device asked for, the one the walk was fetching, or none: never one named as the other.
+TEST(SmmuFault, SaysWhereItStruck) {
+  EventRecord raw        = record(EventType::kTranslationFault, 0x10);
+  raw[2]                 = 0x5010'0000;
+  raw[3]                 = 0x6000'0000;
+  const auto translation = nova::smmu::stream_fault(decode_event(raw));
+  EXPECT_EQ(translation.stream_id, 0x10);
+  EXPECT_EQ(translation.type, EventType::kTranslationFault);
+  EXPECT_EQ(translation.address, 0x5010'0000);
+
+  raw    = record(EventType::kSteFetch);
+  raw[2] = 0x1111;
+  raw[3] = 0x1234'5678;
+  EXPECT_EQ(nova::smmu::stream_fault(decode_event(raw)).address, 0x1234'5678);
+
+  raw    = record(EventType::kBadSte);
+  raw[2] = 0x1111;
+  raw[3] = 0x2222;
+  EXPECT_EQ(nova::smmu::stream_fault(decode_event(raw)).address, 0);
+}
+
 TEST(SmmuFault, ClassifiesOwnerIsolationEvents) {
   for (const EventType type : {EventType::kTranslationFault, EventType::kAddressSizeFault, EventType::kAccessFault,
                                EventType::kPermissionFault}) {

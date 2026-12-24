@@ -49,7 +49,7 @@ steps:
   # that anchor the step would be satisfied by the attach at boot, and
   # would assert nothing about recovery at all.
   - event: "smmu.fault"
-    where: { stream: 16 }
+    where: { stream: 16, type: "0x10", address: "0x50100000" }
     within_seconds: 5
   # What the resume line claims, read off the ring. The record carries
   # the Stage-2 root the stream was bound to, so a stream that came back

@@ -94,6 +94,20 @@ struct DecodedEvent {
   return decoded;
 }
 
+// What a fault says of itself, before anyone looks up whose stream it is: the address is the one the device
+// asked for, else the one the SMMU was fetching, else 0.
+struct StreamFault {
+  std::uint32_t stream_id = 0;
+  EventType     type      = EventType::kNone;
+  std::uint64_t address   = 0;
+};
+
+[[nodiscard]] constexpr auto stream_fault(const DecodedEvent& event) noexcept -> StreamFault {
+  return {.stream_id = event.stream_id,
+          .type      = event.type,
+          .address   = event.has_input_address ? event.input_address : event.fetch_address};
+}
+
 [[nodiscard]] constexpr auto requires_quarantine(const DecodedEvent& event) noexcept -> bool {
   switch (event.type) {
   case EventType::kTranslationFault:

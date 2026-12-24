@@ -209,7 +209,7 @@ EVENTS: tuple[Event, ...] = (
     # the grade rule at the top of paths.py.
     Event("smmu.fault", "nova::smmu::(anonymous)::dispatch_faults", "", ("stream", "vm"),
           "SMMU 변환 폴트", layer=Layer.IC, code=_CODES["NOVA_TRACE_EV_SMMU_FAULT"],
-          fields=("stream", "vm", "generation")),
+          fields=("stream|type", "address", "vm|generation"), hex=("type", "address")),
     # The DMA and SMMU-walk edges. The walk runs in SMMU hardware with nothing to
     # break on, so its witness is the moment the route is established.
     Event("dma.start", "nova::dma_device::start_dma", paths.EDGE_DMA,

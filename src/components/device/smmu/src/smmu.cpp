@@ -58,8 +58,8 @@ struct alignas(arch::kPageSize) DmaTableSet {
 static_assert(sizeof(DmaTableSet) % arch::kPageSize == 0);
 
 struct FaultBatch {
-  BoundedVec<std::uint32_t, kEventCount> stream_ids;
-  std::size_t                            processed = 0;
+  BoundedVec<StreamFault, kEventCount> faults;
+  std::size_t                          processed = 0;
 };
 
 alignas(kStreamTableAlign) std::array<StreamTableEntry, kStreamCount> g_stream_table{};
@@ -240,12 +240,11 @@ void log_fault(const DecodedEvent& event) noexcept {
     }
   };
   // The address the record carries, whichever one it is: a fault is only actionable if it says where.
+  const auto address = console::Hex{stream_fault(event).address};
   if (event.has_input_address && event.has_ipa) {
-    report(" iova=0x", console::Hex{event.input_address}, " ipa=0x", console::Hex{event.ipa});
-  } else if (event.has_input_address) {
-    report(" iova=0x", console::Hex{event.input_address});
-  } else if (event.has_fetch_address) {
-    report(" fetch=0x", console::Hex{event.fetch_address});
+    report(" iova=0x", address, " ipa=0x", console::Hex{event.ipa});
+  } else if (event.has_input_address || event.has_fetch_address) {
+    report(event.has_input_address ? " iova=0x" : " fetch=0x", address);
   } else if (!event.known) {
     report(" raw=", console::Hex{event.raw[0]}, ":", console::Hex{event.raw[1]}, ":", console::Hex{event.raw[2]}, ":",
            console::Hex{event.raw[3]});
@@ -261,7 +260,7 @@ void log_fault(const DecodedEvent& event) noexcept {
         const DecodedEvent event = decode_event(record);
         log_fault(event);
         if (requires_quarantine(event)) {
-          static_cast<void>(batch.stream_ids.push(event.stream_id)); // one event per queue slot: never full
+          static_cast<void>(batch.faults.push(stream_fault(event))); // one event per queue slot: never full
         }
       });
   if (stats.corrupt) {
@@ -278,9 +277,14 @@ void log_fault(const DecodedEvent& event) noexcept {
 void dispatch_faults(const FaultBatch& batch) noexcept {
   // Snapshot and quarantine every affected domain before recovery can
   // reattach a stream at a newer generation.
-  const auto notices = collect_fault_notices(batch.stream_ids, quarantine_fault_stream);
-  for (const FaultNotice& notice : notices.span()) {
-    trace_emit(NOVA_TRACE_EV_SMMU_FAULT, notice.stream_id, notice.owner_vm.raw(), notice.generation);
+  const auto charged = charge_faults(batch.faults, quarantine_fault_stream);
+  for (const auto& [notice, fault] : charged.span()) {
+    static_assert(kStreamCount - 1 <= NOVA_TRACE_PAIR_A_MASK, "an owned stream is one the table covers");
+    trace_emit(
+        NOVA_TRACE_EV_SMMU_FAULT,
+        trace::pair_a(static_cast<std::uint16_t>(fault.stream_id), static_cast<std::uint16_t>(fault.type)),
+        fault.address,
+        trace::pair(static_cast<std::uint32_t>(notice.owner_vm.raw()), static_cast<std::uint32_t>(notice.generation)));
     DmaFaultCall call{.notice = notice};
     cib::service<DmaFaultService>(&call);
     if (!call.handled) {
