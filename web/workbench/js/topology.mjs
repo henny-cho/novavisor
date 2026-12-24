@@ -211,6 +211,9 @@ export function createTopology({
     variantSelect.disabled = replaying;
     verifyBox.disabled = replaying;
     runButton.textContent = active ? "정지" : "실행";
+    /* Filled is the one thing to press next: start a machine, or let a held one go on. */
+    runButton.classList.toggle("primary", !active);
+    pauseButton.classList.toggle("primary", paused);
     runButton.disabled = Boolean(pending) || !can.includes(active ? "stop" : "launch");
     pauseButton.hidden = phase !== "running";
     pauseButton.textContent = paused ? "재개" : "일시정지";

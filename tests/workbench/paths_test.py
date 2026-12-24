@@ -7,9 +7,11 @@ the board draws; an unchecked join is where an edge keeps being drawn but never 
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 
 from novakit.services.workbench import events, hardware, paths
 from novakit.services.workbench.observations import OBSERVATIONS
+from novakit.services.workbench.taxonomy import LAYER_OF, Badge, Layer
 
 GRADES = {paths.GRADE_CONSOLE, paths.GRADE_POLL, paths.GRADE_NONE}
 
@@ -33,6 +35,23 @@ class EdgeTableTest(unittest.TestCase):
             if edge.grade == paths.GRADE_CONSOLE:
                 with self.subTest(edge=edge.id):
                     self.assertTrue(edge.badges)
+
+    def test_a_path_is_drawn_in_the_layer_of_the_rows_that_explain_it(self):
+        # A reader crossing between the board and the log follows one colour.
+        for edge in paths.EDGES:
+            for badge in edge.badges:
+                with self.subTest(edge=edge.id, badge=badge):
+                    self.assertEqual(LAYER_OF[badge], edge.layer)
+
+    def test_only_what_is_about_the_whole_run_is_in_no_layer(self):
+        self.assertEqual(set(Badge) - set(LAYER_OF), {Badge.BOOT, Badge.FAULT})
+
+    def test_every_moment_but_a_gap_is_somebodys_work(self):
+        self.assertEqual([event.id for event in events.EVENTS if event.drawn_in is None], ["trace.gap"])
+
+    def test_a_moment_on_a_path_cannot_state_a_layer_of_its_own(self):
+        with self.assertRaisesRegex(ValueError, "'trap'"):
+            replace(events.BY_ID["trap"], layer=Layer.IC)
 
     def test_an_unwatched_edge_admits_it(self):
         for edge in paths.EDGES:

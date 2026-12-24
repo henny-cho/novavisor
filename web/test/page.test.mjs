@@ -30,7 +30,7 @@ class Socket {
 }
 Socket.OPEN = 1;
 
-const EDGE = { id: "trap", from: "band:el1", to: "band:el2", label: "trap", grade: "console", badges: ["TRAP"] };
+const EDGE = { id: "trap", from: "band:el1", to: "band:el2", layer: "el2", label: "trap", grade: "console", badges: ["TRAP"] };
 /* The session as the bridge states it, whole, with nothing launched. */
 const IDLE = { phase: "idle", code: null, run_id: 0, booted: false, halted: false, panic: "", rest: null, hold: null, can: ["launch", "stop"] };
 /* What the bridge would take, where a test is about more than the resting machine. */
@@ -39,7 +39,7 @@ const WORLD = {
   board: { name: "qemu-virt", cpus: 1, max_guests: 4, vcpu_stride: 4, blocks: [], edges: [EDGE], regions: { pa: [], ipa: [] } },
   observations: Object.fromEntries(Object.keys(readings()).map((topic) => [topic, { rate: 10 }])),
   guests: [{ slot: 0, name: "linux", vcpus: 1 }],
-  taxonomy: { badges: {} }, timers: {}, limits: { steps: 100, buckets: 64 },
+  taxonomy: { badges: [] }, timers: {}, limits: { steps: 100, buckets: 64 },
   stops: [{ id: "bind", code: 1, edge: "trap", fields: ["lr"], label: "bind", stop: true }],
   catalog: [{ id: "01", name: "one", variants: [] }],
   command: { period_us: 250, slots: 8, ops: [{ name: "mark", label: "표식", action: "표식", args: [] }] },
@@ -54,7 +54,7 @@ async function page(now = {}, world = {}) {
   await import(`../workbench/js/main.mjs?load=${(loads += 1)}`);
   let seq = 0;
   let ts = 0;
-  const stamp = (frame) => ({ v: 5, ts: (ts += 1000), kind: "event", src: "bridge", ...frame });
+  const stamp = (frame) => ({ v: 6, ts: (ts += 1000), kind: "event", src: "bridge", ...frame });
   const ref = (id) => document.getElementById(id);
   const deliver = (...frames) => {
     Socket.last.listeners.message({ data: JSON.stringify(frames.map(stamp)) });
@@ -162,6 +162,12 @@ describe("workbench page", () => {
     }
   });
 
+  it("draws a path in the layer the bridge gives it", async () => {
+    const { ref } = await page();
+    const paths = walk(ref("wires")).filter((node) => node.getAttribute("class") === `edge ${EDGE.grade}`);
+    assert.deepEqual(paths.map((line) => line.dataset.layer), [EDGE.layer]);
+  });
+
   /* What a page shows and offers, however it came to hear of it. */
   const facts = ({ ref }) => ({
     badge: ref("phase-text").textContent, tone: ref("phase").dataset.tone, booted: !ref("boot").hidden,
@@ -171,19 +177,19 @@ describe("workbench page", () => {
 
   it("says the same to a page that watched and to one that just joined", async () => {
     const seen = {
-      "실행 중": {},
-      "정지 · bind": { booted: true, rest: "bind", can: ["launch", "stop", "inspect", "advance"] },
-      "일시정지 (H)": { rest: "", hold: "step", can: ["launch", "stop", "abort"] },
-      "게스트 종료 — 머신 유지": { booted: true, halted: true },
-      "종료 (code=3)": { phase: "exited", code: 3, panic: "PANIC here", can: ["launch", "stop"] },
-      "빌드 중": { phase: "building", booted: true, can: ["stop"] },
+      "실행 중": ["live", {}],
+      "정지 · bind": ["held", { booted: true, rest: "bind", can: ["launch", "stop", "inspect", "advance"] }],
+      "일시정지 (H)": ["held", { rest: "", hold: "step", can: ["launch", "stop", "abort"] }],
+      "게스트 종료 — 머신 유지": ["idle", { booted: true, halted: true }],
+      "종료 (code=3)": ["idle", { phase: "exited", code: 3, panic: "PANIC here", can: ["launch", "stop"] }],
+      "빌드 중": ["busy", { phase: "building", booted: true, can: ["stop"] }],
     };
-    for (const [badge, now] of Object.entries(seen)) {
+    for (const [badge, [tone, now]] of Object.entries(seen)) {
       const watched = await page();
       watched.bridge.launches(1);
       watched.bridge.is(now);
       const shown = facts(watched);
-      assert.equal(shown.badge, badge);
+      assert.deepEqual([shown.badge, shown.tone], [badge, tone]);
       assert.equal(shown.booted, Boolean(now.booted) && now.phase !== "building", badge);
       assert.deepEqual(facts(await page({ ...running(1), ...now })), shown, badge);
     }
@@ -292,7 +298,7 @@ describe("workbench page", () => {
   const chips = (ref) => walk(ref("filters")).filter((node) => node.classes.has("narrowed"));
 
   it("focuses a path, tours it, and lets go of both", async () => {
-    const { bridge, ref } = await page({}, { taxonomy: { badges: { TRAP: "trap", GIC: "gic" } } });
+    const { bridge, ref } = await page({}, { taxonomy: { badges: [{ name: "TRAP", layer: "el2" }, { name: "GIC", layer: "ic" }] } });
     bridge.says("trace", { span: { n: 3, from: 1, to: 9, freq_hz: 1000 } });
     bubble(wire(ref), "click");
     assert.ok(ref("bands").classes.has("focusing"), "the click that focused the path let it go again");

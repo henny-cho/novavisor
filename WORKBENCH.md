@@ -116,7 +116,26 @@ client — the bridge and QEMU keep running for the next connection.
 - **VM cards** — per-VM lifecycle summaries built from classified events.
 - **Measurement panels** — live firmware state; see below.
 - **Event log** — console lines classified into subsystem badges
-  (TRAP, IRQ, SCHED, SMP, …) with severity; badges act as filters.
+  (TRAP, IRQ, SCHED, SMP, …) with severity; badges act as filters. A badge is
+  in the colour of the layer whose work it is, and of its severity on a row
+  that is a warning or worse.
+
+### What a colour means
+
+One meaning each, in both themes, all of them set in `css/tokens.css`:
+
+| Colour | Token | Means | Where |
+|---|---|---|---|
+| orange | `--act` | look here, press this next, changed at this stop | the selected tab and slot, `실행` before a run and `재개` in a pause, a held machine's phase badge, the time cursor, moved values, keyboard focus |
+| green, yellow, red | `--good`, `--warn`, `--crit` | how the machine is | phase and connection badges, state dots, verdicts, log rows |
+| cyan | `--el2` | the hypervisor's work | its band, chips, paths, badges and timeline lanes |
+| steel | `--pe` | the physical cores' | the same |
+| lime | `--ic` | the interrupt controllers' and the SMMU's | the same |
+| teal | `--dev` | a device's | the same |
+| blue, pink, violet, sand | `--vm0` … `--vm3` | which guest | its block, card, console lines, address windows, and the core it lives on |
+
+How well a path is seen is its stroke, never its colour. On the timeline a lane
+is in its layer's colour and a further core's marks are nearer the ink.
 
 ### Measurement panels (S layer)
 
@@ -423,7 +442,7 @@ Bridge modules (`novakit/services/workbench/`):
 
 | Module | Responsibility |
 |---|---|
-| `taxonomy.py` | badge/severity vocabulary — single source, shipped to the UI in the topo snapshot |
+| `taxonomy.py` | badge, layer and severity vocabulary — single source, shipped to the UI in the topo snapshot |
 | `anchors.py` | pty chunks → lines → classified events (pure functions) |
 | `protocol.py` | envelope construction, uplink validation, session clock |
 | `store.py` | frame batching window, what a late joiner is told again |
@@ -522,7 +541,7 @@ Every frame is one envelope; a WebSocket message is a **batch** (JSON array)
 flushed every 50 ms:
 
 ```json
-{"v": 5, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
+{"v": 6, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
  "ts": 3417000000, "src": "S", "data": {"values": [...]}}
 ```
 
@@ -725,7 +744,8 @@ Rules the tests enforce and the design assumes:
 
 - **Latest-value re-render** — drawers re-render from a `topic → latest value`
   map, so frame order and rate never matter. Never accumulate frames.
-- **Thin client** — subsystem vocabulary (badges) arrives in the topo snapshot;
+- **Thin client** — subsystem vocabulary (badges, and the layer each badge, path
+  and moment belongs to) arrives in the topo snapshot;
   UI modules must not hard-code taxonomy strings, which `web/eslint.config.mjs`
   refuses by reading the badge list from `taxonomy.py` itself.
 - **`draws` and `reads` are both interest.** Whatever an override does not

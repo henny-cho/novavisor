@@ -1,28 +1,42 @@
 /* Design tokens: the single palette, custom properties and the theme switch
    only. The default block is light; the workbench boots with
-   data-nv-theme="dark" on <html>, so the dark block is what a first visit shows. */
+   data-nv-theme="dark" on <html>, so the dark block is what a first visit shows.
+
+     act                  what is picked, comes next, or changed at this stop
+     good  warn  crit     how the machine is
+     el2  pe  ic  dev     whose work it is, by layer of the board
+     vm0 .. vm3           which guest
+
+   One meaning each. All of them are text somewhere, so each reads on every surface. */
 :root{
   /* light (default) */
-  --bg:#eef1f4; --panel:#ffffff; --raised:#f4f7f9; --sunken:#e8edf1;
-  --line:#d9e1e8; --line2:#c3cfd9;
-  --ink:#182430; --ink2:#4d6070; --ink3:#7b8fa0;
-  --hyp:#0c7fae; --hyp-dim:rgba(12,127,174,.09);
-  --vm0:#2a78d6; --vm1:#eb6834; --vm2:#1baf7a; --vm3:#eda100;
-  --good:#178a52; --warn:#a8770a; --crit:#d4383e; --violet:#4a3aa7;
-  --glow:rgba(12,127,174,.05);
-  --blk-sh:0 1px 2px rgba(23,42,58,.06);
+  --bg:#e4ecf7; --panel:#ffffff; --raised:#fbfcff; --sunken:#eff4fc;
+  --line:#c3d0e4; --line2:#74869f;
+  --ink:#142036; --ink2:#3a4a66; --ink3:#48576f;
+  --act:#b24a0f;
+  --good:#04713f; --warn:#634c00; --crit:#a50d36;
+  --el2:#1f7090; --pe:#54506e; --ic:#596b2c; --dev:#0d4f4b;
+  --vm0:#2458d8; --vm1:#ad2f9f; --vm2:#54289a; --vm3:#79635c;
+  --tint:12%;           /* how much of a colour the surface under it takes */
+  --lamp:0px;           /* halo of a lit dot: light has no dark to glow in */
+  --act-dim:color-mix(in srgb,var(--act) var(--tint),var(--panel));
+  --glow:color-mix(in srgb,var(--el2) 9%,transparent);
+  --blk-sh:0 1px 2px rgba(20,40,80,.08),0 4px 12px rgba(20,40,80,.06);
   --mono:ui-monospace,'SF Mono','Cascadia Code',Consolas,'Liberation Mono',monospace;
   --sans:system-ui,-apple-system,'Segoe UI',Roboto,'Noto Sans KR',sans-serif;
   color-scheme:light;
 }
 html[data-nv-theme="dark"]{
-  --bg:#0a0e13; --panel:#101720; --raised:#16202b; --sunken:#0d131b;
-  --line:#1f2d3a; --line2:#2a3b4b;
-  --ink:#d9e4ee; --ink2:#93a7ba; --ink3:#5d7286;
-  --hyp:#53c6ec; --hyp-dim:rgba(83,198,236,.13);
-  --vm0:#3987e5; --vm1:#d95926; --vm2:#199e70; --vm3:#c98500;
-  --good:#63d39a; --warn:#e8c468; --crit:#f2555a; --violet:#9085e9;
-  --glow:rgba(83,198,236,.05);
-  --blk-sh:none;
+  --bg:#060a14; --panel:#0e1626; --raised:#18243a; --sunken:#0a111e;
+  --line:#2a3a56; --line2:#647aa0;
+  --ink:#e3ecfa; --ink2:#b9c8e2; --ink3:#9badca;
+  --act:#f5941f;
+  --good:#35c26d; --warn:#ffe14d; --crit:#ff8497;
+  --el2:#5fe0fb; --pe:#8fa9c9; --ic:#bdf27a; --dev:#34c7b0;
+  --vm0:#319cfc; --vm1:#ed62c1; --vm2:#c7b8ff; --vm3:#f0dbb4;
+  --tint:15%;
+  --lamp:6px;
+  --glow:color-mix(in srgb,var(--el2) 14%,transparent);
+  --blk-sh:0 1px 0 rgba(255,255,255,.05) inset,0 6px 16px rgba(0,0,0,.35);
   color-scheme:dark;
 }

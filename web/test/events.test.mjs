@@ -15,7 +15,7 @@ function harness() {
   const resetButton = element("button");
   const clearButton = element("button");
   const events = createEvents({ list, filters, resetButton, clearButton });
-  events.setBadges(["GIC", "SMP"]);
+  events.setBadges([{ name: "GIC", layer: "ic" }, { name: "SMP", layer: "pe" }]);
   events.addEvent(1e9, { badge: "GIC", message: "spi 33" });
   events.addEvent(2e9, { badge: "SMP", message: "cross" });
   events.addNotice(3e9, "연결됨");
@@ -60,9 +60,15 @@ describe("event log filters", () => {
 
     /* A new run publishes a vocabulary without it; its chip is gone, so
        there is nothing left to switch it back on with. */
-    events.setBadges(["GIC"]);
+    events.setBadges([{ name: "GIC", layer: "ic" }]);
     assert.equal(chip(filters, "SMP"), undefined);
     assert.deepEqual(showing(list), ["GIC", "SMP", "LIFE"]);
+  });
+
+  it("draws a badge in the layer the bridge gives it, in the filter and on the row", () => {
+    const { list, filters } = harness();
+    assert.equal(chip(filters, "GIC").dataset.layer, "ic");
+    assert.deepEqual(findAll(list, "erow").map((row) => row.dataset.layer), ["ic", "pe", ""]);
   });
 
   it("cuts at the cursor without cutting this session's own remarks", () => {

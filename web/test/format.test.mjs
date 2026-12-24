@@ -7,13 +7,37 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  blend,
   budgetWords,
   describeStep,
   enumName,
   elapsed,
   micros,
   sealedFields,
+  wear,
 } from "../workbench/js/format.mjs";
+import { element, installDom } from "./dom.mjs";
+
+describe("wear", () => {
+  it("shows one guest at a time, and none", () => {
+    installDom();
+    const node = element("div");
+    const worn = () => ["v0", "v1", "v2", "v3"].filter((name) => node.classList.contains(name));
+    wear(node, 0);
+    wear(node, 6);
+    assert.deepEqual(worn(), ["v2"]);
+    wear(node, null);
+    assert.deepEqual(worn(), []);
+  });
+});
+
+describe("blend", () => {
+  it("goes from one colour to the other, two digits a part", () => {
+    assert.equal(blend("#0a0b0c", "#ffffff", 0), "#0a0b0c");
+    assert.equal(blend("#0a0b0c", "#ffffff", 1), "#ffffff");
+    assert.equal(blend("#000000", "#ff1002", 0.5), "#800801");
+  });
+});
 
 describe("describeStep", () => {
   it("reads a console step as its pattern", () => {

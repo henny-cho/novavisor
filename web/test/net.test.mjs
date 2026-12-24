@@ -28,7 +28,7 @@ class FakeSocket {
 }
 
 const frame = (seq, topic, replyTo, data = {}) => ({
-  v: 5,
+  v: 6,
   seq,
   topic,
   kind: "snapshot",
@@ -141,8 +141,8 @@ describe("workbench receiver faults", () => {
     receiver.opened();
 
     receiver.ingest(JSON.stringify([
-      { v: 5, topic: "trace", data: {} },
-      { ...frame(1, "trace", undefined), v: 4 },
+      { v: 6, topic: "trace", data: {} },
+      { ...frame(1, "trace", undefined), v: 5 },
       frame(2, "trace", undefined),
     ]));
 
@@ -188,7 +188,7 @@ describe("workbench receiver faults", () => {
     return { said, receive: (...frames) => receiver.ingest(JSON.stringify(frames)) };
   };
   const opening = (asOf, bridge = "one") => ({
-    v: 5, as_of: asOf, topic: "topo", kind: "snapshot", ts: 0, src: "bridge", data: { bridge },
+    v: 6, as_of: asOf, topic: "topo", kind: "snapshot", ts: 0, src: "bridge", data: { bridge },
   });
 
   it("counts a hole in the broadcast, from where the opening frame says it stands", () => {

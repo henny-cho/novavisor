@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from ...core.board import BOARD, inventory_path, layout_header
 from ...image import abi, dtb
 from . import paths
+from .taxonomy import Layer
 
 DEFAULT_BOARD = BOARD  # the board a run boots is the one drawn first
 
@@ -123,7 +124,7 @@ def _blocks(values: dict, inventory: dict) -> list[dict]:
     gicr_frame = values["NOVA_GICR_FRAME_SIZE"]
     blocks = [
         {
-            "id": "gicd", "label": "GICD", "layer": "ic",
+            "id": "gicd", "label": "GICD", "layer": Layer.IC,
             "base": values["NOVA_BOARD_GICD_BASE"],
             "size": values["NOVA_GICD_FRAME_SIZE"],
             "note": "distributor · SPI",
@@ -133,14 +134,14 @@ def _blocks(values: dict, inventory: dict) -> list[dict]:
     # then lands GICR·n directly under pCPUn without any placement rule.
     blocks += [
         {
-            "id": f"gicr{cpu}", "label": f"GICR·{cpu}", "layer": "ic",
+            "id": f"gicr{cpu}", "label": f"GICR·{cpu}", "layer": Layer.IC,
             "base": values["NOVA_BOARD_GICR_BASE"] + cpu * gicr_frame,
             "size": gicr_frame, "cpu": cpu, "note": "SGI · PPI",
         }
         for cpu in range(cpus)
     ]
     blocks.append({
-        "id": "smmu", "label": "SMMUv3", "layer": "ic",
+        "id": "smmu", "label": "SMMUv3", "layer": Layer.IC,
         "base": values["NOVA_BOARD_SMMU_BASE"],
         "size": values["NOVA_BOARD_SMMU_SIZE"],
         "intids": [
@@ -151,7 +152,7 @@ def _blocks(values: dict, inventory: dict) -> list[dict]:
         "sid_bits": dtb.STREAM_ID_BITS,
     })
     blocks.append({
-        "id": "uart0", "label": "PL011 UART0", "layer": "dev",
+        "id": "uart0", "label": "PL011 UART0", "layer": Layer.DEV,
         "base": values["NOVA_BOARD_UART0_BASE"], "size": abi.PAGE_SIZE,
         "intid": values["NOVA_BOARD_UART0_INTID"], "owner": "el2",
     })
@@ -159,7 +160,7 @@ def _blocks(values: dict, inventory: dict) -> list[dict]:
         blocks.append({
             "id": device["id"],
             "label": (device["compatible"].split(",")[-1] or device["id"]).upper(),
-            "layer": "dev",
+            "layer": Layer.DEV,
             "base": device["mmio_base"], "size": device["mmio_size"],
             "intid": device["physical_intid"],
             "streams": list(device["streams"]),
@@ -167,7 +168,7 @@ def _blocks(values: dict, inventory: dict) -> list[dict]:
         })
     if "NOVA_BOARD_PCIE_ECAM_BASE" in values:
         blocks.append({
-            "id": "ecam", "label": "PCIe ECAM", "layer": "dev",
+            "id": "ecam", "label": "PCIe ECAM", "layer": Layer.DEV,
             "base": values["NOVA_BOARD_PCIE_ECAM_BASE"],
             "note": "low window",
         })

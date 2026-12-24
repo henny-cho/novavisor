@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 import unittest
 
+from novakit.services.workbench.taxonomy import Layer
 from tests import REPO
 
 UI = REPO / "web" / "workbench"
@@ -54,6 +55,63 @@ class UiStructureTest(unittest.TestCase):
 
 
 VIEW_HEADER = re.compile(r'<div class="view-h">(.*?)</div>\s*<div class="board"', re.S)
+
+
+def _luminance(colour: tuple[float, ...]) -> float:
+    red, green, blue = (v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in colour)
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+def _contrast(one: tuple[float, ...], other: tuple[float, ...]) -> float:
+    dark, light = sorted((_luminance(one), _luminance(other)))
+    return (light + 0.05) / (dark + 0.05)
+
+
+class PaletteTest(unittest.TestCase):
+    """Every colour is text somewhere, so each has to be readable on whatever it can lie on."""
+
+    SURFACES = ("--bg", "--panel", "--raised", "--sunken")
+    READABLE = 4.5  # WCAG AA for text of any size
+    VISIBLE = 3.0  # the same, for the outline of a control
+
+    @staticmethod
+    def themes() -> dict[str, dict[str, str]]:
+        light, dark = (UI / "css" / "tokens.css").read_text().split('html[data-nv-theme="dark"]{')
+        base = dict(CUSTOM_PROPERTY.findall(light))
+        return {"light": base, "dark": base | dict(CUSTOM_PROPERTY.findall(dark))}
+
+    def test_every_colour_reads_on_every_surface_and_on_its_own_wash(self):
+        # A guest's block, and an idle route in the faint ink, are washed in more of their colour.
+        style = (UI / "css" / "workbench.css").read_text()
+        extra = max(int(share) for share in re.findall(r"calc\(var\(--tint\) \+ (\d+)%\)", style))
+        for theme, tokens in self.themes().items():
+            rgb = {
+                name: tuple(int(value[at : at + 2], 16) / 255 for at in (1, 3, 5))
+                for name, value in tokens.items()
+                if value.startswith("#")
+            }
+            tint = int(tokens["--tint"].rstrip("%"))
+            for name in rgb.keys() - {*self.SURFACES, "--line"}:
+                share = (tint + extra * name.startswith(("--vm", "--ink3"))) / 100
+                washed = tuple(
+                    share * over + (1 - share) * under
+                    for over, under in zip(rgb[name], rgb["--panel"], strict=True)
+                )
+                for behind in (*(rgb[surface] for surface in self.SURFACES), washed):
+                    with self.subTest(theme=theme, colour=name, behind=behind):
+                        needed = self.VISIBLE if name == "--line2" else self.READABLE
+                        self.assertGreaterEqual(_contrast(rgb[name], behind), needed)
+
+
+    def test_every_layer_the_bridge_names_has_a_colour(self):
+        # The page writes the bridge's own word into data-layer, and asks the
+        # canvas for the token of that name.
+        style = (UI / "css" / "workbench.css").read_text()
+        for layer in Layer:
+            for theme, tokens in self.themes().items():
+                with self.subTest(layer=layer, theme=theme):
+                    self.assertIn(f"--{layer}", tokens)
+            self.assertIn(f'[data-layer="{layer}"]{{--lay:var(--{layer})}}', style)
 
 
 class MemoryViewTest(unittest.TestCase):

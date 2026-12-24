@@ -265,6 +265,21 @@ describe("target picker", () => {
     }
   });
 
+  it("fills only the button to press next", () => {
+    const { view, at, runButton, pauseButton } = harness();
+    view.render(topo());
+    const filled = () => [runButton, pauseButton].filter((button) => button.classList.contains("primary")).map((button) => button.textContent);
+
+    at({ phase: "idle" });
+    assert.deepEqual(filled(), ["실행"]);
+    at({ phase: "running" });
+    assert.deepEqual(filled(), []);
+    at({ phase: "running", rest: "" });
+    assert.deepEqual(filled(), ["재개"]);
+    at({ phase: "exited", rest: null });
+    assert.deepEqual(filled(), ["실행"]);
+  });
+
   it("sends stop while active and target while idle", () => {
     const { view, at, runButton, sent, notices } = harness();
     view.render(topo());

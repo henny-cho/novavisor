@@ -6,7 +6,7 @@ const US = 1_000;
 let seq = 0;
 
 const frame = (topic, data, kind = "event", src = "B") => ({
-  v: 5,
+  v: 6,
   seq: (seq += 1),
   ts: seq * US * 1000,
   topic,

@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { blend } from "../workbench/js/format.mjs";
 import { createTimeline } from "../workbench/js/timeline.mjs";
 import { element, fire, gesture, installDom } from "./dom.mjs";
 
@@ -12,8 +13,8 @@ import { element, fire, gesture, installDom } from "./dom.mjs";
    same number and a wrong one cannot hide in the conversion. */
 const FREQ = 1_000_000;
 const CATALOGUE = [
-  { id: "bind", code: 1, edge: "inject", fields: ["lr"], stop: true },
-  { id: "eoi", code: 2, edge: "inject", fields: [], stop: true },
+  { id: "bind", code: 1, edge: "inject", layer: "el2", fields: ["lr"], stop: true },
+  { id: "eoi", code: 2, edge: "inject", layer: "ic", fields: [], stop: true },
   /* A record about the stream rather than a moment in the firmware, so
      there is no symbol to break on — the shape `trace.gap` has. */
   { id: "gap", code: 3, fields: ["count", "from"], stop: false, span: true },
@@ -27,6 +28,10 @@ function harness() {
   const strip = element("div");
   const canvas = element("canvas");
   canvas.rect = BOX;
+  const pen = canvas.getContext("2d");
+  const drawn = new Set(); /* every colour a mark was filled in */
+  pen.fillRect = () => drawn.add(pen.fillStyle);
+  canvas.getContext = () => pen;
   const followButton = element("button");
   const playButton = element("button");
   const asked = [];
@@ -45,7 +50,7 @@ function harness() {
   timeline.setCatalogue(CATALOGUE);
   const key = (name) => fire(canvas, "keydown", gesture({ key: name }));
   return {
-    timeline, asked, chosen, canvas, strip, followButton, key,
+    timeline, asked, chosen, drawn, canvas, strip, followButton, key,
     playing: () => playButton.getAttribute("aria-pressed") === "true",
     press: () => fire(playButton, "click"),
     /* On the mark at `index`, the walk there forgotten. */
@@ -86,6 +91,22 @@ const fake = (t) => t.mock.timers.enable({ apis: ["setTimeout"] });
 
 /* Where a record was drawn, from the same geometry the paint uses. */
 const xOf = (ts, window_) => 96 + ((ts - window_.from) / (window_.to - window_.from)) * 704;
+
+describe("timeline colours", () => {
+  it("draws a lane in its layer's colour, and a further core's marks nearer the ink", () => {
+    const tokens = { "--el2": "#0000ff", "--ic": "#00ff00", "--act": "#ff8000", "--ink": "#ffffff" };
+    const { timeline, drawn, pick } = harness();
+    globalThis.getComputedStyle = () => ({ getPropertyValue: (name) => tokens[name] ?? "" });
+    timeline.setBoard({ cpus: 2 });
+    timeline.apply(answer(1000, [{ ts: 0, code: 1 }, { ts: 300, code: 1, cpu: 1 }, { ts: 700, code: 2 }]));
+
+    const marks = ["#0000ff", blend("#0000ff", "#ffffff", 0.3), "#00ff00"];
+    assert.deepEqual(marks.filter((colour) => !drawn.has(colour)), []);
+    assert.equal(drawn.has("#ff8000"), false, "nothing is picked yet");
+    pick(0);
+    assert.equal(drawn.has("#ff8000"), true);
+  });
+});
 
 describe("timeline cursor", () => {
   it("announces the chain a selection sits in, not just the mark", (t) => {

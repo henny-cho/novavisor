@@ -10,6 +10,7 @@ from dataclasses import KW_ONLY, dataclass, field
 
 from ...image import abi
 from . import paths
+from .taxonomy import Layer
 
 # The firmware's numbering for the same moments. Read from the ABI
 # header both sides compile against, so a renumbered event cannot mean
@@ -35,6 +36,8 @@ class Event:
     # and a trace hook are one fact, so they share an entry rather than
     # two tables free to disagree.
     code: int = 0
+    # Whose work a moment on no path is, None where nobody's; one on a path takes the path's.
+    layer: Layer | None = None
     # What the record's three argument words hold, in order (a stop reads `args`).
     # A packed word is spelled `x|y`; decode() splits it at the ABI's pair shift.
     fields: tuple[str, str, str] = ("", "", "")
@@ -62,6 +65,8 @@ class Event:
     timer: str = ""
 
     def __post_init__(self) -> None:
+        if self.edge and self.layer:
+            raise ValueError(f"{self.id}: its layer is that of the path {self.edge!r}")
         if self.span and self.span != "ts" and self.span not in self.fields:
             raise ValueError(
                 f"{self.id}: a span ending at {self.span!r} names neither the stamp "
@@ -109,6 +114,11 @@ class Event:
         return self.fields.index(self.group) if self.group else -1
 
     @property
+    def drawn_in(self) -> Layer | None:
+        """The layer this moment is drawn in."""
+        return paths.BY_ID[self.edge].layer if self.edge else self.layer
+
+    @property
     def stop(self) -> bool:
         """Whether the machine can be halted here: the entry names a function to break on.
 
@@ -152,7 +162,7 @@ EVENTS: tuple[Event, ...] = (
     # gantt of who held which core. The first residency on a core has a
     # start like every other: enter_cpu stamps it on the first entry.
     Event("sched.switch", "nova::vcpu::(anonymous)::switch_to", "", ("", "next"),
-          "vCPU 전환", code=_CODES["NOVA_TRACE_EV_SCHED_SWITCH"],
+          "vCPU 전환", layer=Layer.EL2, code=_CODES["NOVA_TRACE_EV_SCHED_SWITCH"],
           fields=("next", "since", "prev"), span="ts"),
     # Moments EL2 records itself rather than ones read off console text or
     # a snapshot delta. Each sits on the normal path, not on an error
@@ -177,7 +187,7 @@ EVENTS: tuple[Event, ...] = (
     # is not evidence about the path a working translation takes — see
     # the grade rule at the top of paths.py.
     Event("smmu.fault", "nova::smmu::(anonymous)::dispatch_faults", "", ("stream", "vm"),
-          "SMMU 변환 폴트", code=_CODES["NOVA_TRACE_EV_SMMU_FAULT"],
+          "SMMU 변환 폴트", layer=Layer.IC, code=_CODES["NOVA_TRACE_EV_SMMU_FAULT"],
           fields=("stream", "vm", "generation")),
     # The DMA and SMMU-walk edges. The walk runs in SMMU hardware with nothing to
     # break on, so its witness is the moment the route is established.
@@ -193,40 +203,40 @@ EVENTS: tuple[Event, ...] = (
     # detach. No edge, like smmu.fault — a stream being shut is not
     # evidence about the path a working translation takes.
     Event("smmu.abort", "nova::smmu::(anonymous)::abort_stream", "", ("stream", "vmid"),
-          "스트림을 차단 STE로", code=_CODES["NOVA_TRACE_EV_SMMU_ABORT"],
+          "스트림을 차단 STE로", layer=Layer.IC, code=_CODES["NOVA_TRACE_EV_SMMU_ABORT"],
           fields=("stream", "vmid", "")),
     # EL2 acknowledges a command by emitting this and nothing else,
     # which puts an instruction and its consequences on one axis in one
     # clock and makes a refusal as visible as an acceptance.
     Event("command", "nova::command::execute", "", (),
-          "호스트 명령을 EL2가 실행", code=_CODES["NOVA_TRACE_EV_COMMAND"],
+          "호스트 명령을 EL2가 실행", layer=Layer.EL2, code=_CODES["NOVA_TRACE_EV_COMMAND"],
           fields=("op|result", "a", "b"), reply=True),
     # A latency sample. The band the UI draws from `b` to `ts` is how late
     # the timer was serviced, and the totals break it down per timer so a
     # late slice is told apart from a late watchdog.
     Event("timer.late", "nova::soft_timer::(anonymous)::drain_expired", "", (),
-          "소프트 타이머 지연 처리", code=_CODES["NOVA_TRACE_EV_TIMER_LATE"],
+          "소프트 타이머 지연 처리", layer=Layer.EL2, code=_CODES["NOVA_TRACE_EV_TIMER_LATE"],
           fields=("", "deadline", "timer"), hex=("timer",), span="ts", group="timer", timer="timer"),
     # The one span the firmware does not write at the end of: both ends
     # are the guest's own counter reads, and the stamp is the hypercall
     # that carried them out. Grouped by vINTID, because two timers on one
     # guest are two lines to hold to the SLO, not one pool.
     Event("irq.latency", "nova::diag_hvc_component::record_irq_sample", "", (),
-          "게스트 IRQ 진입 지연", code=_CODES["NOVA_TRACE_EV_IRQ_LATENCY"],
+          "게스트 IRQ 진입 지연", layer=Layer.IC, code=_CODES["NOVA_TRACE_EV_IRQ_LATENCY"],
           fields=("vintid", "deadline", "entry"), span="entry", group="vintid"),
     # How a VM lifecycle ended; its width is how long a reset or stop
     # kept the VM out, or how long a start took. What begins one after
     # boot has a record already (psci.call, command, trap, smmu.fault,
     # timer.late on a watchdog timer). No edge: a terminal lights no path.
     Event("vm.lifecycle", "nova::vm_power::(anonymous)::record_lifecycle_end", "", ("vm", "outcome"),
-          "VM 수명주기 종결", code=_CODES["NOVA_TRACE_EV_VM_LIFECYCLE"],
+          "VM 수명주기 종결", layer=Layer.EL2, code=_CODES["NOVA_TRACE_EV_VM_LIFECYCLE"],
           fields=("vm", "since", "outcome|generation"), span="ts", group="vm",
           names={"outcome": "NOVA_TRACE_LC_"}),
     # The first failure. Console text and the ring cannot be ordered
     # against each other, so this is what says which records the machine
     # wrote before it died. No symbol: announce() is a header template
     # whose only instantiations carry template arguments, so no stop.
-    Event("panic", "", "", (), "EL2 패닉", code=_CODES["NOVA_TRACE_EV_PANIC"],
+    Event("panic", "", "", (), "EL2 패닉", layer=Layer.EL2, code=_CODES["NOVA_TRACE_EV_PANIC"],
           fields=("", "caller", ""), hex=("caller",)),
     # Written by the reader where unrecoverable records would have been. No symbol,
     # so never a stop; no edge, since an unwatched stretch is evidence for no path.
@@ -286,6 +296,7 @@ def catalogue(symbols) -> list[dict]:
             "id": event.id,
             "edge": event.edge,
             "label": event.label,
+            "layer": event.drawn_in or "",
             # Column-encoded records carry the firmware's number, so the
             # UI needs the same mapping the ring writer used.
             "code": event.code,

@@ -4,7 +4,7 @@
  * held here: the canvas is output, never storage.
  */
 
-import { micros } from "./format.mjs";
+import { blend, micros } from "./format.mjs";
 
 /* Records held for redrawing, at 32 bytes each across the columns —
    about two megabytes. Beyond it the oldest go, as everywhere else in
@@ -33,8 +33,6 @@ const SLACK_PX = 6;
    time is compressed while a burst still reads as a burst. */
 const STEP_MIN_MS = 90;
 const STEP_MAX_MS = 900;
-
-const CPU_COLOURS = ["--vm0", "--vm1", "--vm2", "--vm3"];
 
 export function createTimeline({
   strip, canvas, foldButton, followButton, playButton, prevButton, nextButton, request, onSelect,
@@ -344,12 +342,14 @@ export function createTimeline({
 
   function palette() {
     const style = getComputedStyle(canvas);
-    return {
-      ink: style.getPropertyValue("--ink3").trim() || "#888",
-      line: style.getPropertyValue("--line").trim() || "#333",
-      cpu: CPU_COLOURS.map((name) => style.getPropertyValue(name).trim() || "#888"),
-      font: style.getPropertyValue("--mono").trim() || "monospace",
-    };
+    const token = (name, other = "#888888") => style.getPropertyValue(name).trim() || other;
+    const ink = token("--ink");
+    /* A lane is in the colour of the layer whose work it is, and a further core's marks nearer the ink. */
+    const marks = lanes.map((id) => {
+      const hue = token(`--${byId.get(id)?.layer || "ink2"}`);
+      return Array.from({ length: cpus }, (_, cpu) => blend(hue, ink, (0.6 * cpu) / cpus));
+    });
+    return { ink: token("--ink3"), line: token("--line"), act: token("--act"), marks, font: token("--mono", "monospace") };
   }
 
   /* Diagonal hatching, built once per colour and kept, since a band's
@@ -490,7 +490,7 @@ export function createTimeline({
         const share = peak > 1 ? 0.55 + 0.45 * (value / peak) : 1;
         const tall = inner * share;
         context.globalAlpha = peak > 1 ? 0.45 + 0.55 * (value / peak) : 1;
-        context.fillStyle = colours.cpu[owner[lane][index] % colours.cpu.length];
+        context.fillStyle = colours.marks[lane][owner[lane][index] % cpus];
         context.fillRect(
           gutter + index * bar,
           lane * laneHeight + laneHeight - 2 * ratio - tall,
@@ -511,8 +511,8 @@ export function createTimeline({
     const width = Math.max(1, window_.to - window_.from);
     const x = at.gutter + ((picked.ts - window_.from) / width) * at.plot;
     if (x < at.gutter || x > at.gutter + at.plot) return;
-    context.fillStyle = colours.ink;
-    context.fillRect(Math.round(x), 0, Math.max(1, at.scale), at.height);
+    context.fillStyle = colours.act;
+    context.fillRect(Math.round(x), 0, 2 * at.scale, at.height);
   }
 
   /* Records covering a stretch are drawn as the stretch, one hatched sub-lane
@@ -536,7 +536,7 @@ export function createTimeline({
       /* Clamped because the count is 1 until a topology arrives, and a
          band has to stay inside its own lane. */
       const cpu = Math.min(record.cpu, cpus - 1);
-      context.fillStyle = hatch(colours.cpu[cpu % colours.cpu.length], at.scale);
+      context.fillStyle = hatch(colours.marks[lane][cpu], at.scale);
       context.fillRect(
         from,
         lane * at.lane + 2 * at.scale + cpu * sub,

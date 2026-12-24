@@ -1,4 +1,4 @@
-import { accentOf, clear, el, stamp } from "./format.mjs";
+import { clear, el, stamp } from "./format.mjs";
 import { StreamLog, stampOf } from "./primitives/stream_log.mjs";
 
 const ROW_CAP = 2000;
@@ -11,10 +11,9 @@ export function createEvents({ list, filters, resetButton, clearButton }) {
   /* Badges the board is asking to see, or null for "no narrowing". */
   let narrowed = null;
   const chips = new Map();
+  let layers = new Map(); /* badge -> whose work it is, in the bridge's words */
   const hidden = (name) => muted.has(name) || (narrowed !== null && !narrowed.has(name));
   const stream = new StreamLog({ container: list, lineCap: ROW_CAP });
-
-  const accent = (name) => (name === LIFE ? "var(--ink3)" : accentOf(name));
 
   function placeholder() {
     if (list.childElementCount) return;
@@ -60,7 +59,7 @@ export function createEvents({ list, filters, resetButton, clearButton }) {
     const chip = el("button", "fchip", name);
     chip.type = "button";
     chip.title = `${name} 표시 전환`;
-    chip.style.setProperty("--chipc", accent(name));
+    chip.dataset.layer = layers.get(name) ?? "";
     chip.setAttribute("aria-pressed", String(!muted.has(name)));
     chip.addEventListener("click", () => {
       if (muted.has(name)) muted.delete(name);
@@ -74,7 +73,8 @@ export function createEvents({ list, filters, resetButton, clearButton }) {
 
   /* Rebuild the filter row from the snapshot's vocabulary. */
   function setBadges(badges) {
-    const names = (Array.isArray(badges) ? badges : []).map(String);
+    layers = new Map((badges ?? []).map(({ name, layer }) => [name, layer]));
+    const names = [...layers.keys()];
     for (const name of [...muted]) {
       /* Its chip is gone; its rows must not stay hidden. */
       if (name !== LIFE && !names.includes(name)) muted.delete(name);
@@ -95,7 +95,7 @@ export function createEvents({ list, filters, resetButton, clearButton }) {
     const row = el("div", dim ? "erow dim" : "erow");
     row.dataset.badge = name;
     if (severity) row.dataset.sev = String(severity);
-    row.style.setProperty("--chipc", accent(name));
+    row.dataset.layer = layers.get(name) ?? "";
     row.append(el("span", "et", stamp(ts)));
     row.append(el("span", "eb", name));
     row.append(el("span", "em", message === undefined || message === null ? "" : message));

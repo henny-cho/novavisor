@@ -2,7 +2,7 @@
    Downlink messages are arrays of envelopes; uplinks are single objects. */
 
 const WS_PATH = "/ws";
-const PROTOCOL_VERSION = 5;
+const PROTOCOL_VERSION = 6;
 const BACKOFF_MIN_MS = 500;
 const BACKOFF_MAX_MS = 5000;
 const SEEN_LIMIT = 8192;

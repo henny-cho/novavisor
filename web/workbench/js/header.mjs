@@ -19,13 +19,14 @@ const PHASES = {
 /* The machine that booted is not the one these are about. */
 const BETWEEN = new Set(["building", "failed"]);
 
-/* What the badge says: the phase, or more than it where the state knows more. A phase this build has no word
-   for shows the bridge's own. */
-function phaseLabel({ phase, code, rest, halted }) {
-  if (phase === "exited") return `종료 (code=${code ?? "?"})`;
-  if (phase !== "running") return PHASES[phase]?.text ?? phase;
-  if (rest !== null) return rest ? `정지 · ${rest}` : "일시정지 (H)";
-  return halted ? "게스트 종료 — 머신 유지" : PHASES.running.text;
+/* What the badge says, and in what tone: the phase, or more than it where the state knows more. A phase this
+   build has no word for shows the bridge's own. */
+function badgeOf({ phase, code, rest, halted }) {
+  const said = PHASES[phase] ?? { text: phase, tone: "idle" };
+  if (phase === "exited") return { ...said, text: `종료 (code=${code ?? "?"})` };
+  if (phase !== "running") return said;
+  if (rest !== null) return { text: rest ? `정지 · ${rest}` : "일시정지 (H)", tone: "held" };
+  return halted ? { text: "게스트 종료 — 머신 유지", tone: "idle" } : said;
 }
 
 export function createHeader({
@@ -43,8 +44,9 @@ export function createHeader({
 
   return {
     setState(state) {
-      phase.dataset.tone = PHASES[state.phase]?.tone ?? "idle";
-      phaseText.textContent = phaseLabel(state);
+      const { text, tone } = badgeOf(state);
+      phase.dataset.tone = tone;
+      phaseText.textContent = text;
       boot.hidden = !state.booted || BETWEEN.has(state.phase);
     },
     setLink(tone, text) {

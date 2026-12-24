@@ -2,7 +2,7 @@
    place. Structure (addresses, sizes, interrupts, CPU count) arrives in
    `topo.board`, and what is not observed says so rather than being guessed. */
 
-import { accentOf, clear, el, enumName, stamp, vmAccent } from "./format.mjs";
+import { clear, el, enumName, stamp, vmAccent, wear } from "./format.mjs";
 import { load, save } from "./primitives/stored.mjs";
 import { observationOf } from "./world.mjs";
 
@@ -69,9 +69,7 @@ function put(node, text) {
   if (node.textContent !== next) node.textContent = next;
 }
 
-function evidence(kind, label) {
-  return el("span", `src ${kind}`, label);
-}
+const evidence = (label) => el("span", "src", label);
 
 export function createBoard({ view, board, bands, wires, split, foldButton, onFocus, onTour }) {
   const latest = new Map(); // topic -> value
@@ -101,7 +99,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
      and a reader cannot tell them apart from the number alone. */
   const sampled = (topic) => {
     const said = observationOf(topic);
-    const badge = evidence("s", said?.rate ? `S ${said.rate}Hz` : "S");
+    const badge = evidence(said?.rate ? `S ${said.rate}Hz` : "S");
     if (said?.asserted) {
       badge.classList.add("held");
       badge.title = "a demo checks this reading";
@@ -296,15 +294,17 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
          legible where it passes over a block. */
       stroke(casing, "var(--bg)", false);
       const line = document.createElementNS(NS, "path");
-      stroke(line, "var(--hyp)", true);
+      stroke(line, "var(--vmc)", true);
       const tip = document.createElementNS(NS, "title");
       line.append(tip);
       const dots = [0, 1].map(() => {
         const dot = document.createElementNS(NS, "circle");
         dot.setAttribute("r", "2.4");
-        dot.setAttribute("fill", "var(--hyp)");
+        dot.setAttribute("fill", "var(--vmc)");
         return dot;
       });
+      /* Where a guest's vCPU lives is that guest's own fact. */
+      for (const node of [line, ...dots]) node.setAttribute("class", vmAccent(vmOfSlot(link.slot)));
       Object.assign(link, { casing, line, tip, dots, nodes: [casing, line, ...dots] });
       wires.append(...link.nodes);
     }
@@ -411,10 +411,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
       const line = document.createElementNS(NS, "path");
       line.setAttribute("class", `edge ${spec.grade}`);
       line.setAttribute("fill", "none");
-      /* The colour of the badge whose rows explain it, so a reader
-         crossing between board and log follows one colour. An edge with
-         no badge takes the board's own line colour. */
-      if (spec.badges?.length) line.style.setProperty("--ec", accentOf(spec.badges[0]));
+      line.dataset.layer = spec.layer;
       const tip = document.createElementNS(NS, "title");
       line.append(tip);
       wires.append(line);
@@ -614,12 +611,14 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
      layer — every guest traps — points at the band rather than at eight
      rows, because eight lines saying the same thing hide the one thing
      they have in common. */
-  function layer(title, caption, className) {
+  function layer(title, caption, className = "") {
     const label = el("div", "layer-label", title);
     label.append(el("small", "", caption));
-    const band = el("div", `band${className ? ` ${className}` : ""}`);
+    const band = el("div", `band ${className}`);
+    const id = title.toLowerCase();
+    label.dataset.layer = band.dataset.layer = id;
     bands.append(label, band);
-    anchor(`band:${title.toLowerCase()}`, band);
+    anchor(`band:${id}`, band);
     return band;
   }
 
@@ -780,7 +779,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
   }
 
   function buildHypervisor() {
-    const band = layer("EL2", "HYPERVISOR", "hyp-layer");
+    const band = layer("EL2", "HYPERVISOR");
     live.hypBand = band;
     live.chips = {
       trap: chip(band, "trap", "trap_router"),
@@ -797,7 +796,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
   }
 
   function buildCores() {
-    const band = layer("PE", "PHYSICAL", "pe-layer");
+    const band = layer("PE", "PHYSICAL");
     const span = cpuCount() <= 2 ? "c6" : "c3";
     live.cores = [];
     for (let cpu = 0; cpu < cpuCount(); cpu += 1) {
@@ -830,7 +829,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
 
   function buildInterconnect() {
     const blocks = (topology?.board?.blocks || []).filter((block) => block.layer === "ic");
-    const band = layer("IC", "INTERRUPT", "");
+    const band = layer("IC", "INTERRUPT");
     const span = blocks.length <= 3 ? "c4" : "c3";
     for (const block of blocks) {
       const node = staticBlock(band, block, span);
@@ -839,7 +838,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
         body.append(
           document.createTextNode(`SID ${block.sid_bits ?? "?"}b · SPI ${(block.intids || []).join(" ")}`),
         );
-        node.querySelector(".bh").append(evidence("con", "콘솔"));
+        node.querySelector(".bh").append(evidence("콘솔"));
       } else if (block.cpu !== undefined) {
         body.textContent = `pCPU${block.cpu} 프레임`;
       } else {
@@ -851,7 +850,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
 
   function buildDevices() {
     const blocks = (topology?.board?.blocks || []).filter((block) => block.layer === "dev");
-    const band = layer("DEV", "DEVICE", "");
+    const band = layer("DEV", "DEVICE");
     const span = blocks.length <= 3 ? "c4" : "c3";
     live.devices = [];
     for (const block of blocks) {
@@ -1044,6 +1043,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
       const cpu = cpus[index];
       const current = present(resident[index]) ? Number(resident[index]) : null;
       entry.route.classList.toggle("idle", current === null);
+      wear(entry.route, current === null ? null : vmOfSlot(current));
       put(entry.who, current === null ? "—" : `vm${vmOfSlot(current)}.s${current}`);
       put(
         entry.state,
@@ -1240,6 +1240,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, onFo
     (live.cores || []).forEach((entry, index) => {
       const cpu = cpus[index] || {};
       const resident = [...where.entries()].find(([, at]) => at === index);
+      wear(entry.home, resident ? vmOfSlot(resident[0]) : null);
       put(entry.home, resident ? `vm${vmOfSlot(resident[0])}.s${resident[0]}` : "없음");
       put(
         entry.rest,

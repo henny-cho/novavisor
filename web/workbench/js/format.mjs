@@ -173,39 +173,21 @@ export function clear(node) {
   while (node.firstChild) node.removeChild(node.firstChild);
 }
 
-/* Accents a subsystem name can be given. Severity keeps its own colours,
-   so the crit red is deliberately absent from this rotation. */
-const ACCENTS = [
-  "var(--hyp)",
-  "var(--warn)",
-  "var(--violet)",
-  "var(--good)",
-  "var(--vm0)",
-  "var(--vm1)",
-  "var(--vm2)",
-  "var(--vm3)",
-];
-
-/* One accent per name, shared because the event log and the board must
-   agree: an edge is drawn in the colour of the badge whose rows explain
-   it, and a reader crossing between the two follows one colour, not two. */
-export const accentOf = (name) => ACCENTS[paletteIndex(name, ACCENTS.length)];
-
 /* Accent class for a VM slot. The classes cycle v0..v3, one per --vm
    token in the palette, so the count is stated here beside the palette
    and derived from it nowhere else. */
 const VM_SLOTS = 4;
 export const vmAccent = (slot) => `v${slot % VM_SLOTS}`;
 
-/* Stable string → index into a small palette (FNV-1a). Chip colours are
-   derived, never mapped by name, so a vocabulary change needs no UI edit. */
-function paletteIndex(name, size) {
-  if (!size) return 0;
-  let hash = 0x811c9dc5;
-  const text = String(name);
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash % size;
+/* Dress a node in one guest's accent, or in none: what it shows can move from guest to guest. */
+export function wear(node, slot) {
+  for (let index = 0; index < VM_SLOTS; index += 1) node.classList.remove(`v${index}`);
+  if (slot !== null) node.classList.add(vmAccent(slot));
+}
+
+/* `share` of the way from one `#rrggbb` to another, for a canvas that repaints too often to parse a mix. */
+export function blend(from, to, share) {
+  const part = (hex, at) => parseInt(hex.slice(at, at + 2), 16);
+  const mixed = [1, 3, 5].map((at) => Math.round(part(from, at) + (part(to, at) - part(from, at)) * share));
+  return `#${mixed.map((value) => value.toString(16).padStart(2, "0")).join("")}`;
 }
