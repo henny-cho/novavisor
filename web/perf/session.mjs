@@ -136,10 +136,11 @@ export const tick = (topics) => {
   return topics.map((topic) => snapshot(topic, values[topic]));
 };
 
-/* A drain: what the rings held, and the window the strip then asks for.
-   `cols` are the columns the bridge packs, relative to the window. */
-export function traceDrain(records, from = 1000) {
-  const span = { from, to: from + records * 40, n: records, freq_hz: 1_000_000, full: false };
+/* A drain: what the rings held, one record in `every` microseconds, and the window the strip then asks for.
+   `cols` are the columns the bridge packs, relative to the window; one record in ten is a vCPU's residency. */
+export function traceDrain(records, every = 40) {
+  const from = 1000;
+  const span = { from, to: from + records * every - 1, n: records, freq_hz: 1_000_000, full: false };
   return {
     summary: frame("trace", {
       span, edges: { inject: 12, sw: 40 },
@@ -151,11 +152,11 @@ export function traceDrain(records, from = 1000) {
       span,
       window: { from, to: span.to, freq_hz: 1_000_000 },
       cols: {
-        ts: Array.from({ length: records }, (_, i) => i * 40),
-        code: Array.from({ length: records }, (_, i) => [1, 2, 3][i % 3]),
+        ts: Array.from({ length: records }, (_, i) => i * every),
+        code: Array.from({ length: records }, (_, i) => (i % 10 ? [1, 2, 3][i % 3] : 7)),
         cpu: Array.from({ length: records }, (_, i) => i % 2),
         a: Array.from({ length: records }, () => 33),
-        b: Array.from({ length: records }, () => 0),
+        b: Array.from({ length: records }, (_, i) => (i % 10 ? 0 : from + Math.max(0, i - 10) * every)),
         c: Array.from({ length: records }, () => 0),
       },
     }, "snapshot"),

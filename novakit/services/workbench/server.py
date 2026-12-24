@@ -547,7 +547,10 @@ class Bridge:
         )
 
     async def _answer_window(self, request: Request) -> None:
-        """Answer a history window request at the caller's column count, `buckets` (1..`MAX_BUCKETS`)."""
+        """Answer a history window: its records up to `limit`, else their density in `buckets` columns.
+
+        `limit` is `buckets` unless said: more records than columns to draw them in is a density.
+        """
         data = request.data
         if str(data.get("op", "")) != "window":
             raise QueryRejected(f"unknown op {data.get('op')!r}")
@@ -556,13 +559,14 @@ class Bridge:
             first = int(data.get("from", span.first))
             last = int(data.get("to", span.last))
             buckets = int(data.get("buckets", DEFAULT_BUCKETS))
+            limit = int(data.get("limit", buckets))
         except (TypeError, ValueError):
             raise QueryRejected("window bounds must be integers") from None
-        if not 1 <= buckets <= MAX_BUCKETS:
-            # Refused rather than clamped: the response array is as long
-            # as this number, and a caller that asked for a million
-            # columns has misunderstood something worth telling it about.
-            raise QueryRejected(f"buckets must be 1..{MAX_BUCKETS}")
+        for name, size in (("buckets", buckets), ("limit", limit)):
+            if not 1 <= size <= MAX_BUCKETS:
+                # Refused rather than clamped: the response arrays are as long as these numbers, and a
+                # caller that asked for a million has misunderstood something worth telling it about.
+                raise QueryRejected(f"{name} must be 1..{MAX_BUCKETS}")
         if last < first:
             raise QueryRejected("window ends before it starts")
         wanted = {str(name) for name in data.get("events", [])}
@@ -577,6 +581,7 @@ class Bridge:
             first,
             last,
             buckets,
+            limit,
             wanted,
         )
         self._publish_reply(request, Topic.TRACE, answer, Src.TRACE)
@@ -617,14 +622,12 @@ def _window_payload(
     first: int,
     last: int,
     buckets: int,
+    limit: int,
     wanted: set[str],
 ) -> dict:
-    """Turn copied records into a window answer: the records as `cols` when they fit in `buckets`, else a
-    per-event density `hist` over the whole window.
-
-    More records than columns is a density by definition, so there is no separate cap.
-    """
-    count, hist, cols = trace.window(packed, first, last, buckets, wanted)
+    """Turn copied records into a window answer: the records as `cols` when there are at most `limit`, else a
+    per-event density `hist` over the whole window."""
+    count, hist, cols = trace.window(packed, first, last, buckets, limit, wanted)
     payload = {
         # `freq_hz` is the history's, not the reader's that filled it:
         # a replay has no reader.

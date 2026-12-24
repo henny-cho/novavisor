@@ -345,7 +345,8 @@ export function createSession({ views, ask }) {
     header.noteLoss(data.dropped);
   }
 
-  function onFrame(frame) {
+  /* `asked` is the question this frame ends, where it ends one. */
+  function onFrame(frame, asked) {
     /* The opening topology is newer than the frames behind it, so the
        clock follows the highest stamp rather than the last. */
     if (Number(frame.ts) > latestTs) {
@@ -373,13 +374,14 @@ export function createSession({ views, ask }) {
         break;
       case "trace":
         /* A snapshot answers a window this page asked for. */
-        if (frame.kind === "snapshot") timeline.apply(data);
+        if (frame.kind === "snapshot") timeline.apply(data, asked);
         else onTraced(frame.ts, data);
         break;
       case "probe":
         memory.answer(data);
         break;
       case "life":
+        if (asked) timeline.refused(asked);
         if (data.phase !== undefined) onPhase(frame.ts, data);
         else onEvent(frame.ts, data);
         break;

@@ -55,7 +55,11 @@ function harness() {
       (this.listeners[type] ??= []).push(fn);
     }
 
-    send() {}
+    /* The strip's questions, so that a window is answered to the one that asked for it. */
+    send(payload) {
+      const { topic, request_id } = JSON.parse(payload);
+      if (topic === "trace") window.__asked = request_id;
+    }
 
     close() {}
   }
@@ -76,6 +80,47 @@ function harness() {
     }
     const text = JSON.stringify(frames);
     for (const fn of window.__socket.listeners.message) fn({ data: text });
+  };
+
+  /* What drawing costs, which happens in the frame and not in the batch that asked for it. */
+  const nextFrame = window.requestAnimationFrame.bind(window);
+  window.__drawn = 0;
+  window.requestAnimationFrame = (draw) => nextFrame((at) => {
+    const started = performance.now();
+    draw(at);
+    window.__drawn += performance.now() - started;
+  });
+
+  /* A strip following drain after drain: `held` of them to fill what it shows, then the ones measured. It asks
+     by its own timer, so every answer waits for its question. */
+  window.__follow = async ({ summary, window: answer }, held, samples) => {
+    const { from: first, to } = answer.data.window;
+    const width = to - first + 1;
+    const script = [];
+    const render = [];
+    for (let round = 0; round < held + samples; round += 1) {
+      const from = first + round * width;
+      const span = { ...summary.data.span, to: from + width - 1 };
+      summary.data.span = span;
+      window.__asked = null;
+      window.__feed([summary]);
+      while (!window.__asked) await new Promise((ok) => setTimeout(ok, 5));
+      Object.assign(answer, { reply_to: window.__asked });
+      Object.assign(answer.data, { span, window: { ...answer.data.window, from, to: span.to } });
+      if (round) answer.data.cols.b = answer.data.cols.b.map((since) => since && since + width);
+      window.__drawn = 0;
+      const started = performance.now();
+      window.__feed([answer]);
+      const fed = performance.now();
+      void document.body.offsetHeight;
+      const laid = performance.now() - fed;
+      await new Promise((ok) => nextFrame(() => setTimeout(ok, 0)));
+      if (round < held) continue;
+      script.push(fed - started);
+      render.push(laid + window.__drawn);
+    }
+    const median = (values) => values.sort((a, b) => a - b)[values.length >> 1];
+    return { script: median(script), render: median(render) };
   };
 
   /* The browser's own view of main-thread blocking, so a scenario that
@@ -133,9 +178,6 @@ function scenarios() {
     { name: "snapshot-all", rate: 2,
       what: "every observed topic in one tick, as a stop publishes them",
       batches: [wire.tick(wire.topics())] },
-    { name: "trace-drain", rate: 4,
-      what: "a drain summary and the 2048-record window the strip asks for",
-      batches: [[drain.summary, drain.window]] },
     { name: "busy-window", rate: 20,
       what: "one flush of a running machine: output, events, readings and a drain together",
       batches: [flush] },
@@ -146,13 +188,11 @@ function scenarios() {
   ];
 }
 
-/* A session that has been running a while: the board built, the strip
-   holding records, and both logs filled past their caps on purpose, so every
+/* A session that has been running a while: the board built and both logs filled past their caps on purpose, so every
    scenario measures the steady state rather than whatever ran before it. */
 const OVER_CAP = 8000;
 
 function session() {
-  const drain = wire.traceDrain(2048);
   return [
     wire.topology(),
     wire.life({ phase: "running", run_id: 1, demo: "07-shm" }),
@@ -160,8 +200,7 @@ function session() {
     ...wire.consoleLines(OVER_CAP),
     ...wire.events(OVER_CAP),
     ...Object.entries(wire.readings()).map(([topic, value]) => wire.snapshot(topic, value)),
-    drain.summary,
-    drain.window,
+    wire.traceDrain(2048).summary,
   ];
 }
 
@@ -274,6 +313,23 @@ async function main() {
     samples: walking.length,
     result: walking[walking.length >> 1],
   }));
+
+  /* The strip on a page of its own, at the most records a second a demo has been seen to make. */
+  const strip = await open();
+  await strip.evaluate((frames) => window.__feed(frames), first);
+  await quiet(strip);
+  measured.push(report({
+    name: "trace-follow",
+    what: "a quarter second at 20 000 records a second, answered and drawn with the five seconds before it",
+    rate: 4,
+    samples,
+    result: await strip.evaluate(
+      ({ drain, held, samples: n }) => window.__follow(drain, held, n),
+      { drain: wire.traceDrain(5000, 50), held: 20, samples },
+    ),
+    long: await strip.evaluate(() => window.__long),
+  }));
+  await strip.close();
 
   const page = await open();
   await page.evaluate((frames) => window.__feed(frames), session());

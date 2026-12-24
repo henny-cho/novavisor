@@ -23,14 +23,20 @@ const CATALOGUE = [
    in a 200px strip, and 704px of plot after the caption gutter. */
 const BOX = { left: 0, top: 0, width: 800, height: 200 };
 
-function harness() {
+/* `t` has its timers faked: the strip asks by a timer and is answered at once. */
+function harness(t) {
   installDom();
   const strip = element("div");
+  const foldButton = element("button");
   const canvas = element("canvas");
   canvas.rect = BOX;
   const pen = canvas.getContext("2d");
   const drawn = new Set(); /* every colour a mark was filled in */
-  pen.fillRect = () => drawn.add(pen.fillStyle);
+  const inked = []; /* and where, in order */
+  pen.fillRect = (x) => {
+    drawn.add(pen.fillStyle);
+    inked.push({ x, colour: pen.fillStyle });
+  };
   canvas.getContext = () => pen;
   const followButton = element("button");
   const playButton = element("button");
@@ -39,7 +45,7 @@ function harness() {
   const timeline = createTimeline({
     strip,
     canvas,
-    foldButton: element("button"),
+    foldButton,
     followButton,
     playButton,
     prevButton: element("button"),
@@ -49,8 +55,25 @@ function harness() {
   });
   timeline.setCatalogue(CATALOGUE);
   const key = (name) => fire(canvas, "keydown", gesture({ key: name }));
+  /* The strip's last question, answered as the bridge would: with these records, or with a density. */
+  const answer = (said, question = asked.at(-1)) => {
+    const { from, to } = question;
+    timeline.apply({
+      window: { from, to, freq_hz: FREQ },
+      ...(Array.isArray(said) ? { cols: columns(said, from) } : { hist: said }),
+    }, question);
+  };
+  const drains = (from, to) => {
+    timeline.note({ span: { from, to, n: 4, freq_hz: FREQ } });
+    t.mock.timers.tick(250);
+  };
   return {
-    timeline, asked, chosen, drawn, canvas, strip, followButton, key,
+    timeline, asked, chosen, drawn, inked, canvas, strip, foldButton, followButton, key, answer, drains,
+    /* What a running machine leaves on a following strip: a drain, the question it raises, its answer. */
+    fill: (records, { from = records[0].ts, to = records.at(-1).ts } = {}) => {
+      drains(from, to);
+      answer(records);
+    },
     playing: () => playButton.getAttribute("aria-pressed") === "true",
     press: () => fire(playButton, "click"),
     /* On the mark at `index`, the walk there forgotten. */
@@ -62,8 +85,9 @@ function harness() {
   };
 }
 
-const columns = (records) => ({
-  ts: records.map((record) => record.ts),
+/* The columns the bridge packs, relative to the window asked for. */
+const columns = (records, from) => ({
+  ts: records.map((record) => record.ts - from),
   code: records.map((record) => record.code),
   cpu: records.map((record) => record.cpu ?? 0),
   a: records.map(() => 0),
@@ -71,20 +95,13 @@ const columns = (records) => ({
   c: records.map(() => 0),
 });
 
-/* A window answer of the kind the bridge sends unasked while following:
-   records, relative to the window's own start. */
-const answer = (from, records, to = from + 100_000) => ({
-  window: { from, to, freq_hz: FREQ },
-  cols: columns(records),
-});
-
-/* Four records 1000, 1100, 1300, 1700 — alternating lanes, so which one
-   a move landed on is readable from its id alone. */
+/* Alternating lanes, so which one a move landed on is readable from its
+   id alone. */
 const FOUR = [
-  { ts: 0, code: 1 },
-  { ts: 100, code: 2 },
-  { ts: 300, code: 1 },
-  { ts: 700, code: 2 },
+  { ts: 1000, code: 1 },
+  { ts: 1100, code: 2 },
+  { ts: 1300, code: 1 },
+  { ts: 1700, code: 2 },
 ];
 
 const fake = (t) => t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -92,13 +109,19 @@ const fake = (t) => t.mock.timers.enable({ apis: ["setTimeout"] });
 /* Where a record was drawn, from the same geometry the paint uses. */
 const xOf = (ts, window_) => 96 + ((ts - window_.from) / (window_.to - window_.from)) * 704;
 
+/* The page's colours, told apart. */
+const TOKENS = { "--el2": "#0000ff", "--ic": "#00ff00", "--act": "#ff8000", "--ink": "#ffffff" };
+const paint = () => {
+  globalThis.getComputedStyle = () => ({ getPropertyValue: (name) => TOKENS[name] ?? "" });
+};
+
 describe("timeline colours", () => {
-  it("draws a lane in its layer's colour, and a further core's marks nearer the ink", () => {
-    const tokens = { "--el2": "#0000ff", "--ic": "#00ff00", "--act": "#ff8000", "--ink": "#ffffff" };
-    const { timeline, drawn, pick } = harness();
-    globalThis.getComputedStyle = () => ({ getPropertyValue: (name) => tokens[name] ?? "" });
+  it("draws a lane in its layer's colour, and a further core's marks nearer the ink", (t) => {
+    fake(t);
+    const { timeline, drawn, pick, fill } = harness(t);
+    paint();
     timeline.setBoard({ cpus: 2 });
-    timeline.apply(answer(1000, [{ ts: 0, code: 1 }, { ts: 300, code: 1, cpu: 1 }, { ts: 700, code: 2 }]));
+    fill([{ ts: 1000, code: 1 }, { ts: 1300, code: 1, cpu: 1 }, { ts: 1700, code: 2 }]);
 
     const marks = ["#0000ff", blend("#0000ff", "#ffffff", 0.3), "#00ff00"];
     assert.deepEqual(marks.filter((colour) => !drawn.has(colour)), []);
@@ -108,11 +131,64 @@ describe("timeline colours", () => {
   });
 });
 
+describe("timeline bands", () => {
+  it("draws a long stretch that ends beside a short one, and none twice in one pixel", (t) => {
+    fake(t);
+    const { timeline, asked, drains, inked } = harness(t);
+    timeline.setCatalogue([{ id: "held", code: 1, layer: "el2", fields: ["", "since"], span: "ts" }]);
+    drains(1000, 3_000_000);
+    const { from, to } = asked.at(-1);
+    const ends = [2_000_000, 2_000_100, 2_000_200, 2_000_300];
+    const since = [1_999_900, 2_000_000, 2_000_100, 1_000_000];
+    inked.length = 0;
+    timeline.apply({
+      window: { from, to, freq_hz: FREQ },
+      cols: {
+        ts: ends.map((ts) => ts - from), code: [1, 1, 1, 1], cpu: [0, 0, 0, 0],
+        a: [0, 0, 0, 0], b: since, c: [0, 0, 0, 0],
+      },
+    }, asked.at(-1));
+    const bands = inked.filter(({ colour }) => typeof colour !== "string").map(({ x }) => Math.round(x));
+    assert.deepEqual(bands, [2_000_000, 1_000_000].map((ts) => Math.round(xOf(ts, { from, to }))));
+  });
+});
+
+describe("timeline density", () => {
+  it("is drawn where it was counted, beside the marks that were listed", (t) => {
+    fake(t);
+    const { answer, drains, fill, inked } = harness(t);
+    paint();
+    fill([{ ts: 1000, code: 2 }, { ts: 2000, code: 2 }]);
+    drains(1000, 3000);
+    inked.length = 0;
+    answer({ bind: [0, 7] });
+
+    /* The second half of what came after 2000, out of a window that runs from 1000 to 3000. */
+    const at = inked.filter(({ colour }) => colour === "#0000ff").map(({ x }) => x);
+    assert.deepEqual(at.map((x) => Math.round((x - 96) / 7.04)), [75]);
+  });
+
+  it("is no core's, whichever core's mark was there before", (t) => {
+    fake(t);
+    const { timeline, answer, canvas, fill, inked } = harness(t);
+    paint();
+    timeline.setBoard({ cpus: 2 });
+    fill([{ ts: 1000, code: 1, cpu: 1 }, { ts: 2000, code: 1, cpu: 1 }]);
+    fire(canvas, "dblclick");
+    inked.length = 0;
+    answer({ bind: [1] });
+    assert.deepEqual(
+      inked.map(({ colour }) => colour).filter((colour) => colour !== "#888888"),
+      ["#0000ff"],
+    );
+  });
+});
+
 describe("timeline cursor", () => {
   it("announces the chain a selection sits in, not just the mark", (t) => {
     fake(t);
-    const { timeline, chosen, pick } = harness();
-    timeline.apply(answer(1000, FOUR));
+    const { chosen, pick, fill } = harness(t);
+    fill(FOUR);
 
     pick(2);
     const choice = chosen.at(-1);
@@ -129,8 +205,8 @@ describe("timeline cursor", () => {
 
   it("carries what the catalogue says about the mark, halting included", (t) => {
     fake(t);
-    const { timeline, chosen, pick } = harness();
-    timeline.apply(answer(1000, [{ ts: 0, code: 1 }, { ts: 100, code: 3 }]));
+    const { chosen, pick, fill } = harness(t);
+    fill([{ ts: 1000, code: 1 }, { ts: 1100, code: 3 }]);
 
     /* A lane with no firmware symbol cannot be a stop, since arming one clears
        every breakpoint; the catalogue says which, and the mark carries it. */
@@ -142,8 +218,8 @@ describe("timeline cursor", () => {
 
   it("has no gap to report at the first mark", (t) => {
     fake(t);
-    const { timeline, chosen, pick } = harness();
-    timeline.apply(answer(1000, FOUR));
+    const { chosen, pick, fill } = harness(t);
+    fill(FOUR);
 
     pick(0);
     assert.equal(chosen.at(-1).dt, null);
@@ -151,15 +227,19 @@ describe("timeline cursor", () => {
 
   it("steps from the record it is on, not from where that record was", (t) => {
     fake(t);
-    const { timeline, chosen, key, pick } = harness();
-    timeline.apply(answer(1000, FOUR));
-    pick(1); /* the record at 1100 */
+    const { chosen, key, canvas, fill, answer, drains } = harness(t);
+    fill(FOUR);
+    drains(1000, 5_001_100);
+    /* A click picks without stopping the strip: the second mark, at 1100. */
+    const on = { clientX: xOf(1100, { from: 1000, to: 1700 }), clientY: 30, pointerId: 1 };
+    fire(canvas, "pointerdown", on);
+    fire(canvas, "pointerup", on);
     assert.equal(chosen.at(-1).index, 1);
 
     /* A record five seconds on slides the live window past the oldest
        mark, so the same selection is now first rather than second. An
        index kept across that would name the record after the wrong one. */
-    timeline.apply(answer(5_001_100, [{ ts: 0, code: 1 }]));
+    answer([{ ts: 5_001_100, code: 1 }]);
 
     key("ArrowRight");
     const choice = chosen.at(-1);
@@ -171,8 +251,8 @@ describe("timeline cursor", () => {
 
   it("walks back and forth through the same announcement", (t) => {
     fake(t);
-    const { timeline, chosen, key } = harness();
-    timeline.apply(answer(1000, FOUR));
+    const { chosen, key, fill } = harness(t);
+    fill(FOUR);
 
     key("ArrowRight"); /* nothing picked yet: start at the front */
     assert.equal(chosen.at(-1).index, 0);
@@ -187,8 +267,8 @@ describe("timeline cursor", () => {
 
   it("prints the real gap however fast it is being replayed", (t) => {
     fake(t);
-    const { timeline, chosen, playing, press, pick } = harness();
-    timeline.apply(answer(1000, FOUR));
+    const { chosen, playing, press, pick, fill } = harness(t);
+    fill(FOUR);
     pick(0);
 
     press();
@@ -212,15 +292,13 @@ describe("timeline cursor", () => {
 
   it("compresses an idle stretch without compressing what it says", (t) => {
     fake(t);
-    const { timeline, chosen, press, pick } = harness();
+    const { chosen, press, pick, fill } = harness(t);
     /* Two seconds of nothing between the second and third records. */
-    timeline.apply(
-      answer(1000, [
-        { ts: 0, code: 1 },
-        { ts: 100, code: 2 },
-        { ts: 2_000_100, code: 1 },
-      ]),
-    );
+    fill([
+      { ts: 1000, code: 1 },
+      { ts: 1100, code: 2 },
+      { ts: 2_001_100, code: 1 },
+    ]);
     pick(0);
     press();
     t.mock.timers.tick(90);
@@ -236,8 +314,8 @@ describe("timeline cursor", () => {
 
   it("stops playing where it is asked to", (t) => {
     fake(t);
-    const { timeline, chosen, playing, press, pick } = harness();
-    timeline.apply(answer(1000, FOUR));
+    const { chosen, playing, press, pick, fill } = harness(t);
+    fill(FOUR);
     pick(0);
     press();
 
@@ -250,8 +328,8 @@ describe("timeline cursor", () => {
 
   it("drops a selection that a new machine's records cannot mean", (t) => {
     fake(t);
-    const { timeline, chosen, key, playing, press, pick } = harness();
-    timeline.apply(answer(1000, FOUR));
+    const { timeline, chosen, key, playing, press, pick, fill } = harness(t);
+    fill(FOUR);
     pick(1);
     press();
 
@@ -260,33 +338,140 @@ describe("timeline cursor", () => {
 
     /* The same timestamps arrive again. A kept cursor would recognise
        one of them and step to the third; a dropped one starts over. */
-    timeline.apply(answer(1000, FOUR));
+    fill(FOUR);
     key("ArrowRight");
     assert.equal(chosen.at(-1).index, 0);
   });
 });
 
 describe("timeline following", () => {
+  const marks = (kit) => {
+    kit.key("Home");
+    const seen = [kit.chosen.at(-1).record.ts];
+    while (kit.chosen.at(-1).index < kit.chosen.at(-1).total - 1) {
+      kit.key("ArrowRight");
+      seen.push(kit.chosen.at(-1).record.ts);
+    }
+    return seen;
+  };
+
   it("asks only for what has arrived since the last answer", (t) => {
     fake(t);
-    const { timeline, asked } = harness();
+    const { timeline, asked, answer, drains } = harness(t);
     timeline.setLimits({ buckets: 1024 });
 
-    timeline.note({ span: { from: 0, to: 4000, n: 12, freq_hz: FREQ } });
-    t.mock.timers.tick(250);
-    /* Holding nothing, it asks from the present rather than for the
-       whole run — which would come back as density every time. */
-    assert.deepEqual(asked.at(-1), { op: "window", from: 4000, to: 4000, buckets: 1024 });
+    /* At first for what the strip shows of the past, and no more columns than it draws them in. */
+    drains(0, 9_000_000);
+    assert.deepEqual(asked.at(-1), { op: "window", from: 4_000_000, to: 9_000_000, buckets: 704, limit: 1024 });
 
-    timeline.apply(answer(1000, FOUR));
-    timeline.note({ span: { from: 0, to: 9000, n: 20, freq_hz: FREQ } });
+    answer([{ ts: 8_000_000, code: 1 }]);
+    drains(0, 9_250_000);
+    assert.deepEqual(asked.at(-1), { op: "window", from: 9_000_001, to: 9_250_000, buckets: 36, limit: 1024 });
+  });
+
+  it("moves on through a stretch too busy to list, and keeps what lies either side", (t) => {
+    fake(t);
+    const kit = harness(t);
+    const { asked, chosen, answer, drains, pick } = kit;
+    kit.fill(FOUR);
+    drains(1000, 2000);
+    answer({ bind: [9000, 9000] });
+
+    drains(1000, 3000);
+    assert.equal(asked.at(-1).from, 2001, "a density did not count as an answer");
+    answer([{ ts: 2500, code: 1 }]);
+
+    /* What was only counted lies between the last two marks, so neither is the other's neighbour. */
+    pick(3);
+    assert.equal(chosen.at(-1).next, null);
+    pick(4);
+    assert.deepEqual([chosen.at(-1).record.ts, chosen.at(-1).dt], [2500, null]);
+    assert.deepEqual(marks(kit), [1000, 1100, 1300, 1700, 2500]);
+  });
+
+  it("asks one question at a time, and again when it was refused", (t) => {
+    fake(t);
+    const { timeline, asked, drains } = harness(t);
+    drains(1000, 2000);
+    drains(1000, 3000);
+    assert.equal(asked.length, 1);
+
+    timeline.refused(asked[0]);
     t.mock.timers.tick(250);
-    assert.deepEqual(asked.at(-1), { op: "window", from: 1701, to: 9000, buckets: 1024 });
+    assert.deepEqual([asked.length, asked[1].from, asked[1].to], [2, 1000, 3000]);
+  });
+
+  it("comes back from an old window to the present, not to the way there", (t) => {
+    fake(t);
+    const { asked, answer, drains, fill, canvas, followButton } = harness(t);
+    fill(FOUR);
+    fire(canvas, "dblclick");
+    answer(FOUR);
+    drains(1000, 60_000_000);
+    assert.equal(asked.length, 2, "a strip that does not follow asked for the tail");
+
+    fire(followButton, "click");
+    t.mock.timers.tick(250);
+    assert.deepEqual([asked.at(-1).from, asked.at(-1).to], [55_000_000, 60_000_000]);
+  });
+
+  it("takes only the answer to its own question, however alike the two read", (t) => {
+    fake(t);
+    const kit = harness(t);
+    const { timeline, asked, chosen, key, answer, drains, followButton } = kit;
+    drains(1000, 9000);
+    timeline.tour(["bind"]);
+    fire(followButton, "click");
+    t.mock.timers.tick(250);
+    const [tail, tour, again] = asked;
+    assert.deepEqual([tour.from, tour.to], [again.from, again.to]);
+
+    answer([{ ts: 1000, code: 1 }], tour);
+    key("Home");
+    assert.equal(chosen.at(-1).kind, "none", "a filtered answer was taken for the present");
+    fire(followButton, "click");
+
+    timeline.newRun();
+    answer(FOUR, tail);
+    key("Home");
+    assert.equal(chosen.at(-1).kind, "none", "the last run's answer was taken for this one's");
+  });
+
+  it("keeps a stopped strip as it was while the bridge forgets", (t) => {
+    fake(t);
+    const kit = harness(t);
+    kit.fill(FOUR);
+    kit.drains(1000, 4_000_000);
+    fire(kit.followButton, "click");
+    kit.answer([{ ts: 4_000_000, code: 1 }]);
+    kit.drains(50_000_000, 60_000_000);
+    assert.deepEqual(marks(kit), [1000, 1100, 1300, 1700]);
+  });
+
+  it("shows what it holds of a chosen window until the answer comes", (t) => {
+    fake(t);
+    const kit = harness(t);
+    kit.fill(FOUR);
+    fire(kit.canvas, "dblclick");
+    assert.deepEqual(marks(kit), [1000, 1100, 1300, 1700]);
+    kit.answer([{ ts: 1200, code: 1 }]);
+    assert.deepEqual(marks(kit), [1200]);
+  });
+
+  it("asks for nothing while folded, and for the present when opened", (t) => {
+    fake(t);
+    const { asked, drains, foldButton } = harness(t);
+    fire(foldButton, "click");
+    drains(1000, 9_000_000);
+    assert.equal(asked.length, 0);
+    fire(foldButton, "click");
+    t.mock.timers.tick(250);
+    assert.deepEqual([asked.at(-1).from, asked.at(-1).to], [4_000_000, 9_000_000]);
   });
 
   it("says on the strip which way it is pointed", (t) => {
     fake(t);
-    const { timeline, strip, followButton } = harness();
+    const { timeline, strip, followButton } = harness(t);
 
     fire(followButton, "click");
     assert.equal(strip.dataset.follow, "off");
@@ -301,8 +486,8 @@ describe("timeline following", () => {
 describe("timeline of a recording", () => {
   /* As a page meets one: the run is entered, the phase is told, and every
      summary the recording holds arrives at once. */
-  const opened = () => {
-    const kit = harness();
+  const opened = (t) => {
+    const kit = harness(t);
     kit.timeline.newRun();
     kit.timeline.setState({ phase: "replay" });
     for (const to of [2000, 9000]) kit.timeline.note({ span: { from: 1000, to, n: 4, freq_hz: FREQ } });
@@ -311,12 +496,12 @@ describe("timeline of a recording", () => {
 
   it("opens on all of it, once, with no present to follow", (t) => {
     fake(t);
-    const { timeline, asked, chosen, strip, followButton, key } = opened();
+    const { asked, answer, chosen, strip, followButton, key } = opened(t);
     t.mock.timers.tick(250);
     assert.deepEqual(asked, [{ op: "window", from: 1000, to: 9000, buckets: 4096 }]);
     assert.deepEqual([strip.dataset.follow, followButton.disabled], ["off", true]);
 
-    timeline.apply(answer(1000, FOUR, 9000));
+    answer(FOUR);
     key("End");
     assert.equal(chosen.at(-1).record.ts, 1700);
     key("Home");
@@ -327,7 +512,7 @@ describe("timeline of a recording", () => {
 
   it("opens on all of it even for a reader who was already at the keys", (t) => {
     fake(t);
-    const { asked, key } = opened();
+    const { asked, key } = opened(t);
     key("End");
     t.mock.timers.tick(250);
     assert.equal(asked.length, 1);
@@ -335,21 +520,21 @@ describe("timeline of a recording", () => {
 
   it("gives the present back to a machine that runs", (t) => {
     fake(t);
-    const { timeline, asked, followButton } = opened();
+    const { timeline, asked, followButton } = opened(t);
     t.mock.timers.tick(250);
     timeline.newRun();
     timeline.setState({ phase: "running" });
     timeline.note({ span: { from: 1000, to: 9000, n: 4, freq_hz: FREQ } });
     t.mock.timers.tick(250);
     assert.equal(followButton.disabled, false);
-    assert.deepEqual(asked.at(-1), { op: "window", from: 9000, to: 9000, buckets: 4096 });
+    assert.deepEqual(asked.at(-1), { op: "window", from: 1000, to: 9000, buckets: 2, limit: 4096 });
   });
 });
 
 describe("timeline tour", () => {
   it("is a filtered window walked by the one cursor", (t) => {
     fake(t);
-    const { timeline, asked, chosen, strip, playing } = harness();
+    const { timeline, asked, answer, chosen, strip, playing } = harness(t);
     timeline.note({ span: { from: 1000, to: 9000, n: 40, freq_hz: FREQ } });
 
     assert.equal(timeline.tour(["bind"]), true);
@@ -364,7 +549,7 @@ describe("timeline tour", () => {
 
     /* The answer starts the same cursor a click moves, and playing it
        is the walk — no second way to draw a record. */
-    timeline.apply(answer(1000, FOUR, 9000));
+    answer(FOUR);
     assert.equal(chosen.at(-1).kind, "mark");
     assert.equal(chosen.at(-1).index, 0);
     assert.equal(playing(), true);
@@ -375,31 +560,30 @@ describe("timeline tour", () => {
     const moves = {
       "a drag": () => {},
       "the present": ({ followButton }) => fire(followButton, "click"),
-      "a new run": ({ timeline }) => {
+      "a new run": ({ timeline, fill }) => {
         timeline.newRun();
-        timeline.note({ span: { from: 1000, to: 9000, n: 40, freq_hz: FREQ } });
-        timeline.apply(answer(1000, FOUR, 9000));
+        fill(FOUR);
       },
     };
     for (const [how, move] of Object.entries(moves)) {
-      const kit = harness();
-      const { timeline, asked, canvas, playing } = kit;
-      timeline.note({ span: { from: 1000, to: 9000, n: 40, freq_hz: FREQ } });
-      timeline.apply(answer(1000, FOUR, 9000));
+      const kit = harness(t);
+      const { timeline, asked, answer, canvas, fill, playing } = kit;
+      fill(FOUR);
       timeline.tour(["bind"]);
+      const walk = asked.at(-1);
       move(kit);
       fire(canvas, "pointerdown", { clientX: 200, clientY: 10, pointerId: 1 });
       fire(canvas, "pointerup", { clientX: 600, clientY: 10, pointerId: 1 });
-      const { from, to } = asked.at(-1);
       assert.equal(asked.at(-1).events, undefined, `${how}: the drag asked for nothing`);
-      timeline.apply(answer(from, FOUR, to));
+      answer(FOUR, walk);
+      answer(FOUR);
       assert.equal(playing(), false, how);
     }
   });
 
   it("refuses a tour of a run the bridge no longer holds", (t) => {
     fake(t);
-    const { timeline, asked } = harness();
+    const { timeline, asked } = harness(t);
     assert.equal(timeline.tour(["bind"]), false);
     assert.equal(asked.length, 0);
   });
@@ -408,8 +592,8 @@ describe("timeline tour", () => {
 describe("timeline pointer and keys", () => {
   it("selects the record under a click, and only in its own lane", (t) => {
     fake(t);
-    const { timeline, chosen, canvas } = harness();
-    timeline.apply(answer(1000, FOUR));
+    const { chosen, canvas, fill } = harness(t);
+    fill(FOUR);
     const window_ = { from: 1000, to: 1700 };
 
     /* Lane 0 is `bind`, in catalogue order, twenty pixels tall. */
@@ -424,10 +608,10 @@ describe("timeline pointer and keys", () => {
 
   it("takes the nearest mark in the lane pointed at, and none from empty space", (t) => {
     fake(t);
-    const { timeline, chosen, canvas } = harness();
+    const { chosen, canvas, fill } = harness(t);
     /* An `eoi` two ticks from a `bind`: near enough that a click aimed
        at the bind lane would land on it if the lane were not asked. */
-    timeline.apply(answer(1000, [{ ts: 0, code: 1 }, { ts: 2, code: 2 }, { ts: 400, code: 2 }]));
+    fill([{ ts: 1000, code: 1 }, { ts: 1002, code: 2 }, { ts: 1400, code: 2 }]);
     const window_ = { from: 1000, to: 1400 };
     const click = (ts, y) => {
       const at = { clientX: xOf(ts, window_), clientY: y, pointerId: 1 };
@@ -448,8 +632,8 @@ describe("timeline pointer and keys", () => {
 
   it("measures between two marks without moving the cursor", (t) => {
     fake(t);
-    const { timeline, chosen, canvas } = harness();
-    timeline.apply(answer(1000, FOUR));
+    const { chosen, canvas, fill } = harness(t);
+    fill(FOUR);
     const window_ = { from: 1000, to: 1700 };
     const first = { clientX: xOf(1300, window_), clientY: 10, pointerId: 1 };
     fire(canvas, "pointerdown", first);
@@ -468,8 +652,8 @@ describe("timeline pointer and keys", () => {
 
   it("steps on an arrow key, and stepping is not following", (t) => {
     fake(t);
-    const { timeline, chosen, strip, key, playing } = harness();
-    timeline.apply(answer(1000, FOUR));
+    const { chosen, strip, key, playing, fill } = harness(t);
+    fill(FOUR);
 
     key("ArrowRight");
     assert.equal(strip.dataset.follow, "off");

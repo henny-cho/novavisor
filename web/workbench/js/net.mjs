@@ -70,16 +70,23 @@ function createQueryBroker(transmit) {
     return issue(topic, slot, data);
   }
 
-  function terminal(frame) {
+  /* The topic and slot whose question this frame ends, by answering or by refusing it. */
+  function ended(frame) {
     const replyTo = frame?.reply_to;
-    if (typeof replyTo !== "string") return;
-    let entry = null;
+    if (typeof replyTo !== "string") return null;
     if (frame.topic !== "life") {
       const slot = slots.get(frame.topic);
-      if (slot?.active?.requestId === replyTo) entry = [frame.topic, slot];
-    } else if (REFUSALS.has(frame.data?.event)) {
-      entry = [...slots].find(([, slot]) => slot.active?.requestId === replyTo) || null;
+      return slot?.active?.requestId === replyTo ? [frame.topic, slot] : null;
     }
+    if (!REFUSALS.has(frame.data?.event)) return null;
+    return [...slots].find(([, slot]) => slot.active?.requestId === replyTo) || null;
+  }
+
+  /* That question, the very object it was asked with: two questions can read alike and only one be answered. */
+  const questionOf = (frame) => ended(frame)?.[1].active.data ?? null;
+
+  function terminal(frame) {
+    const entry = ended(frame);
     if (!entry) return;
     const [topic, slot] = entry;
     slot.active = null;
@@ -105,7 +112,7 @@ function createQueryBroker(transmit) {
     }
   }
 
-  return { ask, terminal, disconnected, reconnected };
+  return { ask, questionOf, terminal, disconnected, reconnected };
 }
 
 export function createReceiver(callbacks = {}, options = {}) {
@@ -118,6 +125,7 @@ export function createReceiver(callbacks = {}, options = {}) {
   let faultCount = 0;
   let batchFaulted = false;
   const ownsReply = options.ownsReply || (() => true);
+  const questionOf = options.questionOf || (() => null);
 
   function fault(kind, detail) {
     batchFaulted = true;
@@ -194,7 +202,7 @@ export function createReceiver(callbacks = {}, options = {}) {
     if (!broadcast) opening(frame);
     if (frame.reply_to !== undefined && !ownsReply(frame.reply_to)) return;
     try {
-      callbacks.onFrame?.(frame);
+      callbacks.onFrame?.(frame, questionOf(frame));
     } catch (error) {
       debug("frame handler failed", frame.topic, error);
       fault("handler", `${frame.topic || "?"}: ${error}`);
@@ -264,6 +272,7 @@ export function connect(callbacks = {}, options = {}) {
   const broker = createQueryBroker(transmit);
   const receiver = createReceiver(callbacks, {
     ownsReply: ids.owns,
+    questionOf: broker.questionOf,
     onTerminal: broker.terminal,
   });
 

@@ -84,6 +84,29 @@ describe("workbench request ownership", () => {
     assert.equal(delivered.length, 1);
   });
 
+  it("hands over an answer or a refusal with the very question it ends", (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    FakeSocket.instances = [];
+    globalThis.WebSocket = FakeSocket;
+    const ends = [];
+    const wire = connect({ onFrame: (_, asked) => ends.push(asked) }, { requestPrefix: "mine" });
+    const socket = FakeSocket.instances[0];
+    socket.fire("open");
+    const says = (seq, topic, data) => socket.fire("message", {
+      data: JSON.stringify([frame(seq, topic, socket.sent.at(-1).request_id, data)]),
+    });
+
+    const alike = [{ from: 1 }, { from: 1 }];
+    for (const question of alike) wire.ask("trace", question);
+    says(1, "trace");
+    says(2, "life", { event: "uplink-rejected" });
+    says(3, "life", { event: "booted" });
+
+    assert.equal(ends[0], alike[0]);
+    assert.equal(ends[1], alike[1]);
+    assert.equal(ends[2], null);
+  });
+
   it("reconnects with only the newest unanswered query", (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     FakeSocket.instances = [];

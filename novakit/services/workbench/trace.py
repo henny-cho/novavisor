@@ -797,11 +797,12 @@ def window(
     first: int,
     last: int,
     buckets: int,
+    limit: int,
     wanted: set[str],
 ) -> tuple[int, dict[str, list[int]], dict[str, list[int]] | None]:
     """Count, chart and conditionally keep one packed window: `(count, density, columns or None)`.
 
-    The columns are dropped once the count exceeds `buckets`; the density counts every record.
+    The columns are dropped once the count exceeds `limit`; the density counts every record in `buckets`.
     """
     span = max(1, last - first + 1)
     hist: dict[str, list[int]] = {}
@@ -827,7 +828,7 @@ def window(
             lane[max(0, column)] += 1
         if cols is None:
             continue
-        if count > buckets:
+        if count > limit:
             cols = None
             continue
         cols["ts"].append(ts - first)

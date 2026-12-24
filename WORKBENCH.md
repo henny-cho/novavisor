@@ -511,6 +511,14 @@ mapping every frame and a resize rescales it, so a strip keeping its
 history in painted pixels would lose it at the first resize and — since
 following asks only for the tail — never get it back.
 
+What it holds is the answers it was given: stretches of the run, each as
+its records or, where there are too many to list, as their density.
+Following asks for the stretch since the last answer, whichever kind that
+was, and keeps those the last five seconds still reach. So a burst is a
+patch of density between listed marks, and stepping does not call the two
+marks either side of it neighbours. A folded strip does not follow, and
+asks for the present when it is opened.
+
 Drag narrows and stops following, double-click widens to everything the
 bridge holds, and the follow button returns to the present. A replay opens
 on everything it holds and has no present to follow, so that button stands
@@ -593,7 +601,9 @@ flushed every 50 ms:
   (`{"cmd": "stop"|"cont"|"step"|"run"|"abort", ...}` — `run` takes `stops`,
   `repeat` and `period`; `step` takes `count`, bounded by
   `topo.limits.steps`), `cmd` (an op into the firmware's command ring),
-  `probe` (an address to translate), and `cursor`
+  `probe` (an address to translate), `trace` (a window `from`–`to`: its
+  records up to `limit`, which is `buckets` unless given, else their density
+  in `buckets` columns), and `cursor`
   (where in a replay the reader is looking). `trace`, `probe` and `cursor`
   travel both ways: the kind tells a request from a frame sent unasked, and a
   second topic for asking would say the same word twice.

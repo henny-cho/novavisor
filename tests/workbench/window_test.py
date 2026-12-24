@@ -1,7 +1,7 @@
 """Answering for part of the history, at the resolution asked for.
 
-The summary throws away the ring's order and a window request gets it back, shaped by one number,
-the columns the caller can draw, so there is no second cap to pick and nothing to truncate.
+The summary throws away the ring's order and a window request gets it back: the records while there are
+no more than the caller takes, and the density of all of them beyond that, so nothing is truncated.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ def packed(records_: list[trace.Record]) -> bytes:
 
 
 def density(records_: list[trace.Record], first: int, last: int, buckets: int) -> dict:
-    return trace.window(packed(records_), first, last, buckets, set())[1]
+    return trace.window(packed(records_), first, last, buckets, buckets, set())[1]
 
 
 class DensityTest(unittest.TestCase):
@@ -69,12 +69,12 @@ class ColumnTest(unittest.TestCase):
     def test_timestamps_are_relative_to_the_window(self):
         """Small numbers, and well inside what a JSON number carries
         exactly — which a raw 64-bit counter is not guaranteed to be."""
-        _, _, cols = trace.window(packed(records([1000, 1005])), 1000, 1005, 2, set())
+        _, _, cols = trace.window(packed(records([1000, 1005])), 1000, 1005, 2, 2, set())
         self.assertIsNotNone(cols)
         self.assertEqual(cols["ts"], [0, 5])
 
     def test_columns_are_parallel_and_complete(self):
-        _, _, cols = trace.window(packed(records([1, 2, 3])), 0, 3, 3, set())
+        _, _, cols = trace.window(packed(records([1, 2, 3])), 0, 3, 3, 3, set())
         self.assertIsNotNone(cols)
         self.assertEqual({len(values) for values in cols.values()}, {3})
         self.assertEqual(set(cols), {"ts", "code", "cpu", "a", "b", "c"})
@@ -102,7 +102,7 @@ class PackedWindowTest(unittest.TestCase):
 
         counted = Counted()
         with mock.patch.object(trace, "_RECORD", counted):
-            answer = trace.window(self.large, 0, 9, 128, wanted)
+            answer = trace.window(self.large, 0, 9, 128, 128, wanted)
         self.assertEqual(counted.calls, 1)
         return answer
 
@@ -124,7 +124,7 @@ class PackedWindowTest(unittest.TestCase):
             trace.Record(ts=6, code=trace.GAP_CODE, cpu=0, a=7, b=8, c=9),
         ]
 
-        count, hist, cols = trace.window(packed(source), 0, 9, 3, set())
+        count, hist, cols = trace.window(packed(source), 0, 9, 3, 3, set())
 
         self.assertEqual(count, 3)
         self.assertEqual(cols["ts"], [5, 5, 6])
@@ -228,6 +228,15 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("cols", data)
         self.assertEqual(sum(data["hist"]["trap"]), 100, "a wide window still counts all of it")
 
+    async def test_a_caller_with_few_columns_may_still_take_the_records(self):
+        """The strip asks for the quarter second since it last asked, a sliver of its width. It wants those
+        records whatever the sliver's width, and where there are too many, no finer a density than it draws."""
+        asked = {"from": 0, "to": 99, "buckets": 10}
+        listed = await self.answer(self.bridge(), **asked, limit=100)
+        self.assertEqual(listed["cols"]["ts"], list(range(100)))
+        counted = await self.answer(self.bridge(), **asked, limit=99)
+        self.assertEqual(counted["hist"]["trap"], [10] * 10)
+
     async def test_the_answer_states_the_horizon_it_was_taken_from(self):
         data = await self.answer(self.bridge(), **{"from": 0, "to": 99})
         self.assertEqual(data["span"]["n"], 100)
@@ -252,7 +261,9 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
     async def test_an_absurd_resolution_is_refused_not_quietly_reduced(self):
         """The response arrays are as long as this number, and a caller
         that asked for a million columns has misunderstood something."""
-        self.assertIn("buckets", await self.rejection(self.bridge(), buckets=10**6))
+        for name in ("buckets", "limit"):
+            with self.subTest(name=name):
+                self.assertIn(name, await self.rejection(self.bridge(), **{name: 10**6}))
 
     async def test_a_backwards_window_is_refused(self):
         self.assertIn(
@@ -290,7 +301,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         calls = []
         lock = threading.Lock()
 
-        def build(_packed, _span, _freq, first, last, _buckets, _wanted):
+        def build(_packed, _span, _freq, first, last, _buckets, _limit, _wanted):
             nonlocal active, peak
             with lock:
                 active += 1
@@ -332,7 +343,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         slow, fast = object(), object()
         bridge._connections.update((slow, fast))
 
-        def build(_packed, _span, _freq, first, last, _buckets, _wanted):
+        def build(_packed, _span, _freq, first, last, _buckets, _limit, _wanted):
             time.sleep(0.03 if first == 1 else 0.005)
             return {"window": {"from": first, "to": last, "n": 0}, "cols": {}}
 
