@@ -139,6 +139,23 @@ describe("workbench page", () => {
     }
   });
 
+  it("keeps nothing a bridge said once another one answers", async () => {
+    const { bridge, ref, log } = await page(running(1));
+    const lines = () => ref("logs").textContent;
+    bridge.says("console", { vm: 0, text: "[VM 0] hello" });
+    bridge.says("ev", { badge: "TRAP", severity: "INFO", message: "a trap of that run", fields: {} });
+    bridge.says("trace", { span: { n: 7, from: 1, to: 9, freq_hz: 1000 }, dropped: 5 });
+    assert.match(lines(), /hello/u);
+    assert.match(log(), /a trap of that run/u);
+    assert.equal(ref("loss").hidden, false);
+    assert.match(ref("cards").textContent, /linux/u);
+    bridge.opens({}, { guests: [] }, "two");
+    assert.doesNotMatch(lines(), /hello/u);
+    assert.doesNotMatch(log(), /a trap of that run/u);
+    assert.equal(ref("loss").hidden, true);
+    assert.doesNotMatch(ref("cards").textContent, /linux/u);
+  });
+
   it("keeps the run on screen while its world is restated or its link drops", async () => {
     const kit = await page();
     kit.bridge.launches(1);
@@ -415,6 +432,16 @@ describe("workbench page", () => {
     shown().forEach((text, at) => assert.notEqual(text, unread[at]));
     bridge.says("cursor", { ts: 1, wire: 1, unread: Object.keys(readings()) });
     assert.deepEqual(shown(), unread);
+  });
+
+  it("hides from both logs what a replay's cursor has not reached", async () => {
+    const { bridge, ref } = await page({ phase: "replay", run_id: 3, can: ["seek"] });
+    const logged = () => ["logs", "elog"].map((id) => ref(id).children.map(visible).join(""));
+    bridge.says("console", { vm: 0, text: "[VM 0] hello" });
+    bridge.says("ev", { badge: "TRAP", severity: "INFO", message: "a trap of that run", fields: {} });
+    logged().forEach((text, at) => assert.match(text, [/hello/u, /a trap of that run/u][at]));
+    bridge.says("cursor", { ts: 1, wire: 1, unread: [] });
+    logged().forEach((text) => assert.doesNotMatch(text, /hello|a trap of that run/u));
   });
 
   it("lights a path for a reading that arrived, and not for one a cursor returned to or one drawn again", async () => {

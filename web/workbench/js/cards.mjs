@@ -154,11 +154,6 @@ export function createCards({ root, about, world, readings }) {
     drawStates();
   }
 
-  function newSession() {
-    dropCards();
-    emptyState();
-  }
-
   emptyState();
   return {
     reshape,
@@ -169,6 +164,5 @@ export function createCards({ root, about, world, readings }) {
     redraw: touchTopics,
     settle,
     newRun,
-    newSession,
   };
 }

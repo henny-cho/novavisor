@@ -1,7 +1,7 @@
 /* What the wire means to this page: one run on screen at a time, and the
    session's state as the bridge says it, which every control follows. The
-   views draw; which of them hears what, and when they start over, is
-   decided here and nowhere else. */
+   views draw, each hearing what it has a method for; what they are told,
+   and when they start over, is decided here and nowhere else. */
 
 import { describeStep, sealedFields } from "./format.mjs";
 
@@ -50,17 +50,7 @@ function lifeDetail(data) {
 /* `ask(topic, data)` puts a question to the bridge and `send(topic, data)` tells it something, which gives the
    request's id; both through whatever connection the page has by then. */
 export function createSession({ views, world, readings, ask, send }) {
-  const {
-    header, readout, terminal, events, cards, board, panels, memory, timeline, launch, stepper, drive,
-  } = views;
-  const controls = [launch, stepper, terminal, drive, timeline, readout];
-  /* Everything whose content is one run's: each starts over with the next. */
-  const runViews = [terminal, cards, board, panels, memory, timeline, readout, stepper, drive];
-  /* Everything that draws what a run is made of; the cards before what seats its controls on them. */
-  const shaped = [launch, terminal, cards, events, panels, board, memory, drive, stepper, timeline];
-  const batched = [terminal, events, panels, board, cards, memory];
-  const readers = [panels, board, memory, cards, terminal];
-  const askers = [timeline, readout, memory];
+  const { header, readout, terminal, events, cards, board, panels, memory, timeline, stepper, drive } = views;
 
   /* The session as the bridge last stated it, taken whole: nothing here is worked out from events. */
   const said = {
@@ -73,19 +63,19 @@ export function createSession({ views, world, readings, ask, send }) {
 
   const notify = (message) => events.addNotice(latestTs, message, { dim: true });
 
-  /* ---------------- the control state ---------------- */
-
-  function tellControls() {
-    for (const control of controls) control.setState(state);
+  /* Told to every view that has a word for it, in the order the page lists them. */
+  function tell(what, ...told) {
+    for (const view of Object.values(views)) view[what]?.(...told);
   }
+
+  /* ---------------- the control state ---------------- */
 
   /* Anything said about the machine answers whatever request was in flight. */
   function adopt(next) {
     for (const name of Object.keys(said)) state[name] = next[name];
     state.pending = null;
-    header.setState(state);
     terminal.setBanner(state.panic);
-    tellControls();
+    tell("setState", state);
   }
 
   /* Send what changes the machine: every control stands down until the bridge answers. False where the link is down. */
@@ -93,7 +83,7 @@ export function createSession({ views, world, readings, ask, send }) {
     const id = send(topic, data);
     if (id === null) return false;
     state.pending = id;
-    tellControls();
+    tell("setState", state);
     return true;
   }
 
@@ -101,12 +91,12 @@ export function createSession({ views, world, readings, ask, send }) {
   function refused(id) {
     if (id !== state.pending) return;
     state.pending = null;
-    tellControls();
+    tell("setState", state);
   }
 
   /* Draw what these read again, as no new evidence: it is the same, it is a past one or it is gone. */
   function redraw(topics) {
-    if (topics.length) for (const view of readers) view.redraw(topics);
+    if (topics.length) tell("redraw", topics);
   }
 
   /* ---------------- the run on screen ---------------- */
@@ -117,7 +107,7 @@ export function createSession({ views, world, readings, ask, send }) {
     if (run === state.run_id) return;
     state.run_id = run;
     readings.newRun(); /* before the views, which draw as they start over */
-    for (const view of runViews) view.newRun();
+    tell("newRun");
   }
 
   /* What a run added up to: how many of each event, whether that is all of
@@ -135,7 +125,7 @@ export function createSession({ views, world, readings, ask, send }) {
     const changed = world.adopt(topo);
     const { session } = topo;
     if (session) enterRun(session.run_id);
-    for (const view of shaped) view.reshape(changed);
+    tell("reshape", changed);
     if (session) adopt(session);
   }
 
@@ -373,16 +363,15 @@ export function createSession({ views, world, readings, ask, send }) {
         memory.answer(data, asked);
         break;
       case "life":
-        if (asked) for (const view of askers) view.refused(asked, data.reason);
+        if (asked) tell("refused", asked, data.reason);
         if (data.phase !== undefined) onPhase(frame.ts, data);
         else onEvent(frame.ts, data, frame.reply_to);
         break;
       /* Where in the run the reader is looking: the one moment every view
          agrees on. The readings of that moment arrive just before it. */
       case "cursor":
-        terminal.cutAt(data.wire ?? null);
-        events.cutAt(data.wire ?? null);
-        redraw(readings.forget(data.unread || []));
+        tell("cutAt", data.wire);
+        redraw(readings.forget(data.unread));
         break;
       /* One carried step of a --verify run; index is 1-based. The kind
          travels with it, so a step this build does not know still reads as
@@ -398,7 +387,7 @@ export function createSession({ views, world, readings, ask, send }) {
       default: {
         const topics = readings.apply(frame);
         if (frame.reply_to !== undefined) redraw(topics);
-        else for (const topic of topics) for (const view of readers) view.arrived(topic);
+        else for (const topic of topics) tell("arrived", topic);
       }
     }
   }
@@ -478,7 +467,7 @@ export function createSession({ views, world, readings, ask, send }) {
     onReset() {
       world.clear(); /* before the views, one of which asks about what it lists */
       enterRun(null);
-      for (const view of [terminal, cards, events, header]) view.newSession();
+      tell("newSession");
       latestTs = 0;
       header.setClock(0);
       events.addNotice(0, "브리지 세션이 새로 시작되어 화면을 초기화했습니다", { dim: true });
@@ -492,7 +481,7 @@ export function createSession({ views, world, readings, ask, send }) {
        one layout and one card write per batch instead of one per line. */
     onBatch() {
       redraw(readings.aged());
-      for (const view of batched) view.settle();
+      tell("settle");
     },
   };
 

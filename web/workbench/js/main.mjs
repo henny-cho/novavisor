@@ -164,6 +164,7 @@ const launch = createLaunch({
 });
 
 session = createSession({
+  /* The cards before the drive, whose controls sit on them. */
   views: {
     header, readout, terminal, events, cards, board, panels, memory, timeline, launch, stepper, drive,
   },
