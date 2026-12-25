@@ -26,9 +26,10 @@ const TOPOLOGY = {
 function harness({ slots = 4 } = {}) {
   installDom();
   const root = element("div");
-  const kit = fed((held) => createCards({ root, ...held }));
+  const about = element("div");
+  const kit = fed((held) => createCards({ root, about, ...held }));
   kit.shapes({ ...TOPOLOGY, board: { max_guests: slots } });
-  return { root, ...kit };
+  return { root, about, ...kit };
 }
 
 const cards = (root) => findAll(root, "card");
@@ -44,6 +45,17 @@ describe("vm cards", () => {
     assert.deepEqual(minted.map((card) => partOf(card, "cvc")), ["vCPU 2", "vCPU 1"]);
     /* Nothing is inferred: a guest that has not printed says so. */
     assert.deepEqual(minted.map((card) => partOf(card, "cc")), ["0줄", "0줄"]);
+  });
+
+  it("says above them what the run is, in one line that keeps the whole in its tip", () => {
+    const { about, shapes } = harness();
+    assert.equal(about.hidden, true, "a page with nothing running named something");
+    shapes({ ...TOPOLOGY, demo: "12_zephyr", variant: "dma", description: "Zephyr boots." });
+    assert.equal(about.hidden, false);
+    assert.equal(about.textContent, "12_zephyr · dma — Zephyr boots.");
+    assert.equal(about.title, about.textContent);
+    shapes({ ...TOPOLOGY, demo: "02_timer" });
+    assert.equal(about.textContent, "02_timer");
   });
 
   it("marks the card a console line belongs to", () => {

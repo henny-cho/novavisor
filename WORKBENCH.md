@@ -74,11 +74,13 @@ client — the bridge and QEMU keep running for the next connection.
 ```text
 ┌──────────────────────────── header ─────────────────────────────┐
 │ 타깃 · 변형 · 검증 · 실행/정지 · 일시정지 · phase/conn · clock   │
-├─────────┬───────────────────────────────┬───────────────────────┤
-│ topology│ console (per-VM tabs)         │ VM cards              │
-│ (rail)  │ panic banner                  │ measurement panels    │
-│         │ UART input line               │ event log + filters   │
-└─────────┴───────────────────────────────┴───────────────────────┘
+├─────────────────────────────────────────┬───────────────────────┤
+│ system map or address map               │ VM cards              │
+│ time axis                               │ measurement panels    │
+├─────────────────────────────────────────┤ commands              │
+│ console (per-VM tabs), panic banner,    │ event log + filters   │
+│ UART input line                         │                       │
+└─────────────────────────────────────────┴───────────────────────┘
 ```
 
 - **Header** — pick a demo, a variant if it declares any (the picker is hidden
@@ -100,8 +102,6 @@ client — the bridge and QEMU keep running for the next connection.
   (`building → running → verifying → exited/failed`); the connection badge
   tracks the WebSocket; the loss counter appears only if the bridge had to
   drop frames; the clock is the bridge's session clock.
-- **Topology rail** — the running demo and its guests: names from the demo
-  manifest, slots and vCPU counts from the configuration its image is built from.
 - **Console** — one tab per VM plus the hypervisor. The input line sends UART
   bytes to the focused guest (`Enter` to send; the `Ctrl-T` button, or the key
   itself, sends `0x14` to rotate console focus between VMs). It stands down
@@ -116,9 +116,11 @@ client — the bridge and QEMU keep running for the next connection.
   from a VM that cannot take input only when the next byte arrives, and that
   byte goes to the VM it moves to; until then the line shows the one it still
   points at. An image without telemetry shows neither.
-- **VM cards** — per VM: its power state, how many lives and warm resets it has
-  had, who asked for the last lifecycle, how long until the heartbeat it owes,
-  and the last line it printed.
+- **VM cards** — under a line saying which demo runs and what it shows, per VM:
+  its name from the demo manifest, its slot and vCPU count from the
+  configuration the image is built from, its power state, how many lives and
+  warm resets it has had, who asked for the last lifecycle, how long until the
+  heartbeat it owes, and the last line it printed.
 - **Measurement panels** — live firmware state; see below.
 - **Event log** — console lines classified into subsystem badges
   (TRAP, IRQ, SCHED, SMP, …) with severity; badges act as filters. A badge is
@@ -179,7 +181,7 @@ all and **Devices** without the DMA device.
 | **Scheduler** | per-pCPU resident vCPU (the vGIC's record) and how long it has been resident, FP ownership/trap; per-slot power (`Off/OnPending/On`), run state, affinity; slice length |
 | **Timer** | per-CPU programmed deadline and the soft timer it fires next, named as the image names its holder (`nova::vcpu::g_slice[0]`, `nova::g_heartbeat[1]`, …); per-VM CNTVOFF |
 | **Context** | one vCPU slot at a time (picked from the run's own): the trap frame `x0–x30, sp, elr, spsr, esr, far` from the last EL2 entry, why it was taken as one line (`EC` and its name, `IL`, `ISS`, `FAR`, `ELR`), and the saved EL1 register bank |
-| **IVC** | both shared-memory rings at PA `0x6000_0000`: write/read indices and a 16-cell occupancy strip, or `링 아님` where the guests keep something else there |
+| **IVC** | both shared-memory rings at PA `0x6000_0000`: write/read indices and a 16-cell occupancy strip, or `링 아님` where the indices lie further apart than a ring can hold, as when the guests keep something else there |
 | **PSCI·SMP** | per-VM lifecycle (claim phase, stop, on, epoch, pending core mask, restart budget, who asked for the last one) and per-core online/mailbox state |
 | **Devices** | vUART FIFO head/count/IMSC, the VM host input goes to, the DMA device (owner, state, generation, deadline), watchdog update sequences and the heartbeat deadline each VM owes |
 | **Sysreg** | H-layer ground truth captured by the pause button (see below) |
@@ -507,8 +509,8 @@ UI modules (`web/workbench/js/`): `main.mjs` (wiring), `net.mjs`
 when the views start over), `world.mjs` (what a run is made of) and
 `readings.mjs` (what its machine last said), each one copy for every view,
 `header.mjs` (the top bar), `readout.mjs` (the
-line under the time axis), `topology.mjs` (the launch group and the guest
-rail), `stepper.mjs` (the stop picker and the three ways to reach one),
+line under the time axis), `launch.mjs` (the launch group),
+`stepper.mjs` (the stop picker and the three ways to reach one),
 `console.mjs`, `cards.mjs`, `events.mjs`, `panels.mjs` (the panel
 drawers), `view_slot.mjs` (which view is over the console, and how tall),
 `board.mjs` (the machine drawn as layers), `memory.mjs` (what

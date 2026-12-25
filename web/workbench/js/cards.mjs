@@ -1,7 +1,7 @@
 /* VM cards: one per guest in the topology snapshot, each showing what the
    bridge knows of it — identity, vCPU count, power state and who last
-   changed it, console volume and the last line that guest printed. No
-   state is inferred here. */
+   changed it, console volume and the last line that guest printed — under a
+   line saying what the run they belong to is. No state is inferred here. */
 
 import { clear, el, placed, vmAccent, vmState } from "./format.mjs";
 
@@ -9,7 +9,7 @@ const ACTIVE_MS = 700;
 const IDLE_TEXT = "출력 없음";
 const TOPICS = new Set(["smp.claim", "vm.generation", "smp.budget", "dev.heartbeat"]);
 
-export function createCards({ root, world, readings }) {
+export function createCards({ root, about, world, readings }) {
   const cards = new Map();
   /* Cards a line landed on since the last settle. */
   const touched = new Set();
@@ -92,9 +92,18 @@ export function createCards({ root, world, readings }) {
     clear(root);
   }
 
+  /* What is running, which the target picker need not show: a pick made meanwhile is the next launch. */
+  function describe() {
+    const run = [world.demo(), world.variant()].filter(Boolean).join(" · ");
+    about.textContent = [run, world.description()].filter(Boolean).join(" — ");
+    about.title = about.textContent; /* one line, whatever its length */
+    about.hidden = !run;
+  }
+
   /* A card is its guest's: what it has counted outlives any other change to the world. */
   function reshape(parts) {
     if (parts.has("observations")) world.expectTopics(TOPICS);
+    if (["demo", "variant", "description"].some((part) => parts.has(part))) describe();
     stale = true;
     if (!parts.has("guests")) return;
     dropCards();

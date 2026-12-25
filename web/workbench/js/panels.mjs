@@ -195,7 +195,7 @@ export function createPanels({ tabs, host, world, readings }) {
           const strip = el("div", "pcells");
           slots.rows().forEach((slot, index) => {
             const cell = el("div", "pcell");
-            if ((index - tail + width) % width < used) cell.classList.add("on");
+            if ((index - tail + width) % width < (used ?? 0)) cell.classList.add("on");
             if (slot.moved) cell.classList.add("moved");
             cell.title = `slot ${index}: ${slot.shown}`;
             strip.append(cell);

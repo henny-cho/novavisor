@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { createTopology } from "../workbench/js/topology.mjs";
+import { createLaunch } from "../workbench/js/launch.mjs";
 import { element, fire, installDom } from "./dom.mjs";
 import { fed } from "./fed.mjs";
 
@@ -35,21 +35,19 @@ function harness({ stops = () => [], storage = null } = {}) {
   const verifyBox = element("input");
   const runButton = element("button");
   const pauseButton = element("button");
-  const pane = element("div");
   const sent = [];
   const notices = [];
   /* The control state session.mjs owns, driven here the way the wire drives
      it: a request stands until the next thing the bridge reports. */
   const state = { phase: "idle", rest: null, can: CAN.idle, pending: null };
 
-  const { view, shapes } = fed(({ world }) => createTopology({
+  const { view, shapes } = fed(({ world }) => createLaunch({
     world,
     select,
     variantSelect,
     verifyBox,
     runButton,
     pauseButton,
-    pane,
     request: (topic, data) => {
       sent.push([topic, data]);
       view.setState(Object.assign(state, { pending: "wb:1" }));
@@ -75,7 +73,6 @@ function harness({ stops = () => [], storage = null } = {}) {
     verifyBox,
     runButton,
     pauseButton,
-    pane,
     sent,
     notices,
   };
@@ -401,12 +398,5 @@ describe("target picker", () => {
     at({ phase: "running" });
     fire(runButton, "click");
     assert.doesNotMatch(notices.at(-1), /빌드/u);
-  });
-
-  it("shows the running variant beside the demo it belongs to", () => {
-    const { shapes, pane } = harness();
-    shapes(topo({ demo: "12_zephyr", variant: "dma", description: "Zephyr" }));
-
-    assert.match(pane.textContent, /ID 12 · variant dma/u);
   });
 });

@@ -9,6 +9,7 @@ import { createConsole } from "./console.mjs";
 import { createDrive } from "./drive.mjs";
 import { createEvents } from "./events.mjs";
 import { createHeader } from "./header.mjs";
+import { createLaunch } from "./launch.mjs";
 import { createMemory } from "./memory.mjs";
 import { createPanels } from "./panels.mjs";
 import { createReadings } from "./readings.mjs";
@@ -16,7 +17,6 @@ import { createReadout } from "./readout.mjs";
 import { createSession } from "./session.mjs";
 import { createStepper } from "./stepper.mjs";
 import { createTimeline } from "./timeline.mjs";
-import { createTopology } from "./topology.mjs";
 import { createViewSlot } from "./view_slot.mjs";
 import { createWorld } from "./world.mjs";
 import { load, save } from "./primitives/stored.mjs";
@@ -55,7 +55,7 @@ const events = createEvents({
   clearButton: ref("ev-clear"),
 });
 
-const cards = createCards({ root: ref("cards"), world, readings });
+const cards = createCards({ root: ref("cards"), about: ref("about"), world, readings });
 
 const board = createBoard({
   view: ref("view"),
@@ -146,13 +146,12 @@ const stepper = createStepper({
   onNotice,
 });
 
-const topology = createTopology({
+const launch = createLaunch({
   select: ref("target"),
   variantSelect: ref("variant"),
   verifyBox: ref("verify"),
   runButton: ref("run"),
   pauseButton: ref("pause"),
-  pane: ref("topo"),
   world,
   /* The stepper's own read of the stop picker, so a stop armed at launch
      and one advanced to are always the same chosen event. */
@@ -164,7 +163,7 @@ const topology = createTopology({
 
 session = createSession({
   views: {
-    header, readout, terminal, events, cards, board, panels, memory, timeline, topology, stepper, drive,
+    header, readout, terminal, events, cards, board, panels, memory, timeline, launch, stepper, drive,
   },
   world,
   readings,

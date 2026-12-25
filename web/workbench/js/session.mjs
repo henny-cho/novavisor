@@ -51,13 +51,13 @@ function lifeDetail(data) {
    request's id; both through whatever connection the page has by then. */
 export function createSession({ views, world, readings, ask, send }) {
   const {
-    header, readout, terminal, events, cards, board, panels, memory, timeline, topology, stepper, drive,
+    header, readout, terminal, events, cards, board, panels, memory, timeline, launch, stepper, drive,
   } = views;
-  const controls = [topology, stepper, terminal, drive, timeline, readout];
+  const controls = [launch, stepper, terminal, drive, timeline, readout];
   /* Everything whose content is one run's: each starts over with the next. */
   const runViews = [terminal, cards, board, panels, memory, timeline, readout, stepper, drive];
   /* Everything that draws what a run is made of. */
-  const shaped = [topology, terminal, cards, events, panels, board, memory, drive, stepper, timeline];
+  const shaped = [launch, terminal, cards, events, panels, board, memory, drive, stepper, timeline];
   const batched = [terminal, events, panels, board, cards, memory];
   const readers = [panels, board, memory, cards, terminal];
 

@@ -277,7 +277,7 @@ async function main() {
   const measured = [
     report({
       name: "connect",
-      what: "the first topology: board, cards, rail, panels and controls built",
+      what: "the first topology: board, cards, panels and controls built",
       once: true,
       samples: opening.length,
       result: opening[opening.length >> 1],

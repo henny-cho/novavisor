@@ -1,8 +1,7 @@
-/* The launch group (target picker, variant, verify, run/stop and pause) and
-   the summary of what is running. Every control the group owns follows the
-   shared control state. */
+/* The launch group: target picker, variant, verify, run/stop and pause.
+   Every control it owns follows the shared control state. */
 
-import { clear, el, vmAccent } from "./format.mjs";
+import { clear, el } from "./format.mjs";
 import { loadJson, save } from "./primitives/stored.mjs";
 
 const TARGET_KEY = "nv-wb-target";
@@ -23,13 +22,12 @@ function store(choice) {
   save(TARGET_KEY, JSON.stringify(choice));
 }
 
-export function createTopology({
+export function createLaunch({
   select,
   variantSelect,
   verifyBox,
   runButton,
   pauseButton,
-  pane,
   world,
   stops,
   onStart,
@@ -84,45 +82,8 @@ export function createTopology({
     fillVariants(select.value);
   }
 
-  function describe() {
-    clear(pane);
-    const demo = world.demo();
-    if (!demo) {
-      pane.append(
-        el("div", "empty", `실행 중인 타깃이 없습니다. 데모 ${world.catalog().length}개 중 하나를 선택해 실행하세요.`),
-      );
-      return;
-    }
-    const entry = world.catalog().find((item) => item.name === demo);
-    const variant = world.variant() ? ` · variant ${world.variant()}` : "";
-    pane.append(el("div", "demo-id", `ID ${entry?.id ?? "-"}${variant}`));
-    pane.append(el("div", "demo-name", demo));
-    if (world.description()) pane.append(el("div", "demo-desc", world.description()));
-
-    const guests = world.guests();
-    pane.append(el("div", "rail-sec", `게스트 ${guests.length}`));
-    if (!guests.length) {
-      pane.append(el("div", "empty", "게스트 정의 없음"));
-      return;
-    }
-    const glist = el("div", "glist");
-    for (const { slot, name, vcpus } of guests) {
-      const item = el("div", `gitem ${vmAccent(slot)}`);
-      item.append(el("span", "gi", `vm${slot}`));
-      if (name) {
-        const label = el("span", "gn", name);
-        label.title = name;
-        item.append(label);
-      }
-      item.append(el("span", "gv", `vCPU ${vcpus ?? "?"}`));
-      glist.append(item);
-    }
-    pane.append(glist);
-  }
-
   function reshape(parts) {
     if (parts.has("catalog")) fillPicker();
-    if (["catalog", "demo", "variant", "description", "guests"].some((part) => parts.has(part))) describe();
   }
 
   /* Whoever launched the machine — this page, another, the CLI — its
