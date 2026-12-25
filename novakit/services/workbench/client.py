@@ -1,6 +1,6 @@
 """A running machine from a terminal: its trace, and one command into its ring.
 
-The trace is a bridge's where one runs, so a terminal and the browser cannot disagree about one run.
+The trace is a bridge's where one runs the machine, so a terminal and the browser cannot disagree about one run.
 """
 
 from __future__ import annotations
@@ -22,19 +22,18 @@ _NARROW_TRIES = 6
 
 
 def show(limit: int, follow: bool, since: float) -> int:
-    """Print the newest trace records, a bridge's where one runs and the rings' own where none does.
+    """Print the newest trace records, a bridge's where one has the machine and the rings' own where none does.
 
     Returns the exit status.
     """
-    bridge = surfaces.bridged()
-    if bridge is not None:
-        return _tail(int(bridge.port_path.read_text()), since, limit, follow)
-    run = surfaces.machine()
+    run = surfaces.to_read()
     if run is None:
         _say("trace", "no workbench session is running (nova workbench serve ...)")
         return 1
+    if (port := run.port) is not None:
+        return _tail(port, since, limit, follow)
     if follow:  # the rings have no history to seek in and no notification to wait on
-        _say("trace", "--follow needs a running bridge; showing the rings once")
+        _say("trace", "--follow needs a bridge running the machine; showing the rings once")
     board = hardware.platform()
     return trace.report(
         run.shm_path,
@@ -46,17 +45,11 @@ def show(limit: int, follow: bool, since: float) -> int:
 
 
 def issue(op: str, wait: float) -> int:
-    """Put one command into a running machine's ring and print its verdict, whose own code is the exit status.
-
-    A bridge holds the ring's one write cursor, so none may be running.
-    """
-    if surfaces.bridged() is not None:
-        _say("command", "a bridge is running and holds the ring's write cursor; "
-                        "drive it from the workbench UI instead")
-        return 1
-    run = surfaces.machine()
+    """Put one command into a running machine's ring and print its verdict, whose own code is the exit status."""
+    run = surfaces.to_drive()
     if run is None:
-        _say("command", "no machine is running (nova demo run ...)")
+        _say("command", "no machine that takes commands from here is running (nova demo run ...); "
+                        "a bridge's is driven from its page")
         return 1
     machine = steps.Machine(cmake.default_image(), run.shm_path)
     try:

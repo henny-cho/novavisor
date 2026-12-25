@@ -91,7 +91,7 @@ def run(name: str, *, debug: bool = False) -> int:
     *_, command = _launch(name)
     # A watched run gets the surfaces a scenario asks for, so `nova workbench command`
     # can drive it and a CI failure reproduces by hand through the same start.
-    with surfaces.open_surfaces() as opened:
+    with surfaces.open_surfaces(driven=False) as opened:
         command = board.attach_workbench(
             list(command),
             shm_path=opened.shm_path,

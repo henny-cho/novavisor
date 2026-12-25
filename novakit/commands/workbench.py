@@ -171,13 +171,13 @@ Since = Annotated[
 def show_trace(limit: Limit = 40, follow: Follow = False, since: Since = 5.0) -> None:
     """Print a live session's trace records to the terminal.
 
-    The CLI twin of the T layer, and — when a bridge is running — a
-    reader of the same history the browser draws from. Two consumers
+    The CLI twin of the T layer, and — when a bridge runs the machine —
+    a reader of the same history the browser draws from. Two consumers
     reading the firmware's rings with two cursors would answer
     differently about one run, and the rings hold seconds where the
     bridge holds minutes.
 
-    With no bridge it falls back to the rings themselves, which is what
+    A machine with no bridge is read off its rings, which is what
     makes this work with no browser and no image at all: the region
     describes its own geometry.
     """
@@ -213,9 +213,10 @@ def issue_command(op: Op, wait: Wait = 10.0) -> None:
     handler, so the wait for the ring to be advertised and the reading
     of the verdict are the same code.
 
-    Refused while a bridge is running. The ring has one write cursor and
-    a bridge holds it for the UI; a second writer would not queue behind
-    it, it would race it.
+    It goes to the newest machine started by `nova demo run`. A ring has
+    one write cursor, and a bridge or a verification holds that of its
+    own machine; a second writer would not queue behind it, it would
+    race it.
     """
     code = client.issue(op, wait)
     if code:

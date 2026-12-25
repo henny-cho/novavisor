@@ -541,8 +541,8 @@ class HeldSurfacesTest(unittest.TestCase):
         return run
 
     def test_a_sweep_takes_only_what_nobody_holds(self):
-        with surfaces.open_surfaces() as waiting, surfaces.open_surfaces() as finished:
-            finished.shm_path.touch()  # what a machine that ended leaves its bridge to read
+        with surfaces.open_surfaces(driven=True) as waiting, surfaces.open_surfaces(driven=False) as finished:
+            finished.shm_path.touch()
             killed, killed_idle = self.abandoned("guest-ram", "port"), self.abandoned("port")
             for run in (waiting, finished, killed, killed_idle):
                 os.utime(run.directory, self.LONG_AGO)
@@ -558,8 +558,8 @@ class HeldSurfacesTest(unittest.TestCase):
             "import pathlib, sys, time\n"
             "from novakit.services import surfaces\n"
             "surfaces._SHM = pathlib.Path(sys.argv[1])\n"
-            "with surfaces.open_surfaces() as run:\n"
-            "    run.port_path.touch(); run.shm_path.touch()\n"
+            "with surfaces.open_surfaces(driven=False) as run:\n"
+            "    run.port_path.write_text('8790'); run.shm_path.touch()\n"
             "    print('open', flush=True); time.sleep(60)\n"
         )
         opener = subprocess.Popen(
@@ -567,12 +567,12 @@ class HeldSurfacesTest(unittest.TestCase):
         )
         with opener:
             self.assertEqual(opener.stdout.readline(), "open\n")
-            found = surfaces.bridged(), surfaces.machine()
+            found = surfaces.to_read(), surfaces.to_drive()
             opener.kill()
         (left,) = map(Surfaces, self.shm.iterdir())
         self.assertEqual(found, (left, left))
         self.assertTrue(left.port_path.exists(), "nobody was there to clean up")
-        self.assertEqual((surfaces.bridged(), surfaces.machine()), (None, None))
+        self.assertEqual((surfaces.to_read(), surfaces.to_drive()), (None, None))
         surfaces.sweep_stale_surfaces(self.shm, min_age_seconds=0)
         self.assertFalse(left.directory.exists())
 
@@ -583,15 +583,38 @@ class HeldSurfacesTest(unittest.TestCase):
         self.assertTrue(run.directory.exists())
 
     def test_the_run_found_is_the_one_that_changed_last(self):
-        self.assertIsNone(surfaces.machine())
-        with surfaces.open_surfaces() as alone, surfaces.open_surfaces() as older, surfaces.open_surfaces() as newer:
-            for age, run in enumerate((alone, newer, older)):
+        with surfaces.open_surfaces(driven=False) as newer, surfaces.open_surfaces(driven=False) as older:
+            for age, run in enumerate((newer, older)):
                 run.shm_path.touch()
-                if run is not alone:
-                    run.port_path.touch()
                 os.utime(run.directory, (1000 - age, 1000 - age))
-            self.assertEqual(surfaces.machine(), alone)
-            self.assertEqual(surfaces.bridged(), newer)
+            self.assertEqual((surfaces.to_read(), surfaces.to_drive()), (newer, newer))
+
+    def test_everything_a_run_put_there_goes_with_it(self):
+        with surfaces.open_surfaces(driven=True) as run:
+            run.shm_path.touch()
+            run.port_path.write_text("8790")
+        self.assertFalse(run.directory.exists())
+
+
+class EndedRunTest(unittest.TestCase):
+    """The RAM file stands for a machine: a terminal finds one by it."""
+
+    def ended(self, producer_dead: bool) -> tuple[bool, bool]:
+        """Whether the memory was there to be drained, and whether it is after."""
+        run = Surfaces(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        run.shm_path.touch()
+        session = Session(store(), Deps(prepare=None, launch=None))
+        session.surfaces = run
+        seen = []
+        session.on_run_end = lambda _run, _dead: seen.append(run.shm_path.exists())
+        session._end_run(1, producer_dead)
+        return seen[0], run.shm_path.exists()
+
+    def test_a_dead_machines_memory_goes_once_it_was_read(self):
+        self.assertEqual(self.ended(True), (True, False))
+
+    def test_one_that_may_still_run_keeps_its_own(self):
+        self.assertEqual(self.ended(False), (True, True))
 
 
 class CatalogTest(unittest.TestCase):
@@ -1901,6 +1924,24 @@ class VerifyObservationTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertIn("memory-backend=wbram", " ".join(seen["command"]))
         self.assertEqual(seen["handlers"], ["command", "event", "observe", "walk"])
+
+    async def test_its_memory_goes_with_a_machine_that_ended(self):
+        for ended in (True, False):
+            with self.subTest(ended=ended), tempfile.TemporaryDirectory() as directory:
+                run = Surfaces(Path(directory))
+
+                def run_verify(*_args, ended=ended, run=run) -> spawn.Run:
+                    run.shm_path.touch()
+                    result = expect.VerificationResult(termination_succeeded=ended)
+                    return spawn.Run(result, spawn.OutputCapture(None))
+
+                scenario = expect.Scenario(label="demo", phase=1, command=("qemu",), timeout_seconds=5, steps=())
+                deps = Deps(
+                    prepare=lambda _target, scenario=scenario: Prepared(scenario, {}),
+                    launch=lambda _command: None, run_verify=run_verify,
+                )
+                await Session(store(), deps, run).select(Target(demo="d", verify=True))
+                self.assertEqual(run.shm_path.exists(), not ended)
 
     async def test_a_console_only_scenario_is_launched_as_it_always_was(self):
         seen = await self._served(

@@ -360,12 +360,12 @@ $ ./nova workbench trace --since 0.05
     270732us cpu0 vgic.eoi      slot=0 vintid=37 pintid=37 generation=3
 ```
 
-With a bridge running this reads that bridge's history, not the rings:
-two consumers with two cursors over one ring answer differently about
-one run, and the rings hold seconds where the history holds minutes.
-`--since` says how far back to start and `--follow` keeps printing. With
-no bridge it falls back to the rings, which is what lets it work with no
-browser and no image at all. A stretch holding more records than a
+Where a bridge runs the machine this reads that bridge's history, not the
+rings: two consumers with two cursors over one ring answer differently
+about one run, and the rings hold seconds where the history holds minutes.
+`--since` says how far back to start and `--follow` keeps printing. A
+machine with no bridge is read off its rings, which is what lets it work
+with no browser and no image at all. A stretch holding more records than a
 terminal was asked to list comes back as a count rather than as lines —
 the same rule the strip follows, and the reason a reader narrows.
 
@@ -522,7 +522,7 @@ those, and serves what they say:
 | `trace_drain.py` | the drain loop and the turnaround budget it paces itself by |
 | `history.py` | the bridge's memory of a run: an overwriting ring of drained records, and the span it publishes |
 | `recording.py` | writing a run down as the wire carried it, and reading it back |
-| `client.py` | a running machine from a terminal: its trace, asked of the bridge where one runs, and one command into its ring |
+| `client.py` | a running machine from a terminal: its trace, asked of the bridge where one runs the machine, and one command into its ring |
 
 Reading the ELF is not one of them: symbol addresses and DWARF layouts are a
 build input, read by `novakit/image/elfsym.py`. Nor is what verification and CI
@@ -599,14 +599,19 @@ a composed QEMU command **additively** — the frozen `MACHINE_ARGS` are never
 edited. Guest RAM becomes a shareable file (`memory-backend-file`, `share=on`),
 and gdb listens on a unix socket. `open_surfaces()` holds the endpoints under
 a short `/dev/shm/nova-wb-*` directory (unix socket paths are limited to ~108
-bytes) and removes it when its `with` block ends; the session resets them
-between runs so a restart never reads stale RAM.
+bytes) and removes it when its `with` block ends; the session resets them when
+a run ends, so neither a restart nor a terminal reads a dead machine's RAM.
 
 The opener keeps that directory locked for as long as it lives, and the kernel
 lets go of the lock when it dies, however it dies. So `nova workbench command`
 and `trace` find only a run whose opener is alive, and the next run to open
 removes what a killed one left behind, once that has been untouched for a
 minute. A QEMU that outlives a killed `nova demo run` is not found either.
+
+Two files in it say what a terminal may do. `guest-ram` is there while a
+machine is, and goes with it. `driven` is there when the opener writes the
+command ring itself, as a bridge and a verification do: a ring has one write
+cursor, so `nova workbench command` goes to the newest machine without it.
 
 Address translation is one constant: the image is identity-mapped from
 `RAM_BASE = 0x4000_0000`, so `file_offset = address − RAM_BASE`.

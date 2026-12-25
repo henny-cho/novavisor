@@ -688,7 +688,7 @@ async def _serve_forever(
     trace_history: int,
     record: Path | None,
 ) -> None:
-    with open_surfaces() as surfaces:
+    with open_surfaces(driven=True) as surfaces:
         recorder = None
         if record is not None:
             try:
@@ -729,7 +729,7 @@ async def _measure_forever(*, target: Target, record: Path, runs: int) -> None:
 
     Exits when a run does not start, or when its recording ended early: that recording is all this is for.
     """
-    with open_surfaces() as surfaces:
+    with open_surfaces(driven=True) as surfaces:
         recorder = _recorder(record, target)
         async with _live(surfaces, recorder) as bridge:
             bridge.watch_machine()
@@ -772,7 +772,7 @@ async def _visited(bridge: Bridge, visitor: Visitor) -> int:
 
 
 async def _visit(record: Path, live: Visitor, replay: Visitor) -> int:
-    with open_surfaces() as surfaces:
+    with open_surfaces(driven=True) as surfaces:
         async with _live(surfaces, _recorder(record, None)) as bridge:
             code = await _visited(bridge, live)
     if code:

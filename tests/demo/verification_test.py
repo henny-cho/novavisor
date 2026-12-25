@@ -21,6 +21,7 @@ from novakit.services import (
     surfaces,
     verify,
 )
+from tests.support import command_ring
 
 # The guard a run that is not about the panic path carries.
 FATAL = spawn.fatal_patterns(expects_panic=False)
@@ -946,7 +947,7 @@ class StepAnchorTest(unittest.TestCase):
             class Writer:
                 @staticmethod
                 def as_dict():
-                    return {"ops": [{"name": "start"}]}
+                    return {"ops": [{"name": "start", "code": 6, "args": [{}]}]}
 
                 @staticmethod
                 def issue(op, *args):
@@ -1056,7 +1057,7 @@ class TerminalCommandTest(unittest.TestCase):
         class Writer:
             @staticmethod
             def as_dict():
-                return {"ops": [{"name": name} for name in ops]}
+                return {"ops": [{"name": name, "code": code, "args": [{}]} for code, name in enumerate(ops)]}
 
             @staticmethod
             def issue(*_args):
@@ -1092,16 +1093,29 @@ class TerminalCommandTest(unittest.TestCase):
         self.assertEqual(answer, "range")
         self.assertEqual(said, "stop 7 -> range")
 
-    def test_an_op_this_run_does_not_offer_is_named_with_what_it_does(self):
+    def test_what_is_no_command_is_refused_and_nothing_is_written(self):
         from novakit.services import steps
 
-        machine = self.machine_with(["stop", "start"], [])
+        ring = command_ring.Machine(self.enterContext(tempfile.TemporaryDirectory()))
+        writer = ring.writer()
+        self.addCleanup(writer.close)
+        machine = mock.Mock(**{"records.return_value": [], "writer.return_value": writer})
+        for text, why in (
+            ("bogus 0", "offers no bogus command (it offers mark, slice, spi)"),
+            ("", "offers no empty command (it offers mark, slice, spi)"),
+            ("spi 0", "spi takes 2 argument(s), not 1"),
+            ("mark 0 1", "mark takes 1 argument(s), not 2"),
+            ("mark one", "mark takes numbers, not one"),
+            ("mark -1", "must be 0..0xffffffffffffffff, not -1"),
+        ):
+            with self.subTest(text=text):
+                answer, said = steps.carry_out(machine, text, 1.0, lambda _s: None)
+                step = steps.command_handler(machine)({"command": text})()
 
-        answer, said = steps.carry_out(machine, "bogus 0", 1.0, lambda _s: None)
-
-        self.assertEqual(answer, "")
-        self.assertIn("offers no bogus command", said)
-        self.assertIn("start, stop", said)
+                self.assertEqual(answer, "")
+                self.assertIn(why, said)
+                self.assertIn(why, step.error)
+        self.assertEqual(ring.widx, 0)
 
     def test_an_image_composed_without_the_ring_is_refused_at_once(self):
         """Its symbols name no command page, so no wait would bring one."""

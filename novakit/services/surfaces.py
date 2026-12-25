@@ -26,7 +26,7 @@ _PREFIX = "nova-wb-"
 class Surfaces:
     """Where one run's observation surfaces live, for as long as `open_surfaces()` holds them.
 
-    A session resets them between runs so a restart never reads the previous run's RAM.
+    A RAM file here stands for a machine that does: whoever ends one resets them.
     """
 
     directory: Path
@@ -43,6 +43,18 @@ class Surfaces:
     def port_path(self) -> Path:
         """Where the bridge says which port it answers on, found the way its sockets are."""
         return self.directory / "port"
+
+    @property
+    def port(self) -> int | None:
+        """The port of the bridge that opened these, or None where none has said one."""
+        with contextlib.suppress(FileNotFoundError, ValueError):
+            return int(self.port_path.read_text())
+        return None
+
+    @property
+    def driven_path(self) -> Path:
+        """Present when the opener writes the machine's command ring itself: a ring has one write cursor."""
+        return self.directory / "driven"
 
     def reset(self) -> None:
         # The port outlives a target change: it belongs to the bridge,
@@ -77,14 +89,18 @@ def _latest(holds: Callable[[Surfaces], bool]) -> Surfaces | None:
     return max(held, key=held.get, default=None)
 
 
-def bridged() -> Surfaces | None:
-    """The newest run a bridge answers for."""
-    return _latest(lambda run: run.port_path.exists())
+def to_read() -> Surfaces | None:
+    """The run to read: a bridge's machine, else the newest one, else a bridge, whose history outlives its machine."""
+    return (
+        _latest(lambda run: run.shm_path.exists() and run.port is not None)
+        or _latest(lambda run: run.shm_path.exists())
+        or _latest(lambda run: run.port is not None)
+    )
 
 
-def machine() -> Surfaces | None:
-    """The newest run with a machine's memory to read."""
-    return _latest(lambda run: run.shm_path.exists())
+def to_drive() -> Surfaces | None:
+    """The newest machine whose opener leaves its command ring to others."""
+    return _latest(lambda run: run.shm_path.exists() and not run.driven_path.exists())
 
 
 def sweep_stale_surfaces(base: Path, min_age_seconds: float = 60.0) -> None:
@@ -97,11 +113,11 @@ def sweep_stale_surfaces(base: Path, min_age_seconds: float = 60.0) -> None:
 
 
 @contextlib.contextmanager
-def open_surfaces(need_bytes: int = 0) -> Iterator[Surfaces]:
+def open_surfaces(need_bytes: int = 0, *, driven: bool) -> Iterator[Surfaces]:
     """A run's surfaces, held while the block runs and removed with it: on tmpfs when it can hold `need_bytes`, else disk.
 
-    Sweeps what dead openers left first. `need_bytes` is zero for a caller that does not yet know its
-    machine; the attach then refuses what does not fit.
+    Sweeps what dead openers left first. `driven` says the opener writes the command ring. `need_bytes` is zero for
+    a caller that does not yet know its machine; the attach then refuses what does not fit.
     """
     base = _SHM
     if base.is_dir():
@@ -120,9 +136,8 @@ def open_surfaces(need_bytes: int = 0) -> Iterator[Surfaces]:
     with _opened(surfaces.directory) as handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
         try:
+            if driven:
+                surfaces.driven_path.touch()
             yield surfaces
         finally:
-            surfaces.reset()
-            surfaces.port_path.unlink(missing_ok=True)
-            with contextlib.suppress(OSError):
-                surfaces.directory.rmdir()
+            shutil.rmtree(surfaces.directory, ignore_errors=True)

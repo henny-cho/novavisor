@@ -296,9 +296,14 @@ class Session:
         self._store.set_topology(self._store.topology | {"memory": captured})
 
     def _end_run(self, run: int | None, producer_dead: bool) -> None:
-        """Hand the end of a run's writer to `on_run_end`; the finaliser owns idempotence."""
+        """Hand the end of a run's writer to `on_run_end`, then let go of the memory a dead one leaves.
+
+        The finaliser owns idempotence, and reads that memory last.
+        """
         if run is not None and self.on_run_end is not None:
             self.on_run_end(run, producer_dead)
+        if producer_dead and self.surfaces is not None:
+            self.surfaces.reset()
 
     def _become(self, state: SessionState) -> None:
         """The one place the session's state changes, said whole each time it does."""
@@ -454,6 +459,8 @@ class Session:
         for raw in self._assembler.flush():
             self._ingest(raw)
         result = run.result
+        if result.termination_succeeded and self.surfaces is not None:
+            self.surfaces.reset()
         data = {
             "carried": len(result.results),
             "total": total,

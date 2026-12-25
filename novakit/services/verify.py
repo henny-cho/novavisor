@@ -83,7 +83,7 @@ def _launchable(scenario: expect.Scenario, *, scope: str) -> Iterator[tuple[expe
     if not expect.needs_observation(scenario.steps):
         yield scenario, None
         return
-    with surfaces.open_surfaces(board.aperture_bytes(scenario.command)) as opened:
+    with surfaces.open_surfaces(board.aperture_bytes(scenario.command), driven=True) as opened:
         attached, machine = observable(scenario, opened, scope=scope)
         with contextlib.closing(machine):
             yield attached, machine

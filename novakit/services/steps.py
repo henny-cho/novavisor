@@ -274,20 +274,35 @@ def event_handler(machine: Machine) -> expect.StepHandler:
     return handler
 
 
+def parse(text: str, ops: list[dict]) -> tuple[dict, list[int]]:
+    """The row `text` asks for, of those a run offers, and its arguments. Raises `Refused`.
+
+    A value out of its band is EL2's to refuse, and its verdict says so.
+    """
+    offered = {op["name"]: op for op in ops}
+    name, *words = text.split() or ["empty"]
+    if name not in offered:
+        raise Refused(f"this run offers no {name} command "
+                      f"(it offers {', '.join(sorted(offered)) or 'none'})")
+    takes = len(offered[name]["args"])
+    if len(words) != takes:
+        raise Refused(f"{name} takes {takes} argument(s), not {len(words)}")
+    try:
+        return offered[name], [int(word, 0) for word in words]
+    except ValueError as error:
+        raise Refused(f"{name} takes numbers, not {' '.join(words)}") from error
+
+
 def issue(machine: Machine, text: str) -> str:
-    """Put one command in the ring; return "" when it went, else why not.
+    """Put one command in the ring and return its name. Raises `Refused`.
 
     Anchors before writing, since everything the command causes precedes its verdict in the ring.
     """
-    words = text.split()
     writer = machine.writer()
-    offered = {op["name"]: op for op in writer.as_dict()["ops"]}
-    if words[0] not in offered:
-        return (f"this run offers no {words[0]} command "
-                f"(it offers {', '.join(sorted(offered)) or 'none'})")
+    op, args = parse(text, writer.as_dict()["ops"])
     machine.anchor_at(len(machine.records()))
-    writer.issue(commands.OPS[words[0]], *(int(word, 0) for word in words[1:]))
-    return ""
+    writer.issue(op["code"], *args)
+    return op["name"]
 
 
 def verdict(machine: Machine, op_name: str) -> str:
@@ -307,16 +322,16 @@ def command_handler(machine: Machine) -> expect.StepHandler:
 
     def handler(step: dict):
         text = str(step["command"])
-        op_name = text.split()[0]
         wanted = step.get("expect_result", "ok")
-        state = {"issued": False}
+        op_name = ""
 
         def poll() -> expect.StepOutcome:
-            if not state["issued"]:
-                refusal = issue(machine, text)
-                if refusal:
-                    return expect.step_failed(refusal)
-                state["issued"] = True
+            nonlocal op_name
+            if not op_name:
+                try:
+                    op_name = issue(machine, text)
+                except Refused as error:
+                    return expect.step_failed(str(error))
                 return expect.PENDING
             answer = verdict(machine, op_name)
             if not answer:
@@ -363,7 +378,6 @@ def carry_out(machine: Machine, text: str, seconds: float, sleep) -> tuple[str, 
 
     Returns the machine's result name ("" when there is none) and a line to print.
     """
-    op_name = text.split()[0]
     waited = 0.0
 
     def out_of_time(what: str) -> tuple[str, str]:
@@ -371,15 +385,12 @@ def carry_out(machine: Machine, text: str, seconds: float, sleep) -> tuple[str, 
 
     while True:
         try:
-            refusal = issue(machine, text)
-        except LayoutMismatch as error:
+            op_name = issue(machine, text)
+            break
+        except (LayoutMismatch, Refused) as error:
             return "", str(error)
         except NOT_YET:
             pass  # a boot in progress: EL2 places the page in its last init action
-        else:
-            if refusal:
-                return "", refusal
-            break
         if waited >= seconds:
             return out_of_time("no command ring was advertised")
         sleep(_POLL_SECONDS)
