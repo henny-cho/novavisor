@@ -6,11 +6,11 @@ are copied once.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ...image import abi, elfsym, observe
 from . import translation
-from .observations import EL1_BANKS, OBSERVATIONS
+from .observations import EL1_BANKS, OBSERVATIONS, Obs
 from .regions import NOT_YET
 from .snapshot import Reading, settled
 
@@ -18,10 +18,18 @@ from .snapshot import Reading, settled
 # its VM by division rather than by a table this file would keep.
 _VCPUS_PER_VM = abi.MAX_VCPUS_PER_VM
 
-# The published bank a guest's Stage 1 is rooted in. Named once: the
-# roster lists halves from it, a walk roots itself in it, and the answer
-# says how old that reading was by the manifest entry the panels use.
-_BANKS = next(obs for obs in OBSERVATIONS if obs.topic == EL1_BANKS)
+
+def _banks() -> Obs:
+    """The published bank a guest's Stage 1 is rooted in, read together with the stamp that dates it.
+
+    Two fields of one struct: read apart, a root could be dated by a later sync than its own.
+    """
+    by_topic = {obs.topic: obs for obs in OBSERVATIONS}
+    bank = by_topic[EL1_BANKS]
+    return replace(bank, fields=(*bank.fields, *by_topic[bank.as_of].fields))
+
+
+_BANKS = _banks()
 
 # Descriptor formats by the name the wire calls their kind, so the two
 # cannot drift.
@@ -333,28 +341,27 @@ class _Walks:
             self._held = settled(self._live, _BANKS)
         return self._held
 
-    @staticmethod
-    def _slot(regime: dict) -> int:
-        return regime["vm"] * _VCPUS_PER_VM + regime["vcpu"]
+    def _held_by(self, regime: dict) -> dict:
+        """What the look holds of the vCPU this regime belongs to."""
+        slots = self._look().value or []
+        slot = regime["vm"] * _VCPUS_PER_VM + regime["vcpu"]
+        held = slots[slot] if slot < len(slots) else {}
+        return held if isinstance(held, dict) else {}
 
     def _bank(self, regime: dict) -> dict:
         """The EL1 bank this regime is rooted in, as published now."""
-        banks = self._look().value or []
-        slot = self._slot(regime)
-        held = banks[slot] if slot < len(banks) else {}
-        bank = held.get("el1", {}) if isinstance(held, dict) else {}
+        bank = self._held_by(regime).get("el1", {})
         if _guest_geometry_of(bank, regime["role"].endswith("high")) is None:
             raise ValueError(f"{regime['id']} is not translating now")
         return bank
 
-    def rooted(self, regime: dict) -> dict | None:
-        """Return the age of the root this walk used as a published shadow carries it: `at`, `as_of` and the
-        flat vCPU `slot`; None where no publisher stamped it.
+    def root_age(self, regime: dict) -> int | None:
+        """How many ticks old the root this walk used was, or None where no publisher stamped it.
+
+        A bank shadows registers and is true as of the vCPU's last sync, not of the copy.
         """
-        at = self._look().stamp
-        if at is None:
-            return None
-        return {"at": at, "as_of": _BANKS.as_of, "slot": self._slot(regime)}
+        at, synced = self._look().stamp, _word_of(self._held_by(regime), "synced_at")
+        return None if at is None or not synced else at - synced
 
     def format(self, regime: dict) -> translation.Format:
         if regime["ground"] == CAPTURED:
@@ -485,9 +492,9 @@ def answer(topology: dict, request: dict, live=None) -> dict:
         if isolation is not None:
             data["isolation"] = isolation
     else:
-        rooted = walks.rooted(regime)
-        if rooted is not None:
-            data["rooted"] = rooted
+        age = walks.root_age(regime)
+        if age is not None:
+            data["root_age"] = age
     if request.get("address") in (None, ""):
         return data
     at = address_of(request["address"])

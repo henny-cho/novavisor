@@ -28,8 +28,8 @@ function harness() {
   return { memory, world, asked, ...parts, ...bridge };
 }
 
-/* The view reads two S-layer topics by name. A manifest that stopped
-   declaring one would leave it waiting for a reading forever, so the
+/* The view reads an S-layer topic by name. A manifest that stopped
+   declaring it would leave the view waiting for a reading forever, so the
    name is asked of the manifest when a topology arrives. */
 describe("memory vocabulary", () => {
   function complaints(observations) {
@@ -46,17 +46,14 @@ describe("memory vocabulary", () => {
   }
 
   it("names a topic it reads that the manifest does not declare", () => {
-    const said = complaints({ "ctx.synced": { rate: 10 } });
+    const said = complaints({});
     assert.deepEqual(said, [
       "the screen asks about smmu.stream, which the manifest does not declare",
     ]);
   });
 
-  it("says nothing when the manifest declares both", () => {
-    assert.deepEqual(
-      complaints({ "smmu.stream": { rate: 20 }, "ctx.synced": { rate: 10 } }),
-      [],
-    );
+  it("says nothing when the manifest declares it", () => {
+    assert.deepEqual(complaints({ "smmu.stream": { rate: 20 } }), []);
   });
 });
 
@@ -183,70 +180,27 @@ describe("address view: the root a walk started from", () => {
 });
 
 describe("address view: the age of the root", () => {
-  const ROOTED = { ...CLOSED, rooted: { at: 1_000_000, as_of: "ctx.synced", slot: 0 } };
-  const synced = (values) => ({ topic: "ctx.synced", kind: "snapshot", data: { values } });
+  const ROOTED = { ...CLOSED, root_age: 62_500 };
+  const aged = (body) => findAll(body, "mnote").map((node) => node.textContent).filter((text) => text.includes("사본"));
 
-  it("dates the root against the slot the answer names", () => {
-    /* A guest's root is a shadow of a register, refreshed when the
-       guest traps. An answer that showed only where it landed would be
-       presenting a copy as the present. */
+  it("says how old the root was when it was read, and goes on saying it", () => {
     const { memory, world, body, says, clock } = harness();
     clock(HZ);
     world([GUEST]);
-    says(synced([{ synced_at: 1_000_000 - 62_500 }]));
     memory.answer(ROOTED);
-
-    assert.ok(
-      findAll(body, "mnote").some((node) => node.textContent === "뿌리는 1.0ms 전 사본"),
-      findAll(body, "mnote").map((node) => node.textContent),
-    );
-  });
-
-  it("says nothing before the counter's rate is known", () => {
-    /* Ticks drawn as a duration would be wrong by whatever the clock
-       turns out to be. */
-    const { memory, world, body, says } = harness();
-    world([GUEST]);
-    says(synced([{ synced_at: 1_000_000 - 62_500 }]));
-    memory.answer(ROOTED);
-    assert.ok(!findAll(body, "mnote").some((node) => node.textContent.includes("뿌리는")));
-  });
-
-  it("says nothing for a slot that has never been synced", () => {
-    const { memory, world, body, says, clock } = harness();
-    clock(HZ);
-    world([GUEST]);
-    says(synced([{ synced_at: 0 }]));
-    memory.answer(ROOTED);
-    assert.ok(!findAll(body, "mnote").some((node) => node.textContent.includes("뿌리는")));
-  });
-
-  it("says nothing for an answer that carries no age", () => {
-    const { memory, world, body, says, clock } = harness();
-    clock(HZ);
-    world([GUEST]);
-    says(synced([{ synced_at: 1 }]));
-    memory.answer(CLOSED);
-    assert.ok(!findAll(body, "mnote").some((node) => node.textContent.includes("뿌리는")));
-  });
-
-  it("moves to the newer stamp at the batch, not at the frame", () => {
-    /* The walk is the answer's to draw; a frame that arrived only marks
-       the batch, so ten readings a second cost one redraw of the note.
-       Until then the answer stands as it was drawn. */
-    const { memory, world, body, says, clock } = harness();
-    clock(HZ);
-    world([GUEST]);
-    says(synced([{ synced_at: 1_000_000 - 62_500 }]));
-    memory.answer(ROOTED);
-    assert.ok(findAll(body, "mnote").some((node) => node.textContent === "뿌리는 1.0ms 전 사본"));
-
-    says(synced([{ synced_at: 1_000_000 - 3 * 62_500 }]));
-    assert.ok(findAll(body, "mnote").some((node) => node.textContent === "뿌리는 1.0ms 전 사본"));
-    assert.ok(!findAll(body, "mnote").some((node) => node.textContent.includes("3.0ms")));
-
+    assert.deepEqual(aged(body), ["뿌리는 1.0ms 전 사본"]);
+    says({ topic: "smmu.stream", kind: "snapshot", data: { values: [] } });
     memory.settle();
-    assert.ok(findAll(body, "mnote").some((node) => node.textContent === "뿌리는 3.0ms 전 사본"));
+    assert.deepEqual(aged(body), ["뿌리는 1.0ms 전 사본"]);
+  });
+
+  it("counts in ticks before the counter's rate is known, and is silent where nothing dates the root", () => {
+    const { memory, world, body } = harness();
+    world([GUEST]);
+    memory.answer(ROOTED);
+    assert.deepEqual(aged(body), ["뿌리는 62500틱 전 사본"]);
+    memory.answer(CLOSED);
+    assert.deepEqual(aged(body), []);
   });
 });
 

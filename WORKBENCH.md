@@ -576,7 +576,7 @@ Every frame is one envelope; a WebSocket message is a **batch** (JSON array)
 flushed every 50 ms:
 
 ```json
-{"v": 7, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
+{"v": 8, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
  "ts": 3417000000, "src": "S", "data": {"values": [...]}}
 ```
 

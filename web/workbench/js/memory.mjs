@@ -6,9 +6,8 @@ import { clear, el, elapsed, streamWords } from "./format.mjs";
 
 /* S-layer topics this view reads, held to the manifest by a test that
    reads this table and by the asking below. The stream table is polled
-   apart from what it points at because a fault quarantines a stream, and
-   the sync stamps date the root a live answer walked from. */
-const TOPICS = new Set(["smmu.stream", "ctx.synced"]);
+   apart from what it points at because a fault quarantines a stream. */
+const TOPICS = new Set(["smmu.stream"]);
 
 /* A probe lands on exactly one row per level. */
 const onPath = (row, steps) =>
@@ -33,10 +32,9 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
   let chosen = null;
   let shown = null; /* the last answer, for the regime it was asked about */
   let listed = null; /* the ids on the picker, null until this run has been asked for its own */
-  /* The two pieces a live frame can move, as slots the answer left
-     behind. Written at answer time; a batch only ever touches these two,
+  /* The one piece a live frame can move, as a slot the answer left
+     behind. Written at answer time; a batch only ever touches this one,
      so the walk itself is never rebuilt per snapshot. */
-  let liveAge = null;
   let liveStreams = null;
   let touched = false;
 
@@ -169,22 +167,12 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
     }
   }
 
-  /* How old the walk's root was, on the firmware's own counter. A guest's
-     root is a shadow refreshed when the guest traps, so showing only where
-     the walk landed would present a copy as the present. */
-  function rootAge(rooted) {
-    if (!rooted) return null;
-    const stamps = readings.at(rooted.as_of).shown;
-    const taken = Array.isArray(stamps) ? Number(stamps[rooted.slot]?.synced_at ?? 0) : 0;
-    if (!taken) return null;
-    const us = readings.micros(rooted.at - taken);
-    return us === null || us < 0 ? null : elapsed(us);
-  }
-
-  function renderRooted(rooted, into) {
-    const age = rootAge(rooted);
-    if (age === null) return;
-    into.append(el("div", "mnote", `뿌리는 ${age} 전 사본`));
+  /* How old the root was when the walk read it. A guest's root is a shadow refreshed when the guest traps, so
+     showing only where the walk landed would present a copy as the present. */
+  function renderAge(ticks, into) {
+    if (ticks === undefined) return;
+    const us = readings.micros(ticks);
+    into.append(el("div", "mnote", `뿌리는 ${us === null ? `${ticks}틱` : elapsed(us)} 전 사본`));
   }
 
   /* The hop after this one. A guest's Stage 1 answers an IPA, which is
@@ -236,16 +224,13 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
     /* The table the walk started from. A live regime's root is read per
        answer, so it is a fact about this walk and not about the regime. */
     if (shown.root) body.append(el("div", "mnote", `뿌리 ${shown.root}`));
-    /* The answer owns the order; the batch owns the two live sections
-       it leaves behind, each in its own slot. A slot is a plain div, so
-       an empty one collapses to nothing. */
-    liveAge = el("div");
-    body.append(liveAge);
-    renderRooted(shown.rooted, liveAge);
+    renderAge(shown.root_age, body);
     renderBeside(shown.beside, body);
     renderThrough(shown.through, shown.probe || {}, body);
     renderMoving(shown.moving, body);
     renderIsolation(shown.isolation, body);
+    /* The answer owns the order; the batch owns this section, in a slot
+       that collapses to nothing while it is empty. */
     liveStreams = el("div");
     body.append(liveStreams);
     renderStreams(regime, liveStreams);
@@ -300,8 +285,8 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
     note.textContent = `${probe.address} → ${probe.output} · L${probe.level} ${attrs}`;
   }
 
-  /* Noted and never drawn here: only the batch's settle paints, redrawing two
-     small sections rather than the walk. */
+  /* Noted and never drawn here: only the batch's settle paints, redrawing one
+     small section rather than the walk. */
   function touch(topics) {
     if (topics.some((topic) => TOPICS.has(topic))) touched = true;
   }
@@ -346,13 +331,11 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
     arrived: (topic) => touch([topic]),
     redraw: touch,
 
-    /* End of a flush window: only the live sections move, inside the
-       slots the answer left behind. The walk itself is the answer's. */
+    /* End of a flush window: only the live section moves, inside the
+       slot the answer left behind. The walk itself is the answer's. */
     settle() {
       if (!shown || !touched) return;
       touched = false;
-      clear(liveAge);
-      renderRooted(shown.rooted, liveAge);
       clear(liveStreams);
       renderStreams(regimeOf(chosen), liveStreams);
     },

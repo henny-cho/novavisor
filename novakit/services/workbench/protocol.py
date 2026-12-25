@@ -15,8 +15,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from urllib.parse import urlsplit
 
-# 7: a window carries what a strip draws; what a record says is asked for, and answered decoded.
-PROTOCOL_VERSION = 7
+PROTOCOL_VERSION = 8
 REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}\Z")
 
 # A limit on a request field is part of the contract, not an

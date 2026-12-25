@@ -223,12 +223,14 @@ class Published:
         # of one. `reading` says it has arrived; `hold` lets it out.
         self._hold = hold
         self.reading = threading.Event()
+        self.asked: list[tuple[str, ...]] = []  # the fields each look was for
 
     def read_bytes(self, pa: int, size: int) -> bytes:
         return self._tables.read_bytes(pa, size)
 
     def read(self, obs, *, live: bool = True, since: int | None = None):
         del live, since
+        self.asked.append(obs.fields)
         self.reading.set()
         if self._hold is not None:
             self._hold.wait(timeout=5)
@@ -410,29 +412,32 @@ class AnswerTest(Walkable, unittest.TestCase):
         )
         self.assertTrue(answer["moving"])
 
-    def test_a_live_answer_says_how_old_the_root_it_used_was(self):
-        """A bank is a shadow of a register, updated at a trap. The
-        answer carries the same two things a published shadow does --
-        the clock of the copy and the topic that dates it -- so the age
-        of a derived answer is read by the rule readings already follow.
-        """
-        topology = self.topology()
-        answer = regimes.answer(
-            topology, {"regime": "vm0.v0.el1.low"}, live=self.live(stamp=4242)
-        )
-        dater = observations.POLICY[observations.EL1_BANKS].as_of
-        self.assertEqual(answer["rooted"], {"at": 4242, "as_of": dater, "slot": 0})
+    def dated(self, synced: int, stamp: int | None) -> dict:
+        """An answer about a bank its vCPU last synced at `synced`, read at `stamp`."""
+        banks = [self.BANK[0] | {"synced_at": f"{synced:#x}"}]
+        return regimes.answer(self.topology(), {"regime": "vm0.v0.el1.low"}, live=self.live(banks, stamp=stamp))
 
-    def test_a_root_with_no_publisher_behind_it_carries_no_age(self):
-        """A made-up clock cannot be told from a real one, and the UI
-        would subtract it."""
-        topology = self.topology()
-        answer = regimes.answer(topology, {"regime": "vm0.v0.el1.low"}, live=self.live())
-        self.assertNotIn("rooted", answer)
+    def test_a_live_answer_says_how_old_the_root_it_used_was(self):
+        """A bank shadows registers, so its age is counted from their last sync and not from the copy."""
+        self.assertEqual(self.dated(synced=4000, stamp=4242)["root_age"], 242)
+
+    def test_a_root_nothing_dates_carries_no_age(self):
+        """No publisher, or a bank not synced since boot: a made-up age cannot be told from a real one."""
+        for undated in (self.dated(synced=4000, stamp=None), self.dated(synced=0, stamp=4242)):
+            self.assertNotIn("root_age", undated)
+
+    def test_the_root_and_its_stamp_are_one_read(self):
+        """Two reads could straddle a sync, and date the older root by the newer stamp. One read of both fields
+        is only possible while both topics name one variable."""
+        symbols = {obs.topic: obs.symbol for obs in regimes.OBSERVATIONS}
+        self.assertEqual(symbols[regimes.EL1_BANKS], symbols["ctx.synced"])
+        live = self.live([self.BANK[0] | {"synced_at": "0x1"}], stamp=9)
+        regimes.answer(self.topology(), {"regime": "vm0.v0.el1.low"}, live=live)
+        self.assertEqual([set(fields) for fields in live.asked], [{"el1", "synced_at"}])
 
     def test_a_captured_answer_has_no_age_to_carry(self):
         """Its root is on the topology because it does not move."""
-        self.assertNotIn("rooted", regimes.answer(self.captured, {"regime": "vm0.cpu"}))
+        self.assertNotIn("root_age", regimes.answer(self.captured, {"regime": "vm0.cpu"}))
 
     def test_a_half_the_guest_turned_off_cannot_be_walked(self):
         topology = self.topology(high=True)

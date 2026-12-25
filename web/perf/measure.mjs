@@ -300,15 +300,15 @@ async function main() {
     await quiet(page);
     walking.push(await page.evaluate(
       ({ batches, warm: w, samples: n }) => window.__measure(batches, w, n),
-      { batches: [[wire.syncedTick()]], warm, samples },
+      { batches: [wire.tick(["smmu.stream"])], warm, samples },
     ));
     await page.close();
   }
   walking.sort((a, b) => a.script + a.render - (b.script + b.render));
   measured.push(report({
     name: "memory-walk",
-    what: "a reader's walk on screen, moved by the stamp topic at its rate",
-    rate: 10,
+    what: "a reader's walk on screen, moved by the stream table at its rate",
+    rate: wire.rate("smmu.stream"),
     samples: walking.length,
     result: walking[walking.length >> 1],
   }));

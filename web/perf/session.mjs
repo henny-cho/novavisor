@@ -208,8 +208,3 @@ export function memoryAnswer() {
     isolation: null,
   });
 }
-
-/* The stamp topic the view reads live, even over a captured walk: the
-   frame is what must not rebuild the tree. */
-export const syncedTick = (at = 1_000_000) =>
-  snapshot("ctx.synced", [{ synced_at: at }]);
