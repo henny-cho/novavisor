@@ -11,7 +11,7 @@ from pathlib import Path
 
 from novakit.services.surfaces import Surfaces
 from novakit.services.workbench.protocol import Phase
-from novakit.services.workbench.server import Bridge
+from novakit.services.workbench.server import Bridge, Page
 from novakit.services.workbench.state import Machine, SessionState
 
 # A UI root for the socket-side tests: they never serve a file, and a
@@ -61,9 +61,14 @@ def stand_running(made: Bridge, run_id: int = 1) -> None:
 READER = object()
 
 
+def join(made: Bridge, connection: object) -> Page:
+    """A page that is there, with nobody writing out what it is sent."""
+    return made._pages.setdefault(connection, Page())
+
+
 def ask(made: Bridge, message: str | bytes) -> None:
     """One uplink from a page that is still there, answered on the store."""
-    made._connections.add(READER)
+    join(made, READER)
     made._dispatcher.handle(message, READER)
 
 

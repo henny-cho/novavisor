@@ -1224,10 +1224,30 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
             self.closed = (code, reason)
 
         async def __aiter__(self):
+            await asyncio.sleep(0)  # what arrives over a socket has let the other side write first
             for message in self._messages:
                 yield message
             if self._error is not None:
                 raise self._error
+
+    class StayingConnection(FakeConnection):
+        """A page that stays until it is cut off, taking nothing it is sent when it has `stalled`."""
+
+        def __init__(self, stalled=False):
+            super().__init__()
+            self._stalled = stalled
+            self._cut = asyncio.Event()
+            self.transport = mock.Mock(abort=self._cut.set)
+
+        async def send(self, payload: str) -> None:
+            if self._stalled:
+                await asyncio.Future()
+            await super().send(payload)
+
+        async def __aiter__(self):
+            await self._cut.wait()
+            raise ConnectionResetError("cut off")
+            yield
 
     async def test_hard_close_ends_the_connection_quietly(self):
         # websockets re-raises a non-clean close (a keepalive timeout, a
@@ -1242,7 +1262,25 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
                 await bridge._handler(connection)
 
                 self.assertEqual(len(connection.sent), 1)  # the replay still went out
-                self.assertNotIn(connection, bridge._connections)
+                self.assertEqual((bridge._pages, bridge.store.drain()), ({}, []))
+
+    async def test_a_page_that_stops_reading_is_cut_off_and_holds_up_nobody(self):
+        bridge = support.bridge()
+        reading, stalled = self.StayingConnection(), self.StayingConnection(stalled=True)
+        async with asyncio.TaskGroup() as handlers:
+            served = [handlers.create_task(bridge._handler(page)) for page in (reading, stalled)]
+            await asyncio.sleep(0.01)
+            said = [str(number) for number in range(server.BACKLOG + 1)]
+            for number, payload in enumerate(said):
+                self.assertIn(stalled, bridge._pages, f"cut off after {number} unread messages")
+                bridge._deliver(payload)
+                await asyncio.sleep(0)
+            await asyncio.wait_for(served[1], 5)
+            self.assertEqual(list(bridge._pages), [reading])
+            self.assertEqual(reading.sent[1:], said)
+            bridge.store.drain()
+            await bridge.close()  # which waits for no page either
+        self.assertEqual((bridge._pages, bridge.store.drain()), ({}, []))
 
     async def test_a_message_without_an_identity_closes_only_its_socket(self):
         bridge = support.bridge()

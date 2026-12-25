@@ -344,7 +344,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
 
         bridge = self.bridge()
         connection = object()
-        bridge._connections.add(connection)
+        support.join(bridge, connection)
         active = 0
         peak = 0
         calls = []
@@ -390,7 +390,8 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
 
         bridge = self.bridge()
         slow, fast = object(), object()
-        bridge._connections.update((slow, fast))
+        for connection in (slow, fast):
+            support.join(bridge, connection)
 
         fast_answered = threading.Event()
         replies = []
@@ -460,7 +461,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
 
         bridge = self.bridge()
         connection = object()
-        bridge._connections.add(connection)
+        support.join(bridge, connection)
         started = threading.Event()
         release = threading.Event()
 
@@ -476,7 +477,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
                 "request_id": "gone:1",
             }), connection)
             self.assertTrue(await asyncio.to_thread(started.wait, 1))
-            bridge._connections.discard(connection)
+            del bridge._pages[connection]
             bridge._dispatcher.forget(connection)
             release.set()
             await bridge.settled()

@@ -11,6 +11,7 @@ import signal
 import sys
 import time
 import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from ...core import config
@@ -49,6 +50,8 @@ from .trace_drain import TraceDrain
 # How often the downlink is flushed to every connection. The H and T
 # loops keep their own cadences beside the state they pace.
 FLUSH_INTERVAL_SECONDS = 0.05
+# How many messages a page may leave unread before it is cut off: a second of them.
+BACKLOG = round(1 / FLUSH_INTERVAL_SECONDS)
 # How long the machine may run without EL2 taking a command before the bridge says so. Far past the wait
 # the firmware declares, which is milliseconds, so a slow host is not taken for a machine that drains nothing.
 COMMAND_PATIENCE_SECONDS = 0.5
@@ -75,6 +78,13 @@ def _require_websockets():
     return websocket_server, Headers, Response, ConnectionClosed
 
 
+@dataclass(frozen=True)
+class Page:
+    """One connection's own side of the wire: what it has yet to be sent."""
+
+    outbox: asyncio.Queue[str] = field(default_factory=lambda: asyncio.Queue(BACKLOG))
+
+
 class Bridge:
     """A running bridge: the store, the session, and the serving socket."""
 
@@ -99,7 +109,7 @@ class Bridge:
             recorder.on_failure = self._recording_failed
         self.session = Session(self.store, deps, surfaces)
         self._ui_root = ui_root
-        self._connections: set = set()
+        self._pages: dict[object, Page] = {}
         self._tasks: set[asyncio.Task] = set()
         # Kept out of _tasks: the general workers hold the session lock
         # for a build or a verify, and cancelling them has to wait for
@@ -281,6 +291,8 @@ class Bridge:
             self._flusher.cancel()
         for task in tuple(self._tasks):
             task.cancel()
+        for connection in self._pages:
+            connection.transport.abort()  # a goodbye would wait for good on one that has stopped reading
         if self._server is not None:
             self._server.close()
             await self._server.wait_closed()
@@ -341,20 +353,32 @@ class Bridge:
 
     async def _handler(self, connection) -> None:
         *_, closed = _require_websockets()
-        self._connections.add(connection)
+        page = Page()
+        page.outbox.put_nowait(encode(self._connect_payload()))
+        self._pages[connection] = page  # nothing awaited since the opening was made, so no flush falls between them
         try:
-            await connection.send(encode(self._connect_payload()))
-            async for message in connection:
-                try:
-                    self._dispatcher.handle(message, connection)
-                except ProtocolError as error:
-                    await connection.close(code=1008, reason=str(error)[:120])
-                    break
-        except (closed, OSError):
+            async with asyncio.TaskGroup() as both_ways:
+                writer = both_ways.create_task(self._write(connection, page.outbox))
+                await self._read(connection)
+                writer.cancel()
+        except* (closed, OSError):
             pass  # a tab that navigated away, slept, or missed the keepalive deadline
         finally:
-            self._connections.discard(connection)
+            self._pages.pop(connection, None)
             self._dispatcher.forget(connection)
+
+    async def _read(self, connection) -> None:
+        async for message in connection:
+            try:
+                self._dispatcher.handle(message, connection)
+            except ProtocolError as error:
+                await connection.close(code=1008, reason=str(error)[:120])
+                return
+
+    @staticmethod
+    async def _write(connection, outbox: asyncio.Queue[str]) -> None:
+        while True:
+            await connection.send(await outbox.get())
 
     def _handlers(self) -> tuple[Handler, ...]:
         """What a client may send: the topic, what answers it, and what it asks of the session.
@@ -375,7 +399,7 @@ class Bridge:
 
     def _is_live(self, request: Request) -> bool:
         """Whether anyone is still there to be answered."""
-        return not self._closing and request.connection in self._connections
+        return not self._closing and request.connection in self._pages
 
     def _send_uart(self, request: Request) -> None:
         self.session.send_bytes(decode_bytes(str(request.data.get("bytes", ""))))
@@ -593,25 +617,17 @@ class Bridge:
                 # watching is the ordinary case.
                 self._recorder.flush()
             frames = self.store.drain()
-            if not frames or not self._connections:
-                continue  # a page that joins is given what is kept, not what went by before it
-            payload = encode(frames)
-            await asyncio.gather(
-                *(self._send(connection, payload) for connection in tuple(self._connections))
-            )
+            if frames and self._pages:  # a page that joins is given what is kept, not what went by before it
+                self._deliver(encode(frames))
 
-    async def _send(self, connection, payload: str) -> None:
-        # One stalled client (suspended laptop, throttled tab) must not
-        # hold every other client's frames hostage; a second of
-        # backpressure forfeits the connection.
-        try:
-            await asyncio.wait_for(connection.send(payload), timeout=1.0)
-        except Exception:
-            self._connections.discard(connection)
+    def _deliver(self, payload: str) -> None:
+        """Queue one message for every page, waiting for none: one that has stopped reading is cut off."""
+        for connection, page in tuple(self._pages.items()):
             try:
-                await asyncio.wait_for(connection.close(code=1011), timeout=1.0)
-            except Exception:
-                pass  # the transport is already beyond a clean close
+                page.outbox.put_nowait(payload)
+            except asyncio.QueueFull:
+                del self._pages[connection]
+                connection.transport.abort()
 
 
 def _stretch(data: dict, span: history.Span) -> tuple[int, int]:

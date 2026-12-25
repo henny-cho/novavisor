@@ -617,6 +617,9 @@ flushed every 50 ms:
   a broadcast up to `as_of` still in flight is dropped: it is older than what
   the batch said.
 - `ts` is session-monotonic nanoseconds, anchored at bridge start.
+- Each page has a queue of its own and nothing waits for one that has stopped
+  reading: after a second of messages it has not taken, it is disconnected, and
+  a bridge that is shutting down drops its pages without a goodbye.
 - On connect a client receives a topology snapshot made for its socket plus
   what this machine has said, in the order it said it: every topic's newest
   snapshot, and the events of each stream up to that stream's own limit
