@@ -98,14 +98,14 @@ class History:
         if not held or record.ts >= self._at(held - 1):
             self._push(record)
             return
-        # Lift the few newer records, lay this one under them, put them
-        # back. A record older than everything held lifts the whole
-        # buffer and is evicted by its own reinstatement, which is the
-        # right answer: it belongs to a horizon already let go of.
+        if self.full and record.ts < self._at(0):
+            return  # behind the horizon: it belongs with what was already let go
+        # Lift the few newer records, lay this one under them, put them back. The head moves once they are
+        # read, since what is held is counted from it.
         later = []
-        while len(self) and self._at(len(self) - 1) > record.ts:
-            later.append(self._record(len(self) - 1))
-            self._head -= 1
+        while len(later) < held and self._at(held - 1 - len(later)) > record.ts:
+            later.append(self._record(held - 1 - len(later)))
+        self._head -= len(later)
         self._push(record)
         for held_back in reversed(later):
             self._push(held_back)

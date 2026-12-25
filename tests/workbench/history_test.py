@@ -7,6 +7,7 @@ discipline one layer up, except that a wrap is published as a horizon, not a los
 from __future__ import annotations
 
 import unittest
+from unittest import mock
 
 from novakit.machine import trace
 from novakit.services.workbench import history
@@ -110,6 +111,22 @@ class WrapTest(unittest.TestCase):
         held.append(records([10, 20, 30, 40, 50]))  # 10 is already gone
         held.append(records([15]))
         self.assertEqual(stamps(held), [20, 30, 40, 50])
+
+    def test_the_first_record_let_go_is_said_even_when_it_came_last(self):
+        held = history.History(4)
+        held.append(records([10, 20, 30, 40]))  # to the brim, with nothing let go yet
+        held.append(records([5]))
+        self.assertEqual((stamps(held), held.span().full), ([10, 20, 30, 40], True))
+
+    def test_a_late_record_reads_no_more_than_what_is_held(self):
+        """However much has gone by since the start, which is what the head counts."""
+        held = history.History(4)
+        held.append(records(range(100, 1100)))
+        for late, reads in ((1, 0), (1096, 3)):
+            with self.subTest(late=late), mock.patch.object(held, "_record", wraps=held._record) as read:
+                held.append(records([late]))
+                self.assertEqual(read.call_count, reads)
+        self.assertEqual(stamps(held), [1096, 1097, 1098, 1099])
 
     def test_the_order_holds_across_the_wrap(self):
         held = history.History(4)

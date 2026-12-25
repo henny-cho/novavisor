@@ -652,13 +652,14 @@ class RunLedger:
         for record in records:
             if record.code == GAP_CODE:
                 self._lost += record.a
+                self._samples.clear()  # a lost record is a lost sample: no quantile of this run can be claimed
                 continue
             key = key_of(record)
             self._events[key] += 1
             entry = _SPANS.get(record.code)
             # One span record is one sample of what it covered, if anyone saw it begin.
             start = entry.span_start(record) if entry else None
-            if start is not None:
+            if start is not None and not self._lost:
                 self._samples.setdefault(key, []).append(entry.span_end(record) - start)
 
     @property

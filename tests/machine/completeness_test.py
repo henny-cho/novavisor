@@ -46,6 +46,14 @@ class SpanSampleTest(unittest.TestCase):
         self.assertEqual(totals.latency, {})
         self.assertIsNone(book.quantile_of((LATE, 1), trace.SLO_PERMILLE))
 
+    def test_a_run_that_lost_a_record_counts_on_and_keeps_no_samples(self):
+        """None can be claimed any more, and a long run would hold them for nothing."""
+        lost = trace.Record(ts=240, code=trace.GAP_CODE, cpu=0, a=3, b=0, c=0)
+        book = self.ledger(self.late(110, 100), lost, self.late(305, 300))
+        self.assertEqual(book._samples, {})
+        totals = book.seal(producer_dead=True, tail_drained=True)
+        self.assertEqual((totals.events, totals.lost, totals.latency), ({(LATE, 1): 2}, 3, {}))
+
     def test_a_point_event_keeps_no_sample(self):
         """Its `b` is an argument, not a start."""
         book = self.ledger(trace.Record(ts=5, code=BIND, cpu=0, a=0, b=1, c=0))
