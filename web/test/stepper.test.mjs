@@ -45,11 +45,13 @@ function harness({ sends = true, fresh = true } = {}) {
     world,
     send: (topic, data) => {
       sent.push([topic, data]);
-      return sends;
+      return sends ? "wb:2" : null;
     },
-    onPending: (what) => {
-      state.pending = what;
-      view.setState(state);
+    /* session.mjs's half: what was sent stands until the next thing the bridge reports. */
+    request: (topic, data) => {
+      sent.push([topic, data]);
+      if (sends) view.setState(Object.assign(state, { pending: "wb:1" }));
+      return sends;
     },
     onNotice: (message) => notices.push(message),
   }));
@@ -107,7 +109,7 @@ describe("stepper", () => {
     kit.pick.value = "bind";
 
     for (const said of [FREE, HELD, GONE]) {
-      for (const pending of [null, "advance"]) {
+      for (const pending of [null, "wb:1"]) {
         kit.view.setState({ ...said, pending });
         const where = `can=${said.can} pending=${pending}`;
         for (const name of DRIVERS) assert.equal(kit[name].disabled, said !== FREE || Boolean(pending), `${name} ${where}`);
@@ -146,7 +148,7 @@ describe("stepper", () => {
 
     fire(kit.advanceButton, "click");
     assert.deepEqual(kit.sent, [["halt", { cmd: "run", stops: ["inject"] }]]);
-    assert.equal(kit.state.pending, "advance");
+    assert.equal(kit.state.pending, "wb:1");
     /* The bridge holds one inspection at a time and rejects the rest, so
        a second click while the first is out buys a warning and nothing
        else. */
@@ -169,7 +171,7 @@ describe("stepper", () => {
        the count it ships with is the one a reader starts from. */
     fire(kit.stepButton, "click");
     assert.deepEqual(kit.sent, [["halt", { cmd: "step", count: 40 }]]);
-    assert.equal(kit.state.pending, "step");
+    assert.equal(kit.state.pending, "wb:1");
   });
 
   it("offers the ceiling the bridge published and no number of its own", () => {
@@ -335,7 +337,7 @@ describe("stepper", () => {
     kit.running();
 
     fire(kit.autoButton, "click");
-    assert.equal(kit.state.pending, "auto");
+    assert.equal(kit.autoButton.disabled, false);
     kit.at({}); /* uplink-rejected: the attempt is over, nothing was held */
     assert.equal(kit.autoButton.getAttribute("aria-pressed"), "false");
   });
@@ -347,12 +349,13 @@ describe("stepper", () => {
     kit.running();
 
     fire(kit.autoButton, "click");
-    assert.equal(kit.state.pending, "auto");
+    assert.equal(kit.autoButton.disabled, false);
     /* Cancelling is the answer to a request in flight, so the flight is
        not what locks the reader out of it. */
     fire(kit.autoButton, "click");
     assert.deepEqual(kit.sent.at(-1), ["halt", { cmd: "abort" }]);
     assert.equal(kit.abortButton.hidden, true);
+    assert.equal(kit.autoButton.disabled, true, "the first request is still to be answered");
   });
 
   it("ends 자동 with the machine it was stepping", () => {
@@ -373,8 +376,10 @@ describe("stepper", () => {
     kit.pick.value = "bind";
     kit.running();
 
-    fire(kit.advanceButton, "click");
+    fire(kit.abortButton, "click");
     assert.equal(kit.notices.length, 1);
+    fire(kit.advanceButton, "click");
+    assert.equal(kit.notices.length, 2);
     /* Nothing is in flight, so the control is still there to press. */
     assert.equal(kit.state.pending, null);
     assert.equal(kit.advanceButton.disabled, false);
@@ -389,7 +394,7 @@ describe("stepper", () => {
     assert.equal(kit.pick.value, "inject");
     assert.deepEqual(kit.sent, [["halt", { cmd: "run", stops: ["inject"] }]]);
     assert.match(kit.note.textContent, /inject/u);
-    assert.equal(kit.state.pending, "advance");
+    assert.equal(kit.state.pending, "wb:1");
   });
 
   it("clears the note and 자동 at a run boundary", () => {

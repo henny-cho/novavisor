@@ -313,6 +313,6 @@ export function connect(callbacks = {}, options = {}) {
   open();
   return {
     ask: broker.ask,
-    send: (topic, data) => transmit(topic, data) !== null,
+    send: transmit, /* the id the bridge's answer will name, or null where the link is down */
   };
 }

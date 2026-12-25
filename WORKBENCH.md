@@ -85,8 +85,10 @@ client — the bridge and QEMU keep running for the next connection.
   when it does not) and `검증` to run its verification scenario instead of an
   interactive machine, then press `실행`. That is one button with two meanings:
   it reads `정지` while a machine is building, running or verifying and stops
-  it, and either way it disarms until the next phase arrives, so a click storm
-  is one request. A `정지` pressed while the build is still running takes effect
+  it, and either way it disarms until the bridge answers, so a click storm
+  is one request. So does every control that drives the machine: the session
+  as it now stands is an answer, and so is a refusal of that very request, never
+  one of another. A `정지` pressed while the build is still running takes effect
   when the build ends, and no machine comes up — the notice says so rather than
   implying an immediate stop. What `실행` sends next is the launch
   this page last made or saw — demo, variant and verify — remembered for the

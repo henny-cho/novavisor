@@ -31,10 +31,9 @@ export function createTopology({
   pauseButton,
   pane,
   world,
-  send,
   stops,
   onStart,
-  onPending,
+  request,
   onNotice,
 }) {
   /* One button, two meanings. Its text is the machine's presence and its
@@ -154,21 +153,19 @@ export function createTopology({
     const data = { demo: target, variant: variantSelect.value || null, verify: verifyBox.checked };
     const armed = stops?.() || [];
     if (armed.length) data.stops = armed;
-    if (!send("target", data)) {
+    if (!request("target", data)) {
       onNotice?.("브리지에 연결되지 않아 실행 요청을 보내지 못했습니다");
       return;
     }
     remember({ demo: target, variant: data.variant, verify: data.verify });
-    onPending?.("launch");
     onStart?.(target);
   }
 
   function stop() {
-    if (!send("stop", {})) {
+    if (!request("stop", {})) {
       onNotice?.("브리지에 연결되지 않아 정지 요청을 보내지 못했습니다");
       return;
     }
-    onPending?.("stop");
     // A build runs to its end; what the stop drops is the launch after it.
     onNotice?.(building ? "정지 요청 — 빌드가 끝나면 실행하지 않습니다" : "정지 요청 — 머신을 정지합니다");
   }
@@ -202,7 +199,7 @@ export function createTopology({
 
   /* One button, two directions, read from the state the wire reports. */
   pauseButton.addEventListener("click", () => {
-    if (!send("halt", { cmd: paused ? "cont" : "stop" })) {
+    if (!request("halt", { cmd: paused ? "cont" : "stop" })) {
       onNotice?.("브리지에 연결되지 않아 요청을 보내지 못했습니다");
     }
   });

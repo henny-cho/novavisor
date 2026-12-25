@@ -25,11 +25,11 @@ const ref = (id) => document.getElementById(id);
 
 /* Built after the views it speaks to, and before anything can call back. */
 let session = null;
-let link = { send: () => false, ask: () => false };
+let link = { send: () => null, ask: () => false };
 const send = (topic, data) => link.send(topic, data);
 const ask = (topic, data) => link.ask(topic, data);
 const onNotice = (message) => session.notify(message);
-const onPending = (what) => session.pending(what);
+const request = (topic, data) => session.request(topic, data);
 
 const header = createHeader({
   phase: ref("phase"),
@@ -142,7 +142,7 @@ const stepper = createStepper({
   note: ref("stop-note"),
   world,
   send,
-  onPending,
+  request,
   onNotice,
 });
 
@@ -154,12 +154,11 @@ const topology = createTopology({
   pauseButton: ref("pause"),
   pane: ref("topo"),
   world,
-  send,
   /* The stepper's own read of the stop picker, so a stop armed at launch
      and one advanced to are always the same chosen event. */
   stops: () => stepper.chosen(),
   onStart: (demo) => onNotice(`실행 요청 — ${demo}`),
-  onPending,
+  request,
   onNotice,
 });
 
@@ -170,6 +169,7 @@ session = createSession({
   world,
   readings,
   ask,
+  send,
 });
 
 /* ---------------- the view slot ---------------- */

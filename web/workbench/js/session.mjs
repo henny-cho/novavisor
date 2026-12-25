@@ -47,9 +47,9 @@ function lifeDetail(data) {
   return "";
 }
 
-/* `ask(topic, data)` puts a question to the bridge, through whatever
-   connection the page has by then. */
-export function createSession({ views, world, readings, ask }) {
+/* `ask(topic, data)` puts a question to the bridge and `send(topic, data)` tells it something, which gives the
+   request's id; both through whatever connection the page has by then. */
+export function createSession({ views, world, readings, ask, send }) {
   const {
     header, readout, terminal, events, cards, board, panels, memory, timeline, topology, stepper, drive,
   } = views;
@@ -62,7 +62,7 @@ export function createSession({ views, world, readings, ask }) {
   const readers = [panels, board, memory, cards, terminal];
 
   /* The session as the bridge last stated it, taken whole: nothing here is worked out from events. `pending`
-     alone is this page's own: the request it sent and has not heard back on. */
+     alone is this page's own: the id of the request it sent and has not heard back on. */
   const state = { phase: "idle", run_id: null, rest: null, hold: null, can: [], pending: null };
   let latestTs = 0;
   let wireFault = null;
@@ -83,13 +83,23 @@ export function createSession({ views, world, readings, ask }) {
     tellControls();
   }
 
-  /* A control sent a request; it stands down until the wire answers. */
-  function pending(what) {
-    state.pending = what;
+  /* Send what changes the machine: every control stands down until the bridge answers. False where the link is down. */
+  function request(topic, data) {
+    const id = send(topic, data);
+    if (id === null) return false;
+    state.pending = id;
+    tellControls();
+    return true;
+  }
+
+  /* Another request refused, or one nobody made, leaves the one in flight in flight. */
+  function refused(id) {
+    if (id !== state.pending) return;
+    state.pending = null;
     tellControls();
   }
 
-  /* What was read is unchanged, or gone: draw it again, as no new evidence. */
+  /* Draw what these read again, as no new evidence: it is the same, it is a past one or it is gone. */
   function redraw(topics) {
     if (topics.length) for (const view of readers) view.redraw(topics);
   }
@@ -161,7 +171,7 @@ export function createSession({ views, world, readings, ask }) {
   }
 
   /* Something that happened within a phase. */
-  function onEvent(ts, data) {
+  function onEvent(ts, data, replyTo) {
     switch (data.event) {
       /* H layer: the machine (and its virtual clock) is stopped. */
       case "paused":
@@ -282,7 +292,7 @@ export function createSession({ views, world, readings, ask }) {
         });
         break;
       case "uplink-rejected":
-        pending(null); /* a rejected request ends its attempt */
+        refused(replyTo);
         events.addNotice(ts, `업링크 거부: ${data.reason || "?"}`, { severity: "WARN" });
         break;
       case "query-cancelled":
@@ -359,7 +369,7 @@ export function createSession({ views, world, readings, ask }) {
       case "life":
         if (asked) timeline.refused(asked);
         if (data.phase !== undefined) onPhase(frame.ts, data);
-        else onEvent(frame.ts, data);
+        else onEvent(frame.ts, data, frame.reply_to);
         break;
       /* Where in the run the reader is looking: the one moment every view
          agrees on. The readings of that moment arrive just before it. */
@@ -377,10 +387,13 @@ export function createSession({ views, world, readings, ask }) {
           `검증 ${data.index ?? "?"}/${data.total ?? "?"} — ${describeStep(data)}`,
         );
         break;
-      default:
-        /* S-layer topics are the manifest's own strings; each view knows
-           which it reads. */
-        for (const topic of readings.apply(frame)) for (const view of readers) view.arrived(topic);
+      /* S-layer topics are the manifest's own strings; each view knows which it reads. One that answers a cursor
+         is a past reading shown again, and only one nobody asked for is news. */
+      default: {
+        const topics = readings.apply(frame);
+        if (frame.reply_to !== undefined) redraw(topics);
+        else for (const topic of topics) for (const view of readers) view.arrived(topic);
+      }
     }
   }
 
@@ -477,5 +490,5 @@ export function createSession({ views, world, readings, ask }) {
     },
   };
 
-  return { wire, notify, pending, picked, tour, stopAt };
+  return { wire, notify, request, picked, tour, stopAt };
 }

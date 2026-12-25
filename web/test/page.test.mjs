@@ -235,9 +235,21 @@ describe("workbench page", () => {
     fire(run, "click");
     kit.bridge.world({ memory: { regimes: [] } });
     fire(run, "click");
-    assert.equal(kit.bridge.sent.filter(({ topic }) => topic === "target").length, 1);
-    kit.bridge.says("life", { event: "uplink-rejected", reason: "busy" });
+    const [asked, ...again] = kit.bridge.sent.filter(({ topic }) => topic === "target");
+    assert.deepEqual(again, []);
+    const refuses = (of) => kit.bridge.says("life", { event: "uplink-rejected", reason: "busy" }, of);
+    for (const other of [{}, { reply_to: `${asked.request_id}9` }]) refuses(other);
+    assert.equal(run.disabled, true, "a refusal of another request, or of nobody's, answered this one");
+    refuses({ reply_to: asked.request_id });
     assert.equal(run.disabled, false);
+  });
+
+  it("sends one 일시정지 for two presses", async () => {
+    const { bridge, ref } = await page(running(1));
+    for (let press = 0; press < 2; press += 1) fire(ref("pause"), "click");
+    assert.equal(bridge.sent.filter(({ topic }) => topic === "halt").length, 1);
+    bridge.is({ rest: "" });
+    assert.equal(ref("pause").disabled, false);
   });
 
   it("offers next the machine another page launched", async () => {
@@ -378,20 +390,23 @@ describe("workbench page", () => {
     const shown = () => ["bands", "panels", "mmap"].map((id) => ref(id).children.map(visible).join(""));
     const unread = shown();
     const streams = [{ stream: 5, state: "translate", vmid: 1, root: "0x1000" }];
+    const [{ request_id: mine }] = bridge.sent; /* the bridge answers only a page that asked */
     for (const [topic, values] of Object.entries({ ...readings(), "smmu.stream": streams })) {
       const { data, kind, src } = snapshot(topic, values);
-      bridge.says(topic, data, { kind, src });
+      bridge.says(topic, data, { kind, src, reply_to: mine });
     }
     shown().forEach((text, at) => assert.notEqual(text, unread[at]));
     bridge.says("cursor", { ts: 1, wire: 1, unread: Object.keys(readings()) });
     assert.deepEqual(shown(), unread);
   });
 
-  it("lights a path for a reading that arrived, and not for one drawn again", async () => {
+  it("lights a path for a reading that arrived, and not for one a cursor returned to or one drawn again", async () => {
     const poll = { ...EDGE, id: "mail", grade: "poll", badges: [], topic: "smp.mail" };
+    const memory = { regimes: [{ id: "el2", label: "EL2 S1", role: "self", ground: "live", root: "0x1000" }] };
     const { bridge, ref } = await page({ phase: "replay", run_id: 3, can: ["seek"] }, {
-      board: { ...WORLD.board, edges: [poll] },
+      board: { ...WORLD.board, edges: [poll] }, memory,
     });
+    const [{ request_id: mine }] = bridge.sent; /* the bridge answers only a page that asked */
     const lit = () => walk(ref("wires")).filter(({ classList }) => classList.contains("lit-a") || classList.contains("lit-b"));
     const { data, kind, src } = snapshot("smp.mail", [{ req: { count: 1 } }]);
     bridge.says("smp.mail", data, { kind, src });
@@ -399,6 +414,7 @@ describe("workbench page", () => {
 
     for (const line of lit()) line.classList.remove("lit-a", "lit-b"); /* its pulse has ended */
     bridge.says("trace", { span: { n: 1, from: 1, to: 9, freq_hz: 1000 } }); /* the clock: every topic is drawn again */
+    bridge.says("smp.mail", data, { kind, src, reply_to: mine }); /* the reading at a cursor */
     bridge.says("cursor", { ts: 1, wire: 1, unread: ["smp.mail"] });
     assert.deepEqual(lit(), []);
   });

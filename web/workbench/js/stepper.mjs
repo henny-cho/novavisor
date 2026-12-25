@@ -25,10 +25,11 @@ export function createStepper({
   note,
   world,
   send,
-  onPending,
+  request,
   onNotice,
 }) {
   let autoRunning = false;
+  let ready = false; /* whether the machine would take an advance now */
   let lastArmed = null; /* the stops the current hold last armed, as one key */
 
   /* One line beside the controls saying what the machine is doing right
@@ -39,30 +40,37 @@ export function createStepper({
     note.hidden = !text;
   }
 
-  function halt(data) {
-    if (send("halt", data)) return true;
-    onNotice?.("브리지에 연결되지 않아 요청을 보내지 못했습니다");
-    return false;
+  function reached(went) {
+    if (!went) onNotice?.("브리지에 연결되지 않아 요청을 보내지 못했습니다");
+    return went;
   }
 
+  /* Every command but 중지 ends in an answer, which the controls wait for. */
+  const halt = (data) => reached(request("halt", data));
+
+  /* 중지 only raises a flag at the bridge. The hold it ends is what takes it off screen. */
+  function abort() {
+    if (reached(send("halt", { cmd: "abort" }) !== null)) setAuto(false);
+  }
+
+  /* A pressed 자동 stays live whatever the machine would take, since pressing it again is 중지. */
   function setAuto(next) {
     autoRunning = next;
     autoButton.setAttribute("aria-pressed", String(next));
+    autoButton.disabled = !ready && !next;
   }
 
   /* What the bridge says it would take now, less a request of ours it has
-     not answered. A pressed 자동 stays live through both, since pressing
-     it again is 중지. */
+     not answered. */
   function setState(state) {
     const held = state.hold !== null;
     if (!held) lastArmed = null;
     /* 자동 ends with the hold it asked for, or with a request the bridge
        refused before any hold began. */
-    if (autoRunning && !held && !state.pending) setAuto(false);
-    const ready = state.can.includes("advance") && !state.pending;
+    ready = state.can.includes("advance") && !state.pending;
+    setAuto(autoRunning && (held || Boolean(state.pending)));
     advanceButton.disabled = !ready;
     stepButton.disabled = !ready;
-    autoButton.disabled = !ready && !autoRunning;
     abortButton.hidden = !state.can.includes("abort");
   }
 
@@ -136,7 +144,6 @@ export function createStepper({
   function stopAt(id) {
     pick.value = id;
     if (!runTo()) return false;
-    onPending?.("advance");
     say(`대기 · ${id}`);
     return true;
   }
@@ -147,9 +154,7 @@ export function createStepper({
     say("");
   }
 
-  advanceButton.addEventListener("click", () => {
-    if (runTo()) onPending?.("advance");
-  });
+  advanceButton.addEventListener("click", () => runTo());
 
   /* The bridge takes the batch one instruction at a time, each with its
      own timeout, so a large count holds the forward controls down for as
@@ -157,7 +162,6 @@ export function createStepper({
   stepButton.addEventListener("click", () => {
     const steps = count();
     if (!halt({ cmd: "step", count: steps })) return;
-    onPending?.("step");
     say(`${steps} 명령 진행 중`);
   });
 
@@ -167,22 +171,14 @@ export function createStepper({
 
   autoButton.addEventListener("click", () => {
     if (autoRunning) {
-      halt({ cmd: "abort" });
-      setAuto(false);
+      abort();
       return;
     }
-    if (runTo(AUTO)) {
-      setAuto(true);
-      onPending?.("auto");
-    }
+    setAuto(true); /* before the request, which leaves live only the toggle that would end it */
+    if (!runTo(AUTO)) setAuto(false);
   });
 
-  /* 중지 expects no answer — the bridge only raises a flag — so it names
-     no request in flight. The hold it ends is what takes it off screen. */
-  abortButton.addEventListener("click", () => {
-    halt({ cmd: "abort" });
-    setAuto(false);
-  });
+  abortButton.addEventListener("click", abort);
 
   /* Before the wire says anything: no machine to drive, no 자동 running,
      and nothing to say about either. The count a reader last chose is a

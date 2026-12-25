@@ -50,16 +50,13 @@ function harness({ stops = () => [], storage = null } = {}) {
     runButton,
     pauseButton,
     pane,
-    send: (topic, data) => {
+    request: (topic, data) => {
       sent.push([topic, data]);
+      view.setState(Object.assign(state, { pending: "wb:1" }));
       return true;
     },
     stops,
     onStart: () => {},
-    onPending: (what) => {
-      state.pending = what;
-      view.setState(state);
-    },
     onNotice: (message) => notices.push(message),
   }));
 
@@ -322,7 +319,7 @@ describe("target picker", () => {
     assert.deepEqual(sent, [["stop", {}]]);
     /* The launch beat the stop to it. A phase that re-armed the button
        here would let a second stop go out. */
-    view.setState({ phase: "running", rest: null, can: CAN.running, pending: "stop" });
+    view.setState({ phase: "running", rest: null, can: CAN.running, pending: "wb:1" });
     assert.equal(runButton.disabled, true);
     fire(runButton, "click");
     assert.equal(sent.length, 1);
