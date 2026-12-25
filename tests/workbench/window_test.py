@@ -15,7 +15,7 @@ import unittest
 from unittest import mock
 
 from novakit.services.workbench import client, events, trace
-from novakit.services.workbench.protocol import Kind
+from novakit.services.workbench.protocol import PROTOCOL_VERSION, Kind
 from novakit.services.workbench.server import interleaved
 from tests.support import bridge as support
 
@@ -151,7 +151,8 @@ class PackedWindowTest(unittest.TestCase):
 
 class ClientOwnershipTest(unittest.TestCase):
     class Socket:
-        def __init__(self):
+        def __init__(self, speaks: int = PROTOCOL_VERSION):
+            self.speaks = speaks
             self.request_id = ""
             self.sent = False
 
@@ -166,12 +167,14 @@ class ClientOwnershipTest(unittest.TestCase):
             record = {"event": "trap", "cpu": 0, "ts": 0}
             return json.dumps([
                 {
+                    "v": self.speaks,
                     "seq": 7,
                     "topic": "life",
                     "kind": "event",
                     "data": {"event": "uplink-rejected", "reason": "cmd: said to everyone"},
                 },
                 {
+                    "v": self.speaks,
                     "topic": "records",
                     "kind": "snapshot",
                     "reply_to": self.request_id,
@@ -184,6 +187,10 @@ class ClientOwnershipTest(unittest.TestCase):
 
         self.assertEqual(len(records_), 1)
         self.assertEqual(dense, 0)
+
+    def test_a_bridge_of_another_version_is_said_and_not_read(self):
+        with self.assertRaisesRegex(RuntimeError, f"speaks protocol {PROTOCOL_VERSION + 1}, "):
+            client._records(self.Socket(PROTOCOL_VERSION + 1), 0, 10, 10, itertools.count(1))
 
 
 class WindowRequestTest(unittest.IsolatedAsyncioTestCase):

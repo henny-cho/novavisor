@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from ...image import abi, elfsym, observe
 from . import translation
 from .observations import EL1_BANKS, OBSERVATIONS, Obs
-from .regions import NOT_YET
+from .regions import NOT_YET, Refused
 from .snapshot import Reading, settled
 
 # vCPU slots are flat: a VM owns a fixed stride of them, so a slot names
@@ -304,9 +304,12 @@ def address_of(value) -> int:
     answer a different question and look ordinary doing it.
     """
     try:
-        return int(str(value).strip().replace("_", ""), 16)
+        at = int(str(value).strip().replace("_", ""), 16)
     except ValueError:
-        raise ValueError(f"{value!r} is not an address") from None
+        at = -1
+    if not 0 <= at < 1 << 64:
+        raise Refused(f"{value!r} is not an address")
+    return at
 
 
 class _Walks:
@@ -330,11 +333,11 @@ class _Walks:
     def _look(self) -> Reading:
         """Return this request's look at the published EL1 banks, held until `again()`.
 
-        Raises `ValueError` in a replay, which has no publisher to ask.
+        Raises `Refused` in a replay, which has no publisher to ask.
         """
         if self._held is None:
             if self._live is None:
-                raise ValueError(
+                raise Refused(
                     "a guest's Stage 1 is rooted in a bank read as it is asked, "
                     "and a replay has no publisher to ask"
                 )
@@ -352,7 +355,7 @@ class _Walks:
         """The EL1 bank this regime is rooted in, as published now."""
         bank = self._held_by(regime).get("el1", {})
         if _guest_geometry_of(bank, regime["role"].endswith("high")) is None:
-            raise ValueError(f"{regime['id']} is not translating now")
+            raise Refused(f"{regime['id']} is not translating now")
         return bank
 
     def root_age(self, regime: dict) -> int | None:
@@ -384,7 +387,7 @@ class _Walks:
             None,
         )
         if found is None:
-            raise ValueError(f"{regime['id']} has no Stage 2 under it")
+            raise Refused(f"{regime['id']} has no Stage 2 under it")
         return found
 
     def reader(self, regime: dict):
@@ -483,7 +486,7 @@ def answer(topology: dict, request: dict, live=None) -> dict:
     wanted = str(request.get("regime", ""))
     regime = next((entry for entry in topology["regimes"] if entry["id"] == wanted), None)
     if regime is None:
-        raise KeyError(f"no regime {wanted!r}")
+        raise Refused(f"no regime {wanted!r}")
     walks = _Walks(topology, live)
     fmt = walks.format(regime)
     captured = regime["ground"] == CAPTURED

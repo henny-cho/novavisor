@@ -60,6 +60,7 @@ export function createSession({ views, world, readings, ask, send }) {
   const shaped = [launch, terminal, cards, events, panels, board, memory, drive, stepper, timeline];
   const batched = [terminal, events, panels, board, cards, memory];
   const readers = [panels, board, memory, cards, terminal];
+  const askers = [timeline, readout, memory];
 
   /* The session as the bridge last stated it, taken whole: nothing here is worked out from events. */
   const said = {
@@ -369,10 +370,10 @@ export function createSession({ views, world, readings, ask, send }) {
         readout.answer(data, asked);
         break;
       case "probe":
-        memory.answer(data);
+        memory.answer(data, asked);
         break;
       case "life":
-        if (asked) timeline.refused(asked);
+        if (asked) for (const view of askers) view.refused(asked, data.reason);
         if (data.phase !== undefined) onPhase(frame.ts, data);
         else onEvent(frame.ts, data, frame.reply_to);
         break;

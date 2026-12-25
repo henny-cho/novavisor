@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio  # noqa: TID251 — a query's handler is a coroutine
 import json
 import tempfile
 import unittest
@@ -9,7 +10,8 @@ from pathlib import Path
 
 from novakit.services.workbench import protocol, static
 from novakit.services.workbench.dispatcher import Dispatcher, Handler
-from novakit.services.workbench.state import Act, Refused
+from novakit.services.workbench.regions import NotYet, Refused
+from novakit.services.workbench.state import Act
 from novakit.services.workbench.store import FrameWindow, StateStore
 from tests.support import bridge as support
 
@@ -95,6 +97,42 @@ class UplinkTest(unittest.TestCase):
             dispatcher.handle(json.dumps({"topic": topic, "data": {}, "request_id": f"{topic}:1"}), object())
         self.assertEqual(reached, [])
         self.assertEqual(refused, [("stop:1", "stop: not stop now"), ("cursor:1", "cursor: not seek now")])
+
+    def test_a_refusal_gives_its_reason_and_a_defect_says_it_is_one(self):
+        told = []
+
+        def says(error, query):
+            def handler(_request):
+                raise error
+
+            async def question(_request):
+                raise error
+
+            dispatcher = Dispatcher(
+                (Handler(protocol.Topic.PROBE, question if query else handler, query=query),),
+                require=lambda _act: None, is_live=lambda _request: True,
+                reject=lambda _asker, reason: told.append(reason), cancel=lambda *_: None, spawn=asyncio.run,
+            )
+            dispatcher.handle('{"topic":"probe","data":{},"request_id":"probe:1"}', object())
+            return told.pop()
+
+        for query in (False, True):
+            with self.subTest(query=query):
+                self.assertEqual(says(Refused("no regime 'x'"), query), "probe: no regime 'x'")
+                self.assertEqual(says(NotYet("no RAM file"), query), "probe: no RAM file")
+                self.assertEqual(says(KeyError("regimes"), query), "probe: internal failure: KeyError: 'regimes'")
+                self.assertEqual(says(ValueError("bad"), query), "probe: internal failure: ValueError: bad")
+
+    def test_a_number_out_of_a_request_is_taken_as_it_is_or_refused(self):
+        self.assertEqual(protocol.number({"n": 5}, "n", 1, 1, 9), 5)
+        self.assertEqual(protocol.number({}, "n", 1, 1, 9), 1)
+        self.assertEqual(protocol.number({"n": 0.5}, "n", 0, 0, 9, whole=False), 0.5)
+        for value, whole in ((True, True), (True, False), (2.0, True), ("5", True), (None, True), (0, True), (10, True),
+                             (float("nan"), False), (float("inf"), False)):
+            with self.subTest(value=value, whole=whole), self.assertRaisesRegex(Refused, "^n must be"):
+                protocol.number({"n": value}, "n", 1, 1, 9, whole=whole)
+        with self.assertRaisesRegex(Refused, "^n must be a whole number, not None$"):
+            protocol.number({}, "n")
 
     def test_data_defaults_to_an_empty_object(self):
         self.assertEqual(

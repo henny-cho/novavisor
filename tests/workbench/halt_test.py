@@ -10,6 +10,7 @@ from pathlib import Path
 
 from novakit.image import elfsym
 from novakit.services.workbench import events, halt
+from novakit.services.workbench.regions import Refused
 
 TARGET_XML = (
     '<?xml version="1.0"?><target>'
@@ -325,7 +326,7 @@ class ArmTest(unittest.TestCase):
 
     def test_a_refused_set_leaves_what_was_armed(self):
         self.inspector.arm(["trap"])
-        with self.assertRaises(ValueError):
+        with self.assertRaises(Refused):
             self.inspector.arm(["nope", "vgic.bind"])
         self.assertEqual(self.inspector.armed, ["trap"])
         self.assertNotIn("z0,400044d8,4", self.log)
@@ -361,7 +362,7 @@ class ImageStopsTest(unittest.TestCase):
 
     def test_arming_a_stop_the_image_lacks_is_refused(self):
         inspector = halt.HaltInspector(Path("/nonexistent"), image_carrying("trap"))
-        with self.assertRaisesRegex(ValueError, "mmio"):
+        with self.assertRaisesRegex(Refused, "mmio"):
             inspector.arm(["trap", "mmio"])
 
 

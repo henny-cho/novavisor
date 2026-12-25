@@ -29,6 +29,7 @@ function slot(row) {
 
 export function createMemory({ pick, form, input, note, body, world, readings, request }) {
   let chosen = null;
+  let asking = null; /* the newest question: no other's answer belongs on screen */
   let shown = null; /* the last answer, for the regime it was asked about */
   let listed = null; /* the ids on the picker, null until this run has been asked for its own */
   /* The one piece a live frame can move, as a slot the answer left
@@ -44,7 +45,8 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
      place that guards on a regime having been chosen. */
   function ask(address = "") {
     if (!chosen) return;
-    request({ regime: chosen, address });
+    asking = { regime: chosen, address };
+    request(asking);
   }
 
   function choose(id) {
@@ -302,6 +304,7 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
     if (ids === listed) return;
     listed = ids;
     chosen = null;
+    asking = null;
     shown = null;
     clear(body);
     renderPick();
@@ -320,11 +323,22 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
       if (parts.has("memory")) list();
     },
 
-    answer(data) {
-      if (!chosen || data.regime !== chosen) return;
+    answer(data, asked) {
+      if (!asked || asked !== asking) return;
       shown = data;
       renderAnswer();
       noteProbe(data.probe);
+    },
+
+    /* What was said of the last address goes with this one; the map is of none, and stays. */
+    refused(asked, reason) {
+      if (asked !== asking) return;
+      if (shown) {
+        shown = { ...shown, probe: null, through: null, beside: [], moving: null };
+        renderAnswer();
+      }
+      note.textContent = reason;
+      note.classList.add("bad");
     },
 
     arrived: (topic) => touch([topic]),

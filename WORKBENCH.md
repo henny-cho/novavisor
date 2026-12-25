@@ -666,8 +666,8 @@ flushed every 50 ms:
   `stops` to arm as the machine boots), `stop` (point the session at nothing),
   `uart` (bytes to the focused guest), `halt`
   (`{"cmd": "stop"|"cont"|"step"|"run"|"abort", ...}` — `run` takes `stops`,
-  `repeat` and `period`; `step` takes `count`, bounded by
-  `topo.limits.steps`), `cmd` (an op into the firmware's command ring),
+  `repeat` and `period`, `step` takes `count`, bounded by `repeats`, `period`
+  and `steps` in `topo.limits`), `cmd` (an op into the firmware's command ring),
   `probe` (an address to translate), `trace` (a window `from`–`to`: when, what
   and on which core for up to `limit` records, which is `buckets` unless
   given, else their density in `buckets` columns), `records` (the same stretch
@@ -679,7 +679,10 @@ flushed every 50 ms:
   as `reply_to`. It need only differ from the page's own other requests. A
   topic with no handler, or one asking for what the state's `can` does not
   list, is refused by name in an `uplink-rejected` life event rather than
-  ignored. So is a `cmd` that EL2 leaves in the ring.
+  ignored. So is a `cmd` that EL2 leaves in the ring, and a number out of its
+  range, which is neither clamped nor rounded: a halt command is read whole
+  before the machine is stopped for it. A reason that opens with
+  `internal failure` is the bridge's own defect and not the request's.
 
 ### The observation manifest (S layer)
 

@@ -69,6 +69,14 @@ describe("readout", () => {
     assert.match(picked.textContent, /ticks=5us timer=g_slice\[1\]$/u);
   });
 
+  it("leaves the line as it is where the bridge would not say what the record holds", () => {
+    readout.record(mark("trap", true));
+    const line = picked.textContent;
+    readout.refused(asked[0]);
+    readout.answer({ records: [{ event: "trap", cpu: 0, ts: 10, ec: 1 }] }, asked[0]);
+    assert.equal(picked.textContent, line);
+  });
+
   it("drops an answer about a mark no longer on the line", () => {
     const records = [{ event: "bind", cpu: 0, ts: 10, vm: 1 }];
     readout.record(mark("bind", true));

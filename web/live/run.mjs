@@ -59,6 +59,9 @@ page.openView("memory");
 await shows("a walk", "mmap-body", /뿌리/u);
 submit("mmap-at", "mmap-probe", ref("mmap-at").placeholder);
 await shows("where an address leads", "mmap-note", /→ 0x/u);
+submit("mmap-at", "mmap-probe", "nowhere");
+await shows("why that is no address", "mmap-note", /'nowhere' is not an address/u);
+await shows("the map still there", "mmap-body", /뿌리/u);
 
 submit("cin-text", "cin", ECHOED); /* which the verified run's own script never says */
 await shows("the guest's echo", "logs", new RegExp(`echo: ${ECHOED}`, "u"));

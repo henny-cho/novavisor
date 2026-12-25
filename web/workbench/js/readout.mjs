@@ -86,6 +86,9 @@ export function createReadout({ held, picked, stopButton, readings, request, onS
       if (words.length) picked.textContent += ` · ${words.join(" ")}`;
       chosen = null;
     },
+    refused(asked) {
+      if (asked === chosen?.asked) chosen = null; /* the line stands as it is */
+    },
     clear,
     /* Stopping at the mark is a run toward it, so it is offered as one. */
     setState({ can, pending }) {

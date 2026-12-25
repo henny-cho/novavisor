@@ -20,6 +20,7 @@ from novakit.services.workbench import (
     snapshot,
     translation,
 )
+from novakit.services.workbench.regions import Refused
 from tests.support import bridge as support
 from tests.support import image as shared_image
 
@@ -527,10 +528,11 @@ class AnswerTest(Walkable, unittest.TestCase):
         self.assertEqual(bare["probe"]["output"], f"{0x8020_1000:#x}")
 
     def test_a_regime_or_an_address_it_cannot_read_is_refused(self):
-        with self.assertRaises(KeyError):
+        with self.assertRaises(Refused):
             regimes.answer(self.captured, {"regime": "nope"})
-        with self.assertRaises(ValueError):
-            regimes.answer(self.captured, {"regime": "vm0.cpu", "address": "zzz"})
+        for address in ("zzz", "-1", "0x10000000000000000"):
+            with self.subTest(address=address), self.assertRaises(Refused):
+                regimes.answer(self.captured, {"regime": "vm0.cpu", "address": address})
 
     def test_the_two_translations_of_one_vm_are_read_by_their_difference(self):
         """Separate table sets, not one with an overlay, so the reading

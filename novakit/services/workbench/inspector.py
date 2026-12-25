@@ -6,13 +6,26 @@ import asyncio  # noqa: TID251 — the event loop lives here
 import contextlib
 from collections.abc import Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from . import halt, snapshot
-from .dispatcher import Request
-from .protocol import MAX_STEPS, Asker, Kind, LifeEvent, Phase, Src, Topic
-from .regions import NotYet
-from .state import Act, Hold, Refused
+from .dispatcher import Request, told
+from .protocol import (
+    MAX_PERIOD,
+    MAX_REPEATS,
+    MAX_STEPS,
+    Asker,
+    Kind,
+    LifeEvent,
+    Phase,
+    Src,
+    Topic,
+    names,
+    number,
+)
+from .regions import NotYet, Refused
+from .state import Act, Hold
 
 if TYPE_CHECKING:
     from .session import Session
@@ -32,6 +45,25 @@ LAUNCH_ARM_TIMEOUT_SECONDS = 10.0
 
 class Released(Exception):
     """The machine was given back under this command: the rest of it has nothing to act on."""
+
+
+@dataclass(frozen=True)
+class Asked:
+    """What a halt command was asked with, read whole before the machine is touched for it."""
+
+    stops: list[str] = field(default_factory=list)
+    repeat: int = 1
+    period: float = 0
+    count: int = 1
+
+    @classmethod
+    def of(cls, data: dict) -> Asked:
+        return cls(
+            stops=names(data, "stops"),
+            repeat=number(data, "repeat", cls.repeat, 1, MAX_REPEATS),
+            period=number(data, "period", cls.period, 0, MAX_PERIOD, whole=False),
+            count=number(data, "count", cls.count, 1, MAX_STEPS),
+        )
 
 
 class HaltController:
@@ -68,7 +100,11 @@ class HaltController:
     async def _on_stub(self, inspector: halt.HaltInspector, call: Callable, *args) -> Any:
         """One exchange with the gdb stub, for a command that has the machine before it and still has it after."""
         self._require(inspector)
-        answer = await asyncio.get_running_loop().run_in_executor(self._stub, call, *args)
+        try:
+            answer = await asyncio.get_running_loop().run_in_executor(self._stub, call, *args)
+        except OSError as error:  # the machine ended, or has not opened its stub yet
+            self._require(inspector)
+            raise Refused(f"the machine did not answer: {error}") from error
         self._require(inspector)
         return answer
 
@@ -85,7 +121,7 @@ class HaltController:
     def hold(self) -> halt.HaltInspector:
         """The held gdb connection, created if this is the first stop."""
         if self.released:
-            raise RuntimeError("the machine is being stopped")
+            raise Refused("the machine is being stopped")
         if self.inspector is None:
             surfaces = self.session.surfaces
             if surfaces is None:
@@ -171,18 +207,15 @@ class HaltController:
             payload["ts"] = at
         return payload
 
-    async def advance(self, inspector: halt.HaltInspector, data: dict, abort: asyncio.Event) -> None:
+    async def advance(self, inspector: halt.HaltInspector, asked: Asked, abort: asyncio.Event) -> None:
         """Run until a catalogued event, as many times as asked."""
-        stops = [str(name) for name in data.get("stops", [])]
-        period = max(0.0, min(float(data.get("period", 0.0)), 10.0))
-        repeat = max(1, min(int(data.get("repeat", 1)), 1000))
-        for index in range(repeat):
-            if index and period:
+        for index in range(asked.repeat):
+            if index and asked.period:
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(abort.wait(), period)
+                    await asyncio.wait_for(abort.wait(), asked.period)
             if abort.is_set():
                 break
-            await self._on_stub(inspector, inspector.begin, stops)
+            await self._on_stub(inspector, inspector.begin, asked.stops)
             self.session.rest(None)
             self.store.announce(LifeEvent.ARMED, {"stops": inspector.armed})
             stop = None
@@ -214,7 +247,7 @@ class HaltController:
             if machine.run_id != run or self.session.state.phase is not Phase.RUNNING:
                 return
         try:
-            command = self._begin("run", {"stops": stops}, asker)
+            command = self._begin("run", Asked(stops), asker)
         except Refused as error:
             self._reject(asker, f"halt: {error}")
             return
@@ -227,58 +260,57 @@ class HaltController:
             self.session.require(Act.ABORT)
             self._abort.set()
         elif command in HALT_STEPS:
-            self._spawn(self._begin(command, request.data, request.asker))
+            self._spawn(self._begin(command, Asked.of(request.data), request.asker))
         else:
-            raise ValueError(f"unknown cmd {command!r}")
+            raise Refused(f"unknown cmd {command!r}")
 
-    def _begin(self, command: str, data: dict, asker: Asker) -> Coroutine:
+    def _begin(self, command: str, asked: Asked, asker: Asker) -> Coroutine:
         """Take the machine for one command and return what carries it out. Raises `Refused`.
 
         Taken before that starts, so of two requests in one turn only one passes, and an abort sent next is its own.
         """
         hold = self.session.begin_hold(HALT_STEPS[command][0], command)
         self._abort = asyncio.Event()
-        return self._inspect(hold, self._abort, data, asker)
+        return self._inspect(hold, self._abort, asked, asker)
 
-    async def _inspect(self, hold: Hold, abort: asyncio.Event, data: dict, asker: Asker) -> None:
+    async def _inspect(self, hold: Hold, abort: asyncio.Event, asked: Asked, asker: Asker) -> None:
         try:
-            await HALT_STEPS[hold.cmd][1](self, self.hold(), data, abort)
+            await HALT_STEPS[hold.cmd][1](self, self.hold(), asked, abort)
         except Released:
             pass  # its teardown says what became of the machine
         except Exception as error:
-            self._reject(asker, f"halt: {error}")
+            self._reject(asker, f"halt: {told(error)}")
         finally:
             self.session.end_hold(hold)
 
-    async def halt_stop(self, inspector: halt.HaltInspector, _data: dict, _abort: asyncio.Event) -> None:
+    async def halt_stop(self, inspector: halt.HaltInspector, _asked: Asked, _abort: asyncio.Event) -> None:
         await self.sweep_to_panels(inspector)
         self.store.announce(LifeEvent.PAUSED)
 
-    async def halt_cont(self, _inspector: halt.HaltInspector, _data: dict, _abort: asyncio.Event) -> None:
+    async def halt_cont(self, _inspector: halt.HaltInspector, _asked: Asked, _abort: asyncio.Event) -> None:
         await self._detach()
         self.session.rest(None)
         self.store.announce(LifeEvent.RESUMED)
 
-    async def halt_step(self, inspector: halt.HaltInspector, data: dict, abort: asyncio.Event) -> None:
+    async def halt_step(self, inspector: halt.HaltInspector, asked: Asked, abort: asyncio.Event) -> None:
         if not inspector.paused:
             await self.sweep_to_panels(inspector)
-        count = max(1, min(int(data.get("count", 1)), MAX_STEPS))
-        result = await self._on_stub(inspector, inspector.step, count, abort.is_set)
+        result = await self._on_stub(inspector, inspector.step, asked.count, abort.is_set)
         self.session.rest(result["stop"]["event"])
         self.store.announce(LifeEvent.STEPPED, result)
         await self.sweep_to_panels(inspector)
 
-    async def halt_run(self, inspector: halt.HaltInspector, data: dict, abort: asyncio.Event) -> None:
+    async def halt_run(self, inspector: halt.HaltInspector, asked: Asked, abort: asyncio.Event) -> None:
         """Stop a running machine and advance it. A failed advance hands back a machine this call stopped,
         as pause() does, so a refused stop never leaves the reader on a machine that stopped unannounced."""
         stopped_here = not inspector.paused
         if stopped_here:
             await self.sweep_to_panels(inspector)
         try:
-            await self.advance(inspector, data, abort)
+            await self.advance(inspector, asked, abort)
         except Exception:
             if stopped_here and self.inspector is inspector:
-                await self.halt_cont(inspector, data, abort)
+                await self.halt_cont(inspector, asked, abort)
             raise
 
 

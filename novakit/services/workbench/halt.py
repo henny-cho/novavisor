@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ...image import elfsym
 from . import events
+from .regions import Refused
 
 _XML_REFERENCE = re.compile(r'href="([^"]+)"')
 _XML_REGISTER = re.compile(r"<reg\b[^>]*/>")
@@ -294,7 +295,7 @@ class HaltInspector:
         where = self.addresses()
         target = set(wanted)
         if absent := sorted(target - where.keys()):
-            raise ValueError(f"stops this image does not carry: {', '.join(absent)}")
+            raise Refused(f"stops this image does not carry: {', '.join(absent)}")
         gdb = self._require()
         for name in sorted(set(self._armed) - target):
             gdb.clear_breakpoint(self._armed.pop(name))

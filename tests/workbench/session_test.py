@@ -40,6 +40,8 @@ from novakit.services.workbench import session as session_module
 from novakit.services.workbench.observations import Obs
 from novakit.services.workbench.protocol import (
     MAX_BUCKETS,
+    MAX_PERIOD,
+    MAX_REPEATS,
     MAX_STEPS,
     Asker,
     Clock,
@@ -47,7 +49,7 @@ from novakit.services.workbench.protocol import (
     Kind,
     Topic,
 )
-from novakit.services.workbench.regions import NotYet
+from novakit.services.workbench.regions import NotYet, Refused
 from novakit.services.workbench.server import Bridge
 from novakit.services.workbench.session import (
     Deps,
@@ -58,7 +60,7 @@ from novakit.services.workbench.session import (
     _catalog,
     run_guests,
 )
-from novakit.services.workbench.state import Refused, SessionState
+from novakit.services.workbench.state import SessionState
 from novakit.services.workbench.store import StateStore
 from novakit.services.workbench.trace_drain import (
     TRACE_DRAIN_FLOOR,
@@ -641,7 +643,8 @@ class InitialTopologyTest(unittest.TestCase):
 
         self.assertEqual(
             initial_topology()["limits"],
-            {"buckets": MAX_BUCKETS, "steps": MAX_STEPS, "restarts": derive.MAX_RESTARTS},
+            {"buckets": MAX_BUCKETS, "steps": MAX_STEPS, "repeats": MAX_REPEATS, "period": MAX_PERIOD,
+             "restarts": derive.MAX_RESTARTS},
         )
 
 
@@ -1508,7 +1511,7 @@ class Refusing(Held):
     """An image that lacks the stop asked for: arming refuses before the machine runs."""
 
     def begin(self, wanted) -> None:
-        raise ValueError(f"stops this image does not carry: {', '.join(sorted(wanted))}")
+        raise Refused(f"stops this image does not carry: {', '.join(sorted(wanted))}")
 
 
 def life_of(bridge) -> list[dict]:
@@ -1659,9 +1662,37 @@ class HaltFlightTest(unittest.IsolatedAsyncioTestCase):
         ask_halt(bridge, "run", stops=["nope"])
         await bridge.settled()
 
-        self.assertEqual(named(life_of(bridge)), ["resumed", "uplink-rejected"])
+        resumed, refused = life_of(bridge)
+        self.assertEqual(resumed["event"], "resumed")
+        self.assertEqual(refused["reason"], "halt: stops this image does not carry: nope")
         self.assertFalse(held.paused)
         self.assertIsNone(bridge.session.state.machine.rest)
+
+    async def test_a_halt_asked_for_out_of_its_range_never_touches_the_machine(self):
+        """Refused once held, it would have stopped a running machine and let it go again."""
+        bridge = support.bridge()
+        held = Held()
+        holding(bridge, held)
+        for cmd, asked in (
+            ("run", {"repeat": MAX_REPEATS + 1}), ("run", {"repeat": True}), ("run", {"period": -1}), ("run", {"period": "1"}),
+            ("run", {"stops": "trap"}), ("run", {"stops": [None]}), ("step", {"count": 0}), ("step", {"count": MAX_STEPS + 1}),
+        ):
+            with self.subTest(cmd=cmd, asked=asked):
+                ask_halt(bridge, cmd, **asked)
+                self.assertEqual(bridge._tasks, set())
+                (refused,) = support.heard(bridge)
+                (name,) = asked
+                self.assertRegex(refused["data"]["reason"], f"^halt: {name} must be ")
+
+    async def test_a_machine_that_ended_itself_is_told_as_that_and_not_as_a_defect(self):
+        bridge = support.bridge()
+        held = Held()
+        held.armed = ["vgic.bind"]
+        held.wait = mock.Mock(side_effect=ConnectionError("gdb stub closed the connection"))
+        holding(bridge, held)
+        ask_halt(bridge, "run", stops=["vgic.bind"])
+        await bridge.settled()
+        self.assertEqual(life_of(bridge)[-1]["reason"], "halt: the machine did not answer: gdb stub closed the connection")
 
     async def test_a_hold_that_fails_still_lets_go_on_the_wire(self):
         bridge = support.bridge()

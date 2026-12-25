@@ -12,7 +12,7 @@ import time
 from collections.abc import Iterator
 
 from . import trace
-from .protocol import MAX_BUCKETS, REFUSALS
+from .protocol import MAX_BUCKETS, PROTOCOL_VERSION, REFUSALS
 
 # Rounds of narrowing before giving up. The ratio below converges in one
 # or two; the rest is headroom for a stretch whose density is wildly
@@ -66,8 +66,10 @@ def tail(port: int, seconds: float, limit: int, forever: bool) -> int:
 
 
 def _frames(socket, seconds: float = 15.0):
-    """Envelopes off the socket until the deadline. The bridge batches,
-    so one receive is a list of them."""
+    """Envelopes off the socket until the deadline. The bridge batches, so one receive is a list of them.
+
+    Raises `RuntimeError` for a bridge of another version, whose frames would read as ones holding nothing.
+    """
     end = time.monotonic() + seconds
     while True:
         left = end - time.monotonic()
@@ -77,7 +79,10 @@ def _frames(socket, seconds: float = 15.0):
             payload = socket.recv(timeout=left)
         except TimeoutError:
             return
-        yield from json.loads(payload)
+        for frame in json.loads(payload):
+            if frame.get("v") != PROTOCOL_VERSION:
+                raise RuntimeError(f"the bridge speaks protocol {frame.get('v')}, and this reads {PROTOCOL_VERSION}")
+            yield frame
 
 
 def _ask(socket, seconds: float = 3.0):

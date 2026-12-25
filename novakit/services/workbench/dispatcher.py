@@ -10,6 +10,7 @@ from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 
 from .protocol import Asker, ProtocolError, Topic, UplinkError, parse_uplink
+from .regions import NOT_YET, Refused
 from .state import Act
 
 
@@ -43,12 +44,15 @@ class QuerySlot:
     replacement: Request | None = None
 
 
-class QueryRejected(ValueError):
-    """A valid question the bridge cannot answer."""
-
-
 class QueryCancelled(RuntimeError):
     """A question whose run disappeared while its answer was built."""
+
+
+def told(error: Exception) -> str:
+    """What whoever asked is told: the reason where it is theirs to act on, and otherwise that the bridge failed."""
+    if isinstance(error, (Refused, *NOT_YET)):
+        return str(error)
+    return f"internal failure: {type(error).__name__}: {error}"
 
 
 class Dispatcher:
@@ -99,7 +103,7 @@ class Dispatcher:
             else:
                 handler.call(request)
         except Exception as error:
-            self._refuse(request, str(error))
+            self._refuse(request, told(error))
 
     def _refuse(self, request: Request, reason: str) -> None:
         self._reject(request.asker, f"{request.topic.value}: {reason}")
@@ -123,8 +127,7 @@ class Dispatcher:
         except QueryCancelled as error:
             self._cancel(request.asker, str(error))
         except Exception as error:
-            told = str(error) if isinstance(error, QueryRejected) else f"internal failure: {error}"
-            self._refuse(request, told)
+            self._refuse(request, told(error))
         finally:
             self._finish(handler, request)
 

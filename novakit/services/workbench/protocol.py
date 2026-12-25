@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import math
 import re
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
 from urllib.parse import urlsplit
+
+from .regions import Refused
 
 PROTOCOL_VERSION = 13
 REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}\Z")
@@ -23,6 +26,8 @@ REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}\Z")
 # the topology, so clients ask within it instead of carrying a copy.
 MAX_BUCKETS = 8192  # columns one window answer may hold
 MAX_STEPS = 5000  # instructions one step request may advance, ~700us each
+MAX_REPEATS = 1000  # stops one run request may take
+MAX_PERIOD = 10  # seconds one may wait between them
 
 
 class Topic(StrEnum):
@@ -262,6 +267,26 @@ def parse_uplink(text: str, accepted: frozenset[Topic]) -> Uplink:
     if not isinstance(data, dict):
         raise UplinkError("uplink data must be a JSON object", request_id)
     return Uplink(values[topic], data, request_id)
+
+
+def number(data: dict, name: str, default: float | None = None, lo: float = -math.inf, hi: float = math.inf,
+           *, whole: bool = True) -> int | float:
+    """A number out of a request, or `default` where it holds none. Refused rather than rounded or clamped: a caller
+    that asked for a million has misunderstood something worth telling it about."""
+    value = data.get(name, default)
+    if type(value) not in ((int,) if whole else (int, float)):  # a bool is an int to isinstance
+        raise Refused(f"{name} must be a {'whole ' if whole else ''}number, not {value!r}")
+    if not lo <= value <= hi:
+        raise Refused(f"{name} must be {lo}..{hi}, not {value}")
+    return value
+
+
+def names(data: dict, name: str) -> list[str]:
+    """A list of names out of a request, empty where it holds none."""
+    value = data.get(name, [])
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise Refused(f"{name} must be a list of names, not {value!r}")
+    return value
 
 
 def decode_bytes(value: str) -> bytes:

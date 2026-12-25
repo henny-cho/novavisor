@@ -18,6 +18,7 @@ from unittest import mock
 from novakit.image import abi
 from novakit.services.surfaces import Surfaces
 from novakit.services.workbench import commands, events, regions, server, trace
+from novakit.services.workbench.regions import Refused
 from tests.support import bridge as support
 from tests.support.regions import command_page
 
@@ -235,16 +236,14 @@ class WriterTest(unittest.TestCase):
             self.assertEqual(machine.slot(0), (commands.OPS["spi"], 1, 42))
             self.assertEqual(machine.widx, 1)
 
-    def test_a_word_too_wide_for_the_record_is_refused_not_raised_at_the_socket(self):
-        # struct's own failure is neither Full nor ValueError, so it
-        # would escape the uplink handler and drop the connection — a
-        # command taking down the session that issued it.
+    def test_a_word_too_wide_for_the_record_is_refused_in_so_many_words(self):
+        # struct's own failure is no refusal: it would be told as the bridge's defect, and not why the word was.
         with tempfile.TemporaryDirectory() as directory:
             machine = Machine(directory)
             writer = machine.writer()
             self.addCleanup(writer.close)
             for bad in (1 << 64, -1):
-                with self.subTest(word=bad), self.assertRaises(ValueError):
+                with self.subTest(word=bad), self.assertRaises(Refused):
                     writer.issue(commands.OPS["mark"], bad)
             self.assertEqual(machine.widx, 0)
 
@@ -368,6 +367,17 @@ class PublishedRingTest(unittest.IsolatedAsyncioTestCase):
         support.relaunch(bridge)
         await bridge.settled()
         self.assertEqual(self.refusals(bridge), [])
+
+    async def test_a_command_the_ring_cannot_hold_is_refused_in_its_own_words(self):
+        bridge = self.issued()
+        for number, data in enumerate([{"a": -1}] + [{}] * commands.SLOTS):
+            support.ask(bridge, json.dumps({"topic": "cmd", "data": {"op": "mark", **data}, "request_id": f"c:{number}"}))
+        self.assertEqual(self.refusals(bridge), [
+            "cmd: a command word must be 0..0xffffffffffffffff, not -1",
+            f"cmd: full — {commands.SLOTS} commands already waiting",
+        ])
+        self.machine.take(commands.SLOTS)
+        await bridge.settled()
 
     def test_a_machine_at_rest_is_handed_nothing(self):
         """In the ring it would be carried out at the resume, long after the reader asked."""

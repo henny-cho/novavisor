@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...image import abi
-from .regions import LayoutMismatch, NotYet, ram_file
+from .regions import LayoutMismatch, NotYet, Refused, ram_file
 
 _OP_PREFIX = "NOVA_CMD_OP_"
 _RESULT_PREFIX = "NOVA_CMD_RESULT_"
@@ -195,7 +195,7 @@ class Op:
         return (self.a, self.b)[: self.words]
 
 
-class Full(RuntimeError):
+class Full(Refused):
     """The ring had no slot; the command was not delivered.
 
     An exception rather than a return code: this is the one thing the
@@ -306,12 +306,12 @@ class Writer:
     def issue(self, op: int, a: int = 0, b: int = 0) -> int:
         """Put one command in the ring and return the write index it landed at.
 
-        Raises `Full` when the ring is at depth (it never overwrites) and `ValueError` for a word too wide
+        Raises `Full` when the ring is at depth (it never overwrites) and `Refused` for a word too wide
         for the record.
         """
         for word in (op, a, b):
             if not 0 <= word <= _WORD_MAX:
-                raise ValueError(f"a command word must be 0..{_WORD_MAX:#x}, not {word}")
+                raise Refused(f"a command word must be 0..{_WORD_MAX:#x}, not {word}")
         write = self._index(_WIDX_OFF)
         if write - self._index(_RIDX_OFF) >= SLOTS:
             raise Full(f"{_FULL} — {SLOTS} commands already waiting")

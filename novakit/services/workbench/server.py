@@ -20,13 +20,7 @@ from pathlib import Path
 from ...core import config
 from ..surfaces import Surfaces, open_surfaces
 from . import commands, hardware, history, recording, regimes, static, trace
-from .dispatcher import (
-    Dispatcher,
-    Handler,
-    QueryCancelled,
-    QueryRejected,
-    Request,
-)
+from .dispatcher import Dispatcher, Handler, QueryCancelled, Request
 from .inspector import HaltController
 from .poller import ObservationPoller
 from .protocol import (
@@ -44,10 +38,12 @@ from .protocol import (
     decode_bytes,
     encode,
     may_connect,
+    names,
+    number,
 )
-from .regions import NOT_YET
+from .regions import Refused
 from .session import Deps, Session, Target, initial_topology
-from .state import Act, Refused
+from .state import Act
 from .store import StateStore
 from .trace_drain import TraceDrain
 
@@ -413,9 +409,9 @@ class Bridge:
         data = request.data
         demo = data.get("demo")
         if not demo:
-            raise ValueError("missing demo")
+            raise Refused("missing demo")
         variant = data.get("variant")
-        stops = [str(name) for name in data.get("stops", [])]
+        stops = names(data, "stops")
         target = Target(
             demo=str(demo),
             variant=None if variant is None else str(variant),
@@ -469,40 +465,20 @@ class Bridge:
         """
         captured = self.store.topology.get("memory")
         if not captured:
-            raise QueryRejected("this run has published no page tables")
+            raise Refused("this run has published no page tables")
         answer = await self._answer_off_loop(
             regimes.answer, captured, request.data, self._poller_service.provider
         )
         self._reply(request.asker, Topic.PROBE, Kind.SNAPSHOT, answer, src=Src.SNAP)
 
     async def _answer_off_loop(self, build, *inputs):
-        """Build one answer on a worker and return it only if its run is still current.
-
-        Raises `QueryCancelled` when the run changed meanwhile, otherwise `QueryRejected` for a build error.
-        """
+        """Build one answer on a worker; `QueryCancelled` when its run changed meanwhile, whatever came of it."""
         run = self.session.state.machine.run_id
-        loop = asyncio.get_running_loop()
         try:
-            answer = await loop.run_in_executor(None, build, *inputs)
-        except (KeyError, ValueError, *NOT_YET) as error:
+            return await asyncio.get_running_loop().run_in_executor(None, build, *inputs)
+        finally:
             if self.session.state.machine.run_id != run:
-                raise QueryCancelled("the run changed while the answer was built") from error
-            raise QueryRejected(str(error)) from error
-        if self.session.state.machine.run_id != run:
-            raise QueryCancelled("the run changed while the answer was built")
-        return answer
-
-    @staticmethod
-    def _word(value) -> int:
-        """One command argument, as the ring carries it.
-
-        A whole number or nothing. `int()` would take a float and
-        truncate it, which is the same quiet reinterpretation EL2
-        refuses on its own side rather than narrow.
-        """
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise ValueError(f"a command argument must be a whole number, not {value!r}")
-        return value
+                raise QueryCancelled("the run changed while the answer was built")
 
     def _issue_command(self, request: Request) -> None:
         """Put one command in this run's ring.
@@ -513,8 +489,8 @@ class Bridge:
         data = request.data
         name = str(data.get("op", ""))
         if name not in commands.OPS:
-            raise ValueError(f"unknown op {name!r}")
-        a, b = self._word(data.get("a", 0)), self._word(data.get("b", 0))
+            raise Refused(f"unknown op {name!r}")
+        a, b = number(data, "a", 0), number(data, "b", 0)
         writer = self._poller_service.ensure_writer()
         if writer is None:
             raise Refused("this run has published no command ring")
@@ -537,10 +513,7 @@ class Bridge:
 
     async def _answer_cursor(self, request: Request) -> None:
         """Seek a replay to `ts`: each topic's reading as of then, then a `cursor` frame."""
-        try:
-            ts = int(request.data.get("ts"))
-        except (TypeError, ValueError):
-            raise QueryRejected("ts must be an integer") from None
+        ts = number(request.data, "ts")
         wire = self._replay.wire_ts(ts)
         state = self._replay.at(wire)
         # Ordinary snapshot frames, in the shape the panels already
@@ -563,12 +536,12 @@ class Bridge:
         """
         data = request.data
         if str(data.get("op", "")) != "window":
-            raise QueryRejected(f"unknown op {data.get('op')!r}")
+            raise Refused(f"unknown op {data.get('op')!r}")
         span = self._history.span()
         first, last = _stretch(data, span)
-        buckets = _size(data, "buckets", DEFAULT_BUCKETS)
-        limit = _size(data, "limit", buckets)
-        wanted = {str(name) for name in data.get("events", [])}
+        buckets = number(data, "buckets", DEFAULT_BUCKETS, 1, MAX_BUCKETS)
+        limit = number(data, "limit", buckets, 1, MAX_BUCKETS)
+        wanted = set(names(data, "events"))
         # Copied here and decoded elsewhere. The copy has to happen where
         # the drain cannot interleave with it; the decode is a hundred
         # times the cost and is the part that would hold the loop.
@@ -587,10 +560,10 @@ class Bridge:
     async def _answer_records(self, request: Request) -> None:
         """Answer a stretch as decoded records, oldest first; only their count when more than `limit`."""
         first, last = _stretch(request.data, self._history.span())
-        limit = _size(request.data, "limit", DEFAULT_BUCKETS)
-        names = trace.image_names(self.store.topology)
+        limit = number(request.data, "limit", DEFAULT_BUCKETS, 1, MAX_BUCKETS)
+        named = trace.image_names(self.store.topology)
         answer = await self._answer_off_loop(
-            _records_payload, self._history.slice(first, last), first, last, limit, names
+            _records_payload, self._history.slice(first, last), first, last, limit, named
         )
         self._reply(request.asker, Topic.RECORDS, Kind.SNAPSHOT, answer, src=Src.TRACE)
 
@@ -622,25 +595,10 @@ class Bridge:
 
 def _stretch(data: dict, span: history.Span) -> tuple[int, int]:
     """The stretch a question is about, all that is held unless it says."""
-    try:
-        first, last = int(data.get("from", span.first)), int(data.get("to", span.last))
-    except (TypeError, ValueError):
-        raise QueryRejected("window bounds must be integers") from None
+    first, last = number(data, "from", span.first), number(data, "to", span.last)
     if last < first:
-        raise QueryRejected("window ends before it starts")
+        raise Refused("window ends before it starts")
     return first, last
-
-
-def _size(data: dict, name: str, default: int) -> int:
-    """How long an answer may be. Refused rather than clamped: the arrays are as long as this number, and a
-    caller that asked for a million has misunderstood something worth telling it about."""
-    try:
-        size = int(data.get(name, default))
-    except (TypeError, ValueError):
-        raise QueryRejected(f"{name} must be an integer") from None
-    if not 1 <= size <= MAX_BUCKETS:
-        raise QueryRejected(f"{name} must be 1..{MAX_BUCKETS}")
-    return size
 
 
 def _records_payload(packed: bytes, first: int, last: int, limit: int, names: trace.Names) -> dict:
@@ -774,12 +732,12 @@ async def _measure_forever(*, target: Target, record: Path, runs: int) -> None:
         recorder = _recorder(record, target)
         async with _live(surfaces, recorder) as bridge:
             bridge.watch_machine()
-            for number in range(1, runs + 1):
+            for nth in range(1, runs + 1):
                 await bridge.session.select(target)
                 if bridge.session.state.phase is not Phase.RUNNING:
-                    raise SystemExit(f"[measure] run {number} did not start")
+                    raise SystemExit(f"[measure] run {nth} did not start")
                 scenario = bridge.session.scenario
-                print(f"[measure] run {number}/{runs}: {target.demo}")
+                print(f"[measure] run {nth}/{runs}: {target.demo}")
                 await _until_gone(bridge.session, scenario.timeout_seconds if scenario else 30.0)
                 if recorder.failure:
                     break

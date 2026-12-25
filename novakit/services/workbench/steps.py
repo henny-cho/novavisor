@@ -12,7 +12,7 @@ from ...image import observe
 from .. import expect
 from . import commands, hardware, regimes, trace
 from .observations import COMMAND_PAGE, OBSERVATIONS
-from .regions import NOT_YET, LayoutMismatch
+from .regions import NOT_YET, LayoutMismatch, Refused
 from .snapshot import open_provider
 
 # A terminal waits at the same cadence a scenario does.
@@ -219,14 +219,14 @@ def walk_handler(machine: Machine) -> expect.StepHandler:
         address = str(step.get("address", ""))
         try:
             regimes.address_of(address)
-        except ValueError as error:
+        except Refused as error:
             refusal = str(error)
             return lambda: expect.step_failed(refusal)
 
         def poll() -> expect.StepOutcome:
             try:
                 answer = machine.walk(regime, address)
-            except (KeyError, ValueError) as error:
+            except Refused as error:
                 # No such regime yet, or a half the guest has not enabled.
                 return expect.step_pending(str(error))
             if answer is None:

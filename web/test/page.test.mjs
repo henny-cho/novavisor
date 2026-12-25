@@ -402,12 +402,12 @@ describe("workbench page", () => {
     for (const tab of ref("panel-tabs").children) {
       if (tab.getAttribute("aria-pressed") === "false") fire(tab, "click");
     }
+    const [{ request_id: mine }] = bridge.sent; /* the bridge answers only a page that asked */
     bridge.says("probe", { regime: "el2", ground: "live", root: "0x1000", root_age: null, tree: null, isolation: null,
-      probe: null, moving: null, through: null, beside: [] });
+      probe: null, moving: null, through: null, beside: [] }, { reply_to: mine });
     const shown = () => ["bands", "panels", "mmap"].map((id) => ref(id).children.map(visible).join(""));
     const unread = shown();
     const streams = [{ stream: 5, state: "translate", vmid: 1, root: "0x1000" }];
-    const [{ request_id: mine }] = bridge.sent; /* the bridge answers only a page that asked */
     for (const [topic, values] of Object.entries({ ...readings(), "smmu.stream": streams })) {
       const { data, kind, src } = snapshot(topic, values);
       bridge.says(topic, data, { kind, src, reply_to: mine });

@@ -21,10 +21,6 @@ class Act(StrEnum):
     SEEK = "seek"
 
 
-class Refused(ValueError):
-    """The session cannot do what was asked of it now."""
-
-
 @dataclass(frozen=True, eq=False)
 class Hold:
     """One halt command in flight. Compared by identity: only its own end lets the machine go."""
