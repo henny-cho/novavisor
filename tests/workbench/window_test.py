@@ -7,16 +7,19 @@ no more than the caller takes, and the density of all of them beyond that, so no
 from __future__ import annotations
 
 import asyncio
-import itertools
+import contextlib
+import importlib.util
+import io
 import json
+import re
 import threading
 import time
 import unittest
 from unittest import mock
 
 from novakit.machine import events, trace
-from novakit.services.workbench import client
-from novakit.services.workbench.protocol import PROTOCOL_VERSION, Kind
+from novakit.services.workbench import client, server
+from novakit.services.workbench.protocol import PROTOCOL_VERSION, Kind, Phase, Topic
 from novakit.services.workbench.server import interleaved
 from tests.machine.window_test import BIND, TRAP, records
 from tests.support import bridge as support
@@ -56,14 +59,163 @@ class ClientOwnershipTest(unittest.TestCase):
             ])
 
     def test_the_terminal_client_consumes_only_its_answer(self):
-        records_, dense = client._records(self.Socket(), 0, 10, 10, itertools.count(1))
+        records_, dense = client._Feed(self.Socket()).records(0, 10)
 
         self.assertEqual(len(records_), 1)
         self.assertEqual(dense, 0)
 
     def test_a_bridge_of_another_version_is_said_and_not_read(self):
         with self.assertRaisesRegex(RuntimeError, f"speaks protocol {PROTOCOL_VERSION + 1}, "):
-            client._records(self.Socket(PROTOCOL_VERSION + 1), 0, 10, 10, itertools.count(1))
+            client._Feed(self.Socket(PROTOCOL_VERSION + 1)).records(0, 10)
+
+
+@unittest.skipUnless(importlib.util.find_spec("websockets"), "websockets is not installed")
+class TerminalTraceTest(unittest.IsolatedAsyncioTestCase):
+    """`nova workbench trace` against a bridge that is really there."""
+
+    async def asyncSetUp(self):
+        self.bridge = support.bridge(trace_history=4096)
+        await self.bridge.open("127.0.0.1", 0)
+        self.addAsyncCleanup(self.bridge.close)
+        self.launch()
+        self.out = self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+        self.err = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
+        self.enterContext(mock.patch.object(client, "_FIRST_SECONDS", 0.2))
+
+    def launch(self) -> None:
+        self.bridge.session._launched(Phase.RUNNING, "d")
+
+    def drained(self, *stamps: int) -> None:
+        """What the trace loop does with records it read."""
+        self.bridge._history.append(records(stamps))
+        self.bridge.store.publish(Topic.TRACE, Kind.EVENT, {"span": self.bridge._history.span().as_dict()})
+
+    def trace(self, *, follow: bool) -> asyncio.Task:
+        port = self.bridge.port
+        return asyncio.create_task(asyncio.to_thread(client._tail, port, 1.0, 40, follow))
+
+    def printed(self) -> list[int]:
+        """The stamps printed so far: these records carry theirs in every word."""
+        return [int(found, 16) for found in re.findall(r"far=0x([0-9a-f]+)", self.out.getvalue())]
+
+    def times(self) -> list[int]:
+        """The time in front of each, in seconds of a clock that ticks once in one."""
+        return [int(found) // 1_000_000 for found in re.findall(r"^ +(\d+)us cpu", self.out.getvalue(), re.MULTILINE)]
+
+    async def until(self, stamps: list[int], following: asyncio.Task) -> None:
+        async with asyncio.timeout(5):
+            while self.printed() != stamps:
+                self.assertFalse(following.done(), (self.printed(), self.err.getvalue()))
+                await asyncio.sleep(0.01)
+
+    async def ends(self, following: asyncio.Task) -> None:
+        """A follow ends with its bridge, and has nothing to say of it."""
+        await self.bridge.close()
+        self.assertEqual((await asyncio.wait_for(following, 5), self.err.getvalue()), (0, ""))
+
+    async def test_a_follow_outlasts_a_quiet_machine(self):
+        following = self.trace(follow=True)
+        await asyncio.sleep(0.4)  # nothing recorded yet, for longer than a look without --follow waits
+        self.drained(1, 2)
+        await self.until([1, 2], following)
+        await asyncio.sleep(0.4)
+        self.drained(3)
+        await self.until([1, 2, 3], following)
+        self.assertEqual(self.times(), [0, 1, 2], "each batch was timed from its own first record")
+        await self.ends(following)
+
+    async def test_a_follow_starts_over_with_the_next_machine(self):
+        following = self.trace(follow=True)
+        self.drained(500, 501)
+        await self.until([500, 501], following)
+        self.launch()  # whose clock starts from nothing again
+        self.drained(7)
+        await self.until([500, 501, 7], following)
+        self.assertEqual(self.times(), [0, 1, 0])
+        await self.ends(following)
+
+    async def test_what_arrives_beside_an_answer_is_not_lost(self):
+        """The span that came while an answer was awaited is the last word of a machine that then went quiet."""
+        payload = server._records_payload
+
+        def slow(*args):
+            if not self.printed() and len(self.bridge._history) == 1:
+                loop.call_soon_threadsafe(self.drained, 2)
+                time.sleep(0.2)
+            return payload(*args)
+
+        loop = asyncio.get_running_loop()
+        with mock.patch.object(server, "_records_payload", side_effect=slow):
+            following = self.trace(follow=True)
+            self.drained(1)
+            await self.until([1, 2], following)
+            await self.ends(following)
+
+    async def test_a_question_that_reaches_the_next_run_is_asked_again_of_it(self):
+        """The bridge answers for the run it has by then, whose stamps can be the same numbers."""
+        stretch, changed = server._stretch, []
+
+        def change(*args):
+            if not changed:
+                changed.append(True)
+                self.launch()
+                self.drained(1)
+            return stretch(*args)
+
+        with mock.patch.object(server, "_stretch", side_effect=change):
+            following = self.trace(follow=True)
+            self.drained(1)
+            await self.until([1], following)
+            self.drained(2)
+            await self.until([1, 2], following)
+            await self.ends(following)
+
+    async def test_a_run_that_changes_under_an_answer_is_followed_and_not_a_failure(self):
+        payload, changed = server._records_payload, []
+
+        def change(*args):
+            if not changed:
+                changed.append(True)
+                loop.call_soon_threadsafe(self.launch)
+                loop.call_soon_threadsafe(self.drained, 9)
+                time.sleep(0.1)
+            return payload(*args)
+
+        loop = asyncio.get_running_loop()
+        with mock.patch.object(server, "_records_payload", side_effect=change):
+            following = self.trace(follow=True)
+            self.drained(1)
+            await self.until([9], following)
+            await self.ends(following)
+
+    async def test_one_look_says_that_its_bridge_went_away(self):
+        payload, asked, loop = server._records_payload, asyncio.Event(), asyncio.get_running_loop()
+
+        def slow(*args):
+            loop.call_soon_threadsafe(asked.set)
+            time.sleep(0.2)
+            return payload(*args)
+
+        with mock.patch.object(server, "_records_payload", side_effect=slow):
+            self.drained(1)
+            looking = self.trace(follow=False)
+            await asyncio.wait_for(asked.wait(), 5)
+            await self.bridge.close()
+            self.assertEqual(await asyncio.wait_for(looking, 5), 1)
+        self.assertIn("the bridge went away", self.err.getvalue())
+
+    async def test_one_look_prints_what_there_is_and_says_when_there_is_nothing(self):
+        self.assertEqual(await self.trace(follow=False), 1)
+        self.assertIn("nothing recorded yet", self.err.getvalue())
+        self.drained(4)
+        self.assertEqual((await self.trace(follow=False), self.printed()), (0, [4]))
+
+    async def test_a_bridge_that_never_answers_is_said(self):
+        self.enterContext(mock.patch.object(client, "_ANSWER_SECONDS", 0.1))
+        self.enterContext(mock.patch.object(server.Bridge, "_reply"))
+        self.drained(4)
+        self.assertEqual(await self.trace(follow=False), 1)
+        self.assertIn("the bridge did not answer", self.err.getvalue())
 
 
 class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
@@ -223,8 +375,6 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data["cols"]["ts"], [])
 
     async def test_one_connection_keeps_one_worker_and_only_the_latest_replacement(self):
-        from novakit.services.workbench import server
-
         bridge = self.bridge()
         connection = object()
         support.join(bridge, connection)
@@ -269,8 +419,6 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(rejected, ["burst:1"])
 
     async def test_each_page_hears_its_own_answer_and_everyone_the_broadcast(self):
-        from novakit.services.workbench import server
-
         bridge = self.bridge()
         slow, fast = object(), object()
         fast_answered = threading.Event()
@@ -311,8 +459,6 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(interleaved([], answers), [frame for _, frame in answers])
 
     async def test_a_run_change_terminates_the_old_question_as_cancelled(self):
-        from novakit.services.workbench import server
-
         bridge = self.bridge()
 
         def changes_run(*_args):
@@ -336,8 +482,6 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(terminal[0]["data"]["event"], "query-cancelled")
 
     async def test_a_disconnected_question_publishes_no_orphaned_answer(self):
-        from novakit.services.workbench import server
-
         bridge = self.bridge()
         connection = object()
         support.join(bridge, connection)

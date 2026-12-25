@@ -363,11 +363,12 @@ $ ./nova workbench trace --since 0.05
 Where a bridge runs the machine this reads that bridge's history, not the
 rings: two consumers with two cursors over one ring answer differently
 about one run, and the rings hold seconds where the history holds minutes.
-`--since` says how far back to start and `--follow` keeps printing. A
-machine with no bridge is read off its rings, which is what lets it work
-with no browser and no image at all. A stretch holding more records than a
-terminal was asked to list comes back as a count rather than as lines —
-the same rule the strip follows, and the reason a reader narrows.
+`--since` says how far back to start and `--follow` keeps printing, on one
+clock until the next machine starts. A machine with no bridge is read off
+its rings, which is what lets it work with no browser and no image at all.
+A stretch holding more records than a terminal was asked to list comes back
+as a count rather than as lines — the same rule the strip follows, and the
+reason a reader narrows.
 
 An interrupt bound, injected 111 µs later, completed 325 µs after that.
 Neither sampling nor a halt can produce that: one misses it, the other

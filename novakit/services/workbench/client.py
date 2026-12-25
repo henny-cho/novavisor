@@ -9,17 +9,20 @@ import itertools
 import json
 import sys
 import time
-from collections.abc import Iterator
 
 from ...machine import commands, hardware, trace
 from ...machine.regions import LayoutMismatch, NotYet
 from .. import steps, surfaces
-from .protocol import MAX_BUCKETS, PROTOCOL_VERSION, REFUSALS
+from .protocol import MAX_BUCKETS, PROTOCOL_VERSION, Kind, LifeEvent, Topic
 
 # Rounds of narrowing before giving up. The ratio below converges in one
 # or two; the rest is headroom for a stretch whose density is wildly
 # uneven, and running out is reported rather than answered with a guess.
 _NARROW_TRIES = 6
+
+# How long a terminal that does not follow waits for a run's first record, and any terminal for an answer.
+_FIRST_SECONDS = 3.0
+_ANSWER_SECONDS = 15.0
 
 
 def show(limit: int, follow: bool, since: float) -> int:
@@ -70,124 +73,138 @@ def _tail(port: int, seconds: float, limit: int, forever: bool) -> int:
     A window that stays too dense to list is reported rather than printed as nothing. Returns the exit status.
     """
     try:
+        from websockets.exceptions import ConnectionClosed  # noqa: TID251
         from websockets.sync.client import connect  # noqa: TID251
     except ImportError:
         _say("trace", "the pinned websockets package is missing")
         return 1
 
-    newest = 0  # the last timestamp printed, so following never repeats one
     try:
         socket = connect(f"ws://127.0.0.1:{port}/ws", max_size=None)
     except OSError as error:
-        # Never reaching the bridge is a failure; losing it partway
-        # through a follow is how a follow ends. One `except` around
-        # both would have called the first of those a success.
         _say("trace", f"no bridge on port {port}: {error}")
         return 1
     try:
         with socket:
-            ids = itertools.count(1)
-            while True:
-                span, freq, ceiling = _ask(socket)
-                if span is None:
-                    _say("trace", "nothing recorded yet")
-                    return 1
-                # From where the last line left off, or a stretch back.
-                back = int(seconds * freq) if freq else span["to"] - span["from"]
-                first = newest + 1 if newest else max(span["from"], span["to"] - back)
-                if first <= span["to"]:
-                    records = _narrow(socket, first, span["to"], limit, ceiling, ids)
-                    if records:
-                        newest = records[-1]["ts"]
-                        trace.print_records(records, freq, limit)
+            feed = _Feed(socket)
+            run, newest = None, 0  # the run printed last and its last timestamp, so following never repeats one
+            base = None  # the first stamp printed of it, which all its times count from
+            while feed.wait_past(run, newest, None if forever else _FIRST_SECONDS):
+                now, span = feed.run, feed.span
+                freq = span.get("freq_hz", 0)
+                if now == run:
+                    first = newest + 1
+                else:
+                    first = max(span["from"], span["to"] - int(seconds * freq)) if freq else span["from"]
+                try:
+                    records = _narrow(feed, first, span["to"], limit)
+                except _Moved:
+                    continue
+                if now != run:
+                    base = None
+                run, newest = now, span["to"]
+                if records:
+                    base = records[0]["ts"] if base is None else base
+                    trace.print_records(records, freq, limit, base=base)
                 if not forever:
                     return 0
-    except (KeyboardInterrupt, ConnectionError, OSError):
+            _say("trace", "nothing recorded yet")
+            return 1
+    except KeyboardInterrupt:
         return 0
-    except Exception as error:  # a bridge that went away mid-question
+    except (OSError, ConnectionClosed) as error:
+        if forever:  # losing the bridge is how a follow ends
+            return 0
+        _say("trace", f"the bridge went away: {error}")
+        return 1
+    except RuntimeError as error:
         _say("trace", str(error))
         return 1
 
 
-def _frames(socket, seconds: float = 15.0):
-    """Envelopes off the socket until the deadline. The bridge batches, so one receive is a list of them.
+class _Moved(Exception):
+    """The run changed while its bridge was answering: nothing failed, and there is another stretch to look at."""
 
-    Raises `RuntimeError` for a bridge of another version, whose frames would read as ones holding nothing.
-    """
-    end = time.monotonic() + seconds
-    while True:
-        left = end - time.monotonic()
-        if left <= 0:
-            return
+
+class _Feed:
+    """One connection to a bridge and what it last said of its run, noted whichever frame was being waited for."""
+
+    def __init__(self, socket):
+        self._socket = socket
+        self._ids = itertools.count(1)
+        self.run: int | None = None
+        self.span: dict | None = None
+        self.ceiling = MAX_BUCKETS
+
+    def _receive(self, end: float | None) -> list[dict] | None:
+        """The next batch of frames, or None when `end` came first.
+
+        Raises `RuntimeError` for a bridge of another version, whose frames would read as ones holding nothing.
+        """
+        left = None if end is None else max(0.0, end - time.monotonic())
         try:
-            payload = socket.recv(timeout=left)
+            frames = json.loads(self._socket.recv(timeout=left))
         except TimeoutError:
-            return
-        for frame in json.loads(payload):
+            return None
+        for frame in frames:
             if frame.get("v") != PROTOCOL_VERSION:
                 raise RuntimeError(f"the bridge speaks protocol {frame.get('v')}, and this reads {PROTOCOL_VERSION}")
-            yield frame
+            self._note(frame["topic"], frame["kind"], frame["data"])
+        return frames
+
+    def _note(self, topic: str, kind: str, data: dict) -> None:
+        if topic == Topic.TOPO:
+            self.ceiling = (data.get("limits") or {}).get("buckets", self.ceiling)
+        session = data.get("session") if topic == Topic.TOPO else data if topic == Topic.SESSION else None
+        if session and session["run_id"] != self.run:
+            self.run, self.span = session["run_id"], None
+        if topic == Topic.TRACE and kind == Kind.EVENT and (data.get("span") or {}).get("n"):
+            self.span = data["span"]
+
+    def wait_past(self, run: int | None, newest: int, seconds: float | None) -> bool:
+        """Wait for a record of a run other than `run`, or of it after `newest`; False once `seconds` have gone."""
+        end = None if seconds is None else time.monotonic() + seconds
+        while self.span is None or (self.run == run and self.span["to"] <= newest):
+            if self._receive(end) is None:
+                return False
+        return True
+
+    def records(self, first: int, last: int) -> tuple[list[dict], int]:
+        """Ask for one stretch, decoded: `(records, 0)`, or `([], count)` when it is too dense to list.
+
+        Raises `RuntimeError` when the bridge rejects the query or never answers it, and `_Moved` when the run asked
+        of had changed by then: dropped, or answered for the next one, whose stamps mean other instants.
+        """
+        request_id, run = str(next(self._ids)), self.run
+        self._socket.send(json.dumps({
+            "topic": "records",
+            "data": {"from": first, "to": last, "limit": self.ceiling},
+            "request_id": request_id,
+        }))
+        end = time.monotonic() + _ANSWER_SECONDS
+        while (frames := self._receive(end)) is not None:
+            for frame in frames:
+                if frame.get("reply_to") != request_id:
+                    continue
+                data = frame["data"]
+                if data.get("event") == LifeEvent.QUERY_CANCELLED or self.run != run:
+                    raise _Moved
+                if data.get("event") == LifeEvent.UPLINK_REJECTED:
+                    raise RuntimeError(data["reason"])
+                return (data["records"], 0) if "records" in data else ([], data["window"]["n"])
+        raise RuntimeError("the bridge did not answer")
 
 
-def _ask(socket, seconds: float = 3.0):
-    """Return the bridge's newest trace span, its tick frequency and its bucket ceiling.
-
-    The newest span, not the first: the bridge goes on draining while this listens.
-    """
-    latest, freq, ceiling = None, 0, MAX_BUCKETS
-    for frame in _frames(socket, seconds):
-        if frame.get("topic") == "topo":
-            ceiling = (frame["data"].get("limits") or {}).get("buckets", ceiling)
-            continue
-        if frame.get("topic") != "trace" or frame.get("kind") != "event":
-            continue
-        span = frame["data"].get("span")
-        if span and span.get("n") and (latest is None or span["to"] > latest["to"]):
-            latest = span
-            freq = span.get("freq_hz", freq)
-    return latest, freq, ceiling
-
-
-def _narrow(
-    socket, first: int, last: int, limit: int, ceiling: int, ids: Iterator[int]
-) -> list[dict]:
+def _narrow(feed: _Feed, first: int, last: int, limit: int) -> list[dict]:
     """Return the newest records in `first..last`, narrowing toward the newest end until they can be listed.
 
-    Each round scales the stretch by `ceiling` / density; after `_NARROW_TRIES` it reports and returns `[]`.
+    Each round scales the stretch by the bridge's ceiling / density; after `_NARROW_TRIES` it reports and returns `[]`.
     """
     for _ in range(_NARROW_TRIES):
-        records, dense = _records(socket, first, last, ceiling, ids)
+        records, dense = feed.records(first, last)
         if not dense:
             return records[-limit:] if limit else records
         # From the newest end: a terminal reads the end of a run.
-        first = max(first, last - max(1, (last - first) * ceiling // dense))
+        first = max(first, last - max(1, (last - first) * feed.ceiling // dense))
     _say("trace", "that stretch stays too dense to list; narrow it with --since")
     return []
-
-
-def _records(
-    socket, first: int, last: int, limit: int, ids: Iterator[int]
-) -> tuple[list[dict], int]:
-    """Ask for one stretch, decoded: `(records, 0)`, or `([], count)` when it is too dense to list.
-
-    Raises `RuntimeError` when the bridge rejects or cancels the query.
-    """
-    request_id = str(next(ids))
-    socket.send(json.dumps({
-        "topic": "records",
-        "data": {"from": first, "to": last, "limit": limit},
-        "request_id": request_id,
-    }))
-    for frame in _frames(socket):
-        if frame.get("reply_to") != request_id:
-            continue
-        if (
-            frame.get("topic") == "life"
-            and frame.get("data", {}).get("event") in REFUSALS
-        ):
-            raise RuntimeError(frame["data"].get("reason", "query failed"))
-        if frame.get("topic") != "records":
-            continue
-        data = frame["data"]
-        return (data["records"], 0) if "records" in data else ([], data["window"]["n"])
-    return [], 0

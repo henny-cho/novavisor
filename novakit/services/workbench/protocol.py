@@ -115,7 +115,6 @@ class LifeEvent(StrEnum):
     QUERY_CANCELLED = "query-cancelled"
 
 
-REFUSALS = frozenset({LifeEvent.UPLINK_REJECTED, LifeEvent.QUERY_CANCELLED})
 # What the bridge lost for good: true of every machine it launches after.
 LASTING = frozenset({LifeEvent.TASK_FAILED, LifeEvent.RECORDING_FAILED})
 

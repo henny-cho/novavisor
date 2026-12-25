@@ -912,8 +912,10 @@ def report(shm_path: Path, platform: dict[str, int], limit: int, *, into: Path |
         print_records([decode(record) for record in records], geometry.freq_hz, limit, out)
 
 
-def print_records(records: list[dict], freq_hz: int, limit: int, out: TextIO | None = None) -> None:
-    """Ordered decoded records as lines, newest `limit` of them.
+def print_records(
+    records: list[dict], freq_hz: int, limit: int, out: TextIO | None = None, *, base: int | None = None
+) -> None:
+    """Ordered decoded records as lines, newest `limit` of them, timed from `base` or from the first one shown.
 
     One printer for both sources. The rings and the bridge's history
     hold the same records at the same width, and two renderings of one
@@ -923,7 +925,8 @@ def print_records(records: list[dict], freq_hz: int, limit: int, out: TextIO | N
     if counts:
         print("  " + "  ".join(f"{name}={count}" for name, count in sorted(counts.items())), file=out)
     shown = records[-limit:]
-    base = shown[0]["ts"] if shown else 0
+    if base is None:
+        base = shown[0]["ts"] if shown else 0
     for record in shown:
         fields = dict(record)
         # A field named `ticks` is a duration in the same clock as the
@@ -934,8 +937,8 @@ def print_records(records: list[dict], freq_hz: int, limit: int, out: TextIO | N
         detail = " ".join(
             f"{key}={value}" for key, value in fields.items() if key not in ("event", "cpu", "ts")
         )
-        # Relative to the first record shown: absolute counter values say
-        # nothing a reader can use, and the frequency is right here.
+        # Relative: absolute counter values say nothing a reader can use,
+        # and the frequency is right here.
         print(
             f"  {_micros(record['ts'] - base, freq_hz):>10}us "
             f"cpu{record['cpu']} {record['event']:<13} {detail}",
