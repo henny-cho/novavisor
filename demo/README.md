@@ -278,15 +278,16 @@ rather than an artifact of `-O2` vectorization.
 
 ## How a run happens
 
-1. Build the hypervisor for the variant's `preset`, after syncing its
-   `config` and payload selection into the preset's build tree.
-2. Build every in-tree guest.
-3. Compose the QEMU command: the hypervisor ELF as `-kernel`, each guest
+1. Open the run's own directory, which goes with the run.
+2. Build every in-tree guest, then the hypervisor for the variant's
+   `preset`, after syncing its `config` and payload selection into the
+   preset's build tree. The image is copied into the run's directory, so
+   a later build does not touch what this run boots.
+3. Compose the QEMU command: that copy as `-kernel`, each guest
    as its own `-device loader` (skipped under `payload_mode: embedded`,
    where they travel inside the ELF), plus a `-device` for each board device the config assigns.
-4. When any step needs more than the console, attach the observation
-   surfaces — guest RAM as a file the reader maps, a GDB socket — and
-   open the machine behind them.
+4. Attach the observation surfaces — guest RAM as a file the reader
+   maps, a GDB socket — which steps that need more than the console read.
 5. Spawn QEMU, stream its output, and carry out each step within its
    deadline while the forbidden bands stay watched.
 6. Terminate on success or failure; exit 0 only if every step was

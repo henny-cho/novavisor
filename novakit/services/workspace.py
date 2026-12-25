@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..core import board, proc
-from . import artifacts, checks, cmake
+from . import artifacts, checks, cmake, surfaces
 
 INSPECTORS: dict[str, Callable[[Path], list[str]]] = {
     "size": lambda elf: ["aarch64-none-elf-size", str(elf)],
@@ -26,18 +26,20 @@ def build(spec: cmake.BuildSpec) -> int:
 
 
 def clean() -> int:
-    cmake.clean()
+    with cmake.sole_builder():
+        cmake.clean()
     return 0
 
 
 def run(spec: cmake.BuildSpec, *, debug: bool = False) -> int:
-    elf = cmake.resolve_elf(spec, rebuild=True)
-    command = board.command(kernel=elf, cpu_model=artifacts.runtime_cpu(elf), guest_config=spec.config_path)
-    if debug:
-        command += ["-s", "-S"]
-        print("==> Launching QEMU with GDB stub on :1234 (CPU halted).")
-        print("==> Press Ctrl-A then x in QEMU to exit.")
-    return proc.call(command)
+    with surfaces.open_surfaces(driven=False) as opened:
+        elf = cmake.build(spec, opened.image_path)
+        command = board.command(kernel=elf, cpu_model=artifacts.runtime_cpu(elf), guest_config=spec.config_path)
+        if debug:
+            print("==> Launching QEMU with GDB stub on :1234 (CPU halted).")
+            print(f"==> Hypervisor symbols: {elf}")
+            print("==> Press Ctrl-A then x in QEMU to exit.")
+        return proc.call(opened.attach(command, debug=debug))
 
 
 def inspect(spec: cmake.BuildSpec, operation: str) -> int:

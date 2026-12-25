@@ -41,6 +41,7 @@ def run(
     check: bool = True,
     timeout: float | None = None,
     stdin: str | None = None,
+    pass_fds: Sequence[int] = (),
 ) -> subprocess.CompletedProcess[str]:
     command = [str(arg) for arg in argv]
     log(command)
@@ -53,6 +54,7 @@ def run(
         capture_output=capture,
         timeout=timeout,
         input=stdin,
+        pass_fds=pass_fds,
     )
 
 

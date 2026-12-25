@@ -58,16 +58,6 @@ def describe_step(kind: str, subject: str) -> str:
     return f"/{subject}/" if kind == "pattern" else f"{kind} {subject}"
 
 
-def needs_observation(steps) -> bool:
-    """Whether this run has to be observable, asked of the steps alone.
-
-    Derived rather than declared: the manifest already says what it
-    wants by the steps it lists, and a second field saying "and observe
-    me" is the same fact twice.
-    """
-    return any(step_kind(step) != "pattern" for step in steps)
-
-
 @dataclass(frozen=True)
 class StepOutcome:
     """Where a handled step stands: still waiting, carried out, or failed.

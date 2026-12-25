@@ -12,7 +12,7 @@ import time
 from collections.abc import Iterator
 
 from ...machine import commands, hardware, trace
-from .. import cmake, steps, surfaces
+from .. import steps, surfaces
 from .protocol import MAX_BUCKETS, PROTOCOL_VERSION, REFUSALS
 
 # Rounds of narrowing before giving up. The ratio below converges in one
@@ -51,7 +51,7 @@ def issue(op: str, wait: float) -> int:
         _say("command", "no machine that takes commands from here is running (nova demo run ...); "
                         "a bridge's is driven from its page")
         return 1
-    machine = steps.Machine(cmake.default_image(), run.shm_path)
+    machine = steps.Machine(run)
     try:
         answer, said = steps.carry_out(machine, op, wait, time.sleep)
     finally:

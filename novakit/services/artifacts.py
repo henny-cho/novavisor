@@ -8,7 +8,6 @@ must print.
 from __future__ import annotations
 
 import json
-import shutil
 import sys
 from pathlib import Path
 
@@ -22,25 +21,26 @@ from . import manifest as manifests
 def build_demos() -> Path:
     # Configure once; rebuild is cheap.
     demo_build = config.DEMO_BUILD_DIR
-    if not (demo_build / "build.ninja").exists():
-        demo_build.mkdir(parents=True, exist_ok=True)
-        proc.run(
-            [
-                "cmake",
-                "-S",
-                str(config.DEMO_DIR),
-                "-B",
-                str(demo_build),
-                "-G",
-                "Ninja",
-                "-DCMAKE_C_COMPILER=aarch64-none-elf-gcc",
-                "-DCMAKE_ASM_COMPILER=aarch64-none-elf-gcc",
-                "-DCMAKE_SYSTEM_NAME=Generic",
-                "-DCMAKE_SYSTEM_PROCESSOR=aarch64",
-                "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY",
-            ]
-        )
-    proc.run(["cmake", "--build", str(demo_build)])
+    with cmake.sole_builder():
+        if not (demo_build / "build.ninja").exists():
+            demo_build.mkdir(parents=True, exist_ok=True)
+            proc.run(
+                [
+                    "cmake",
+                    "-S",
+                    str(config.DEMO_DIR),
+                    "-B",
+                    str(demo_build),
+                    "-G",
+                    "Ninja",
+                    "-DCMAKE_C_COMPILER=aarch64-none-elf-gcc",
+                    "-DCMAKE_ASM_COMPILER=aarch64-none-elf-gcc",
+                    "-DCMAKE_SYSTEM_NAME=Generic",
+                    "-DCMAKE_SYSTEM_PROCESSOR=aarch64",
+                    "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY",
+                ]
+            )
+        proc.run(["cmake", "--build", str(demo_build)])
     return demo_build
 
 
@@ -125,31 +125,15 @@ def runtime_cpu(elf: Path) -> str:
     return cpu_profiles.runtime_profile(observe.view_of(elf).runtime_cpu).qemu
 
 
-def copy_image(source: Path, destination: Path) -> tuple[Path, ...]:
-    """Copy an image and the observation view beside it; return every path written.
-
-    A source without a view copies the ELF alone, so `observe.view_of` later reports the absence.
-    """
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(source, destination)
-    copied = [destination]
-    view = observe.artifact_of(source)
-    if view.is_file():
-        beside = observe.artifact_of(destination)
-        shutil.copy2(view, beside)
-        copied.append(beside)
-    return tuple(copied)
-
-
 def scenario_for(
     name: str,
     demo_manifest: dict,
     variant: dict,
     *,
+    into: Path | None,
     demo_build: Path | None = None,
-    elf_snapshot: Path | None = None,
 ) -> expect.Scenario:
-    """Build everything the variant needs and state what its run must do."""
+    """Build everything the variant needs, its image kept at `into`, and state what its run must do."""
     forbidden = manifests.manifest_pattern_list(demo_manifest, "forbid")
     steps = tuple(variant.get("steps", []))
     if forbidden and not steps:
@@ -163,12 +147,7 @@ def scenario_for(
         config_path=manifests.variant_config(variant),
         payloads_path=payloads,
     )
-    elf = cmake.build(spec)
-    if elf_snapshot is not None:
-        # A soak rebuilds between attempts; the snapshot keeps the exact
-        # image an attempt ran so the evidence matches the failure.
-        copy_image(elf, elf_snapshot)
-        elf = elf_snapshot
+    elf = cmake.build(spec, into)
 
     return expect.Scenario(
         label=name if "name" not in variant else f"{name}[{variant['name']}]",

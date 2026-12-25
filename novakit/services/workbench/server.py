@@ -117,11 +117,7 @@ class Bridge:
         self._ui_root = ui_root
         self._pages: dict[object, Page] = {}
         self._tasks: set[asyncio.Task] = set()
-        # Kept out of _tasks: the general workers hold the session lock
-        # for a build or a verify, and cancelling them has to wait for
-        # that. The trace loop must outlive the stop instead, so the
-        # tail of a run is still there to drain.
-        self._trace_task: asyncio.Task | None = None
+        self._watching = False
         # Run ids already sealed. finalize_run is reached from three
         # places that can race, and a run's totals are decided once.
         self._sealed: dict[int, trace.RunTotals] = {}
@@ -239,11 +235,12 @@ class Bridge:
         is connected: a measurement that wants only the records would
         otherwise have to bind a port to be allowed to read them.
         """
-        if self.session.surfaces is None or self._trace_task is not None:
+        if self.session.surfaces is None or self._watching:
             return
+        self._watching = True
         self._ensure_flusher()
         self.spawn(self._poller_service.loop())
-        self._trace_task = self._start(self._trace_service.loop())
+        self.spawn(self._trace_service.loop())
         self.session.on_run_end = self.finalize_run
 
     @property
@@ -291,21 +288,17 @@ class Bridge:
         self._closing = True
         if self._flusher is not None:
             self._flusher.cancel()
-        for task in tuple(self._tasks):
-            task.cancel()
         for connection in self._pages:
             connection.transport.abort()  # a goodbye would wait for good on one that has stopped reading
         if self._server is not None:
             self._server.close()
             await self._server.wait_closed()
-        # Before the trace loop is cancelled: stopping the machine is
-        # what fixes the ring heads, and session.stop() calls back into
-        # finalize_run to drain up to them. Cancelling first would close
-        # the reader on whatever the run last wrote.
+        # Before any task is cancelled: the stop fixes the ring heads and seals the run up to them,
+        # and a target still being prepared or verified ends by it rather than under its worker.
         await self.session.stop()
+        for task in tuple(self._tasks):
+            task.cancel()
         await self._halt_service.close()
-        if self._trace_task is not None:
-            self._trace_task.cancel()
         if self._recorder is not None:
             # After the session, so the last frames of a shutdown are in
             # the file the run is judged by.

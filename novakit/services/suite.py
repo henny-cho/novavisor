@@ -11,7 +11,7 @@ import sys
 from pathlib import Path
 
 from ..core import actions, config, proc
-from . import artifacts, cmake, manifest, report, verify
+from . import artifacts, cmake, manifest, report, surfaces, verify
 
 SCOPE = "nova demo"
 
@@ -36,9 +36,10 @@ def verify_one(name: str, paths: report.ArtifactPaths | None = None) -> int:
     # the shared guests list. demo/11_configurable uses this to verify
     # the same guest under two configs.
     for index, variant in enumerate(manifest.manifest_variants(demo_manifest), start=1):
-        scenario = artifacts.scenario_for(name, demo_manifest, variant)
         tail = None if paths is None else paths.verify_tail(name, index)
-        rc = verify.run_scenario(scenario, sink(tail), scope=SCOPE)
+        with surfaces.open_surfaces(driven=True) as opened:
+            scenario = artifacts.scenario_for(name, demo_manifest, variant, into=opened.image_path)
+            rc = verify.run_scenario(scenario, sink(tail), scope=SCOPE, opened=opened)
         if rc != 0:
             return rc
     return 0

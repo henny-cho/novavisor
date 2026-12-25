@@ -602,6 +602,13 @@ a short `/dev/shm/nova-wb-*` directory (unix socket paths are limited to ~108
 bytes) and removes it when its `with` block ends; the session resets them when
 a run ends, so neither a restart nor a terminal reads a dead machine's RAM.
 
+The image a run boots is there too, copied with its view as soon as it is
+built. Whatever is built next replaces the tree's image and leaves the run's
+alone, so a terminal, a step and a debugger read a machine with the addresses it
+was built with. Builds take turns: the tree's directory is locked while its
+output changes, and a second builder says that it waits. A build started by
+CMake or an IDE takes no part in that.
+
 The opener keeps that directory locked for as long as it lives, and the kernel
 lets go of the lock when it dies, however it dies. So `nova workbench command`
 and `trace` find only a run whose opener is alive, and the next run to open

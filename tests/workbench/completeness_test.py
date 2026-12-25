@@ -192,7 +192,7 @@ class RunBoundaryTest(unittest.IsolatedAsyncioTestCase):
             self.addCleanup(live.terminate)
             return live
 
-        def prepare(target: Target) -> Prepared:
+        def prepare(target: Target, _into) -> Prepared:
             return Prepared(scenario(), {"demo": target.demo})
 
         session = Session(store(), Deps(prepare=prepare, launch=launch))

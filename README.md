@@ -103,10 +103,11 @@ nova build --p<TAB>     # completes "--preset"
 ./nova run --debug  # QEMU halted with GDB server on :1234
 ```
 
-While `debug` is running, connect in a second terminal:
+While `debug` is running, connect in a second terminal with the image it named as `Hypervisor symbols`,
+which is that run's own whatever is built since:
 
 ```bash
-aarch64-none-elf-gdb build/aarch64-debug/novavisor.elf -ex 'target remote :1234'
+aarch64-none-elf-gdb /dev/shm/nova-wb-XXXXXXXX/novavisor.elf -ex 'target remote :1234'
 ```
 
 ### One-click debugging in VS Code

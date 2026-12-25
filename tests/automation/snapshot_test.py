@@ -1,34 +1,40 @@
 """What an image has to carry when it is copied, and what waiting cannot fix.
 
 `observe` and `walk` steps read an image through the view beside it, so a copy must carry it.
-The soak snapshot and both evidence bundles copy through `artifacts.copy_image`: the rule is
+A run's own image and both evidence bundles copy through `observe.copy_image`: the rule is
 checked once, then each caller is checked to reach it.
 """
 
 from __future__ import annotations
 
+import os
+import signal
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
+from novakit.core import config
 from novakit.image import elfsym, observe
 from novakit.machine import regions
-from novakit.services import artifacts, expect, report, steps
+from novakit.services import artifacts, cmake, expect, report, steps
 
 
 class CopyImageTest(unittest.TestCase):
-    """The one rule the three copy sites share."""
+    """The one rule every copy site shares."""
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="nova-img-")))
+        (self.root / "kept").mkdir()
         self.elf = self.root / "novavisor.elf"
         self.elf.write_bytes(b"an image")
 
     def test_the_view_travels_with_the_elf(self):
         observe.artifact_of(self.elf).write_text("{}")
         into = self.root / "kept" / "novavisor.elf"
-        copied = artifacts.copy_image(self.elf, into)
+        copied = observe.copy_image(self.elf, into)
         self.assertEqual(copied, (into, observe.artifact_of(into)))
         self.assertTrue(all(path.is_file() for path in copied))
 
@@ -36,16 +42,22 @@ class CopyImageTest(unittest.TestCase):
         """Only observe.artifact_of names a view, at both ends."""
         observe.artifact_of(self.elf).write_text("{}")
         into = self.root / "kept" / "variant-1-novavisor.elf"
-        copied = artifacts.copy_image(self.elf, into)
+        copied = observe.copy_image(self.elf, into)
         self.assertEqual(copied[1].name, "variant-1-novavisor.observe.json")
 
     def test_a_source_without_a_view_copies_the_elf_alone(self):
         """No invented view: the reader reports the real absence by name."""
         into = self.root / "kept" / "novavisor.elf"
-        self.assertEqual(artifacts.copy_image(self.elf, into), (into,))
+        self.assertEqual(observe.copy_image(self.elf, into), (into,))
         self.assertFalse(observe.artifact_of(into).exists())
         with self.assertRaises(observe.Stale):
             observe.view_of(into)
+
+    def test_a_directory_that_went_away_is_not_made_again(self):
+        """A build that outlived its run would leave an image nobody removes."""
+        with self.assertRaises(FileNotFoundError):
+            observe.copy_image(self.elf, self.root / "gone" / "novavisor.elf")
+        self.assertFalse((self.root / "gone").exists())
 
 
 class EvidenceTest(unittest.TestCase):
@@ -113,54 +125,83 @@ class EvidenceTest(unittest.TestCase):
         self.assertTrue((evidence.root / "p-novavisor.observe.json").is_file())
 
 
-class SnapshotTest(unittest.TestCase):
-    """A snapshot is the image and how the image answers questions."""
+class OwnImageTest(unittest.TestCase):
+    """What a run boots is its own copy, whatever the build tree holds by then."""
 
     def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="nova-snap-")))
-        self.built = self.root / "build" / "novavisor.elf"
-        self.built.parent.mkdir(parents=True)
-        self.built.write_bytes(b"an image")
-        self.snapshot = self.root / "keep" / "novavisor.elf"
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="nova-own-")))
+        self.built = self.root / "novavisor.elf"
+        self.own = self.root / "run" / "novavisor.elf"
+        self.own.parent.mkdir()
 
-    def take(self) -> Path:
-        """Snapshot the built image the way scenario_for does."""
+    def test_a_scenario_boots_the_image_its_run_keeps(self):
         with (
             mock.patch.object(artifacts, "build_demos", return_value=self.root),
-            mock.patch.object(artifacts, "prepare_payload_manifest", return_value=None),
-            mock.patch.object(artifacts.cmake, "build", return_value=self.built),
-            mock.patch.object(artifacts, "build_qemu_cmd", return_value=["qemu"]),
-            mock.patch.object(artifacts.manifests, "manifest_pattern_list", return_value=()),
-            mock.patch.object(artifacts.manifests, "variant_preset", return_value="p"),
+            mock.patch.object(artifacts.cmake, "build", side_effect=lambda _spec, into: into) as build,
+            mock.patch.object(artifacts, "build_qemu_cmd", side_effect=lambda elf, *_: ["qemu", str(elf)]),
+            mock.patch.object(artifacts.manifests, "payload_mode", return_value="none"),
         ):
-            scenario = artifacts.scenario_for(
-                "demo", {"timeout_seconds": 1}, {}, elf_snapshot=self.snapshot
-            )
-        return Path(scenario.elf)
+            scenario = artifacts.scenario_for("demo", {}, {}, into=self.own)
+        self.assertEqual(build.call_args.args[1], self.own)
+        self.assertEqual((scenario.elf, scenario.command), (self.own, ("qemu", str(self.own))))
 
-    def test_the_view_travels_with_the_image_it_describes(self):
-        observe.artifact_of(self.built).write_text("{}")
-        taken = self.take()
-        self.assertEqual(taken, self.snapshot)
-        self.assertTrue(taken.is_file())
-        self.assertTrue(
-            observe.artifact_of(taken).is_file(),
-            "the snapshot carries no view, so no observe or walk step can read it",
+    def test_the_next_build_leaves_an_earlier_runs_image_alone(self):
+        def build(spec) -> Path:
+            self.built.write_text(spec)
+            observe.artifact_of(self.built).write_text(f"{spec}'s view")
+            return self.built
+
+        with mock.patch.object(cmake, "_build", side_effect=build):
+            self.assertEqual(cmake.build("one", self.own), self.own)
+            self.assertEqual(cmake.build("two"), self.built)
+        self.assertEqual((self.own.read_text(), self.built.read_text()), ("one", "two"))
+        self.assertEqual(observe.artifact_of(self.own).read_text(), "one's view")
+
+
+class SoleBuilderTest(unittest.TestCase):
+    """One build at a time in a tree, whichever process runs it."""
+
+    # Builds by writing its own name into the one output, slowly enough for another to come between.
+    BUILDER = (
+        "import pathlib, signal, sys, time\n"
+        "from novakit.core import config\n"
+        "from novakit.services import cmake\n"
+        "config.REPO = root = pathlib.Path(sys.argv[1])\n"
+        "def build(name):\n"
+        "    (root / 'built').write_text(name); time.sleep(0.3)\n"
+        "    return root / 'built'\n"
+        "cmake._build = build\n"
+        "signal.signal(signal.SIGINT, signal.default_int_handler)\n"  # a suite in the background ignores it
+        "try: cmake.build(sys.argv[2], root / sys.argv[2])\n"
+        "except KeyboardInterrupt: sys.exit(130)\n"
+    )
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="nova-tree-")))
+
+    def builder(self, name: str) -> subprocess.Popen:
+        return subprocess.Popen(
+            [sys.executable, "-c", self.BUILDER, str(self.root), name],
+            stderr=subprocess.PIPE, text=True, start_new_session=True,
         )
 
-    def test_the_snapshot_reaches_the_shared_copy_rule(self):
-        """A second copy policy here would drift from the other two."""
-        with mock.patch.object(artifacts, "copy_image", wraps=artifacts.copy_image) as copied:
-            self.take()
-        copied.assert_called_once_with(self.built, self.snapshot)
+    def test_builds_at_once_each_keep_what_they_built(self):
+        names = ("one", "two", "three")
+        for builder in [self.builder(name) for name in names]:
+            _, said = builder.communicate(timeout=30)
+            self.assertEqual(builder.returncode, 0, said)
+        self.assertEqual([(self.root / name).read_text() for name in names], list(names))
 
-    def test_a_build_with_no_view_still_snapshots_the_image(self):
-        """The refusal belongs to the reader, which names the file."""
-        self.assertFalse(observe.artifact_of(self.built).exists())
-        taken = self.take()
-        self.assertTrue(taken.is_file())
-        with self.assertRaises(observe.Stale):
-            observe.view_of(taken)
+    def test_an_interrupt_ends_the_wait_for_another_build(self):
+        with mock.patch.object(config, "REPO", self.root), cmake.sole_builder():
+            waiting = self.builder("late")
+            for line in waiting.stderr:
+                if line.startswith("$"):  # the wait has begun
+                    break
+            os.killpg(waiting.pid, signal.SIGINT)
+            waiting.communicate(timeout=30)
+        self.assertEqual(waiting.returncode, 130)
+        self.assertFalse((self.root / "late").exists())
 
 
 class WaitingTest(unittest.TestCase):

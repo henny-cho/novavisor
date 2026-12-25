@@ -10,6 +10,7 @@ import argparse  # noqa: TID251 — the build graph runs this as a program
 import functools
 import hashlib
 import json
+import shutil
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -243,6 +244,21 @@ class Stale(Exception):
 def artifact_of(elf: Path) -> Path:
     """Where the view for an image is written: beside it."""
     return Path(elf).with_suffix(".observe.json")
+
+
+def copy_image(source: Path, destination: Path) -> tuple[Path, ...]:
+    """Copy an image and the observation view beside it into a directory that is there; return every path written.
+
+    A source without a view copies the ELF alone, so `view_of` later reports the absence.
+    """
+    shutil.copy2(source, destination)
+    copied = [destination]
+    view = artifact_of(source)
+    if view.is_file():
+        beside = artifact_of(destination)
+        shutil.copy2(view, beside)
+        copied.append(beside)
+    return tuple(copied)
 
 
 def request_id() -> str:

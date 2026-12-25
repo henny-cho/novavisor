@@ -9,13 +9,14 @@ from unittest import mock
 from novakit.machine import commands
 from novakit.services import steps, surfaces
 from novakit.services.workbench import client
+from tests.support import run_dirs
 
 
 class TerminalTest(unittest.TestCase):
     """Whom a terminal command asks, given what runs."""
 
     def setUp(self):
-        self.enterContext(mock.patch.object(surfaces, "_SHM", Path(self.enterContext(TemporaryDirectory()))))
+        self.enterContext(run_dirs.under(Path(self.enterContext(TemporaryDirectory()))))
         self.tail = self.enterContext(mock.patch.object(client, "_tail", return_value=0))
         self.report = self.enterContext(mock.patch.object(client.trace, "report", return_value=0))
         self.machine = self.enterContext(mock.patch.object(steps, "Machine"))
@@ -69,7 +70,7 @@ class TerminalTest(unittest.TestCase):
         self.opened(age=1, port=8790)
         self.opened(age=0)  # a verification
         self.assertEqual(self.said(client.issue, "stop 1", 1.0)[0], 0)
-        self.assertEqual(self.machine.call_args.args[-1], mine.shm_path)
+        self.machine.assert_called_once_with(mine)
 
     def test_a_machine_its_opener_drives_takes_no_command(self):
         self.opened(age=1, port=8790)

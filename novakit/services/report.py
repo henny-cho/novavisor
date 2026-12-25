@@ -15,7 +15,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from ..core import actions, board, config, proc
-from . import artifacts
+from ..image import observe
 from .expect import FailureKind, RepeatAttempt, VerificationResult
 
 
@@ -184,12 +184,12 @@ class Evidence:
     def keep_image(self, elf: Path, rename: str | None = None) -> None:
         """An image, meaning the ELF and whatever answers for it.
 
-        What that includes is `artifacts.copy_image`'s to decide. Restating
-        the policy here is how a snapshot and an evidence bundle come to
-        hold different ideas of what an image is.
+        What that includes is `observe.copy_image`'s to decide. Restating
+        the policy here is how a run's own copy and an evidence bundle come
+        to hold different ideas of what an image is.
         """
         if elf.is_file():
-            artifacts.copy_image(elf, self.root / (rename or elf.name))
+            observe.copy_image(elf, self.root / (rename or elf.name))
 
     def keep_preset(self, preset: str) -> None:
         """The inputs and output of one build preset, tagged with its name."""

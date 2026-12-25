@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
+import os
 import shutil
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 from ..core import config, proc
+from ..image import observe
 
 PRESETS = config.REPO / "CMakePresets.json"
 
@@ -100,7 +105,39 @@ def clean() -> None:
         shutil.rmtree(config.BUILD_ROOT)
 
 
-def build(spec: BuildSpec) -> Path:
+# What waits for the lock on a descriptor it was handed: a child, so an interrupt ends the wait as it ends a build.
+_WAIT = (
+    "import fcntl, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); "
+    "fcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX)"
+)
+
+
+@contextlib.contextmanager
+def sole_builder() -> Iterator[None]:
+    """Held while this tree's build output changes, so a second builder waits for the first. It does not nest."""
+    handle = os.open(config.REPO, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("nova: another build runs in this tree; waiting for it", file=sys.stderr)
+            proc.run([sys.executable, "-c", _WAIT, str(handle)], pass_fds=(handle,))
+        yield
+    finally:
+        os.close(handle)
+
+
+def build(spec: BuildSpec, into: Path | None = None) -> Path:
+    """Build one image and return it: the copy at `into` for a run to keep, taken before another build replaces it."""
+    with sole_builder():
+        elf = _build(spec)
+        if into is None:
+            return elf
+        observe.copy_image(elf, into)
+        return into
+
+
+def _build(spec: BuildSpec) -> Path:
     # A no-change Ninja rebuild is nearly free, while skipping on ELF
     # existence would verify against a binary older than the sources.
     if spec.clean:

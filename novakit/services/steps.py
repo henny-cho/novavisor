@@ -6,14 +6,12 @@ lazily, so a step reaching a region before EL2 has published it waits rather tha
 
 from __future__ import annotations
 
-from pathlib import Path
-
 from ..image import observe
 from ..machine import commands, hardware, regimes, trace
 from ..machine.observations import COMMAND_PAGE, OBSERVATIONS
 from ..machine.regions import NOT_YET, LayoutMismatch, Refused
 from ..machine.snapshot import open_provider
-from . import expect
+from . import expect, surfaces
 
 # A terminal waits at the same cadence a scenario does.
 _POLL_SECONDS = expect.POLL_SECONDS
@@ -25,9 +23,9 @@ class Machine:
     A reader reopened per step would restart its cursor and re-report the whole ring.
     """
 
-    def __init__(self, elf: Path, shm: Path, *, on_reading=None):
-        self._elf = Path(elf)
-        self._shm = Path(shm)
+    def __init__(self, run: surfaces.Surfaces, *, on_reading=None):
+        self._elf = run.image_path
+        self._shm = run.shm_path
         # What a predicate read, offered to whoever else is watching this
         # run. One read, two audiences: a screen showing a different
         # value from the one that was judged would be a second reader.

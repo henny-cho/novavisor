@@ -6,6 +6,7 @@ import json
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
 from unittest import mock
@@ -14,6 +15,7 @@ from novakit.core import board, config
 from novakit.image import abi, elfsym, observe
 from novakit.services import (
     artifacts,
+    demo,
     expect,
     manifest,
     report,
@@ -21,7 +23,7 @@ from novakit.services import (
     surfaces,
     verify,
 )
-from tests.support import command_ring
+from tests.support import command_ring, run_dirs
 
 # The guard a run that is not about the panic path carries.
 FATAL = spawn.fatal_patterns(expects_panic=False)
@@ -839,77 +841,82 @@ class HandledStepTest(unittest.TestCase):
         self.assertEqual(len([e for e in child.events if e[0] == "expect"]), 3)
 
 
-class RunSurfacesTest(ScenarioHarness):
-    """A run is made observable only when its steps ask a question the
-    console cannot answer, and the surfaces close with the run."""
+class RunSurfacesTest(unittest.TestCase):
+    """Every run given surfaces is launched one way, and leaves them with no machine."""
 
-    def setUp(self):
-        super().setUp()
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.shm = Path(directory.name)
-        patched = mock.patch.object(surfaces, "_SHM", self.shm)
-        patched.start()
-        self.addCleanup(patched.stop)
+    SCENARIO = expect.Scenario(
+        label="console",
+        phase=0,
+        command=("qemu", "-machine", "virt", "-m", "1"),
+        timeout_seconds=10,
+        steps=({"pattern": "ready"},),
+    )
 
-    def open_now(self) -> list[Path]:
-        return list(self.shm.iterdir())
-
-    def test_a_console_only_run_opens_no_surfaces(self):
-        seen = []
-
-        def launch(*_args, **_kwargs):
-            seen.append(self.open_now())
-            raise RuntimeError("stop here: the launch is what this test wants")
-
-        console = expect.Scenario(
-            label="console", phase=0, command=("qemu",), timeout_seconds=10, steps=({"pattern": "ready"},),
-        )
-        with mock.patch.object(spawn, "observe", side_effect=launch), self.assertRaises(RuntimeError):
-            verify.run_scenario(console, verify.Sink(), scope="test")
-
-        self.assertEqual(seen, [[]])
-
-    @staticmethod
-    def observing(elf=Path("/built/novavisor.elf")) -> expect.Scenario:
-        return expect.Scenario(
-            label="observing",
-            phase=0,
-            command=("qemu", "-machine", "virt", "-m", "1"),
-            timeout_seconds=10,
-            steps=({"observe": "smmu.stream"},),
-            elf=elf,
-        )
-
-    def test_a_run_that_observes_is_launched_with_the_surfaces_attached(self):
+    def launched(self, opened: surfaces.Surfaces | None) -> dict:
+        """What reaches the launch, which is then stopped there."""
         seen = {}
 
         def remember(scenario, **kwargs):
-            seen["open"] = len(self.open_now())
-            seen["command"] = scenario.command
-            seen["handlers"] = kwargs.get("handlers")
+            seen.update(command=" ".join(scenario.command), handlers=kwargs["handlers"])
+            if opened is not None:
+                seen["left"] = opened.shm_path.exists()
+                opened.shm_path.touch()
             raise RuntimeError("stop here: the launch is what this test wants")
 
-        with (
-            mock.patch.object(spawn, "observe", side_effect=remember),
-            self.assertRaises(RuntimeError),
-        ):
-            verify.run_scenario(self.observing(), verify.Sink(), scope="test")
+        with mock.patch.object(spawn, "observe", side_effect=remember), self.assertRaises(RuntimeError):
+            verify.run_scenario(self.SCENARIO, verify.Sink(), scope="test", opened=opened)
+        return seen
 
-        joined = " ".join(seen["command"])
-        self.assertIn("memory-backend-file", joined)
-        self.assertIn("memory-backend=wbram", joined)
+    def test_a_console_scenarios_machine_can_be_read_too(self):
+        opened = surfaces.Surfaces(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        opened.shm_path.touch()  # an earlier attempt's
+        seen = self.launched(opened)
+        self.assertIn("memory-backend=wbram", seen["command"])
+        self.assertIn(str(opened.shm_path), seen["command"])
         self.assertEqual(sorted(seen["handlers"]), ["command", "event", "observe", "walk"])
-        self.assertEqual((seen["open"], self.open_now()), (1, []), "the surfaces close even when the run raises")
+        self.assertFalse(seen["left"], "no machine starts beside another's memory")
+        self.assertFalse(opened.shm_path.exists(), "and its own goes even when the run raises")
 
-    def test_observing_without_a_built_image_stops_the_run(self):
-        """A step that reads the machine needs the image that describes
-        it; a run that quietly skipped the reading would pass on nothing."""
-        with self.assertRaisesRegex(SystemExit, "carries none"):
-            verify.run_scenario(
-                self.observing(elf=None), verify.Sink(), scope="test"
-            )
-        self.assertEqual(self.open_now(), [])
+    def test_a_run_without_surfaces_is_read_by_its_console_alone(self):
+        self.assertEqual(self.launched(None), {"command": "qemu -machine virt -m 1", "handlers": None})
+
+    def test_a_run_without_surfaces_is_not_started_to_read_its_machine(self):
+        scenario = replace(self.SCENARIO, steps=({"pattern": "ready"}, {"observe": "smmu.stream"}))
+        with mock.patch.object(spawn, "observe") as launch, self.assertRaisesRegex(SystemExit, "smmu.stream"):
+            verify.run_scenario(scenario, verify.Sink(), scope="test")
+        launch.assert_not_called()
+
+
+class SoakTest(unittest.TestCase):
+    """Every variant's image is built once and kept; their machines take turns."""
+
+    def test_one_machines_memory_is_there_at_a_time(self):
+        shm = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(run_dirs.under(shm))
+        ran = []
+
+        def scenario_for(_name, _manifest, variant, *, into, **_built):
+            into.write_text(variant["name"])
+            return replace(RunSurfacesTest.SCENARIO, label=variant["name"], elf=into)
+
+        def observe(scenario, **_kwargs):
+            Path(scenario.command[-3].split("mem-path=")[1].split(",")[0]).touch()
+            ran.append((scenario.label, scenario.elf.read_text(), len(list(shm.glob("*/guest-ram")))))
+            return spawn.Run(expect.VerificationResult(), spawn.OutputCapture(None))
+
+        variants = {"enabled": True, "variants": [{"name": "one"}, {"name": "two"}]}
+        with (
+            mock.patch.object(demo.manifest, "load_manifest", return_value=(None, variants)),
+            mock.patch.object(demo.artifacts, "build_demos"),
+            mock.patch.object(demo.artifacts, "scenario_for", side_effect=scenario_for),
+            mock.patch.object(demo.report, "append_github_summary"),
+            mock.patch.object(spawn, "observe", side_effect=observe),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(demo.soak("d", 2), 0)
+
+        self.assertEqual(ran, [("one", "one", 1), ("two", "two", 1)] * 2)
+        self.assertEqual(list(shm.iterdir()), [])
 
 
 class StepAnchorTest(unittest.TestCase):
@@ -1121,7 +1128,7 @@ class TerminalCommandTest(unittest.TestCase):
         """Its symbols name no command page, so no wait would bring one."""
         from novakit.services import steps
 
-        machine = steps.Machine(Path("image.elf"), Path("guest-ram"))
+        machine = steps.Machine(surfaces.Surfaces(Path("run")))
         slept = []
         with mock.patch.object(machine, "view", return_value=observe.View({}, elfsym.SymbolTable({}))):
             answer, said = steps.carry_out(machine, "stop 0", 1.0, slept.append)

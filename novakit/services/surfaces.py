@@ -13,13 +13,17 @@ import shutil
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+
+from ..core import board
 
 # Guest RAM is a tmpfs file where the host has one, and every run's directory is found by this name.
 _SHM = Path("/dev/shm")
 _PREFIX = "nova-wb-"
+# What one run may put there: the RAM of the one board's machine, and an image with room to grow.
+_RUN_BYTES = board.aperture_bytes(board.MACHINE_ARGS) + (16 << 20)
 
 
 @dataclass(frozen=True)
@@ -34,6 +38,11 @@ class Surfaces:
     @property
     def shm_path(self) -> Path:
         return self.directory / "guest-ram"
+
+    @property
+    def image_path(self) -> Path:
+        """The image this run boots: its own, whatever is built since."""
+        return self.directory / "novavisor.elf"
 
     @property
     def gdb_path(self) -> Path:
@@ -55,6 +64,16 @@ class Surfaces:
     def driven_path(self) -> Path:
         """Present when the opener writes the machine's command ring itself: a ring has one write cursor."""
         return self.directory / "driven"
+
+    def attach(self, command: Sequence[str], *, debug: bool = False) -> list[str]:
+        """`command`, its machine's memory readable here. gdb listens here too, or for `debug` on :1234 with the CPU held.
+
+        Refused by `SystemExit` where the memory does not fit.
+        """
+        attached = board.attach_workbench(
+            list(command), shm_path=self.shm_path, gdb_path=None if debug else self.gdb_path
+        )
+        return [*attached, "-s", "-S"] if debug else attached
 
     def reset(self) -> None:
         # The port outlives a target change: it belongs to the bridge,
@@ -113,20 +132,19 @@ def sweep_stale_surfaces(base: Path, min_age_seconds: float = 60.0) -> None:
 
 
 @contextlib.contextmanager
-def open_surfaces(need_bytes: int = 0, *, driven: bool) -> Iterator[Surfaces]:
-    """A run's surfaces, held while the block runs and removed with it: on tmpfs when it can hold `need_bytes`, else disk.
+def open_surfaces(*, driven: bool) -> Iterator[Surfaces]:
+    """A run's surfaces, held while the block runs and removed with it: on tmpfs where that has the room, else disk.
 
-    Sweeps what dead openers left first. `driven` says the opener writes the command ring. `need_bytes` is zero for
-    a caller that does not yet know its machine; the attach then refuses what does not fit.
+    Sweeps what dead openers left first. `driven` says the opener writes the command ring.
     """
     base = _SHM
     if base.is_dir():
         sweep_stale_surfaces(base)
         free = shutil.disk_usage(base).free
-        if need_bytes and free < need_bytes:
+        if free < _RUN_BYTES:
             print(
                 f"[surfaces] {base} has {free >> 20} MiB free and this run needs "
-                f"{need_bytes >> 20} MiB; backing guest RAM on disk instead",
+                f"{_RUN_BYTES >> 20} MiB; backing guest RAM on disk instead",
                 file=sys.stderr,
             )
             base = None

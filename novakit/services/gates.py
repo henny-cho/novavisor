@@ -87,8 +87,9 @@ def lint() -> int:
 
 def test() -> int:
     preset = HOST_PRESET
-    cmake.configure(preset)
-    proc.run(["cmake", "--build", "--preset", preset])
+    with cmake.sole_builder():
+        cmake.configure(preset)
+        proc.run(["cmake", "--build", "--preset", preset])
     proc.run(["ctest", "--preset", preset, "--output-on-failure"])
     proc.run(
         [

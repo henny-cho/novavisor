@@ -174,12 +174,12 @@ def run_guests(loaded: list[dict], configured: list[dict]) -> list[dict]:
     return guests
 
 
-def prepare(target: Target) -> Prepared:
+def prepare(target: Target, into: Path | None) -> Prepared:
     """Blocking: resolve the demo, build everything, describe the run."""
     name = manifest.resolve_demo(target.demo)
     _, demo_manifest = manifest.load_manifest(name)
     variant = _select_variant(demo_manifest, target.variant)
-    scenario = artifacts.scenario_for(name, demo_manifest, variant)
+    scenario = artifacts.scenario_for(name, demo_manifest, variant, into=into)
     # After the build, so what the image can show is read from the image
     # this run will use rather than from whatever preceded it.
     elf = Path(scenario.elf) if scenario.elf else cmake.default_image()
@@ -215,7 +215,7 @@ def _kill(child) -> None:
 class Deps:
     """Injection seam: tests swap the blocking edges, never the flow."""
 
-    prepare: Callable[[Target], Prepared] = prepare
+    prepare: Callable[[Target, Path | None], Prepared] = prepare
     launch: Callable[[tuple[str, ...]], spawn.LiveSession] = spawn.launch
     run_verify: Callable[..., spawn.Run] = _run_verify
 
@@ -360,9 +360,17 @@ class Session:
             if self._intent is not mine:
                 return None
             self._enter(Phase.BUILDING, demo=target.demo)
+            into = None
+            if self.surfaces is not None:
+                # The last machine's memory goes before the next one's image stands beside it.
+                self.surfaces.reset()
+                into = self.surfaces.image_path
             loop = asyncio.get_running_loop()
             try:
-                prepared = await loop.run_in_executor(None, self._deps.prepare, target)
+                prepared = await loop.run_in_executor(None, self._deps.prepare, target, into)
+                scenario = prepared.scenario
+                if self.surfaces is not None:
+                    scenario = verify.attached(scenario, self.surfaces)
             except (Exception, SystemExit) as error:
                 self._enter(Phase.FAILED, error=str(error))
                 return None
@@ -372,23 +380,15 @@ class Session:
             self.scenario = prepared.scenario
             self._store.set_topology(prepared.topology)
             if target.verify:
-                await self._verify_locked(target, prepared)
+                await self._verify_locked(target, scenario)
                 return None
-            command = list(prepared.scenario.command)
-            if self.surfaces is not None:
-                self.surfaces.reset()
-                command = board.attach_workbench(
-                    command,
-                    shm_path=self.surfaces.shm_path,
-                    gdb_path=self.surfaces.gdb_path,
-                )
             self.elf_path = Path(prepared.scenario.elf) if prepared.scenario.elf else None
             # Set before the machine starts, so the observer stands by for
             # the first instruction instead of arriving seconds into the
             # boot it was meant to watch.
             self.view = prepared.view
             try:
-                self._live = self._deps.launch(tuple(command))
+                self._live = self._deps.launch(scenario.command)
             except (Exception, SystemExit) as error:
                 self._enter(Phase.FAILED, error=str(error))
                 return None
@@ -397,7 +397,7 @@ class Session:
             loop.add_reader(self._fd, self._on_readable)
             return self._launched(Phase.RUNNING, target.demo)
 
-    async def _verify_locked(self, target: Target, prepared: Prepared) -> None:
+    async def _verify_locked(self, target: Target, scenario: expect.Scenario) -> None:
         """Run the demo's verification scenario in its own child.
 
         `observe` always terminates its child, so a verify run never
@@ -408,7 +408,7 @@ class Session:
         loop = asyncio.get_running_loop()
         self._assembler = anchors.LineAssembler()
         writer = _LoopWriter(loop, self._ingest_text)
-        total = len(prepared.scenario.steps)
+        total = len(scenario.steps)
 
         def on_step(step: expect.StepResult) -> None:
             loop.call_soon_threadsafe(self._publish_step, step, total)
@@ -419,24 +419,12 @@ class Session:
             # stop() reach in and end the run early.
             loop.call_soon_threadsafe(setattr, self, "_verify_child", child)
 
-        # A verify run whose steps read the machine needs the machine to
-        # be readable, and the bridge's own loops rest while it runs — so
-        # the scenario's reader is the only one, and what it reads is
-        # published here so the panels show the values that were judged.
-        scenario, machine = prepared.scenario, None
-        if expect.needs_observation(scenario.steps) and self.surfaces is not None:
-            self.surfaces.reset()
-            try:
-                scenario, machine = verify.observable(
-                    scenario, self.surfaces, scope="workbench",
-                    on_reading=lambda topic, value: loop.call_soon_threadsafe(
-                        self._publish_reading, topic, value
-                    ),
-                )
-            except SystemExit as error:
-                self._enter(Phase.FAILED, error=str(error))
-                return
-
+        # The bridge's own loops rest while a scenario runs, so its reader is the only one,
+        # and what it reads is published here: the panels show the values that were judged.
+        machine = None if self.surfaces is None else steps.Machine(
+            self.surfaces,
+            on_reading=lambda topic, value: loop.call_soon_threadsafe(self._publish_reading, topic, value),
+        )
         try:
             run = await loop.run_in_executor(
                 None, self._deps.run_verify, scenario, writer, on_step, on_spawn,

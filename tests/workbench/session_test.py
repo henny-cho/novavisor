@@ -61,6 +61,7 @@ from novakit.services.workbench.trace_drain import (
 # The T-layer fixture, and the board numbers it is placed at.
 from tests.machine.trace_test import RAM_BASE, REGION_SIZE, TRACE_PA, Region
 from tests.support import bridge as support
+from tests.support import run_dirs
 from tests.support.regions import trace_region
 
 
@@ -113,7 +114,7 @@ def scenario() -> expect.Scenario:
 
 def deps_for(live: FakeLive) -> Deps:
     return Deps(
-        prepare=lambda target: Prepared(scenario(), {"demo": target.demo}),
+        prepare=lambda target, _into: Prepared(scenario(), {"demo": target.demo}),
         launch=lambda _command: live,
     )
 
@@ -219,7 +220,7 @@ class SessionTest(Draining):
         self.assertEqual(exited[0]["data"], {"phase": "exited", "code": 7})
 
     async def test_prepare_failure_is_published_not_raised(self):
-        def prepare(_target: Target) -> Prepared:
+        def prepare(_target: Target, _into) -> Prepared:
             raise SystemExit("no such demo")
 
         state = store()
@@ -249,7 +250,7 @@ class SessionTest(Draining):
         with tempfile.TemporaryDirectory() as directory:
             surfaces = Surfaces(Path(directory))
             deps = Deps(
-                prepare=lambda target: Prepared(board_scenario, {"demo": target.demo}),
+                prepare=lambda target, _into: Prepared(board_scenario, {"demo": target.demo}),
                 launch=launch,
             )
             session = Session(store(), deps, surfaces)
@@ -275,7 +276,7 @@ class SessionTest(Draining):
             elf=Path("/built/here/novavisor.elf"),
         )
         deps = Deps(
-            prepare=lambda target: Prepared(carried, {"demo": target.demo}),
+            prepare=lambda target, _into: Prepared(carried, {"demo": target.demo}),
             launch=lambda _command: live,
         )
         session = Session(store(), deps)
@@ -289,7 +290,7 @@ class SessionTest(Draining):
         self.addCleanup(live.terminate)
         launched: list[tuple[str, ...]] = []
         deps = Deps(
-            prepare=lambda target: Prepared(scenario(), {"demo": target.demo}),
+            prepare=lambda target, _into: Prepared(scenario(), {"demo": target.demo}),
             launch=lambda command: (launched.append(command), live)[1],
         )
 
@@ -340,7 +341,7 @@ class SessionTest(Draining):
         session = Session(
             state,
             Deps(
-                prepare=lambda target: Prepared(scenario(), {"demo": target.demo}),
+                prepare=lambda target, _into: Prepared(scenario(), {"demo": target.demo}),
                 launch=lambda _command: next(lives),
             ),
         )
@@ -365,7 +366,7 @@ class VerifyStreamTest(unittest.IsolatedAsyncioTestCase):
 
     def deps_with(self, run_verify) -> Deps:
         return Deps(
-            prepare=lambda target: Prepared(self.verify_scenario(), {"demo": target.demo}),
+            prepare=lambda target, _into: Prepared(self.verify_scenario(), {"demo": target.demo}),
             launch=lambda _command: FakeLive(),
             run_verify=run_verify,
         )
@@ -487,7 +488,7 @@ class VerifyInterruptTest(unittest.IsolatedAsyncioTestCase):
         session = Session(
             state,
             Deps(
-                prepare=lambda target: Prepared(
+                prepare=lambda target, _into: Prepared(
                     expect.Scenario(
                         label="demo",
                         phase=1,
@@ -530,9 +531,7 @@ class HeldSurfacesTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.shm = Path(directory.name)
-        patched = mock.patch.object(surfaces, "_SHM", self.shm)
-        patched.start()
-        self.addCleanup(patched.stop)
+        self.enterContext(run_dirs.under(self.shm))
 
     def abandoned(self, *names: str) -> Surfaces:
         run = Surfaces(Path(tempfile.mkdtemp(prefix="nova-wb-", dir=self.shm)))
@@ -615,6 +614,63 @@ class EndedRunTest(unittest.TestCase):
 
     def test_one_that_may_still_run_keeps_its_own(self):
         self.assertEqual(self.ended(False), (True, True))
+
+
+class PreparedRunTest(unittest.IsolatedAsyncioTestCase):
+    """What stands in a run's directory while the next one is made ready, and what becomes of a target that cannot be."""
+
+    def setUp(self):
+        self.run = Surfaces(Path(self.enterContext(tempfile.TemporaryDirectory())))
+
+    @staticmethod
+    def prepared() -> Prepared:
+        command = ("qemu", "-machine", "virt", "-m", "1")
+        return Prepared(expect.Scenario(label="d", phase=0, command=command, timeout_seconds=5, steps=()), {})
+
+    async def test_an_image_never_stands_beside_the_last_machines_memory(self):
+        seen = []
+
+        def prepare(_target, into) -> Prepared:
+            seen.append((into, self.run.shm_path.exists()))
+            raise RuntimeError("that is all this wants")
+
+        self.run.shm_path.touch()
+        await Session(store(), Deps(prepare=prepare, launch=None), self.run).select(Target(demo="d"))
+        self.assertEqual(seen, [(self.run.image_path, False)])
+
+    async def test_a_host_without_the_room_fails_the_target_and_not_the_bridge(self):
+        for verify in (False, True):
+            with (
+                self.subTest(verify=verify),
+                mock.patch.object(board.shutil, "disk_usage", return_value=mock.Mock(free=0)),
+            ):
+                state = store()
+                deps = Deps(prepare=lambda _target, _into: self.prepared(), launch=None, run_verify=None)
+                session = Session(state, deps, self.run)
+                await session.select(Target(demo="d", verify=verify))
+                self.assertIs(session.state.phase, Phase.FAILED)
+                self.assertIn("MiB free", str(state.drain()))
+
+    async def test_a_bridge_closes_after_what_it_was_preparing(self):
+        """Or the build would go on under a run whose directory is gone."""
+        bridge = support.bridge(surfaces=self.run)
+        building, built, seen = threading.Event(), threading.Event(), []
+
+        def prepare(_target, _into) -> Prepared:
+            building.set()
+            built.wait(5)
+            seen.append("built")
+            return self.prepared()
+
+        bridge.session._deps = Deps(prepare=prepare, launch=lambda _command: seen.append("launched"))
+        bridge.spawn(bridge.session.select(Target(demo="d")))
+        await asyncio.to_thread(building.wait, 5)
+        closing = asyncio.create_task(bridge.close())
+        await asyncio.sleep(0.05)
+        self.assertFalse(closing.done())
+        built.set()
+        await asyncio.wait_for(closing, 5)
+        self.assertEqual((seen, bridge.session.state.phase), (["built"], Phase.IDLE))
 
 
 class CatalogTest(unittest.TestCase):
@@ -933,7 +989,7 @@ class TraceAttachTest(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as name:
             launched = []
             deps = Deps(
-                prepare=lambda target: Prepared(scenario(), {"demo": target.demo}),
+                prepare=lambda target, _into: Prepared(scenario(), {"demo": target.demo}),
                 launch=lambda _command: launched.append(FakeLive()) or launched[-1],
             )
             bridge = Bridge(ui_root=Path(name), deps=deps, surfaces=Surfaces(Path(name)))
@@ -1056,7 +1112,7 @@ class NewestRequestTest(unittest.IsolatedAsyncioTestCase):
     """The machine follows the last thing asked of it, whatever it was waiting on when the asking happened."""
 
     def session(self, launched: list, *, building: threading.Event | None = None, built: list | None = None) -> Session:
-        def prepare(target):
+        def prepare(target, _into):
             if built is not None:
                 built.append(target.demo)
             if building is not None:
@@ -1901,7 +1957,7 @@ class VerifyObservationTest(unittest.IsolatedAsyncioTestCase):
         seen: dict = {}
         with tempfile.TemporaryDirectory() as directory:
             deps = Deps(
-                prepare=lambda target: Prepared(scenario, {"demo": target.demo}),
+                prepare=lambda target, _into: Prepared(scenario, {"demo": target.demo}),
                 launch=lambda _command: None,
                 run_verify=self._run_verify(seen),
             )
@@ -1909,17 +1965,16 @@ class VerifyObservationTest(unittest.IsolatedAsyncioTestCase):
             await session.select(Target(demo=demo, verify=True))
         return seen
 
-    async def test_a_scenario_that_observes_gets_surfaces_and_handlers(self):
+    async def test_a_scenario_gets_surfaces_and_handlers(self):
         seen = await self._served(
             expect.Scenario(
                 label="demo",
                 phase=1,
                 command=("qemu-system-aarch64", "-machine", "virt", "-m", "1024"),
                 timeout_seconds=5,
-                steps=({"observe": "smmu.stream"},),
-                elf=Path("/built/novavisor.elf"),
+                steps=({"pattern": "ready"},),
             ),
-            "15_dma_isolation",
+            "01_hello",
         )
 
         self.assertIn("memory-backend=wbram", " ".join(seen["command"]))
@@ -1935,32 +1990,18 @@ class VerifyObservationTest(unittest.IsolatedAsyncioTestCase):
                     result = expect.VerificationResult(termination_succeeded=ended)
                     return spawn.Run(result, spawn.OutputCapture(None))
 
-                scenario = expect.Scenario(label="demo", phase=1, command=("qemu",), timeout_seconds=5, steps=())
+                command = ("qemu", "-machine", "virt", "-m", "1")
+                scenario = expect.Scenario(label="demo", phase=1, command=command, timeout_seconds=5, steps=())
                 deps = Deps(
-                    prepare=lambda _target, scenario=scenario: Prepared(scenario, {}),
+                    prepare=lambda _target, _into, scenario=scenario: Prepared(scenario, {}),
                     launch=lambda _command: None, run_verify=run_verify,
                 )
                 await Session(store(), deps, run).select(Target(demo="d", verify=True))
                 self.assertEqual(run.shm_path.exists(), not ended)
 
-    async def test_a_console_only_scenario_is_launched_as_it_always_was(self):
-        seen = await self._served(
-            expect.Scenario(
-                label="demo",
-                phase=1,
-                command=("qemu-system-aarch64", "-machine", "virt", "-m", "1024"),
-                timeout_seconds=5,
-                steps=({"pattern": "ready"},),
-            ),
-            "01_hello",
-        )
-
-        self.assertNotIn("wbram", " ".join(seen["command"]))
-        self.assertIsNone(seen["handlers"])
-
     async def test_a_reading_a_step_made_reaches_the_panels(self):
         state = store()
-        session = Session(state, Deps(prepare=lambda _t: None, launch=lambda _c: None))
+        session = Session(state, Deps(prepare=lambda _t, _into: None, launch=lambda _c: None))
 
         session._publish_reading("smmu.stream", [{"stream": 16, "state": "abort"}])
 
