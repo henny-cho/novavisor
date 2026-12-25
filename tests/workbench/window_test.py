@@ -392,9 +392,20 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         slow, fast = object(), object()
         bridge._connections.update((slow, fast))
 
+        fast_answered = threading.Event()
+        replies = []
+
         def build(_packed, _span, first, last, _buckets, _limit, _wanted):
-            time.sleep(0.03 if first == 1 else 0.005)
+            if first == 1:
+                fast_answered.wait(5)
             return {"window": {"from": first, "to": last, "n": 0}, "cols": {}}
+
+        def collect():
+            replies.extend(
+                (frame["data"]["window"]["from"], frame["reply_to"])
+                for frame in bridge.store.drain()
+                if frame["topic"] == "trace"
+            )
 
         with mock.patch.object(server, "_window_payload", side_effect=build):
             for connection, first, request_id in (
@@ -409,13 +420,14 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
                     }),
                     connection,
                 )
+            async with asyncio.timeout(5):
+                while not replies:
+                    await asyncio.sleep(0.001)
+                    collect()
+            fast_answered.set()
             await bridge.settled()
+            collect()
 
-        replies = [
-            (frame["data"]["window"]["from"], frame["reply_to"])
-            for frame in bridge.store.drain()
-            if frame["topic"] == "trace"
-        ]
         self.assertEqual(replies, [(2, "fast:1"), (1, "slow:1")])
 
     async def test_a_run_change_terminates_the_old_question_as_cancelled(self):
