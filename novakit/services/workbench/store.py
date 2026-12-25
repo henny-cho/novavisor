@@ -66,12 +66,10 @@ class StateStore:
         kind: Kind,
         data: dict,
         *,
-        src: Src | str = Src.BRIDGE,
-        ts: int | None = None,
-        reply_to: str | None = None,
+        src: Src = Src.BRIDGE,
     ) -> dict:
-        """Mint an envelope, hand it to the frame observer, and queue it for every client. `ts` dates an earlier frame."""
-        frame = self._envelopes.make(topic, kind, data, src=src, ts=ts, reply_to=reply_to)
+        """Mint an envelope, hand it to the frame observer, and queue it for every client."""
+        frame = self._envelopes.make(topic, kind, data, src=src)
         self.window.add(frame)
         self._retain(frame)
         # Given the frame itself, whatever the window shed, and last: an observer that publishes takes a later number.
@@ -81,8 +79,8 @@ class StateStore:
 
     def _retain(self, frame: dict) -> None:
         """Keep a frame for later joiners as its kind asks: a reading replaces the last one, an event joins its log."""
-        if "reply_to" in frame or frame["topic"] in OWN:
-            return  # one page's answer, or what the opening frame states whole
+        if frame["topic"] in OWN:
+            return  # what the opening frame states whole
         if frame["kind"] == Kind.SNAPSHOT:
             self._latest[frame["topic"]] = frame
         elif (log := self._logs.get(frame["topic"])) is not None:
@@ -101,7 +99,6 @@ class StateStore:
         data: dict | None = None,
         *,
         src: Src = Src.BRIDGE,
-        reply_to: str | None = None,
     ) -> dict:
         """Say something happened. A phase is not one of these: only the session publishes that."""
         return self.publish(
@@ -109,7 +106,6 @@ class StateStore:
             Kind.EVENT,
             {"event": event.value, **(data or {})},
             src=src,
-            reply_to=reply_to,
         )
 
     def number(self, recorded: dict) -> dict:

@@ -40,6 +40,7 @@ from novakit.services.workbench.observations import Obs
 from novakit.services.workbench.protocol import (
     MAX_BUCKETS,
     MAX_STEPS,
+    Asker,
     Clock,
     Envelopes,
     Kind,
@@ -1093,7 +1094,7 @@ class NewestRequestTest(unittest.IsolatedAsyncioTestCase):
             support.ask(bridge, '{"topic":"target","data":{"demo":"one","stops":5},"request_id":"target:1"}')
         select.assert_not_called()
         release.assert_not_called()
-        self.assertEqual([frame.get("reply_to") for frame in bridge.store.drain()], ["target:1"])
+        self.assertEqual([frame.get("reply_to") for frame in support.heard(bridge)], ["target:1"])
 
     async def test_a_machine_that_ended_is_not_a_paused_one(self):
         session = self.session([])
@@ -1233,8 +1234,8 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
     class StayingConnection(FakeConnection):
         """A page that stays until it is cut off, taking nothing it is sent when it has `stalled`."""
 
-        def __init__(self, stalled=False):
-            super().__init__()
+        def __init__(self, messages=(), stalled=False):
+            super().__init__(messages)
             self._stalled = stalled
             self._cut = asyncio.Event()
             self.transport = mock.Mock(abort=self._cut.set)
@@ -1245,9 +1246,10 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
             await super().send(payload)
 
         async def __aiter__(self):
+            async for message in super().__aiter__():
+                yield message
             await self._cut.wait()
             raise ConnectionResetError("cut off")
-            yield
 
     async def test_hard_close_ends_the_connection_quietly(self):
         # websockets re-raises a non-clean close (a keepalive timeout, a
@@ -1270,14 +1272,15 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
         async with asyncio.TaskGroup() as handlers:
             served = [handlers.create_task(bridge._handler(page)) for page in (reading, stalled)]
             await asyncio.sleep(0.01)
-            said = [str(number) for number in range(server.BACKLOG + 1)]
-            for number, payload in enumerate(said):
+            for number in range(server.BACKLOG + 1):
                 self.assertIn(stalled, bridge._pages, f"cut off after {number} unread messages")
-                bridge._deliver(payload)
+                bridge.store.publish("load", Kind.SNAPSHOT, {"values": number})
+                bridge._deliver()
                 await asyncio.sleep(0)
             await asyncio.wait_for(served[1], 5)
             self.assertEqual(list(bridge._pages), [reading])
-            self.assertEqual(reading.sent[1:], said)
+            heard = [frame["data"]["values"] for message in reading.sent[1:] for frame in json.loads(message)]
+            self.assertEqual(heard, list(range(server.BACKLOG + 1)))
             bridge.store.drain()
             await bridge.close()  # which waits for no page either
         self.assertEqual((bridge._pages, bridge.store.drain()), ({}, []))
@@ -1295,21 +1298,21 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_an_identified_bad_request_costs_a_reply_not_the_socket(self):
         bridge = support.bridge()
-        connection = self.FakeConnection(messages=[
+        connection = self.StayingConnection(messages=[
             '{"topic":"nonesuch","data":{},"request_id":"fake:1"}',
             '{"topic":"uart","data":{"bytes":"x"},"request_id":"fake:2"}',
         ])
 
-        await bridge._handler(connection)
-
-        reasons = [
-            frame["data"].get("reason", "")
-            for frame in bridge.store.drain()
-            if frame["data"].get("event") == "uplink-rejected"
-        ]
-        self.assertTrue(any("unknown uplink" in reason for reason in reasons), reasons)
-        self.assertTrue(any("session is idle" in reason for reason in reasons), reasons)
+        served = asyncio.create_task(bridge._handler(connection))
+        await asyncio.sleep(0.01)
+        bridge._deliver()
+        await asyncio.sleep(0.01)
+        refusals = {frame["reply_to"]: frame["data"]["reason"] for frame in json.loads(connection.sent[1])}
+        self.assertIn("unknown uplink", refusals["fake:1"])
+        self.assertIn("session is idle", refusals["fake:2"])
         self.assertIsNone(connection.closed)
+        connection.transport.abort()
+        await served
 
     async def test_abort_is_not_refused_by_the_advance_it_cancels(self):
         """An abort is only ever sent *while* an advance is running, so
@@ -1330,9 +1333,9 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
         bridge = support.bridge()
         bridge.session.surfaces = Surfaces(Path("/nonexistent"))
 
-        await bridge._halt_service.arm_at_launch(1, ["vgic.bind"])
+        await bridge._halt_service.arm_at_launch(1, ["vgic.bind"], Asker(support.READER, "target:1"))
 
-        self.assertEqual(bridge.store.drain(), [])
+        self.assertEqual(support.heard(bridge), [])
 
     async def test_stops_are_armed_on_the_run_their_own_request_launched(self):
         for run, stops, armed in ((3, ["vgic.bind"], True), (None, ["vgic.bind"], False), (3, [], False)):
@@ -1344,7 +1347,7 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
                 support.ask(bridge, json.dumps(
                     {"topic": "target", "data": {"demo": "01_hello", "stops": stops}, "request_id": "target:1"}))
                 await bridge.settled()
-            self.assertEqual(arm.await_args_list, [mock.call(run, stops, "target:1")] if armed else [])
+            self.assertEqual(arm.await_args_list, [mock.call(run, stops, Asker(support.READER, "target:1"))] if armed else [])
 
     async def test_a_stop_uplink_ends_the_run(self):
         """The uplink that means "no machine". Without it the launch
@@ -1365,7 +1368,7 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [
                 frame["data"]
-                for frame in bridge.store.drain()
+                for frame in support.heard(bridge)
                 if frame["data"].get("event") == "uplink-rejected"
             ],
             [],
@@ -1399,7 +1402,7 @@ class ConnectionHandlerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [
                 (frame["reply_to"], frame["data"]["reason"])
-                for frame in bridge.store.drain()
+                for frame in support.heard(bridge)
                 if frame["data"].get("event") == "uplink-rejected"
             ],
             [("halt:1", "halt: unknown cmd 'invalid_cmd'")],
@@ -1487,7 +1490,7 @@ class Refusing(Held):
 
 def life_of(bridge) -> list[dict]:
     """What the life topic said, in order, each named by its phase or its event."""
-    return [frame["data"] for frame in bridge.store.drain() if frame["topic"] == "life"]
+    return [frame["data"] for frame in support.heard(bridge) if frame["topic"] == "life"]
 
 
 def named(entries: list[dict]) -> list[str]:
@@ -1523,7 +1526,7 @@ class HaltFlightTest(unittest.IsolatedAsyncioTestCase):
         ask_halt(bridge, "stop")
         await bridge.settled()
 
-        frames = bridge.store.drain()
+        frames = support.heard(bridge)
         self.assertEqual(states_of(frames), [(None, "stop"), ("", "stop"), ("", None)])
         self.assertEqual([f["data"]["event"] for f in frames if f["topic"] == "life"], ["paused"])
 
@@ -1538,7 +1541,7 @@ class HaltFlightTest(unittest.IsolatedAsyncioTestCase):
         ask_halt(bridge, "abort")
         await bridge.settled()
 
-        frames = bridge.store.drain()
+        frames = support.heard(bridge)
         # The resume is on the wire, with what it is armed for. Aborted after the first repeat: the second never began.
         life = [frame["data"] for frame in frames if frame["topic"] == "life"]
         self.assertEqual([said["event"] for said in life if said["event"] != "waiting"], ["armed", "stopped"])
@@ -1577,7 +1580,7 @@ class HaltFlightTest(unittest.IsolatedAsyncioTestCase):
         await service.release()
         support.relaunch(bridge)
         second = service.inspector = Held()
-        arming = asyncio.create_task(service.arm_at_launch(2, ["vgic.arm"]))
+        arming = asyncio.create_task(service.arm_at_launch(2, ["vgic.arm"], Asker(support.READER, "target:2")))
         while not second.armed:
             await asyncio.sleep(0.01)
         self.assertEqual(second.armed, ["vgic.arm"])
@@ -1644,7 +1647,7 @@ class HaltFlightTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bridge._connect_payload()[0]["data"]["session"]["hold"], "stop")
         await bridge.settled()
 
-        frames = bridge.store.drain()
+        frames = support.heard(bridge)
         self.assertEqual(states_of(frames), [(None, "stop"), (None, None)])
         self.assertEqual([f["data"]["event"] for f in frames if f["topic"] == "life"], ["uplink-rejected"])
 

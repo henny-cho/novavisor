@@ -629,7 +629,7 @@ class BridgeProbeTest(Walkable, unittest.IsolatedAsyncioTestCase):
     async def answered(self, bridge, **data) -> dict:
         self._ask(bridge, **data)
         await bridge.settled()
-        found = [f["data"] for f in bridge.store.drain() if f["topic"] == "probe"]
+        found = [f["data"] for f in support.heard(bridge) if f["topic"] == "probe"]
         self.assertEqual(len(found), 1, f"expected one answer, got {found}")
         return found[0]
 
@@ -638,7 +638,7 @@ class BridgeProbeTest(Walkable, unittest.IsolatedAsyncioTestCase):
         await bridge.settled()
         said = [
             f["data"]["reason"]
-            for f in bridge.store.drain()
+            for f in support.heard(bridge)
             if f["data"].get("event") == "uplink-rejected"
         ]
         self.assertEqual(len(said), 1, f"expected one refusal, got {said}")
@@ -692,4 +692,4 @@ class BridgeProbeTest(Walkable, unittest.IsolatedAsyncioTestCase):
         support.stand_running(bridge, 2)
         hold.set()
         await bridge.settled()
-        self.assertEqual([f for f in bridge.store.drain() if f["topic"] == "probe"], [])
+        self.assertEqual([f for f in support.heard(bridge) if f["topic"] == "probe"], [])

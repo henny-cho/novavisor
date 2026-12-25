@@ -27,34 +27,35 @@ class FakeSocket {
   }
 }
 
-const frame = (seq, topic, replyTo, data = {}) => ({
+const envelope = (order, topic, data = {}) => ({
   v: PROTOCOL_VERSION,
-  seq,
+  ...order,
   topic,
   kind: "snapshot",
-  ts: seq,
+  ts: 0,
   src: "bridge",
   data,
-  reply_to: replyTo,
 });
+const frame = (seq, topic, data) => envelope({ seq }, topic, data);
+const answer = (replyTo, topic, data) => envelope({ reply_to: replyTo }, topic, data);
 
 describe("workbench request ownership", () => {
-  it("accounts for foreign replies without delivering them or inventing a loss", () => {
+  it("takes an answer for neither a broadcast nor an opening", () => {
     const delivered = [];
-    const losses = [];
-    const receiver = createReceiver(
-      { onFrame: (value) => delivered.push(value), onLoss: (count) => losses.push(count) },
-      { ownsReply: (requestId) => requestId.startsWith("mine:") },
-    );
+    const said = [];
+    const receiver = createReceiver({
+      onFrame: (value) => delivered.push(value.reply_to ?? value.seq ?? "opening"),
+      ...Object.fromEntries(["onLoss", "onReset", "onGap", "onFault"].map((name) => [name, () => said.push(name)])),
+    });
     receiver.opened();
 
-    receiver.ingest(JSON.stringify([
-      frame(1, "trace", "other:1"),
-      frame(2, "trace", "mine:1"),
-    ]));
+    receiver.ingest(JSON.stringify([envelope({ as_of: 4 }, "topo", { bridge: "a" })]));
+    receiver.ingest(JSON.stringify([frame(5, "ev"), answer("1", "trace"), answer("2", "trace"), frame(6, "ev")]));
+    assert.deepEqual(delivered, ["opening", 5, "1", "2", 6]);
+    assert.deepEqual(said, []);
 
-    assert.deepEqual(delivered.map((value) => value.reply_to), ["mine:1"]);
-    assert.deepEqual(losses, []);
+    receiver.ingest(JSON.stringify([envelope({}, "topo")]));
+    assert.deepEqual(said, ["onFault"], "a frame that is none of the three");
   });
 
   it("sends one active query followed by only the latest replacement", (t) => {
@@ -62,10 +63,7 @@ describe("workbench request ownership", () => {
     FakeSocket.instances = [];
     globalThis.WebSocket = FakeSocket;
     const delivered = [];
-    const wire = connect(
-      { onFrame: (value) => delivered.push(value) },
-      { requestPrefix: "mine" },
-    );
+    const wire = connect({ onFrame: (value) => delivered.push(value) });
     const socket = FakeSocket.instances[0];
     socket.fire("open");
 
@@ -76,7 +74,7 @@ describe("workbench request ownership", () => {
     const first = socket.sent[0].request_id;
 
     socket.fire("message", {
-      data: JSON.stringify([frame(1, "trace", first, { window: { from: 1 } })]),
+      data: JSON.stringify([answer(first, "trace", { window: { from: 1 } })]),
     });
 
     assert.equal(socket.sent.length, 2);
@@ -94,18 +92,18 @@ describe("workbench request ownership", () => {
     FakeSocket.instances = [];
     globalThis.WebSocket = FakeSocket;
     const ends = [];
-    const wire = connect({ onFrame: (_, asked) => ends.push(asked) }, { requestPrefix: "mine" });
+    const wire = connect({ onFrame: (_, asked) => ends.push(asked) });
     const socket = FakeSocket.instances[0];
     socket.fire("open");
-    const says = (seq, topic, data) => socket.fire("message", {
-      data: JSON.stringify([frame(seq, topic, socket.sent.at(-1).request_id, data)]),
+    const says = (topic, data) => socket.fire("message", {
+      data: JSON.stringify([answer(socket.sent.at(-1).request_id, topic, data)]),
     });
 
     const alike = [{ from: 1 }, { from: 1 }];
     for (const question of alike) wire.ask("trace", question);
-    says(1, "trace");
-    says(2, "life", { event: "uplink-rejected" });
-    says(3, "life", { event: "booted" });
+    says("trace");
+    says("life", { event: "uplink-rejected" });
+    says("life", { event: "booted" });
 
     assert.equal(ends[0], alike[0]);
     assert.equal(ends[1], alike[1]);
@@ -116,7 +114,7 @@ describe("workbench request ownership", () => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     FakeSocket.instances = [];
     globalThis.WebSocket = FakeSocket;
-    const wire = connect({}, { requestPrefix: "again" });
+    const wire = connect({});
     const first = FakeSocket.instances[0];
     first.fire("open");
     wire.ask("trace", { from: 1 });
@@ -145,7 +143,7 @@ describe("workbench receiver faults", () => {
     receiver.ingest("{");
     receiver.ingest("{");
     receiver.ingest("{}");
-    receiver.ingest(JSON.stringify([frame(1, "trace", undefined)]));
+    receiver.ingest(JSON.stringify([frame(1, "trace")]));
     receiver.ingest("{");
 
     assert.deepEqual(faults.map(({ kind, count }) => [kind, count]), [
@@ -170,8 +168,8 @@ describe("workbench receiver faults", () => {
 
     receiver.ingest(JSON.stringify([
       { v: PROTOCOL_VERSION, topic: "trace", data: {} },
-      { ...frame(1, "trace", undefined), v: PROTOCOL_VERSION - 1 },
-      frame(2, "trace", undefined),
+      { ...frame(1, "trace"), v: PROTOCOL_VERSION - 1 },
+      frame(2, "trace"),
     ]));
 
     assert.deepEqual(faults.map(({ kind, count }) => [kind, count]), [
@@ -195,8 +193,8 @@ describe("workbench receiver faults", () => {
     receiver.opened();
 
     receiver.ingest(JSON.stringify([
-      frame(1, "broken", undefined),
-      frame(2, "healthy", undefined),
+      frame(1, "broken"),
+      frame(2, "healthy"),
     ]));
 
     assert.deepEqual(attempted, ["broken", "healthy"]);
@@ -221,48 +219,48 @@ describe("workbench receiver faults", () => {
 
   it("counts a hole in the broadcast, from where the opening frame says it stands", () => {
     const { said, receive } = watched();
-    receive(opening(40), frame(12, "life", undefined), frame(39, "life", undefined));
-    receive(frame(41, "trace", undefined), frame(43, "trace", undefined));
+    receive(opening(40), frame(12, "life"), frame(39, "life"));
+    receive(frame(41, "trace"), frame(43, "trace"));
     assert.deepEqual(said, ["as of 40", 12, 39, 41, "loss 1", 43]);
   });
 
   it("keeps the newest reading when an older broadcast was still queued behind the opening", () => {
     const { said, receive } = watched();
-    receive(opening(40), frame(12, "life", undefined), frame(40, "sched.cpu", undefined));
-    receive(frame(38, "sched.cpu", undefined), frame(41, "sched.cpu", undefined));
+    receive(opening(40), frame(12, "life"), frame(40, "sched.cpu"));
+    receive(frame(38, "sched.cpu"), frame(41, "sched.cpu"));
     assert.deepEqual(said, ["as of 40", 12, 40, 41]);
   });
 
   it("gives a page that was away what was kept from between", () => {
     const { said, receive } = watched();
-    receive(opening(40), frame(40, "sched.cpu", undefined));
-    receive(opening(60), frame(40, "sched.cpu", undefined), frame(55, "ivc.page", undefined));
-    receive(frame(58, "ivc.page", undefined), frame(61, "ivc.page", undefined));
+    receive(opening(40), frame(40, "sched.cpu"));
+    receive(opening(60), frame(40, "sched.cpu"), frame(55, "ivc.page"));
+    receive(frame(58, "ivc.page"), frame(61, "ivc.page"));
     assert.deepEqual(said, ["as of 40", 40, "gap", "as of 60", 55, 61]);
   });
 
   it("delivers an opening batch whole, however long", () => {
     const { said, receive } = watched();
-    const kept = Array.from({ length: 12_000 }, (_, index) => frame(index + 1, "life", undefined));
+    const kept = Array.from({ length: 12_000 }, (_, index) => frame(index + 1, "life"));
     receive(opening(12_000), ...kept);
-    receive(frame(12_001, "life", undefined));
+    receive(frame(12_001, "life"));
     assert.equal(said.length, 12_002);
   });
 
   it("knows a reconnect from a new bridge by its token, whatever the numbers", () => {
     const { said, receive } = watched();
-    receive(opening(0), frame(1, "life", undefined), frame(2, "life", undefined));
-    receive(opening(2), frame(1, "life", undefined), frame(2, "life", undefined), frame(3, "life", undefined));
-    receive(opening(9), frame(3, "life", undefined), frame(10, "life", undefined));
-    receive(opening(30, "two"), frame(3, "life", undefined));
+    receive(opening(0), frame(1, "life"), frame(2, "life"));
+    receive(opening(2), frame(1, "life"), frame(2, "life"), frame(3, "life"));
+    receive(opening(9), frame(3, "life"), frame(10, "life"));
+    receive(opening(30, "two"), frame(3, "life"));
     assert.deepEqual(said, ["as of 0", 1, 2, "as of 2", 3, "gap", "as of 9", 10, "reset", "as of 30", 3]);
   });
 
   it("calls a reconnect a gap only when something was said meanwhile", () => {
     const quiet = watched();
-    /* 40 was a reply, which is never kept, so what was kept ends at 39. */
-    quiet.receive(opening(40), frame(39, "life", undefined));
-    quiet.receive(opening(40), frame(39, "life", undefined));
+    /* 40 said what the session is, which the opening says whole, so what was kept ends at 39. */
+    quiet.receive(opening(40), frame(39, "life"));
+    quiet.receive(opening(40), frame(39, "life"));
     assert.deepEqual(quiet.said, ["as of 40", 39, "as of 40"]);
 
     const busy = watched();
@@ -276,7 +274,7 @@ describe("workbench receiver faults", () => {
     FakeSocket.instances = [];
     globalThis.WebSocket = FakeSocket;
     const faults = [];
-    connect({ onFault: (value) => faults.push(value) }, { requestPrefix: "fault" });
+    connect({ onFault: (value) => faults.push(value) });
     const socket = FakeSocket.instances[0];
     socket.fire("open");
 

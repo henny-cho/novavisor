@@ -311,7 +311,7 @@ class PublishedRingTest(unittest.IsolatedAsyncioTestCase):
     def refusals(self, bridge) -> list[str]:
         return [
             frame["data"]["reason"]
-            for frame in bridge.store.drain()
+            for frame in support.heard(bridge)
             if frame["data"].get("event") == "uplink-rejected"
         ]
 
@@ -359,7 +359,7 @@ class PublishedRingTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.005)
         bridge.session.rest(None)
         await bridge.settled()
-        said = [frame["data"] for frame in bridge.store.drain() if frame["topic"] == "life"]
+        said = [frame["data"] for frame in support.heard(bridge) if frame["topic"] == "life"]
         self.assertEqual([one["event"] for one in said], ["snapshot-unavailable", "uplink-rejected"])
         polling.cancel()
 
@@ -452,7 +452,7 @@ class UplinkTest(unittest.TestCase):
         support.ask(bridge, json.dumps({"topic": "cmd", "data": data, "request_id": "command:1"}))
         return [
             frame["data"].get("reason", "")
-            for frame in bridge.store.drain()
+            for frame in support.heard(bridge)
             if frame["topic"] == "life"
         ]
 

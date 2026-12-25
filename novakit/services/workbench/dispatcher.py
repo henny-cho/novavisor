@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 
-from .protocol import ProtocolError, Topic, UplinkError, parse_uplink
+from .protocol import Asker, ProtocolError, Topic, UplinkError, parse_uplink
 from .state import Act
 
 
@@ -28,12 +28,11 @@ class Handler:
 
 @dataclass(frozen=True)
 class Request:
-    """One identified uplink and the connection that owns its reply."""
+    """One identified uplink and whom its answer goes to."""
 
-    connection: object
+    asker: Asker
     topic: Topic
     data: dict
-    request_id: str
 
 
 @dataclass
@@ -61,8 +60,8 @@ class Dispatcher:
         *,
         require: Callable[[Act], None],
         is_live: Callable[[Request], bool],
-        reject: Callable[[str, str | None], None],
-        cancel: Callable[[Request, str], None],
+        reject: Callable[[Asker, str], None],
+        cancel: Callable[[Asker, str], None],
         spawn: Callable[[Coroutine], None],
     ) -> None:
         self._handlers = {handler.topic: handler for handler in handlers}
@@ -88,10 +87,10 @@ class Dispatcher:
         try:
             uplink = parse_uplink(message, frozenset(self._handlers))
         except UplinkError as error:
-            self._reject(str(error), error.request_id)
+            self._reject(Asker(connection, error.request_id), str(error))
             return
         handler = self._handlers[uplink.topic]
-        request = Request(connection, uplink.topic, uplink.data, uplink.request_id)
+        request = Request(Asker(connection, uplink.request_id), uplink.topic, uplink.data)
         try:
             if handler.act is not None:
                 self._require(handler.act)
@@ -103,10 +102,10 @@ class Dispatcher:
             self._refuse(request, str(error))
 
     def _refuse(self, request: Request, reason: str) -> None:
-        self._reject(f"{request.topic.value}: {reason}", request.request_id)
+        self._reject(request.asker, f"{request.topic.value}: {reason}")
 
     def _schedule(self, handler: Handler, request: Request) -> None:
-        slot = self._queries.get((request.connection, request.topic))
+        slot = self._queries.get((request.asker.connection, request.topic))
         if slot is None:
             self._ask(handler, request)
             return
@@ -115,24 +114,22 @@ class Dispatcher:
         slot.replacement = request
 
     def _ask(self, handler: Handler, request: Request) -> None:
-        self._queries[request.connection, request.topic] = QuerySlot(request)
+        self._queries[request.asker.connection, request.topic] = QuerySlot(request)
         self._spawn(self._run_query(handler, request))
 
     async def _run_query(self, handler: Handler, request: Request) -> None:
         try:
             await handler.call(request)
         except QueryCancelled as error:
-            if self._is_live(request):
-                self._cancel(request, str(error))
+            self._cancel(request.asker, str(error))
         except Exception as error:
-            if self._is_live(request):
-                told = str(error) if isinstance(error, QueryRejected) else f"internal failure: {error}"
-                self._refuse(request, told)
+            told = str(error) if isinstance(error, QueryRejected) else f"internal failure: {error}"
+            self._refuse(request, told)
         finally:
             self._finish(handler, request)
 
     def _finish(self, handler: Handler, request: Request) -> None:
-        key = (request.connection, request.topic)
+        key = (request.asker.connection, request.topic)
         slot = self._queries.get(key)
         if slot is None or slot.active is not request:
             return

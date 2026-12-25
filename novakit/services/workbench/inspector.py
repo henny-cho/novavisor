@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import halt, snapshot
 from .dispatcher import Request
-from .protocol import MAX_STEPS, Kind, LifeEvent, Phase, Src, Topic
+from .protocol import MAX_STEPS, Asker, Kind, LifeEvent, Phase, Src, Topic
 from .regions import NotYet
 from .state import Act, Hold, Refused
 
@@ -41,7 +41,7 @@ class HaltController:
         self,
         store: StateStore,
         session: Session,
-        reject_fn: Callable[[str, str | None], None],
+        reject_fn: Callable[[Asker, str], None],
         ensure_poller_fn: Callable[[], Coroutine[Any, Any, snapshot.SnapshotPoller | None]],
         newest_ts_fn: Callable[[], int | None],
         spawn_fn: Callable[[Coroutine], asyncio.Task],
@@ -200,23 +200,23 @@ class HaltController:
             self.store.announce(LifeEvent.STOPPED, {"stop": stop.payload()})
             await self.sweep_to_panels(inspector)
 
-    async def arm_at_launch(self, run: int, stops: list[str], reply_to: str | None = None) -> None:
+    async def arm_at_launch(self, run: int, stops: list[str], asker: Asker) -> None:
         """Take the stop before the guest of `run` can reach the event."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + LAUNCH_ARM_TIMEOUT_SECONDS
         surfaces = self.session.surfaces
         while surfaces is not None and not surfaces.gdb_path.exists():
             if loop.time() > deadline:
-                self._reject("halt: the machine never came up to be armed", reply_to)
+                self._reject(asker, "halt: the machine never came up to be armed")
                 return
             await asyncio.sleep(LAUNCH_POLL_SECONDS)
             machine = self.session.state.machine
             if machine.run_id != run or self.session.state.phase is not Phase.RUNNING:
                 return
         try:
-            command = self._begin("run", {"stops": stops}, reply_to)
+            command = self._begin("run", {"stops": stops}, asker)
         except Refused as error:
-            self._reject(f"halt: {error}", reply_to)
+            self._reject(asker, f"halt: {error}")
             return
         await command
 
@@ -227,26 +227,26 @@ class HaltController:
             self.session.require(Act.ABORT)
             self._abort.set()
         elif command in HALT_STEPS:
-            self._spawn(self._begin(command, request.data, request.request_id))
+            self._spawn(self._begin(command, request.data, request.asker))
         else:
             raise ValueError(f"unknown cmd {command!r}")
 
-    def _begin(self, command: str, data: dict, reply_to: str | None) -> Coroutine:
+    def _begin(self, command: str, data: dict, asker: Asker) -> Coroutine:
         """Take the machine for one command and return what carries it out. Raises `Refused`.
 
         Taken before that starts, so of two requests in one turn only one passes, and an abort sent next is its own.
         """
         hold = self.session.begin_hold(HALT_STEPS[command][0], command)
         self._abort = asyncio.Event()
-        return self._inspect(hold, self._abort, data, reply_to)
+        return self._inspect(hold, self._abort, data, asker)
 
-    async def _inspect(self, hold: Hold, abort: asyncio.Event, data: dict, reply_to: str | None) -> None:
+    async def _inspect(self, hold: Hold, abort: asyncio.Event, data: dict, asker: Asker) -> None:
         try:
             await HALT_STEPS[hold.cmd][1](self, self.hold(), data, abort)
         except Released:
             pass  # its teardown says what became of the machine
         except Exception as error:
-            self._reject(f"halt: {error}", reply_to)
+            self._reject(asker, f"halt: {error}")
         finally:
             self.session.end_hold(hold)
 

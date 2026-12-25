@@ -27,12 +27,10 @@ class ObservationPoller:
         store: StateStore,
         session: Session,
         board_numbers_fn: Callable[[], dict[str, int]],
-        reject_fn: Callable[[str, str | None], None],
     ) -> None:
         self.store = store
         self.session = session
         self._board_numbers = board_numbers_fn
-        self._reject = reject_fn
 
         self.poller: snapshot.SnapshotPoller | None = None
         self.provider: snapshot.SnapshotProvider | None = None
@@ -99,7 +97,7 @@ class ObservationPoller:
             # Neither a layout this build cannot read nor a file it may not write
             # changes by asking again: settle the run, and say why once.
             self.undriveable = True
-            self._reject(f"cmd: {error}", None)
+            self.store.announce(LifeEvent.UPLINK_REJECTED, {"reason": f"cmd: {error}"})
             return None
         self.session.adopt_command_ring(self.writer.as_dict())
         return self.writer

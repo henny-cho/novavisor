@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from urllib.parse import urlsplit
 
-PROTOCOL_VERSION = 10
+PROTOCOL_VERSION = 11
 REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}\Z")
 
 # A limit on a request field is part of the contract, not an
@@ -149,14 +149,20 @@ class Envelopes:
         *,
         src: Src | str = Src.BRIDGE,
         ts: int | None = None,
-        reply_to: str | None = None,
     ) -> dict:
         """The next frame of the broadcast. `ts` is given only for a past moment, as a replayed frame's."""
         self._seq += 1
-        frame = self._envelope({"seq": self._seq}, topic, kind, data, src, ts)
-        if reply_to is not None:
-            frame["reply_to"] = reply_to
-        return frame
+        return self._envelope({"seq": self._seq}, topic, kind, data, src, ts)
+
+    @property
+    def seq(self) -> int:
+        """The number of the newest broadcast."""
+        return self._seq
+
+    def answer(self, request_id: str, topic: Topic | str, kind: Kind | str, data: dict, *, src: Src | str = Src.BRIDGE,
+               ts: int | None = None) -> dict:
+        """A frame for the page that made the request it names. It takes no number: nobody else is sent it."""
+        return self._envelope({"reply_to": request_id}, topic, kind, data, src, ts)
 
     def private(self, topic: Topic, kind: Kind, data: dict) -> dict:
         """A frame for one socket: it takes no number, so nobody else sees a hole where it went.
@@ -203,6 +209,14 @@ def may_connect(origin: str | None, host: str | None, bound: str) -> bool:
     except ValueError:
         return False
     return page.netloc == host and (not _is_loopback(bound) or _is_loopback(page.hostname))
+
+
+@dataclass(frozen=True)
+class Asker:
+    """Who one answer is for: a connection, and the name it gave its request."""
+
+    connection: object
+    request_id: str
 
 
 class ProtocolError(ValueError):

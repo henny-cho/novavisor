@@ -18,6 +18,9 @@ const frame = (topic, data, kind = "event", src = "B") => ({
   data,
 });
 
+/* What is made for one page takes no number: an opening carries `as_of`, an answer the request it ends. */
+const unnumbered = ({ seq: _, ...said }) => said;
+
 export const snapshot = (topic, values, src = "S") =>
   frame(topic, { values, ts: NOW + seq * US }, "snapshot", src);
 
@@ -48,7 +51,7 @@ const RUNNING = {
 };
 
 export function topology() {
-  const { seq: _, ...opening } = frame("topo", {
+  const opening = unnumbered(frame("topo", {
     bridge: "perf", session: RUNNING, demo: "07-shm", variant: null,
     description: "공유 메모리 부트 카운터",
     /* The machine, from the bridge; the run's own placement, from here. */
@@ -61,7 +64,7 @@ export function topology() {
         args: [{ kind: "vm", lo: 0, hi: 1 }, { kind: "int", lo: 32, hi: 1019, default: 48 }] },
       { name: "mark", label: "표식", action: "표식", args: [{ kind: "int", free: true, lo: 0, hi: 65535 }] },
     ] },
-  }, "snapshot");
+  }, "snapshot"));
   return { ...opening, as_of: 0 };
 }
 
@@ -157,7 +160,7 @@ export function traceDrain(records, every = 40) {
       budget: { capacity: 4096, peak_rate: 3200, horizon_ms: 1280,
                 worst_gap_ms: 41, gaps: { 10: 30, 50: 2 }, overrun: false },
     }),
-    window: frame("trace", {
+    window: unnumbered(frame("trace", {
       span,
       window: { from, to: span.to, n: records },
       cols: {
@@ -167,7 +170,7 @@ export function traceDrain(records, every = 40) {
         start: Array.from({ length: records }, (_, i) => (i % 10 ? null : Math.max(0, i - 10) * every)),
         end: Array.from({ length: records }, (_, i) => (i % 10 ? null : i * every)),
       },
-    }, "snapshot"),
+    }, "snapshot")),
   };
 }
 

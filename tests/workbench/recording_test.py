@@ -88,8 +88,6 @@ class RoundTripTest(Recorded):
         for index in range(5):
             frame = {"seq": index, "topic": "life", "kind": "event",
                      "ts": index * 10, "src": "bridge", "data": {"event": "x", "n": index}}
-            if index == 2:
-                frame["reply_to"] = "recorded:2"
             sent.append(frame)
             recorder.frame(frame)
         recorder.close()
@@ -473,7 +471,7 @@ class IdentityTest(Recorded):
     """
 
     def answer(self, bridge, request):
-        bridge.store.drain()  # discard whatever setup published
+        support.heard(bridge)  # discard whatever setup published
 
         async def asked():
             # Built on a worker, so the call that asks returns first.
@@ -485,10 +483,8 @@ class IdentityTest(Recorded):
             await bridge.settled()
 
         asyncio.run(asked())
-        for frame in bridge.store.drain():
-            if frame["topic"] == "trace" and frame["kind"] == "snapshot":
-                return frame["data"]
-        return None
+        (answer,) = [frame["data"] for frame in support.heard(bridge) if frame.get("reply_to") == "identity:1"]
+        return answer
 
     def test_one_window_has_one_answer_live_or_replayed(self):
         written = records(600, first=1_000)
@@ -513,24 +509,6 @@ class IdentityTest(Recorded):
         request = {"op": "window", "from": 1_000, "to": 1_600, "buckets": 8192,
                    "events": ["trap"]}
         self.assertEqual(self.answer(live, request), self.answer(replayed, request))
-
-    def test_what_one_page_was_answered_is_no_part_of_the_run(self):
-        """Given to a replay's page, an old window lands on the strip as the newest records, and a refusal reads
-        as the run's own trouble."""
-        recorder = self.recorder({"freq_hz": 1})
-        recorder.frame({"seq": 1, "topic": "sched.cpu", "kind": "snapshot", "ts": 4, "src": "S", "data": {"values": []}})
-        recorder.frame({"seq": 2, "topic": "trace", "kind": "snapshot", "ts": 5, "src": "T", "reply_to": "past:1",
-                        "data": {"window": {}}})
-        recorder.frame({"seq": 3, "topic": "life", "kind": "event", "ts": 6, "src": "bridge", "reply_to": "past:2",
-                        "data": {"event": "uplink-rejected", "reason": "past"}})
-        recorder.close()
-
-        loaded = recording.load(self.directory)
-        self.assertEqual(list(loaded.at(1 << 40)), ["sched.cpu"])
-        self.assertEqual(loaded.topics, ("sched.cpu",))
-        bridge = support.bridge(ui_root=self.ui)
-        bridge.load_replay(loaded)
-        self.assertEqual([frame["topic"] for frame in bridge._connect_payload()], ["topo", "sched.cpu"])
 
     def test_a_replay_holds_the_whole_run_whatever_the_recording_bridge_had_let_go_of(self):
         written = records(600, first=1_000)
@@ -600,14 +578,16 @@ class IdentityTest(Recorded):
         )
 
     def test_a_connection_puts_nothing_in_the_recording(self):
-        """What a joiner is told about the session is for that socket, so a replay has no session to undo."""
+        """What one page is told of the session, or in answer, is for that socket: a replay has neither to undo."""
         recorder = self.recorder({"freq_hz": 1})
         bridge = support.Bridge(ui_root=self.ui, recorder=recorder)
         bridge.store.set_topology({"image": "abc"})
         bridge._connect_payload()
+        support.ask(bridge, '{"topic":"uart","data":{"bytes":"x"},"request_id":"1"}')
+        self.assertEqual([frame.get("reply_to") for frame in support.heard(bridge)], [None, "1"])
         recorder.close()
-        worlds = [f["data"] for f in recording.load(self.directory).frames if f["topic"] == "topo"]
-        self.assertEqual(worlds, [{"image": "abc"}])
+        said = [(frame["topic"], frame["data"]) for frame in recording.load(self.directory).frames]
+        self.assertEqual(said, [("topo", {"image": "abc"})])
 
     def test_a_reconnect_to_a_replay_is_the_same_run_again(self):
         recorder = self.recorder({"freq_hz": 1})
@@ -676,7 +656,7 @@ class IdentityTest(Recorded):
         self.assertTrue(driving)
         for handler in driving:
             with self.subTest(topic=handler.topic.value):
-                bridge.store.drain()
+                support.heard(bridge)
                 support.ask(bridge, json.dumps({
                     "topic": handler.topic.value,
                     "data": {"cmd": "stop"},
@@ -684,7 +664,7 @@ class IdentityTest(Recorded):
                 }))
                 said = [
                     frame["data"].get("reason", "")
-                    for frame in bridge.store.drain()
+                    for frame in support.heard(bridge)
                     if frame["topic"] == "life"
                 ]
                 self.assertTrue(
@@ -897,9 +877,9 @@ class CursorTest(Recorded):
 
     def test_a_seek_answers_with_the_panels_of_that_moment(self):
         bridge = self.bridge()
-        bridge.store.drain()
+        support.heard(bridge)
         self.ask(bridge, 150)
-        frames = bridge.store.drain()
+        frames = support.heard(bridge)
 
         panels = [f for f in frames if f["topic"] == "sched.cpu"]
         self.assertEqual(len(panels), 1)
@@ -914,15 +894,15 @@ class CursorTest(Recorded):
         screen — a value the machine had not produced at the moment the
         reader asked to be returned to."""
         bridge = self.bridge()
-        bridge.store.drain()
+        support.heard(bridge)
         self.ask(bridge, 0)
-        cursor = [f for f in bridge.store.drain() if f["topic"] == "cursor"]
+        cursor = [f for f in support.heard(bridge) if f["topic"] == "cursor"]
         self.assertEqual(cursor[0]["data"]["unread"], ["dev.dma"])
 
         # And once the run has read it, it stops being unread.
-        bridge.store.drain()
+        support.heard(bridge)
         self.ask(bridge, 1 << 40)
-        cursor = [f for f in bridge.store.drain() if f["topic"] == "cursor"]
+        cursor = [f for f in support.heard(bridge) if f["topic"] == "cursor"]
         self.assertEqual(cursor[0]["data"]["unread"], [])
 
     def test_the_panels_arrive_as_ordinary_snapshots(self):
@@ -930,25 +910,23 @@ class CursorTest(Recorded):
         a second way to take a value, and the two would come to
         disagree about which is a reading."""
         bridge = self.bridge()
-        bridge.store.drain()
+        support.heard(bridge)
         self.ask(bridge, 0)
-        for frame in bridge.store.drain():
-            if frame["topic"] == "sched.cpu":
-                self.assertEqual(frame["kind"], "snapshot")
-                self.assertIn("values", frame["data"])
-                self.assertEqual(frame["src"], "S")
+        (reading,) = [frame for frame in support.heard(bridge) if frame["topic"] == "sched.cpu"]
+        self.assertEqual((reading["kind"], reading["src"]), ("snapshot", "S"))
+        self.assertIn("values", reading["data"])
 
     def test_a_live_bridge_has_only_now(self):
         """A panel returned to an earlier reading on a running machine
         would be showing a value nothing can be checked against."""
         bridge = support.bridge(ui_root=self.ui)
-        bridge.store.drain()
+        support.heard(bridge)
         support.ask(bridge, json.dumps({
             "topic": "cursor",
             "data": {"ts": 5},
             "request_id": "cursor:2",
         }))
-        said = [f["data"].get("reason", "") for f in bridge.store.drain()]
+        said = [f["data"].get("reason", "") for f in support.heard(bridge)]
         self.assertTrue(any("only a replay" in text for text in said), said)
 
 

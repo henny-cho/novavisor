@@ -7,6 +7,7 @@ past. Stand-ins stay with their tests: one faked here would round-trip through o
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from novakit.services.surfaces import Surfaces
@@ -67,9 +68,17 @@ def join(made: Bridge, connection: object) -> Page:
 
 
 def ask(made: Bridge, message: str | bytes) -> None:
-    """One uplink from a page that is still there, answered on the store."""
+    """One uplink from a page that is still there."""
     join(made, READER)
     made._dispatcher.handle(message, READER)
+
+
+def heard(made: Bridge, connection: object = READER) -> list[dict]:
+    """What one page has been sent and not yet read: the broadcast, and the answers to what it asked."""
+    page = join(made, connection)
+    made._deliver()
+    messages = [page.outbox.get_nowait() for _ in range(page.outbox.qsize())]
+    return [frame for message in messages for frame in json.loads(message)]
 
 
 def relaunch(made: Bridge) -> None:

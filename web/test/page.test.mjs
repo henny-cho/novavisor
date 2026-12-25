@@ -71,7 +71,8 @@ async function page(now = {}, world = {}) {
         as_of: seq, topic: "topo", kind: "snapshot", data: { ...WORLD, ...restated, bridge: token, session },
       });
     },
-    says: (topic, data, extra = {}) => deliver({ seq: (seq += 1), topic, data, ...extra }),
+    /* A broadcast, or the answer to the request that `extra` names. */
+    says: (topic, data, extra = {}) => deliver({ ...(extra.reply_to ? {} : { seq: (seq += 1) }), topic, data, ...extra }),
     world: (restated) => bridge.says("topo", { ...WORLD, ...restated }, { kind: "snapshot" }),
     /* What changed, said the way the bridge does: the whole of it. */
     is: (changed) => {

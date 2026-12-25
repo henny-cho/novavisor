@@ -67,13 +67,13 @@ class UplinkTest(unittest.TestCase):
         reached = []
         accepted = [handler.topic for handler in support.bridge()._handlers()]
         handlers = tuple(
-            Handler(topic, lambda request, own=topic: reached.append((own, request.topic, request.request_id)))
+            Handler(topic, lambda request, own=topic: reached.append((own, request.topic, request.asker.request_id)))
             for topic in accepted
         )
         refused = []
         dispatcher = Dispatcher(
             handlers, require=lambda _act: None, is_live=lambda _request: True,
-            reject=lambda reason, _to: refused.append(reason), cancel=lambda *_: None, spawn=lambda _: None,
+            reject=lambda _asker, reason: refused.append(reason), cancel=lambda *_: None, spawn=lambda _: None,
         )
         for topic in protocol.Topic:
             dispatcher.handle(json.dumps({"topic": topic, "data": {}, "request_id": f"{topic}:1"}), object())
@@ -89,7 +89,7 @@ class UplinkTest(unittest.TestCase):
             (Handler(protocol.Topic.STOP, reached.append, Act.STOP),
              Handler(protocol.Topic.CURSOR, reached.append, Act.SEEK, query=True)),
             require=require, is_live=lambda _request: True,
-            reject=lambda reason, to: refused.append((to, reason)), cancel=lambda *_: None, spawn=reached.append,
+            reject=lambda asker, reason: refused.append((asker.request_id, reason)), cancel=lambda *_: None, spawn=reached.append,
         )
         for topic in ("stop", "cursor"):
             dispatcher.handle(json.dumps({"topic": topic, "data": {}, "request_id": f"{topic}:1"}), object())
@@ -193,19 +193,6 @@ class FrameWindowTest(unittest.TestCase):
 
 
 class StateStoreTest(unittest.TestCase):
-    def test_reply_identity_rides_live_frames(self):
-        store = StateStore(envelopes())
-        frame = store.publish(
-            protocol.Topic.TRACE,
-            protocol.Kind.SNAPSHOT,
-            {},
-            reply_to="client:7",
-        )
-
-        self.assertEqual(frame["reply_to"], "client:7")
-        self.assertEqual(store.drain(), [frame])
-        self.assertNotIn(frame, store.connect_frames())  # one page's answer
-
     def test_a_joiner_is_told_the_state_and_the_log_however_busy_the_run_was(self):
         store = StateStore(envelopes())
         said = [
@@ -253,18 +240,6 @@ class StateStoreTest(unittest.TestCase):
         self.assertEqual(drained[-1]["topic"], "life")
         self.assertEqual(drained[-1]["data"], {"event": "frames-dropped", "count": 1})
         self.assertEqual(store.drain(), [])
-
-    def test_reject_frames_stay_out_of_replay(self):
-        store = StateStore(envelopes())
-        frame = store.publish(
-            protocol.Topic.LIFE,
-            protocol.Kind.EVENT,
-            {"event": "uplink-rejected"},
-            reply_to="client:7",
-        )
-
-        self.assertEqual(store.drain(), [frame])  # still broadcast live
-        self.assertNotIn(frame, store.connect_frames())
 
     def test_dropped_notice_survives_into_replay(self):
         store = StateStore(envelopes(), window=FrameWindow(max_frames=1))

@@ -2,7 +2,7 @@
    Downlink messages are arrays of envelopes; uplinks are single objects. */
 
 const WS_PATH = "/ws";
-export const PROTOCOL_VERSION = 10;
+export const PROTOCOL_VERSION = 11;
 const BACKOFF_MIN_MS = 500;
 const BACKOFF_MAX_MS = 5000;
 const SEEN_LIMIT = 8192;
@@ -19,28 +19,6 @@ function endpoint() {
 
 function debug(...args) {
   if (DEBUG) console.info("[wb]", ...args);
-}
-
-function randomPrefix() {
-  if (globalThis.crypto?.randomUUID) {
-    return `wb:${globalThis.crypto.randomUUID().replaceAll("-", "")}`;
-  }
-  if (globalThis.crypto?.getRandomValues) {
-    const words = new Uint32Array(4);
-    globalThis.crypto.getRandomValues(words);
-    const value = [...words].map((word) => word.toString(16).padStart(8, "0")).join("");
-    return `wb:${value}`;
-  }
-  return `wb:${Date.now().toString(36)}${Math.random().toString(16).slice(2)}`;
-}
-
-function requestIds(prefix = randomPrefix()) {
-  let next = 0;
-  return {
-    make: () => `${prefix}:${++next}`,
-    owns: (requestId) =>
-      typeof requestId === "string" && requestId.startsWith(`${prefix}:`),
-  };
 }
 
 function createQueryBroker(transmit) {
@@ -124,7 +102,6 @@ export function createReceiver(callbacks = {}, options = {}) {
   let faultKind = null;
   let faultCount = 0;
   let batchFaulted = false;
-  const ownsReply = options.ownsReply || (() => true);
   const questionOf = options.questionOf || (() => null);
 
   function fault(kind, detail) {
@@ -185,8 +162,9 @@ export function createReceiver(callbacks = {}, options = {}) {
 
   function dispatch(frame) {
     const broadcast = Number.isSafeInteger(frame?.seq) && frame.seq >= 1;
-    if (!broadcast && !(Number.isSafeInteger(frame?.as_of) && frame.as_of >= 0)) {
-      fault("envelope", "missing or invalid frame sequence");
+    const opens = Number.isSafeInteger(frame?.as_of) && frame.as_of >= 0;
+    if (!broadcast && !opens && typeof frame?.reply_to !== "string") {
+      fault("envelope", "neither a broadcast, an opening nor an answer");
       return;
     }
     if (broadcast) {
@@ -199,8 +177,7 @@ export function createReceiver(callbacks = {}, options = {}) {
       fault("protocol", `received version ${frame.v}; expected ${PROTOCOL_VERSION}`);
       return;
     }
-    if (!broadcast) opening(frame);
-    if (frame.reply_to !== undefined && !ownsReply(frame.reply_to)) return;
+    if (opens) opening(frame);
     try {
       callbacks.onFrame?.(frame, questionOf(frame));
     } catch (error) {
@@ -251,15 +228,15 @@ export function createReceiver(callbacks = {}, options = {}) {
   };
 }
 
-export function connect(callbacks = {}, options = {}) {
-  const ids = requestIds(options.requestPrefix);
+export function connect(callbacks = {}) {
+  let asked = 0;
   let socket = null;
   let backoffMs = BACKOFF_MIN_MS;
   let retryTimer = 0;
 
   function transmit(topic, data) {
     if (!socket || socket.readyState !== WebSocket.OPEN) return null;
-    const requestId = ids.make();
+    const requestId = String((asked += 1));
     try {
       socket.send(JSON.stringify({ topic, data, request_id: requestId }));
     } catch (error) {
@@ -271,7 +248,6 @@ export function connect(callbacks = {}, options = {}) {
 
   const broker = createQueryBroker(transmit);
   const receiver = createReceiver(callbacks, {
-    ownsReply: ids.owns,
     questionOf: broker.questionOf,
     onTerminal: broker.terminal,
   });

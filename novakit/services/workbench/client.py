@@ -5,10 +5,11 @@ Never reads the rings itself, so a terminal and the browser cannot disagree abou
 
 from __future__ import annotations
 
+import itertools
 import json
 import sys
 import time
-import uuid
+from collections.abc import Iterator
 
 from . import trace
 from .protocol import MAX_BUCKETS, REFUSALS
@@ -17,16 +18,6 @@ from .protocol import MAX_BUCKETS, REFUSALS
 # or two; the rest is headroom for a stretch whose density is wildly
 # uneven, and running out is reported rather than answered with a guess.
 _NARROW_TRIES = 6
-
-
-class _RequestIds:
-    def __init__(self):
-        self._prefix = f"cli:{uuid.uuid4().hex[:16]}"
-        self._next = 0
-
-    def make(self) -> str:
-        self._next += 1
-        return f"{self._prefix}:{self._next}"
 
 
 def tail(port: int, seconds: float, limit: int, forever: bool) -> int:
@@ -51,7 +42,7 @@ def tail(port: int, seconds: float, limit: int, forever: bool) -> int:
         return 1
     try:
         with socket:
-            ids = _RequestIds()
+            ids = itertools.count(1)
             while True:
                 span, freq, ceiling = _ask(socket)
                 if span is None:
@@ -109,7 +100,7 @@ def _ask(socket, seconds: float = 3.0):
 
 
 def _narrow(
-    socket, first: int, last: int, limit: int, ceiling: int, ids: _RequestIds
+    socket, first: int, last: int, limit: int, ceiling: int, ids: Iterator[int]
 ) -> list[dict]:
     """Return the newest records in `first..last`, narrowing toward the newest end until they can be listed.
 
@@ -129,13 +120,13 @@ def _narrow(
 
 
 def _records(
-    socket, first: int, last: int, limit: int, ids: _RequestIds
+    socket, first: int, last: int, limit: int, ids: Iterator[int]
 ) -> tuple[list[dict], int]:
     """Ask for one stretch, decoded: `(records, 0)`, or `([], count)` when it is too dense to list.
 
     Raises `RuntimeError` when the bridge rejects or cancels the query.
     """
-    request_id = ids.make()
+    request_id = str(next(ids))
     socket.send(json.dumps({
         "topic": "records",
         "data": {"from": first, "to": last, "limit": limit},

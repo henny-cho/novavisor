@@ -7,6 +7,7 @@ no more than the caller takes, and the density of all of them beyond that, so no
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import threading
 import time
@@ -14,6 +15,8 @@ import unittest
 from unittest import mock
 
 from novakit.services.workbench import client, events, trace
+from novakit.services.workbench.protocol import Kind
+from novakit.services.workbench.server import interleaved
 from tests.support import bridge as support
 
 BIND = events.BY_ID["vgic.bind"].code
@@ -163,10 +166,10 @@ class ClientOwnershipTest(unittest.TestCase):
             record = {"event": "trap", "cpu": 0, "ts": 0}
             return json.dumps([
                 {
-                    "topic": "records",
-                    "kind": "snapshot",
-                    "reply_to": "someone-else:1",
-                    "data": {"window": {"from": 0, "n": 99}},
+                    "seq": 7,
+                    "topic": "life",
+                    "kind": "event",
+                    "data": {"event": "uplink-rejected", "reason": "cmd: said to everyone"},
                 },
                 {
                     "topic": "records",
@@ -177,7 +180,7 @@ class ClientOwnershipTest(unittest.TestCase):
             ])
 
     def test_the_terminal_client_consumes_only_its_answer(self):
-        records_, dense = client._records(self.Socket(), 0, 10, 10, client._RequestIds())
+        records_, dense = client._records(self.Socket(), 0, 10, 10, itertools.count(1))
 
         self.assertEqual(len(records_), 1)
         self.assertEqual(dense, 0)
@@ -206,7 +209,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
             "request_id": "window:1",
         }))
         await bridge.settled()
-        frames = bridge.store.drain()
+        frames = support.heard(bridge)
         replies = [f for f in frames if f["topic"] == "trace" and f["kind"] == "snapshot"]
         self.assertEqual(len(replies), 1, f"expected one reply, got {frames}")
         return replies[0]["data"]
@@ -220,7 +223,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         await bridge.settled()
         reasons = [
             f["data"]["reason"]
-            for f in bridge.store.drain()
+            for f in support.heard(bridge)
             if f["data"].get("event") == "uplink-rejected"
         ]
         self.assertEqual(len(reasons), 1)
@@ -259,7 +262,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
     async def test_an_event_filter_narrows_what_comes_back(self):
         bridge = self.bridge()
         bridge._history.append(records([200], BIND))
-        bridge.store.drain()
+        support.heard(bridge)
         data = await self.answer(bridge, **{"from": 0, "to": 500, "events": ["vgic.bind"]})
         self.assertEqual(data["window"]["n"], 1)
         self.assertEqual(data["cols"]["code"], [BIND])
@@ -267,7 +270,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_filter_applies_to_the_density_too(self):
         bridge = self.bridge()
         bridge._history.append(records([200], BIND))
-        bridge.store.drain()
+        support.heard(bridge)
         data = await self.answer(bridge, **{"from": 0, "to": 500, "events": ["trap"], "buckets": 4})
         self.assertEqual(set(data["hist"]), {"trap"})
         self.assertEqual(sum(data["hist"]["trap"]), 100)
@@ -282,7 +285,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
     async def records(self, bridge, **request) -> list[dict]:
         support.ask(bridge, json.dumps({"topic": "records", "data": request, "request_id": "records:1"}))
         await bridge.settled()
-        return [frame for frame in bridge.store.drain() if frame.get("reply_to") == "records:1"]
+        return [frame for frame in support.heard(bridge) if frame.get("reply_to") == "records:1"]
 
     async def test_a_stretch_is_answered_as_what_its_records_say(self):
         """Decoded where the terminal's are, so a page needs no layout; a timer goes by the image's name for it."""
@@ -294,7 +297,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
             trace.Record(ts=11, code=TRAP, cpu=0, a=0, b=0, c=0),
         ])
         bridge.store.set_topology(bridge.store.topology | {"timers": {"0x40080040": "g_slice[1]"}})
-        bridge.store.drain()
+        support.heard(bridge)
         [frame] = await self.records(bridge, **{"from": 10, "to": 10})
         self.assertEqual((frame["topic"], frame["src"]), ("records", "T"))
         self.assertEqual(frame["data"], {
@@ -325,7 +328,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         await bridge.settled()
         reasons = [
             f["data"].get("reason")
-            for f in bridge.store.drain()
+            for f in support.heard(bridge)
             if f["data"].get("event") == "uplink-rejected"
         ]
         self.assertEqual(len(reasons), 1)
@@ -373,7 +376,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
                 )
             await bridge.settled()
 
-        frames = bridge.store.drain()
+        frames = support.heard(bridge, connection)
         replies = [frame["reply_to"] for frame in frames if frame["topic"] == "trace"]
         rejected = [
             frame["reply_to"]
@@ -385,51 +388,47 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(replies, ["burst:0", "burst:2"])
         self.assertEqual(rejected, ["burst:1"])
 
-    async def test_two_connections_keep_their_out_of_order_answers_identified(self):
+    async def test_each_page_hears_its_own_answer_and_everyone_the_broadcast(self):
         from novakit.services.workbench import server
 
         bridge = self.bridge()
         slow, fast = object(), object()
-        for connection in (slow, fast):
-            support.join(bridge, connection)
-
         fast_answered = threading.Event()
-        replies = []
 
         def build(_packed, _span, first, last, _buckets, _limit, _wanted):
             if first == 1:
                 fast_answered.wait(5)
             return {"window": {"from": first, "to": last, "n": 0}, "cols": {}}
 
-        def collect():
-            replies.extend(
-                (frame["data"]["window"]["from"], frame["reply_to"])
-                for frame in bridge.store.drain()
-                if frame["topic"] == "trace"
-            )
+        def heard_by(page):
+            return [
+                (frame["reply_to"], frame["data"]["window"]["from"]) if "reply_to" in frame else frame["topic"]
+                for frame in support.heard(bridge, page)
+            ]
 
         with mock.patch.object(server, "_window_payload", side_effect=build):
-            for connection, first, request_id in (
-                (slow, 1, "slow:1"),
-                (fast, 2, "fast:1"),
-            ):
-                bridge._dispatcher.handle(
-                    json.dumps({
-                        "topic": "trace",
-                        "data": {"op": "window", "from": first, "to": 10},
-                        "request_id": request_id,
-                    }),
-                    connection,
-                )
+            for page, first in ((slow, 1), (fast, 2)):
+                support.join(bridge, page)
+                bridge._dispatcher.handle(json.dumps({
+                    "topic": "trace", "data": {"op": "window", "from": first, "to": 10}, "request_id": "1",
+                }), page)
             async with asyncio.timeout(5):
-                while not replies:
+                while not (first_heard := heard_by(fast)):
                     await asyncio.sleep(0.001)
-                    collect()
+            bridge.store.publish("sched.cpu", Kind.SNAPSHOT, {"values": []})
             fast_answered.set()
             await bridge.settled()
-            collect()
 
-        self.assertEqual(replies, [(2, "fast:1"), (1, "slow:1")])
+        self.assertEqual(first_heard, [("1", 2)])
+        self.assertEqual(heard_by(slow), ["sched.cpu", ("1", 1)])
+        self.assertEqual(heard_by(fast), ["sched.cpu"])
+
+    def test_an_answer_keeps_its_place_among_the_broadcast(self):
+        said = [{"seq": 4}, {"seq": 5}, {"seq": 6}]
+        answers = [(3, {"reply_to": "1"}), (5, {"reply_to": "2"}), (5, {"reply_to": "3"}), (6, {"reply_to": "4"})]
+        order = [frame.get("seq") or frame["reply_to"] for frame in interleaved(said, answers)]
+        self.assertEqual(order, ["1", 4, 5, "2", "3", 6, "4"])
+        self.assertEqual(interleaved([], answers), [frame for _, frame in answers])
 
     async def test_a_run_change_terminates_the_old_question_as_cancelled(self):
         from novakit.services.workbench import server
@@ -450,7 +449,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
 
         terminal = [
             frame
-            for frame in bridge.store.drain()
+            for frame in support.heard(bridge)
             if frame.get("reply_to") == "old-run:1"
         ]
         self.assertEqual(len(terminal), 1)
@@ -482,10 +481,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
             release.set()
             await bridge.settled()
 
-        self.assertEqual(
-            [frame for frame in bridge.store.drain() if frame.get("reply_to") == "gone:1"],
-            [],
-        )
+        self.assertEqual(support.heard(bridge), [])
 
     async def test_a_third_question_supersedes_the_second_and_says_so(self):
         """One question per client per topic is answered at a time and one
@@ -502,7 +498,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
             }))
         await bridge.settled()
 
-        frames = bridge.store.drain()
+        frames = support.heard(bridge)
         self.assertEqual(
             [frame["reply_to"] for frame in frames if frame["kind"] == "snapshot"],
             ["q-1", "q-3"],

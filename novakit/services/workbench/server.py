@@ -12,6 +12,7 @@ import sys
 import time
 import uuid
 from dataclasses import dataclass, field
+from operator import itemgetter
 from pathlib import Path
 
 from ...core import config
@@ -29,6 +30,7 @@ from .poller import ObservationPoller
 from .protocol import (
     MAX_BUCKETS,
     OWN,
+    Asker,
     Clock,
     Envelopes,
     Kind,
@@ -80,9 +82,16 @@ def _require_websockets():
 
 @dataclass(frozen=True)
 class Page:
-    """One connection's own side of the wire: what it has yet to be sent."""
+    """One connection's own side of the wire: what it has yet to be sent, and its answers since the last flush."""
 
     outbox: asyncio.Queue[str] = field(default_factory=lambda: asyncio.Queue(BACKLOG))
+    answers: list[tuple[int, dict]] = field(default_factory=list)  # each with the last broadcast before it
+
+
+def interleaved(frames: list[dict], answers: list[tuple[int, dict]]) -> list[dict]:
+    """One page's flush: the broadcast in its order, each answer behind the last frame said before it."""
+    placed = [((frame["seq"], 0), frame) for frame in frames] + [((after, 1), frame) for after, frame in answers]
+    return [frame for _, frame in sorted(placed, key=itemgetter(0))]
 
 
 class Bridge:
@@ -97,14 +106,12 @@ class Bridge:
         trace_history: int = history.DEFAULT_CAPACITY,
         recorder: recording.Recorder | None = None,
     ):
-        # The tee sits on publish(), the single funnel every downlink
+        # The tee sits on publish(), the single funnel every broadcast
         # passes through, and ahead of the frame window — so the file
-        # holds everything the wire carried, including what a throttled
-        # client never received.
+        # holds all that was said of the run, what the window shed included.
         self._recorder = recorder
-        self.store = StateStore(
-            Envelopes(Clock()), on_frame=None if recorder is None else recorder.frame
-        )
+        self._envelopes = Envelopes(Clock())
+        self.store = StateStore(self._envelopes, on_frame=None if recorder is None else recorder.frame)
         if recorder is not None:
             recorder.on_failure = self._recording_failed
         self.session = Session(self.store, deps, surfaces)
@@ -124,7 +131,7 @@ class Bridge:
         self._flusher: asyncio.Task | None = None
         # The S-layer observation poller manages DWARF provider mapping and S-layer polling.
         self._poller_service = ObservationPoller(
-            self.store, self.session, self._board_numbers, self._reject
+            self.store, self.session, self._board_numbers
         )
         # The bridge's memory of the run. The firmware's rings hold
         # about a second, so this is where the cause of anything noticed
@@ -153,7 +160,7 @@ class Bridge:
             require=self.session.require,
             is_live=self._is_live,
             reject=self._reject,
-            cancel=self._cancel_publication,
+            cancel=self._cancelled,
             spawn=self.spawn,
         )
         self.session.on_run_start = self._run_started
@@ -184,7 +191,7 @@ class Bridge:
         self._replay_frames = [
             self.store.number(frame)
             for frame in rec.frames
-            if frame["topic"] not in OWN and not recording.is_answer(frame)
+            if frame["topic"] not in OWN
         ]
         # A summary's span says what may be asked for. The recorded ones name what the recording bridge still
         # held, so the last, which is the one a page keeps, names what this bridge does.
@@ -399,7 +406,7 @@ class Bridge:
 
     def _is_live(self, request: Request) -> bool:
         """Whether anyone is still there to be answered."""
-        return not self._closing and request.connection in self._pages
+        return not self._closing and request.asker.connection in self._pages
 
     def _send_uart(self, request: Request) -> None:
         self.session.send_bytes(decode_bytes(str(request.data.get("bytes", ""))))
@@ -417,23 +424,31 @@ class Bridge:
             variant=None if variant is None else str(variant),
             verify=bool(data.get("verify", False)),
         )
-        self.spawn(self._launch(target, stops, request.request_id))
+        self.spawn(self._launch(target, stops, request.asker))
 
-    async def _launch(self, target: Target, stops: list[str], reply_to: str) -> None:
+    async def _launch(self, target: Target, stops: list[str], asker: Asker) -> None:
         run = await self.session.select(target)
         if run is not None and stops:
-            await self._halt_service.arm_at_launch(run, stops, reply_to)
+            await self._halt_service.arm_at_launch(run, stops, asker)
 
     def _stop_machine(self, request: Request) -> None:
         """End the run the reader is watching, leaving nothing selected."""
         del request  # a stop names no target
         self.spawn(self.session.stop())
 
-    def _reject(self, reason: str, reply_to: str | None = None) -> None:
-        self.store.announce(LifeEvent.UPLINK_REJECTED, {"reason": reason}, reply_to=reply_to)
+    def _reply(self, asker: Asker, topic: Topic | str, kind: Kind, data: dict, *, src: Src | str = Src.BRIDGE,
+               ts: int | None = None) -> None:
+        """Tell the page that asked, if it is still there, and nobody else. It hears it with the next flush."""
+        page = self._pages.get(asker.connection)
+        if page is not None:
+            answer = self._envelopes.answer(asker.request_id, topic, kind, data, src=src, ts=ts)
+            page.answers.append((self._envelopes.seq, answer))
 
-    def _cancel_publication(self, request: Request, reason: str) -> None:
-        self.store.announce(LifeEvent.QUERY_CANCELLED, {"reason": reason}, reply_to=request.request_id)
+    def _reject(self, asker: Asker, reason: str) -> None:
+        self._reply(asker, Topic.LIFE, Kind.EVENT, {"event": LifeEvent.UPLINK_REJECTED.value, "reason": reason})
+
+    def _cancelled(self, asker: Asker, reason: str) -> None:
+        self._reply(asker, Topic.LIFE, Kind.EVENT, {"event": LifeEvent.QUERY_CANCELLED.value, "reason": reason})
 
     def _board_numbers(self) -> dict[str, int]:
         """Board constants, read once. The headers do not change while
@@ -461,7 +476,7 @@ class Bridge:
         answer = await self._answer_off_loop(
             regimes.answer, captured, request.data, self._poller_service.provider
         )
-        self._publish_reply(request, Topic.PROBE, answer, Src.SNAP)
+        self._reply(request.asker, Topic.PROBE, Kind.SNAPSHOT, answer, src=Src.SNAP)
 
     async def _answer_off_loop(self, build, *inputs):
         """Build one answer on a worker and return it only if its run is still current.
@@ -479,19 +494,6 @@ class Bridge:
         if self.session.state.machine.run_id != run:
             raise QueryCancelled("the run changed while the answer was built")
         return answer
-
-    def _publish_reply(
-        self, request: Request, topic: Topic | str, data: dict, src: Src | str
-    ) -> None:
-        if not self._is_live(request):
-            return
-        self.store.publish(
-            topic,
-            Kind.SNAPSHOT,
-            data,
-            src=src,
-            reply_to=request.request_id,
-        )
 
     @staticmethod
     def _word(value) -> int:
@@ -520,9 +522,9 @@ class Bridge:
         if writer is None:
             raise Refused("this run has published no command ring")
         index = writer.issue(commands.OPS[name], a, b)
-        self.spawn(self._await_taken(writer, index, self.session.state.machine.run_id, request.request_id))
+        self.spawn(self._await_taken(writer, index, self.session.state.machine.run_id, request.asker))
 
-    async def _await_taken(self, writer: commands.Writer, index: int, run: int, reply_to: str) -> None:
+    async def _await_taken(self, writer: commands.Writer, index: int, run: int, asker: Asker) -> None:
         """Say so when EL2 leaves a command in the ring. Time at rest does not count: nothing drains then."""
         waited = 0.0
         while waited < COMMAND_PATIENCE_SECONDS:
@@ -534,10 +536,10 @@ class Bridge:
                 return
             if state.machine.rest is None:
                 waited += COMMAND_POLL_SECONDS
-        self._reject(f"cmd: EL2 took nothing for {COMMAND_PATIENCE_SECONDS} s", reply_to)
+        self._reject(asker, f"cmd: EL2 took nothing for {COMMAND_PATIENCE_SECONDS} s")
 
     async def _answer_cursor(self, request: Request) -> None:
-        """Seek a replay to `ts`: republish each topic's reading as of then, then a `cursor` frame."""
+        """Seek a replay to `ts`: each topic's reading as of then, then a `cursor` frame."""
         try:
             ts = int(request.data.get("ts"))
         except (TypeError, ValueError):
@@ -548,28 +550,14 @@ class Bridge:
         # apply: a seek-specific payload would teach the client a second
         # way to take a value.
         for frame in state.values():
-            self.store.publish(
-                frame["topic"],
-                Kind.SNAPSHOT,
-                frame["data"],
-                src=frame["src"],
-                ts=frame["ts"],
-                reply_to=request.request_id,
-            )
+            self._reply(
+                request.asker, frame["topic"], Kind.SNAPSHOT, frame["data"], src=frame["src"], ts=frame["ts"])
         # Both clocks: the client cuts its console by the wire's and
         # draws its strip by the machine's. Topics with no reading yet at
         # this moment are named, because silence about them would leave
         # their later value on screen.
-        self.store.publish(
-            Topic.CURSOR,
-            Kind.SNAPSHOT,
-            {
-                "ts": ts,
-                "wire": wire,
-                "unread": [topic for topic in self._replay.topics if topic not in state],
-            },
-            reply_to=request.request_id,
-        )
+        unread = [topic for topic in self._replay.topics if topic not in state]
+        self._reply(request.asker, Topic.CURSOR, Kind.SNAPSHOT, {"ts": ts, "wire": wire, "unread": unread})
 
     async def _answer_window(self, request: Request) -> None:
         """Answer a history window: its records up to `limit`, else their density in `buckets` columns.
@@ -597,7 +585,7 @@ class Bridge:
             limit,
             wanted,
         )
-        self._publish_reply(request, Topic.TRACE, answer, Src.TRACE)
+        self._reply(request.asker, Topic.TRACE, Kind.SNAPSHOT, answer, src=Src.TRACE)
 
     async def _answer_records(self, request: Request) -> None:
         """Answer a stretch as decoded records, oldest first; only their count when more than `limit`."""
@@ -607,7 +595,7 @@ class Bridge:
         answer = await self._answer_off_loop(
             _records_payload, self._history.slice(first, last), first, last, limit, timers
         )
-        self._publish_reply(request, Topic.RECORDS, answer, Src.TRACE)
+        self._reply(request.asker, Topic.RECORDS, Kind.SNAPSHOT, answer, src=Src.TRACE)
 
     async def _flush_loop(self) -> None:
         while True:
@@ -616,13 +604,18 @@ class Bridge:
                 # Ahead of the connection check: recording with nobody
                 # watching is the ordinary case.
                 self._recorder.flush()
-            frames = self.store.drain()
-            if frames and self._pages:  # a page that joins is given what is kept, not what went by before it
-                self._deliver(encode(frames))
+            self._deliver()
 
-    def _deliver(self, payload: str) -> None:
-        """Queue one message for every page, waiting for none: one that has stopped reading is cut off."""
+    def _deliver(self) -> None:
+        """Queue for every page what was said since the last flush, waiting for none: one that has stopped reading is
+        cut off. A page that joins is given what is kept, not what went by before it."""
+        frames = self.store.drain()
+        broadcast = encode(frames) if frames and self._pages else None
         for connection, page in tuple(self._pages.items()):
+            payload = encode(interleaved(frames, page.answers)) if page.answers else broadcast
+            page.answers.clear()
+            if payload is None:
+                continue
             try:
                 page.outbox.put_nowait(payload)
             except asyncio.QueueFull:

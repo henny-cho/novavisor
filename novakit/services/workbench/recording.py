@@ -1,7 +1,7 @@
 """Writing a run to disk, and reading it back.
 
-The recorder tees `StateStore.publish` ahead of the frame window, so the file holds everything the
-wire carried. One directory per run, numbered in recording order:
+The recorder tees `StateStore.publish` ahead of the frame window, so the file holds everything that was
+broadcast, and no page's own answers. One directory per run, numbered in recording order:
 
     DIR/
       run-1/
@@ -31,7 +31,7 @@ from .state import RECORDED
 
 # Bumped whenever a recorded shape changes; load() refuses any other version
 # rather than misdraw an old file.
-VERSION = 14
+VERSION = 15
 META = "meta.json"
 WIRE = "wire.jsonl"
 RECORDS = "trace.bin"
@@ -229,14 +229,9 @@ class Checkpoint:
     topics: dict[str, dict]  # topic -> the frame's data, as last seen
 
 
-def is_answer(frame: dict) -> bool:
-    """Whether a frame answered one page's request: it says what that page asked for, not what the run did."""
-    return "reply_to" in frame
-
-
 def _readings(frame: dict) -> bool:
     """Whether a frame carries a topic's reading, which what a bridge says of itself is not."""
-    return frame["kind"] == "snapshot" and frame["topic"] not in OWN and not is_answer(frame)
+    return frame["kind"] == "snapshot" and frame["topic"] not in OWN
 
 
 def _topics_of(frames: list[dict]) -> tuple[str, ...]:

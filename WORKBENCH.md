@@ -606,16 +606,21 @@ Every frame is one envelope; a WebSocket message is a **batch** (JSON array)
 flushed every 50 ms:
 
 ```json
-{"v": 10, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
+{"v": 11, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
  "ts": 3417000000, "src": "S", "data": {"values": [...]}}
 ```
 
-- `seq` is monotonic per bridge; clients drop duplicates (a frame may be seen
-  twice across connect replay and the next flush). A frame made for one socket
-  carries `as_of` in its place: the newest broadcast it already accounts for,
-  from where that client goes on counting. Once the batch it opens is applied,
-  a broadcast up to `as_of` still in flight is dropped: it is older than what
-  the batch said.
+- A frame is a broadcast, an opening or an answer, and carries one of `seq`,
+  `as_of` and `reply_to` accordingly.
+- `seq` numbers what every page is sent, and is monotonic per bridge; clients
+  drop duplicates (a frame may be seen twice across connect replay and the next
+  flush). The opening frame is made for one socket: its `as_of` is the newest
+  broadcast it already accounts for, from where that client goes on counting.
+  Once the batch it opens is applied, a broadcast up to `as_of` still in flight
+  is dropped: it is older than what the batch said.
+- An answer goes only to the page that asked, in the next batch, at the place
+  among the broadcast where it was ready. It takes no number, and no other page,
+  late joiner or recording has it.
 - `ts` is session-monotonic nanoseconds, anchored at bridge start.
 - Each page has a queue of its own and nothing waits for one that has stopped
   reading: after a second of messages it has not taken, it is disconnected, and
@@ -624,9 +629,9 @@ flushed every 50 ms:
   what this machine has said, in the order it said it: every topic's newest
   snapshot, and the events of each stream up to that stream's own limit
   (`LOGS` in `protocol.py`), so a busy stream never empties a quiet one. A new
-  machine, a verify run included, starts from nothing. An answer to one page's
-  request is not kept. The connect topo also carries `bridge` (a per-bridge
-  token — a change means the bridge restarted) and `session`, the state below.
+  machine, a verify run included, starts from nothing. The connect topo also
+  carries `bridge` (a per-bridge token — a change means the bridge restarted)
+  and `session`, the state below.
 - **What is true now** is the `session` snapshot, published whole each time any
   of it changes, so a page that watched and one that just joined hold the same:
 
@@ -669,10 +674,10 @@ flushed every 50 ms:
   too: the kind tells the two apart, and a second topic for asking would say
   the same word twice.
 - Every uplink carries a `request_id`, and the frame answering it reflects it
-  as `reply_to`, so readers sharing one broadcast never consume one another's
-  answers. A topic with no handler, or one asking for what the state's `can`
-  does not list, is refused by name in an `uplink-rejected` life event rather
-  than ignored. So is a `cmd` that EL2 leaves in the ring.
+  as `reply_to`. It need only differ from the page's own other requests. A
+  topic with no handler, or one asking for what the state's `can` does not
+  list, is refused by name in an `uplink-rejected` life event rather than
+  ignored. So is a `cmd` that EL2 leaves in the ring.
 
 ### The observation manifest (S layer)
 
@@ -871,7 +876,7 @@ moved count and topic routing are generic.
 | `tests/workbench/completeness_test.py` | whether a run's totals are all of it, and the seal that says so |
 | `tests/workbench/halt_test.py` | `GdbClient` against a scripted fake stub (target.xml regnum sequencing) |
 | `tests/workbench/session_test.py` | session lifecycle, surfaces attachment, verify streaming, uplink rejection paths |
-| `tests/workbench/recording_test.py` | a recording holds what the wire held — same envelopes, same order, same records |
+| `tests/workbench/recording_test.py` | a recording holds what was broadcast — same envelopes, same order, same records |
 | `tests/automation/contract_test.py` | public CLI leaves (`workbench serve`, `inspect symbols`, …), `attach_workbench` leaves the board model frozen |
 | `tests/automation/platform_test.py` | the package's own layering — which module may import what, and the facts that have a single owner |
 | `web/test/*.test.mjs` | what a UI module *does*, against a small DOM: the launch button's two meanings, drawers projected from the manifest, a cell that refuses to lose its provenance, the cursor's walk over the strip, reconnect; and what the shipped page does as a whole, down to a snapshot being drawn without one layout read |
