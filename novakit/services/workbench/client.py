@@ -1,6 +1,6 @@
-"""Client end of the bridge socket: asks a running bridge for the history it holds.
+"""A running machine from a terminal: its trace, and one command into its ring.
 
-Never reads the rings itself, so a terminal and the browser cannot disagree about one run.
+The trace is a bridge's where one runs, so a terminal and the browser cannot disagree about one run.
 """
 
 from __future__ import annotations
@@ -11,7 +11,8 @@ import sys
 import time
 from collections.abc import Iterator
 
-from . import trace
+from .. import cmake, steps, surfaces
+from . import commands, hardware, trace
 from .protocol import MAX_BUCKETS, PROTOCOL_VERSION, REFUSALS
 
 # Rounds of narrowing before giving up. The ratio below converges in one
@@ -20,7 +21,58 @@ from .protocol import MAX_BUCKETS, PROTOCOL_VERSION, REFUSALS
 _NARROW_TRIES = 6
 
 
-def tail(port: int, seconds: float, limit: int, forever: bool) -> int:
+def show(limit: int, follow: bool, since: float) -> int:
+    """Print the newest trace records, a bridge's where one runs and the rings' own where none does.
+
+    Returns the exit status.
+    """
+    bridge = surfaces.bridged()
+    if bridge is not None:
+        return _tail(int(bridge.port_path.read_text()), since, limit, follow)
+    run = surfaces.machine()
+    if run is None:
+        _say("trace", "no workbench session is running (nova workbench serve ...)")
+        return 1
+    if follow:  # the rings have no history to seek in and no notification to wait on
+        _say("trace", "--follow needs a running bridge; showing the rings once")
+    board = hardware.platform()
+    return trace.report(
+        run.shm_path,
+        board["NOVA_BOARD_PHYS_RAM_BASE"],
+        board["NOVA_BOARD_TRACE_PA"],
+        board["NOVA_BOARD_TRACE_SIZE"],
+        limit,
+    )
+
+
+def issue(op: str, wait: float) -> int:
+    """Put one command into a running machine's ring and print its verdict, whose own code is the exit status.
+
+    A bridge holds the ring's one write cursor, so none may be running.
+    """
+    if surfaces.bridged() is not None:
+        _say("command", "a bridge is running and holds the ring's write cursor; "
+                        "drive it from the workbench UI instead")
+        return 1
+    run = surfaces.machine()
+    if run is None:
+        _say("command", "no machine is running (nova demo run ...)")
+        return 1
+    machine = steps.Machine(cmake.default_image(), run.shm_path)
+    try:
+        answer, said = steps.carry_out(machine, op, wait, time.sleep)
+    finally:
+        machine.close()
+    code = commands.RESULTS.get(answer, 1)
+    print(f"[command] {said}", file=sys.stderr if code else sys.stdout)
+    return code
+
+
+def _say(scope: str, message: str) -> None:
+    print(f"[workbench] {scope}: {message}", file=sys.stderr)
+
+
+def _tail(port: int, seconds: float, limit: int, forever: bool) -> int:
     """Print the newest `seconds` of a running bridge's trace history, following it when `forever`.
 
     A window that stays too dense to list is reported rather than printed as nothing. Returns the exit status.
@@ -28,7 +80,7 @@ def tail(port: int, seconds: float, limit: int, forever: bool) -> int:
     try:
         from websockets.sync.client import connect  # noqa: TID251
     except ImportError:
-        print("[workbench] trace: the pinned websockets package is missing", file=sys.stderr)
+        _say("trace", "the pinned websockets package is missing")
         return 1
 
     newest = 0  # the last timestamp printed, so following never repeats one
@@ -38,7 +90,7 @@ def tail(port: int, seconds: float, limit: int, forever: bool) -> int:
         # Never reaching the bridge is a failure; losing it partway
         # through a follow is how a follow ends. One `except` around
         # both would have called the first of those a success.
-        print(f"[workbench] trace: no bridge on port {port}: {error}", file=sys.stderr)
+        _say("trace", f"no bridge on port {port}: {error}")
         return 1
     try:
         with socket:
@@ -46,7 +98,7 @@ def tail(port: int, seconds: float, limit: int, forever: bool) -> int:
             while True:
                 span, freq, ceiling = _ask(socket)
                 if span is None:
-                    print("[workbench] trace: nothing recorded yet", file=sys.stderr)
+                    _say("trace", "nothing recorded yet")
                     return 1
                 # From where the last line left off, or a stretch back.
                 back = int(seconds * freq) if freq else span["to"] - span["from"]
@@ -61,7 +113,7 @@ def tail(port: int, seconds: float, limit: int, forever: bool) -> int:
     except (KeyboardInterrupt, ConnectionError, OSError):
         return 0
     except Exception as error:  # a bridge that went away mid-question
-        print(f"[workbench] trace: {error}", file=sys.stderr)
+        _say("trace", str(error))
         return 1
 
 
@@ -117,10 +169,7 @@ def _narrow(
             return records[-limit:] if limit else records
         # From the newest end: a terminal reads the end of a run.
         first = max(first, last - max(1, (last - first) * ceiling // dense))
-    print(
-        "[workbench] that stretch stays too dense to list; narrow it with --since",
-        file=sys.stderr,
-    )
+    _say("trace", "that stretch stays too dense to list; narrow it with --since")
     return []
 
 

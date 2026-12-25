@@ -514,7 +514,7 @@ Bridge modules (`novakit/services/workbench/`):
 | `translation.py` | descriptor encodings, and the walk over them |
 | `commands.py` | what the host may ask a running machine for, and how it asks |
 | `recording.py` | writing a run down as the wire carried it, and reading it back |
-| `client.py` | the other end of the wire: a terminal asking a running bridge for what it holds |
+| `client.py` | a running machine from a terminal: its trace, asked of the bridge where one runs, and one command into its ring |
 
 Reading the ELF is not one of them: symbol addresses and DWARF layouts are a
 build input, read by `novakit/image/elfsym.py`. Nor is what verification and CI

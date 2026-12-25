@@ -2,22 +2,17 @@
 
 from __future__ import annotations
 
-import sys
-import time
 from pathlib import Path
 from typing import Annotated
 
 import typer  # noqa: TID251 — typer stops at this layer
 
-from ..services import cmake, manifest, steps, surfaces, webcheck
+from ..services import manifest, webcheck
 from ..services.workbench import (
     client,
-    commands,
-    hardware,
     history,
     server,
     session,
-    trace,
 )
 
 app = typer.Typer(
@@ -186,30 +181,7 @@ def show_trace(limit: Limit = 40, follow: Follow = False, since: Since = 5.0) ->
     makes this work with no browser and no image at all: the region
     describes its own geometry.
     """
-    bridge = surfaces.bridged()
-    if bridge is not None:
-        code = client.tail(int(bridge.port_path.read_text()), since, limit, follow)
-        if code:
-            raise typer.Exit(code)
-        return
-    run = surfaces.machine()
-    if run is None:
-        raise typer.Exit(
-            code=_no_session("no workbench session is running (nova workbench serve ...)")
-        )
-    if follow:
-        # Said rather than silently ignored: the rings have no history
-        # to seek in and no notification to wait on, so these options
-        # describe something this path cannot do.
-        _no_session("--follow needs a running bridge; showing the rings once")
-    board = hardware.platform()
-    code = trace.report(
-        run.shm_path,
-        board["NOVA_BOARD_PHYS_RAM_BASE"],
-        board["NOVA_BOARD_TRACE_PA"],
-        board["NOVA_BOARD_TRACE_SIZE"],
-        limit,
-    )
+    code = client.show(limit, follow, since)
     if code:
         raise typer.Exit(code)
 
@@ -245,29 +217,6 @@ def issue_command(op: Op, wait: Wait = 10.0) -> None:
     a bridge holds it for the UI; a second writer would not queue behind
     it, it would race it.
     """
-    if surfaces.bridged() is not None:
-        raise typer.Exit(code=_no_session(
-            "a bridge is running and holds the ring's write cursor; "
-            "drive it from the workbench UI instead", scope="command"))
-    run = surfaces.machine()
-    if run is None:
-        raise typer.Exit(code=_no_session(
-            "no machine is running (nova demo run ...)", scope="command"))
-
-    machine = steps.Machine(cmake.default_image(), run.shm_path)
-    try:
-        answer, said = steps.carry_out(machine, op, wait, time.sleep)
-    finally:
-        machine.close()
-    # The exit status is the machine's own result code, so a script
-    # reading it and a person reading the line are told the same thing
-    # and no second numbering has to be kept in step with the header.
-    code = commands.RESULTS.get(answer, 1)
-    print(f"[command] {said}", file=sys.stderr if code else sys.stdout)
+    code = client.issue(op, wait)
     if code:
         raise typer.Exit(code)
-
-
-def _no_session(message: str, *, scope: str = "trace") -> int:
-    print(f"[workbench] {scope}: {message}", file=sys.stderr)
-    return 1
