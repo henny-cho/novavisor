@@ -11,11 +11,13 @@ import json
 import sys
 from pathlib import Path
 
-from ..core import board, config, cpu_profiles, proc
+from ..core import board, config, cpu_profiles
 from ..image import observe
 from ..image.payload import make_record
 from . import cmake, expect
 from . import manifest as manifests
+
+GUESTS = "the demo guests"  # what a failed build of them is called
 
 
 def build_demos() -> Path:
@@ -24,7 +26,8 @@ def build_demos() -> Path:
     with cmake.sole_builder():
         if not (demo_build / "build.ninja").exists():
             demo_build.mkdir(parents=True, exist_ok=True)
-            proc.run(
+            cmake.step(
+                GUESTS,
                 [
                     "cmake",
                     "-S",
@@ -38,9 +41,9 @@ def build_demos() -> Path:
                     "-DCMAKE_SYSTEM_NAME=Generic",
                     "-DCMAKE_SYSTEM_PROCESSOR=aarch64",
                     "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY",
-                ]
+                ],
             )
-        proc.run(["cmake", "--build", str(demo_build)])
+        cmake.step(GUESTS, ["cmake", "--build", str(demo_build)])
     return demo_build
 
 

@@ -216,7 +216,7 @@ class AnswerTest(Walkable, unittest.TestCase):
         topology = self.topology()
         with self.assertRaises(ValueError) as caught:
             regimes.answer(topology, {"regime": "vm0.v0.el1.low"})
-        self.assertIn("no publisher", str(caught.exception))
+        self.assertIn("nothing publishes it here", str(caught.exception))
 
     def test_a_torn_bank_is_waited_out_rather_than_refused(self):
         """A tear is a moment: the publisher opens its window on every

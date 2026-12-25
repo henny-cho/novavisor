@@ -39,6 +39,7 @@ from .protocol import (
     Topic,
     decode_bytes,
     encode,
+    is_loopback,
     may_connect,
     names,
     number,
@@ -694,6 +695,8 @@ async def _serve_forever(
         async with _live(surfaces, recorder, trace_history) as bridge:
             await bridge.open(host, port)
             print(f"[workbench] serving http://{host}:{bridge.port}/ (WebSocket on {WS_PATH})")
+            if not is_loopback(host):
+                print("[workbench] anyone who can reach this address can drive the machine", file=sys.stderr)
             if target is not None:
                 bridge.spawn(bridge.session.select(target))
             await asyncio.Future()

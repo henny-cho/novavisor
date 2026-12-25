@@ -42,6 +42,10 @@ Demo = Annotated[
     ),
 ]
 Host = Annotated[str, typer.Option(help="Bind address for the UI and WebSocket.")]
+DrivenHost = Annotated[
+    str,
+    typer.Option(help="Bind address for the UI and WebSocket. Whoever can reach it can drive the machine."),
+]
 Port = Annotated[
     int,
     typer.Option(min=1, max=65535, help="TCP port serving both HTTP and WebSocket."),
@@ -85,7 +89,7 @@ Record = Annotated[
 @app.command()
 def serve(
     demo: Demo = None,
-    host: Host = "127.0.0.1",
+    host: DrivenHost = "127.0.0.1",
     port: Port = 8787,
     variant: Variant = None,
     verify: Verify = False,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import itertools
 import os
 import shutil
 import subprocess
@@ -15,7 +16,7 @@ from typer.testing import CliRunner
 
 from novakit import cli
 from novakit.core import config, proc
-from novakit.services import ci, cmake, manifest, report
+from novakit.services import artifacts, ci, cmake, gates, manifest, report
 from tests import REPO
 
 RUNNER = CliRunner()
@@ -72,7 +73,7 @@ class BuildTests(unittest.TestCase):
                 mock.patch.object(cmake, "PRESETS", presets),
                 mock.patch.object(config, "BUILD_ROOT", root / "build"),
                 mock.patch.object(cmake, "configure") as configure,
-                mock.patch.object(proc, "run"),
+                mock.patch.object(proc, "call", return_value=0),
             ):
                 cmake.build(spec)
                 cmake.build(spec)
@@ -80,6 +81,25 @@ class BuildTests(unittest.TestCase):
                 presets.write_text('{"version": 3}')
                 cmake.build(spec)
             self.assertEqual(configure.call_args_list, [mock.call("p", fresh=True)] * 2)
+
+    def test_a_failed_build_is_one_line_that_names_what_failed(self):
+        """The compiler has said the rest, and whoever reads the page has only this line."""
+        with tempfile.TemporaryDirectory() as directory:
+            builds = {
+                "aarch64-debug": lambda: cmake.build(cmake.BuildSpec.of()),
+                gates.HOST_PRESET: gates.test,
+                "the demo guests": artifacts.build_demos,
+            }
+            for (what, build), passed in itertools.product(builds.items(), ([], [0])):  # to configure, then to build
+                with (
+                    self.subTest(what=what, passed=len(passed)),
+                    mock.patch.object(config, "BUILD_ROOT", Path(directory)),
+                    mock.patch.object(config, "DEMO_BUILD_DIR", Path(directory)),
+                    mock.patch.object(proc, "call", side_effect=[*passed, 1]) as call,
+                    self.assertRaisesRegex(SystemExit, f"^nova: {what} did not build; "),
+                ):
+                    build()
+                self.assertEqual("--build" in call.call_args.args[0], bool(passed))
 
 
 class ProcessTests(unittest.TestCase):

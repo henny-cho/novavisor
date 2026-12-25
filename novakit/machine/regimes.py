@@ -333,13 +333,13 @@ class _Walks:
     def _look(self) -> Reading:
         """Return this request's look at the published EL1 banks, held until `again()`.
 
-        Raises `Refused` in a replay, which has no publisher to ask.
+        Raises `Refused` where no machine publishes them, which is so in a replay and before a run is read.
         """
         if self._held is None:
             if self._live is None:
                 raise Refused(
                     "a guest's Stage 1 is rooted in a bank read as it is asked, "
-                    "and a replay has no publisher to ask"
+                    "and nothing publishes it here"
                 )
             self._held = settled(self._live, _BANKS)
         return self._held

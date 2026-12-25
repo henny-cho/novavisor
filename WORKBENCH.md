@@ -101,8 +101,8 @@ client — the bridge and QEMU keep running for the next connection.
   for any of this to reach, so the whole group — picker, variant, `검증`,
   `실행` and `일시정지` — is disabled. The phase badge tracks the session lifecycle
   (`building → running → verifying → exited/failed`); the connection badge
-  tracks the WebSocket; the loss counter appears only if the bridge had to
-  drop frames; the clock is the bridge's session clock.
+  tracks the WebSocket; the loss counter appears once a frame or a trace record
+  was missed; the clock is the bridge's session clock.
 - **System map** — the machine as layers, guests on top and memory at the
   bottom. A core names the vCPU that holds it and what that vCPU does: one
   that waits keeps its core until another is ready for it. The lamp is lit while
@@ -343,8 +343,10 @@ reached, which is normal running, and is published as `span.full`.
 Reporting the second as the first would leave the one actionable number
 permanently non-zero on any session past a few minutes.
 
-The note under the strip carries both, beside what the ring depth buys on
-this host: `링 0.3초 @ 12k/s · 최악 정체 664ms (1/5) · 자기 CPU 99%`. That
+What was dropped is counted in the header's `유실` badge. The note under the
+strip says `지평선 도달` once the history has wrapped, and what the ring depth
+buys on this host:
+`링 0.3초 @ 12k/s · 최악 정체 664ms (1/5) · 자기 CPU 99%`. That
 last word says whose the worst stall was — the bridge's own CPU, its
 garbage collector, or `미실행`, time the process was not running at all —
 with the three terms in ms in the tooltip, because a 664 ms stall that is
@@ -473,7 +475,7 @@ the same reader the poller uses.
 | Symptom | Meaning |
 |---|---|
 | Panels show `실측 대기 중` | No session is running yet, or the S provider could not attach. Watch the event log for `snapshot-unavailable` (symbol resolution failed — rebuild the image) |
-| `유실 N` badge | The frame window overflowed (oldest console frames are dropped first); click to reset the counter |
+| `유실 N` badge | The frame window overflowed (oldest console frames are dropped first), or a trace ring lapped before the bridge drained it; click to reset the counter |
 | Pause rejected (`halt: session is …`) | The pause path needs a RUNNING interactive session with observation surfaces; it is unavailable while building, verifying, or idle |
 | Port already in use | Another bridge is running; pick `--port` or stop it |
 

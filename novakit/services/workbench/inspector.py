@@ -159,6 +159,7 @@ class HaltController:
         except NotYet:
             pass  # stopped at launch, ahead of the memory this reads
         except Exception as error:
+            self._require(inspector)  # a machine that has gone takes its memory with it, and nothing failed
             self._unavailable(error)
         self._require(inspector)
         at = self.stop_floor(poller)
@@ -173,6 +174,7 @@ class HaltController:
         try:
             values = await asyncio.get_running_loop().run_in_executor(None, poller.sweep)
         except Exception as error:
+            self._require(inspector)
             self._unavailable(error)
             return
         self._require(inspector)

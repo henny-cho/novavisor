@@ -193,7 +193,7 @@ def encode(frames: Iterable[dict]) -> str:
     return json.dumps(list(frames), separators=(",", ":"), ensure_ascii=False)
 
 
-def _is_loopback(name: str | None) -> bool:
+def is_loopback(name: str | None) -> bool:
     try:
         return name == "localhost" or ipaddress.ip_address(name).is_loopback
     except ValueError:
@@ -212,7 +212,7 @@ def may_connect(origin: str | None, host: str | None, bound: str) -> bool:
         page = urlsplit(origin)
     except ValueError:
         return False
-    return page.netloc == host and (not _is_loopback(bound) or _is_loopback(page.hostname))
+    return page.netloc == host and (not is_loopback(bound) or is_loopback(page.hostname))
 
 
 @dataclass(frozen=True)

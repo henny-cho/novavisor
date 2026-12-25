@@ -38,7 +38,7 @@ from novakit.machine.observations import Obs
 from novakit.machine.regions import NotYet, Refused
 from novakit.services import expect, manifest, spawn, surfaces
 from novakit.services.surfaces import Surfaces
-from novakit.services.workbench import recording, server
+from novakit.services.workbench import inspector, recording, server
 from novakit.services.workbench import session as session_module
 from novakit.services.workbench.protocol import (
     MAX_BUCKETS,
@@ -1811,6 +1811,28 @@ class SignalTeardownTest(unittest.IsolatedAsyncioTestCase):
             signal.signal(signal.SIGINT, before)
 
 
+class ListeningTest(unittest.IsolatedAsyncioTestCase):
+    async def test_a_bridge_others_can_reach_says_so(self):
+        """The address is only named: nothing is opened on it."""
+        self.enterContext(run_dirs.under(Path(self.enterContext(tempfile.TemporaryDirectory()))))
+        for host, warned in (("127.0.0.1", False), ("localhost", False), ("0.0.0.0", True), ("", True)):
+            with (
+                self.subTest(host=host),
+                mock.patch.object(Bridge, "open", new=mock.AsyncMock()) as opened,
+                mock.patch.object(Bridge, "port", 8790),
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()) as err,
+            ):
+                serving = asyncio.create_task(
+                    server._serve_forever(host=host, port=8790, target=None, trace_history=64, record=None)
+                )
+                await asyncio.wait({serving}, timeout=0.1)
+                serving.cancel()
+                await asyncio.wait({serving})
+                opened.assert_awaited_once_with(host, 8790)
+                self.assertEqual("anyone who can reach this address" in err.getvalue(), warned)
+
+
 class StopFloorTest(unittest.IsolatedAsyncioTestCase):
     """A sweep reads raw addresses the firmware never stamped. The stop's
     instant is unreadable too, so every reading of a stop carries the
@@ -1854,6 +1876,32 @@ class StopFloorTest(unittest.IsolatedAsyncioTestCase):
         service._ensure_poller = mock.AsyncMock(side_effect=NotYet("no RAM file"))
         await service.sweep_to_panels(held)
         self.assertEqual([frame["topic"] for frame in bridge.store.drain()], ["session", "sysreg"])
+
+    async def test_a_read_that_failed_with_its_machine_gone_is_no_failure(self):
+        """A teardown took the memory away under it; with the machine still there the same fault is said."""
+        def attached(fault):
+            return {"side_effect": fault}
+
+        def swept(fault):
+            return {"return_value": mock.Mock(**{"newest_stamp.return_value": None, "sweep.side_effect": fault})}
+
+        for poller in (attached, swept):
+            for gone in (False, True):
+                with self.subTest(poller=poller.__name__, gone=gone):
+                    bridge = support.bridge()
+                    held = Held()
+                    service = holding(bridge, held)
+                    service._newest_ts = lambda: None
+
+                    def fault(*_args, service=service, gone=gone):
+                        if gone:
+                            service.inspector = None
+                        raise RuntimeError("torn")
+
+                    service._ensure_poller = mock.AsyncMock(**poller(fault))
+                    with self.assertRaises(inspector.Released) if gone else contextlib.nullcontext():
+                        await service.sweep_to_panels(held)
+                    self.assertEqual("torn" in str(bridge.store.drain()), not gone)
 
     async def test_no_clock_means_no_stamp_rather_than_zero(self):
         snapshots = await self.stop(None, None)

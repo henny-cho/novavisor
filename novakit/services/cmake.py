@@ -7,7 +7,7 @@ import fcntl
 import os
 import shutil
 import sys
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,13 +23,19 @@ def selected_preset(*, release: bool = False, preset: str | None = None) -> str:
     return "aarch64-release" if release else "aarch64-debug"
 
 
+def step(what: str, argv: Sequence[str]) -> None:
+    """Run one step of building `what`. A failure ends here in one line, the tool having said the rest itself."""
+    if proc.call(argv) != 0:
+        raise SystemExit(f"nova: {what} did not build; the terminal that started this holds what the compiler said")
+
+
 def configure(preset: str, *, fresh: bool = False) -> None:
     """Configure a preset, naming this interpreter as the one its generators run under.
 
     `fresh` drops the old cache, so a variable the preset no longer sets does not survive in it.
     """
     command = ["cmake", "--preset", preset, f"-DNOVA_PYTHON={sys.executable}"]
-    proc.run([*command, "--fresh"] if fresh else command)
+    step(preset, [*command, "--fresh"] if fresh else command)
 
 
 def _require(path: Path, what: str) -> Path:
@@ -76,7 +82,6 @@ class BuildSpec:
 
 def preset_dir(preset: str) -> Path:
     return config.BUILD_ROOT / preset
-
 
 
 def default_image() -> Path:
@@ -153,7 +158,7 @@ def _build(spec: BuildSpec) -> Path:
     if not (output / "build.ninja").is_file() or _differs(PRESETS, configured_with):
         configure(spec.preset, fresh=True)
         sync_active(PRESETS, configured_with)
-    proc.run(["cmake", "--build", "--preset", spec.preset])
+    step(spec.preset, ["cmake", "--build", "--preset", spec.preset])
     return output / "novavisor.elf"
 
 

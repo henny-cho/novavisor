@@ -68,7 +68,7 @@ class BridgeProbeTest(Walkable, unittest.IsolatedAsyncioTestCase):
         """A recording holds the tables EL2 built. It does not hold the
         register a guest's own walk starts from, because that moves."""
         bridge = self.bridge(None, self.topology())
-        self.assertIn("no publisher", await self.refused(bridge, regime="vm0.v0.el1.low"))
+        self.assertIn("nothing publishes it here", await self.refused(bridge, regime="vm0.v0.el1.low"))
 
     async def test_a_half_the_guest_turned_off_is_refused_by_name(self):
         bridge = self.bridge(self.live(), self.topology(high=True))

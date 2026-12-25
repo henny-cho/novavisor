@@ -89,7 +89,7 @@ def test() -> int:
     preset = HOST_PRESET
     with cmake.sole_builder():
         cmake.configure(preset)
-        proc.run(["cmake", "--build", "--preset", preset])
+        cmake.step(preset, ["cmake", "--build", "--preset", preset])
     proc.run(["ctest", "--preset", preset, "--output-on-failure"])
     proc.run(
         [

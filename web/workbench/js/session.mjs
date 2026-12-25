@@ -279,7 +279,7 @@ export function createSession({ views, world, readings, ask, send }) {
         events.addNotice(ts, `녹화 중단: ${data.error || "원인 미상"}`, { severity: "CRIT" });
         break;
       case "snapshot-unavailable":
-        events.addNotice(ts, `정지 스냅샷 실패: ${data.error || "원인 미상"}`, {
+        events.addNotice(ts, `스냅샷 실패: ${data.error || "원인 미상"}`, {
           severity: "CRIT",
         });
         break;

@@ -324,8 +324,8 @@ describe("address view: the probe box", () => {
   it("says why a regime could not be walked at all", () => {
     const { memory, world, note, asked } = harness();
     world([GUEST]);
-    memory.refused(asked[0], "a replay has no publisher to ask");
-    assert.equal(note.textContent, "a replay has no publisher to ask");
+    memory.refused(asked[0], "nothing publishes it here");
+    assert.equal(note.textContent, "nothing publishes it here");
   });
 
   it("asks nothing before a run has published a regime", () => {
