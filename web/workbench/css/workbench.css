@@ -297,7 +297,6 @@ b{font-weight:700}
 .c2{grid-column:span 2}.c3{grid-column:span 3}
 .c4{grid-column:span 4}.c6{grid-column:span 6}.c12{grid-column:span 12}
 /* Bands of guests' things: the colour in them is the guests'. */
-.map-layer{padding:0;border:none;background:none}
 .guest-layer{background:color-mix(in srgb,var(--ink3) 6%,transparent);border-color:var(--line)}
 .mem-layer{padding-bottom:4px;border-color:transparent;background:none}
 .wires{position:absolute;inset:0;pointer-events:none;z-index:3}
@@ -344,32 +343,6 @@ b{font-weight:700}
   .edge.lit-a,.edge.lit-b,.edge.hit-a,.edge.hit-b{animation-duration:1ms}
 }
 
-/* The residency summary: which vCPU is on which core, first, because it
-   is the one fact the rest of the board is read against. */
-.route{
-  display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:10px;min-width:0;
-  padding:7px 10px;border-radius:10px;box-shadow:var(--blk-sh)
-}
-.route-node{display:flex;flex-direction:column;gap:1px;min-width:0}
-.route-node b{font-family:var(--mono);font-size:var(--fs-body);font-weight:700;
-  color:var(--vmc);white-space:nowrap}
-.route-node.cpu{align-items:flex-end}
-.route-node.cpu b{color:var(--ink)}
-.route-node small{font-family:var(--mono);font-size:var(--fs-label);color:var(--ink3);
-  white-space:nowrap}
-.route-flow{display:flex;align-items:center;gap:6px;min-width:30px}
-.route-flow::before{content:"";height:2px;flex:1;background:var(--vmc)}
-.route-flow::after{content:"›";font-family:var(--mono);font-size:var(--fs-title);
-  font-weight:700;color:var(--vmc);line-height:1}
-.route-state{display:inline-flex;align-items:center;gap:5px;color:var(--good)}
-.route-state::before{
-  content:"";width:6px;height:6px;border-radius:50%;background:var(--good);
-  box-shadow:0 0 var(--lamp) var(--good)
-}
-.route.idle{--vmc:var(--ink3)}
-.route.idle .route-state{color:var(--ink3)}
-.route.idle .route-state::before{background:var(--ink3);box-shadow:none}
-
 /* One block shape for every layer, so a reader learns it once. */
 .blk{
   display:flex;flex-direction:column;gap:3px;min-width:0;padding:6px 9px 7px;
@@ -405,7 +378,7 @@ b{font-weight:700}
 }
 
 /* A guest's things, wherever they are listed: its colour down the side and washed over the rest. */
-.blk.vmc,.card,.route{
+.blk.vmc,.card{
   border:1px solid color-mix(in srgb,var(--vmc) 45%,var(--line));border-left:4px solid var(--vmc);
   background:linear-gradient(110deg,color-mix(in srgb,var(--vmc) calc(var(--tint) + 3%),var(--panel)),
     color-mix(in srgb,var(--vmc) 5%,var(--panel)) 75%)
@@ -418,11 +391,11 @@ b{font-weight:700}
   font-family:var(--mono);font-size:var(--fs-body)
 }
 .vcpu .vn{font-weight:700;color:var(--vmc);flex:none}
-.vcpu .dot{
-  width:7px;height:7px;border-radius:50%;background:var(--good);
-  box-shadow:0 0 var(--lamp) var(--good);flex:none
-}
-.vcpu.off .dot{background:var(--ink3);box-shadow:none}
+/* A vCPU's run state: lit while it runs, hollow while it waits, plain when it does neither. */
+.run{display:inline-flex;align-items:center;gap:6px;flex:none}
+.run::before{content:"";box-sizing:border-box;width:7px;height:7px;border-radius:50%;background:var(--ink3);flex:none}
+.run[data-run="Running"]::before{background:var(--good);box-shadow:0 0 var(--lamp) var(--good)}
+.run[data-run="Blocked"]::before{background:none;border:1.5px solid var(--ink3)}
 .vcpu .vaf{font-size:var(--fs-meta);color:var(--ink3);flex:none}
 .lrs{margin-left:auto;display:flex;align-items:center;gap:3px;flex:none}
 .lrs .ll{font-size:var(--fs-label);color:var(--ink3)}
@@ -457,6 +430,7 @@ b{font-weight:700}
   overflow:hidden
 }
 .chip .cv em{font-style:normal;color:var(--ink)}
+.holder{display:flex;flex-wrap:wrap;gap:0 10px}
 .perow{display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:var(--fs-meta);
   color:var(--ink3)}
 

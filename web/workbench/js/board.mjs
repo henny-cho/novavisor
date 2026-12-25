@@ -586,28 +586,6 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     if (onFocus) onFocus(id ? badgesAt(id) : null);
   }
 
-  function buildRoutes() {
-    const band = layer("LIVE", "RESIDENCY", "map-layer");
-    const span = cpuCount() <= 2 ? "c6" : "c4";
-    live.routes = [];
-    for (let cpu = 0; cpu < cpuCount(); cpu += 1) {
-      const route = el("div", `route ${span}`);
-      const left = el("span", "route-node");
-      const who = el("b", "", "—");
-      const state = el("small", "route-state", "idle");
-      left.append(who, state);
-      const right = el("span", "route-node cpu");
-      const core = el("b", "", `pCPU${cpu}`);
-      const detail = el("small", "", "—");
-      right.append(core, detail);
-      const flow = el("span", "route-flow");
-      flow.setAttribute("aria-hidden", "true");
-      route.append(left, flow, right);
-      band.append(route);
-      live.routes.push({ route, who, state, detail });
-    }
-  }
-
   function buildGuests() {
     const band = layer("EL1", "GUEST", "guest-layer");
     const list = world.guests();
@@ -637,8 +615,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
       const vcpus = [];
       for (const slot of world.slotsOf(guest)) {
         const row = el("div", "vcpu");
-        const dot = el("i", "dot");
-        const state = el("span", "", "—");
+        const state = el("span", "run", "—");
         const affinity = el("span", "vaf", "");
         /* How many cells is the machine's answer, not a guess: it
            arrives in vgic.capacity once EL2 has read ICH_VTR. Until
@@ -648,9 +625,9 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
         const waiting = el("span", "pending", "대기");
         waiting.title = "EL2가 ICH_VTR을 읽으면 칸 수가 정해집니다";
         lrs.append(label, waiting);
-        row.append(el("span", "vn", `s${slot}`), dot, state, affinity, lrs);
+        row.append(el("span", "vn", `s${slot}`), state, affinity, lrs);
         node.append(row);
-        vcpus.push({ slot, row, dot, state, affinity, lrs, waiting, cells: [], anchor: anchor(`vcpu${slot}`, row) });
+        vcpus.push({ slot, state, affinity, lrs, waiting, cells: [], anchor: anchor(`vcpu${slot}`, row) });
       }
       band.append(node);
       anchor(`vm${guest.slot}`, node);
@@ -694,14 +671,15 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     for (let cpu = 0; cpu < cpuCount(); cpu += 1) {
       const node = el("div", `blk ${span}`);
       blockHead(node, `pCPU${cpu}`, world.board().cpu || "", sampled("sched.cpu"));
-      const body = el("div", "bv");
-      const home = el("em", "", "없음");
-      const rest = document.createTextNode("");
-      body.append(document.createTextNode("거주 "), home, rest);
+      const body = el("div", "bv holder");
+      const home = el("em", "", "—");
+      const state = el("span", "run");
+      const rest = el("span");
+      body.append(home, state, rest);
       const row = el("div", "perow");
       node.append(body, row);
       band.append(node);
-      live.cores.push({ node, home, rest, row, anchor: anchor(`core${cpu}`, node) });
+      live.cores.push({ node, home, state, rest, row, anchor: anchor(`core${cpu}`, node) });
     }
   }
 
@@ -865,7 +843,6 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
       bands.append(el("div", "empty", "보드 정보를 기다리는 중입니다."));
       return;
     }
-    buildRoutes();
     buildGuests();
     buildHypervisor();
     buildCores();
@@ -931,19 +908,11 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     return us === null ? state : `${state} ${elapsed(us)}`;
   }
 
-  function renderRoutes(cpus = [], resident = [], online = [], run = []) {
-    (live.routes || []).forEach((entry, index) => {
-      const cpu = cpus[index];
-      const current = present(resident[index]) ? Number(resident[index]) : null;
-      entry.route.classList.toggle("idle", current === null);
-      wear(entry.route, current === null ? null : world.vmOfSlot(current));
-      put(entry.who, current === null ? "—" : world.slotName(current));
-      /* A core holding no vCPU waits in its idle loop; nothing else empties it. A vCPU keeps its core while it
-         waits, so holding one is not running it. */
-      put(entry.state, current !== null ? runState(run[current]) : online[index] === false ? "offline" : "idle — 대기 중");
-      const fp = cpu && present(cpu.fp) ? `FP s${cpu.fp}` : "FP —";
-      put(entry.detail, `${fp}${cpu?.fp_trap ? " · trap" : ""}`);
-    });
+  /* In words, and as the lamp the stylesheet lights for that word. */
+  function showRun(node, vcpu) {
+    put(node, runState(vcpu));
+    const state = vcpu?.state ?? "";
+    if (node.dataset.run !== state) node.dataset.run = state;
   }
 
   function renderGuestMeta(generation = []) {
@@ -964,10 +933,9 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     for (const entry of live.guests || []) {
       for (const vcpu of entry.vcpus) {
         const cpu = where.get(vcpu.slot);
-        put(vcpu.state, runState(run[vcpu.slot]));
+        showRun(vcpu.state, run[vcpu.slot]);
         const home = affinity[vcpu.slot]; /* the core it is pinned to; core 0 is one */
         put(vcpu.affinity, cpu !== undefined ? `@pCPU${cpu}` : present(home) ? `core ${home}` : "");
-        vcpu.row.classList.toggle("off", cpu === undefined);
       }
     }
   }
@@ -1125,16 +1093,17 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     );
   }
 
-  function renderCores(cpus = [], online = []) {
+  /* Who holds each core, and what for: a vCPU that waits keeps its core until another is ready for it, so holding
+     one is not running it. Not read yet is not empty. */
+  function renderCores(cpus = [], online = [], run = [], resident = []) {
     (live.cores || []).forEach((entry, index) => {
       const cpu = cpus[index] || {};
-      const resident = [...where.entries()].find(([, at]) => at === index);
-      wear(entry.home, resident ? world.vmOfSlot(resident[0]) : null);
-      put(entry.home, resident ? world.slotName(resident[0]) : "없음");
-      put(
-        entry.rest,
-        ` · FP ${present(cpu.fp) ? `s${cpu.fp}` : "—"}`,
-      );
+      const holder = present(resident[index]) ? Number(resident[index]) : null;
+      wear(entry.home, holder === null ? null : world.vmOfSlot(holder));
+      put(entry.home, holder !== null ? world.slotName(holder) : resident[index] === null ? "비어 있음" : "—");
+      entry.state.hidden = holder === null;
+      if (holder !== null) showRun(entry.state, run[holder]);
+      put(entry.rest, `FP ${present(cpu.fp) ? `s${cpu.fp}` : "—"}${cpu.fp_trap ? " · trap" : ""}`);
       const deadline = readings.at("timer.programmed").get(index);
       put(entry.row, `${online[index] === false ? "offline" : "online"} · CNTHP ${read(deadline)}`);
       entry.row.title = deadline.title;
@@ -1156,13 +1125,12 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     }
   }
 
-  const RESIDENCY = "vgic.resident"; /* drawn as `where`: named by those two for the repaint alone */
+  const RESIDENCY = "vgic.resident"; /* the vCPU rows draw it as `where`, and name it for the repaint alone */
 
   /* Every section a snapshot can repaint, and the topics whose arrival
      dirties it, handed to its painter in the order named here. A section
      drawing something new names it; one naming more repaints for nothing. */
   const painters = {
-    routes: { render: renderRoutes, topics: ["sched.cpu", "vgic.resident", "smp.online", "sched.run"] },
     guests: { render: renderGuestMeta, topics: ["vm.generation"] },
     vcpus: { render: renderVcpus, topics: ["sched.run", "sched.affinity", RESIDENCY] },
     trap: { render: renderTrap, topics: ["ctx.syndrome"] },
@@ -1170,7 +1138,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     timer: { render: renderTimer, topics: ["timer.queue"] },
     vuart: { render: renderVuart, topics: ["dev.uart"] },
     ivc: { render: renderIvc, topics: ["ivc.page"] },
-    cores: { render: renderCores, topics: ["sched.cpu", "smp.online", "timer.programmed", RESIDENCY] },
+    cores: { render: renderCores, topics: ["sched.cpu", "smp.online", "sched.run", RESIDENCY, "timer.programmed"] },
     lrs: { render: renderLrs, topics: ["vgic.lr", "vgic.capacity", "vgic.resident"] },
     vgic: { render: renderVgic, topics: ["vgic.token", "vgic.capacity", "vgic.dist", "vgic.lr"] },
     streams: { render: renderStreams, topics: ["smmu.stream"] },
@@ -1192,7 +1160,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
   }
 
   function paint(sections) {
-    if (board.hidden || !live.routes) return;
+    if (board.hidden || !live.cores) return;
     const reading = (topic) => readings.at(topic).shown ?? undefined;
     const moved = residency(reading(RESIDENCY));
     for (const name of sections) {

@@ -82,7 +82,7 @@ class PaletteTest(unittest.TestCase):
         return {"light": base, "dark": base | dict(CUSTOM_PROPERTY.findall(dark))}
 
     def test_every_colour_reads_on_every_surface_and_on_its_own_wash(self):
-        # A guest's block, and an idle route in the faint ink, are washed in more of their colour.
+        # A guest's block is washed in more of its colour.
         style = (UI / "css" / "workbench.css").read_text()
         extra = max(int(share) for share in re.findall(r"calc\(var\(--tint\) \+ (\d+)%\)", style))
         for theme, tokens in self.themes().items():
@@ -93,7 +93,7 @@ class PaletteTest(unittest.TestCase):
             }
             tint = int(tokens["--tint"].rstrip("%"))
             for name in rgb.keys() - {*self.SURFACES, "--line"}:
-                share = (tint + extra * name.startswith(("--vm", "--ink3"))) / 100
+                share = (tint + extra * name.startswith("--vm")) / 100
                 washed = tuple(
                     share * over + (1 - share) * under
                     for over, under in zip(rgb[name], rgb["--panel"], strict=True)

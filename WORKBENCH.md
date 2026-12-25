@@ -102,6 +102,13 @@ client — the bridge and QEMU keep running for the next connection.
   (`building → running → verifying → exited/failed`); the connection badge
   tracks the WebSocket; the loss counter appears only if the bridge had to
   drop frames; the clock is the bridge's session clock.
+- **System map** — the machine as layers, guests on top and memory at the
+  bottom. A core names the vCPU that holds it and what that vCPU does: one
+  that waits keeps its core until another is ready for it. The lamp is lit while
+  a vCPU runs, hollow while it waits and plain otherwise, on the core as on the
+  vCPU's own row. Picking a
+  block dims what does not touch it and narrows the event log to it; `Escape`
+  or picking it again lets it go.
 - **Console** — one tab per VM plus the hypervisor. The input line sends UART
   bytes to the focused guest (`Enter` to send; the `Ctrl-T` button, or the key
   itself, sends `0x14` to rotate console focus between VMs). It stands down

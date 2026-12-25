@@ -88,6 +88,11 @@ describe("board vocabulary", () => {
   });
 });
 
+/* Each core's holder, and the run state it holds it in: null where the block says none. */
+const holders = (bands) => findAll(bands, "holder").map(({ children: [home, state] }) => [
+  home.textContent, state.hidden ? null : state.textContent,
+]);
+
 /* What the bridge says, in the board's words. Two cores, one guest with a vCPU for each. */
 describe("board readings", () => {
   const shown = (values) => {
@@ -103,7 +108,7 @@ describe("board readings", () => {
   it("says a core's vCPU waits while it does, though it keeps the core, and not since when before the present is known", () => {
     const states = (run) => {
       const { bands } = shown({ "vgic.resident": [0, 1], "smp.online": [true, true], "sched.run": run });
-      return findAll(bands, "route-state").map((node) => node.textContent);
+      return holders(bands).map(([, state]) => state);
     };
     assert.deepEqual(states([{ state: "Blocked", blocked_at: 1000 }, { state: "Running" }]), ["Blocked", "Running"]);
   });
@@ -116,6 +121,24 @@ describe("board readings", () => {
     const cores = walk(kit.bands).filter((node) => node.textContent.startsWith("online · CNTHP"));
     assert.deepEqual(cores.map((node) => node.textContent), ["online · CNTHP 441us 뒤", "online · CNTHP —"]);
     assert.deepEqual(cores.map((node) => node.title), ["5441틱", ""]);
+  });
+
+  it("lights a vCPU's lamp by its state alone, on its row and on the core it holds", () => {
+    const lamps = (run) => {
+      const kit = shown({ "vgic.resident": [0, null], "sched.run": run });
+      kit.says({ kind: "snapshot", topic: "timer.queue", ts: 2, src: "S", data: { ts: 5400, values: [] } });
+      kit.settles();
+      return findAll(kit.bands, "run").filter((node) => !node.hidden).map((node) => [node.textContent, node.dataset.run]);
+    };
+    assert.deepEqual(lamps([{ state: "Running" }, { state: "Ready" }]), [["Running", "Running"], ["Ready", "Ready"], ["Running", "Running"]]);
+    const waits = ["Blocked 4.4ms", "Blocked"];
+    assert.deepEqual(lamps([{ state: "Blocked", blocked_at: 1000 }, { state: "Off" }]), [waits, ["Off", "Off"], waits]);
+  });
+
+  it("says a core that holds no vCPU holds none, and nothing of a run state", () => {
+    const { bands } = shown({ "vgic.resident": [1, null], "sched.run": [{ state: "Ready" }, { state: "Running" }] });
+    assert.deepEqual(holders(bands), [["vm0.s1", "Running"], ["비어 있음", null]]);
+    assert.deepEqual(holders(shown({}).bands), [["—", null], ["—", null]], "called a core empty that nothing was read of");
   });
 
   it("lets a wait grow while nothing about it is said", () => {
@@ -132,7 +155,7 @@ describe("board readings", () => {
     /* The instants are floors: one that has only just stopped can lie ahead of them. */
     kit.says({ kind: "snapshot", topic: "sched.run", ts: 3, src: "S", data: { ts: 3_201_500, values: [{ state: "Blocked", blocked_at: 3_201_600 }] } });
     kit.settles();
-    assert.equal(findAll(kit.bands, "route-state")[0].textContent, "Blocked 0us");
+    assert.equal(holders(kit.bands)[0][1], "Blocked 0us");
   });
 
   it("names the core a vCPU is pinned to, core 0 like any other, and none for a slot without one", () => {
