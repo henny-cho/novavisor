@@ -255,10 +255,8 @@ export function createTimeline({
     return { ink: token("--ink3"), line: token("--line"), act: token("--act"), marks, font: token("--mono", "monospace") };
   }
 
-  /* Diagonal hatching, built once per colour and kept, since a band's
-     colour now changes per record. A stretch covers an interval rather
-     than a moment, and stripes say so where a solid fill would read as
-     one very wide mark. */
+  /* Diagonal hatching, built once per colour: a stretch covers an interval, and stripes say so where a solid
+     fill would read as one very wide mark. */
   const hatchFor = new Map();
   function hatch(colour, ratio) {
     const key = `${colour}@${ratio}`;
@@ -271,10 +269,11 @@ export function createTimeline({
     pen.globalAlpha = 0.55;
     pen.lineWidth = Math.max(1, ratio);
     pen.beginPath();
-    pen.moveTo(-step, step);
-    pen.lineTo(step, -step);
-    pen.moveTo(0, step * 2);
-    pen.lineTo(step * 2, 0);
+    /* The diagonal, and the two that only touch the tile's corners, where its neighbours' go on. */
+    for (const at of [0, step, 2 * step]) {
+      pen.moveTo(-step, at + step);
+      pen.lineTo(at + step, -step);
+    }
     pen.stroke();
     const pattern = context.createPattern(tile, "repeat");
     hatchFor.set(key, pattern);

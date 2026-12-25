@@ -179,6 +179,35 @@ describe("timeline bands", () => {
     }
   });
 
+  /* The fake canvas shows nothing, so a hatching that misses its own tile would pass everywhere else. */
+  it("hatches a band with a line through every row of the tile it repeats", (t) => {
+    fake(t);
+    const { timeline, shapes, asked, drains } = harness(t);
+    const lines = [];
+    let tile = null;
+    const { createElement } = document;
+    t.mock.method(document, "createElement", (name) => {
+      const node = createElement.call(document, name);
+      if (name !== "canvas") return node;
+      const pen = node.getContext("2d");
+      pen.moveTo = (...from) => lines.push({ from });
+      pen.lineTo = (...to) => (lines.at(-1).to = to);
+      node.getContext = () => pen;
+      return (tile = node);
+    });
+    shapes({ stops: [{ id: "held", code: 1, layer: "el2", span: true }] });
+    drains(1000, 3_000_000);
+    const { from, to } = asked.at(-1);
+    timeline.apply({ window: { from, to }, cols: { ts: [9000], code: [1], cpu: [0], start: [1000], end: [9000] } }, asked.at(-1));
+    for (let row = 0.5; row < tile.height; row += 1) {
+      const crossed = lines
+        .map(({ from: [x, y], to: [endX, endY] }) => ({ x, endX, along: (row - y) / (endY - y) }))
+        .filter(({ along }) => along >= 0 && along <= 1)
+        .map(({ x, endX, along }) => x + along * (endX - x));
+      assert.ok(crossed.some((at) => at > 0 && at < tile.width), `row ${row} of ${tile.height}: ${crossed}`);
+    }
+  });
+
   it("runs a stretch nobody saw open off the left edge, and draws an instant no band", (t) => {
     fake(t);
     const { timeline, shapes, asked, drains, inked } = harness(t);
