@@ -30,6 +30,13 @@ const snapshot = (topic, values, changed) => ({
   data: { values, ...(changed ? { changed } : {}) },
 });
 
+/* What every manifest declares, beside what a test is about. */
+const DECLARED = Object.fromEntries([
+  "sched.cpu", "sched.slots", "sched.run", "sched.affinity", "sched.slice", "vgic.resident",
+  "timer.queue", "timer.programmed", "timer.cntvoff", "ctx.trap", "ctx.el1", "ctx.syndrome", "ivc.page",
+  "smp.lifecycle", "smp.claim", "smp.online", "smp.mail", "smp.budget", "dev.uart", "dev.dma", "dev.watchdog",
+].map((topic) => [topic, {}]));
+
 const titles = (host, className) =>
   findAll(host, className).map((node) => node.textContent);
 
@@ -156,7 +163,7 @@ describe("panel drawer", () => {
    must not lose is a drawer's own drawing and the frames it reads from
    elsewhere — a hand-written table had stranded nine topics. */
 describe("drawers from the manifest", () => {
-  const TOPO = (observations) => ({ observations, timers: {} });
+  const TOPO = (observations) => ({ observations: { ...DECLARED, ...observations }, timers: {} });
 
   it("names a drawer after every prefix the manifest publishes", () => {
     const { tabs, world } = harness();
@@ -316,7 +323,7 @@ describe("drawers from the manifest", () => {
   it("leaves a guest's generation to the drawer whose topic it is", () => {
     const { panels, host, says, world } = harness(["timer"]);
     world({
-      observations: { "timer.cntvoff": { rate: 10 }, "vm.generation": { rate: 10 } },
+      observations: { ...DECLARED, "timer.cntvoff": { rate: 10 }, "vm.generation": { rate: 10 } },
       timers: {},
     });
     says(snapshot("timer.cntvoff", ["0x0", "0x100"]));
@@ -452,7 +459,7 @@ describe("a counter value as the time it names", () => {
     "sched.slice": { rate: 10, durations: [""] },
     "novel.dma": { rate: 5, stamps: ["deadline"] },
   };
-  const TIMER = { observations: WORDS, timers: { "0x40080000": "nova::vcpu::g_slice[0]" } };
+  const TIMER = { observations: { ...DECLARED, ...WORDS }, timers: { "0x40080000": "nova::vcpu::g_slice[0]" } };
 
   /* A stamped reading, so the drawer has an instant to place the
      others against — the same reference its header uses. */
@@ -533,7 +540,7 @@ describe("a counter value as the time it names", () => {
   it("names the class of the trap the picked slot took", () => {
     const { panels, host, says, world } = harness(["ctx"]);
     world({
-      observations: { "ctx.trap": {}, "ctx.syndrome": { rate: 10 } },
+      observations: { ...DECLARED, "ctx.syndrome": { rate: 10 } },
       taxonomy: { esr_ec: { 22: "HvcAa64" } },
     });
     says(snapshot("ctx.trap", [null, null]));

@@ -366,8 +366,7 @@ class AnswerTest(Walkable, unittest.TestCase):
         # Thousands of tables, and the question is about one address.
         topology = self.topology()
         answer = regimes.answer(topology, {"regime": "vm0.v0.el1.low"}, live=self.live())
-        self.assertNotIn("tree", answer)
-        self.assertNotIn("isolation", answer)
+        self.assertEqual((answer["tree"], answer["isolation"]), (None, None))
 
     def test_a_replay_cannot_root_a_live_regime(self):
         """Where a guest is rooted is a register the firmware shadows and
@@ -424,7 +423,7 @@ class AnswerTest(Walkable, unittest.TestCase):
     def test_a_root_nothing_dates_carries_no_age(self):
         """No publisher, or a bank not synced since boot: a made-up age cannot be told from a real one."""
         for undated in (self.dated(synced=4000, stamp=None), self.dated(synced=0, stamp=4242)):
-            self.assertNotIn("root_age", undated)
+            self.assertIsNone(undated["root_age"])
 
     def test_the_root_and_its_stamp_are_one_read(self):
         """Two reads could straddle a sync, and date the older root by the newer stamp. One read of both fields
@@ -437,7 +436,7 @@ class AnswerTest(Walkable, unittest.TestCase):
 
     def test_a_captured_answer_has_no_age_to_carry(self):
         """Its root is on the topology because it does not move."""
-        self.assertNotIn("root_age", regimes.answer(self.captured, {"regime": "vm0.cpu"}))
+        self.assertIsNone(regimes.answer(self.captured, {"regime": "vm0.cpu"})["root_age"])
 
     def test_a_half_the_guest_turned_off_cannot_be_walked(self):
         topology = self.topology(high=True)
@@ -453,8 +452,7 @@ class AnswerTest(Walkable, unittest.TestCase):
         answer = regimes.answer(
             topology, {"regime": "vm0.v0.el1.low", "address": "0x1000"}, live=self.live()
         )
-        self.assertIn("moving", answer)
-        self.assertFalse(answer["moving"])  # this copy cannot change under the walk
+        self.assertIs(answer["moving"], False)  # this copy cannot change under the walk
         self.assertEqual(answer["through"]["regime"], "vm0.cpu")
         # The chain: the guest's own walk answered an IPA, and Stage 2
         # answered that IPA rather than the address that was asked.
@@ -464,8 +462,7 @@ class AnswerTest(Walkable, unittest.TestCase):
         # Its ground does not move, so a second walk would be two reads
         # of one fact.
         answer = regimes.answer(self.captured, {"regime": "vm0.cpu", "address": "0x201000"})
-        self.assertNotIn("moving", answer)
-        self.assertNotIn("through", answer)
+        self.assertEqual((answer["moving"], answer["through"]), (None, None))
 
     def test_beside_stays_inside_one_address_space(self):
         """The same number in a VA regime and an IPA regime is two
@@ -556,7 +553,7 @@ class AnswerTest(Walkable, unittest.TestCase):
 
     def test_a_regime_with_no_counterpart_is_not_compared(self):
         alone = dict(self.captured, regimes=[self._regime("cpu", self.ROOT)])
-        self.assertNotIn("isolation", regimes.answer(alone, {"regime": "vm0.cpu"}))
+        self.assertIsNone(regimes.answer(alone, {"regime": "vm0.cpu"})["isolation"])
 
     def test_one_address_is_answered_by_both_translations(self):
         """Asking each separately would let the two answers be about

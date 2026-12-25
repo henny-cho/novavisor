@@ -140,7 +140,8 @@ def _select_variant(demo_manifest: dict, name: str | None) -> dict:
 
 
 def run_guests(loaded: list[dict], configured: list[dict]) -> list[dict]:
-    """The guests a run loads, named by its manifest and placed by the configuration its image is built from."""
+    """The guests a run loads, placed by the configuration its image is built from. `name` is what the manifest calls
+    one beyond its slot, "" where it says only that."""
     slots = {guest["load_pa"]: slot for slot, guest in enumerate(configured)}
     guests = []
     for guest in loaded:
@@ -150,7 +151,7 @@ def run_guests(loaded: list[dict], configured: list[dict]) -> list[dict]:
         window = configured[slot]
         guests.append({
             "slot": slot,
-            "name": guest["name"],
+            "name": "" if guest["name"] == f"vm{slot}" else guest["name"],
             "vcpus": window["vcpus"],
             "pa": window["load_pa"],
             "ipa": window["entry"],

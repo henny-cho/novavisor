@@ -477,7 +477,8 @@ def answer(topology: dict, request: dict, live=None) -> dict:
     """Walk one regime for a client: its root, plus tree and isolation if captured, or the root's age if live.
 
     With an address, adds the probe, the translation beneath a live hit, and the same address in this VM's
-    regimes of the same space; a live probe is walked twice and any difference reported as `moving`.
+    regimes of the same space; a live probe is walked twice and any difference reported as `moving`. What this
+    regime or this question has no answer for is null.
     """
     wanted = str(request.get("regime", ""))
     regime = next((entry for entry in topology["regimes"] if entry["id"] == wanted), None)
@@ -485,22 +486,25 @@ def answer(topology: dict, request: dict, live=None) -> dict:
         raise KeyError(f"no regime {wanted!r}")
     walks = _Walks(topology, live)
     fmt = walks.format(regime)
-    data = {"regime": regime["id"], "ground": regime["ground"], "root": f"{walks.root(regime):#x}"}
-    if regime["ground"] == CAPTURED:
-        data["tree"] = _tree_wire(walks.tree(regime), fmt)
-        isolation = _isolation(walks, topology, regime)
-        if isolation is not None:
-            data["isolation"] = isolation
-    else:
-        age = walks.root_age(regime)
-        if age is not None:
-            data["root_age"] = age
+    captured = regime["ground"] == CAPTURED
+    data = {
+        "regime": regime["id"],
+        "ground": regime["ground"],
+        "root": f"{walks.root(regime):#x}",
+        "root_age": None if captured else walks.root_age(regime),
+        "tree": _tree_wire(walks.tree(regime), fmt) if captured else None,
+        "isolation": _isolation(walks, topology, regime) if captured else None,
+        "probe": None,
+        "moving": None,
+        "through": None,
+        "beside": [],
+    }
     if request.get("address") in (None, ""):
         return data
     at = address_of(request["address"])
     found = walks.probe(regime, at)
     data["probe"] = _probe_wire(found, fmt)
-    if regime["ground"] == LIVE:
+    if not captured:
         # A live guest may rewrite its tables mid-walk. Walk again from a second look
         # at the bank and report any difference as `moving` rather than retrying.
         walks.again()
@@ -583,13 +587,12 @@ def _node_wire(node: translation.Node, fmt: translation.Format) -> dict:
         "size": f"{node.count * fmt.geometry.span(node.depth):#x}",
         "kind": descriptor.kind,
         "output": f"{descriptor.output:#x}",
+        "children": [_node_wire(child, fmt) for child in node.children],
     }
     if descriptor.maps:
         # Only where a walk ends. A table descriptor given permissions
         # would be showing bits the hardware does not consult.
         wire |= _rights(descriptor) | {"af": descriptor.accessed}
-    if node.children:
-        wire["children"] = [_node_wire(child, fmt) for child in node.children]
     return wire
 
 

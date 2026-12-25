@@ -414,6 +414,7 @@ export function installPage(html) {
     }
     node.own = text.trim();
     if (node === at) continue;
+    if (tag === "body") document.body = node;
     at.append(node);
     if (!CHILDLESS.has(tag)) at = node;
   }
@@ -463,6 +464,12 @@ export const find = (node, className) => findAll(node, className)[0] ?? null;
 
 const byTag = (node, tagName) =>
   walk(node).filter((found) => found.tagName === tagName.toUpperCase());
+
+/* What a reader sees of a node: a view hides one and leaves its last words in it. */
+export const visible = (node) =>
+  node.hidden || node.style?.display === "none"
+    ? ""
+    : node.own + (node.children ?? []).map(visible).join("");
 
 /* A table's body as text, row by row, which is how a reader checks one.
    The header is `th` and drops out by itself. */

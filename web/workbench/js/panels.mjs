@@ -523,6 +523,9 @@ export function createPanels({ tabs, host, world, readings }) {
     /* The manifest's topic names say which drawers there are; the rest name what is in them. */
     reshape(parts) {
       if (parts.has("observations")) {
+        /* `sysreg` is what a stop measured, which no manifest entry observes. */
+        const topics = OVERRIDES.flatMap(({ draws, reads = [] }) => [...draws, ...reads]);
+        world.expectTopics(topics.filter((topic) => topic !== "sysreg"));
         project();
         sync(); /* a rebuilt strip starts with every body hidden */
       } else if (!["guests", "board", "timers", "taxonomy"].some((part) => parts.has(part))) {

@@ -12,7 +12,7 @@ from functools import partial
 
 from ..core import actions, config, cpu_profiles, proc
 from ..image import abi, observe
-from . import cmake, demo, firmperf, gates, manifest, report, suite, tfa
+from . import cmake, demo, firmperf, gates, manifest, report, suite, tfa, webcheck
 from .workbench import checks, events, recording
 
 RUNTIME_PRESETS = (
@@ -168,6 +168,11 @@ def _demos() -> int:
     return suite.verify_all(EVIDENCE)
 
 
+def _page() -> int:
+    # After demos: they build into the one directory this reads its demo from.
+    return webcheck.check(webcheck.DEMO)
+
+
 LANES = (
     Lane("host", (("format", _format), ("tests", _tests)), cache_scope="host", timeout_minutes=15),
     Lane("static", (("static-analysis", _static), ("manifest", _manifest)), cache_scope="target", timeout_minutes=20),
@@ -180,6 +185,7 @@ LANES = (
             ("measurement", _measurement),
             ("firmware", _firmware_chain),
             ("demos", _demos),
+            ("page", _page),
         ),
         need_guests=True,
         need_firmware=True,

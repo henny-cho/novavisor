@@ -61,9 +61,12 @@ export function createSession({ views, world, readings, ask, send }) {
   const batched = [terminal, events, panels, board, cards, memory];
   const readers = [panels, board, memory, cards, terminal];
 
-  /* The session as the bridge last stated it, taken whole: nothing here is worked out from events. `pending`
-     alone is this page's own: the id of the request it sent and has not heard back on. */
-  const state = { phase: "idle", run_id: null, rest: null, hold: null, can: [], pending: null };
+  /* The session as the bridge last stated it, taken whole: nothing here is worked out from events. */
+  const said = {
+    phase: "idle", code: null, run_id: null, booted: false, halted: false, panic: "", rest: null, hold: null, can: [],
+  };
+  /* `pending` alone is this page's own: the id of the request it sent and has not heard back on. */
+  const state = { ...said, pending: null };
   let latestTs = 0;
   let wireFault = null;
 
@@ -77,7 +80,8 @@ export function createSession({ views, world, readings, ask, send }) {
 
   /* Anything said about the machine answers whatever request was in flight. */
   function adopt(next) {
-    Object.assign(state, next, { pending: null });
+    for (const name of Object.keys(said)) state[name] = next[name];
+    state.pending = null;
     header.setState(state);
     terminal.setBanner(state.panic);
     tellControls();
@@ -126,8 +130,9 @@ export function createSession({ views, world, readings, ask, send }) {
 
   /* Only the topology a connection opens with carries the session. A run that began while this page was away is
      entered before the views hear of its world. */
-  function onTopo({ session, ...topo }) {
+  function onTopo(topo) {
     const changed = world.adopt(topo);
+    const { session } = topo;
     if (session) enterRun(session.run_id);
     for (const view of shaped) view.reshape(changed);
     if (session) adopt(session);

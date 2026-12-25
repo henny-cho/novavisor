@@ -608,7 +608,7 @@ Every frame is one envelope; a WebSocket message is a **batch** (JSON array)
 flushed every 50 ms:
 
 ```json
-{"v": 12, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
+{"v": 13, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
  "ts": 3417000000, "src": "S", "data": {"values": [...]}}
 ```
 
@@ -883,12 +883,16 @@ moved count and topic routing are generic.
 | `tests/automation/contract_test.py` | public CLI leaves (`workbench serve`, `inspect symbols`, …), `attach_workbench` leaves the board model frozen |
 | `tests/automation/platform_test.py` | the package's own layering — which module may import what, and the facts that have a single owner |
 | `web/test/*.test.mjs` | what a UI module *does*, against a small DOM: the launch button's two meanings, drawers projected from the manifest, a cell that refuses to lose its provenance, the cursor's walk over the strip, reconnect; and what the shipped page does as a whole, down to a snapshot being drawn without one layout read |
+| `web/live/*.mjs` | that the page reads what the bridge sends: the shipped page, in Node, on a live bridge and then on the recording of that run. A step that never shows fails it, and so does a field the page read that no frame held |
 | `web/eslint.config.mjs` | what a UI module may *say*: no taxonomy string, no hard-coded address or rate |
 
 Run the Python suites with `./nova test`; the same ones run in the CI
 `host` lane. The UI's own module tests and its lint run in the `static`
 lane, beside the `manifest` step that resolves every observation against
-the freshly built image.
+the freshly built image. `./nova workbench check` runs the last of these
+against QEMU in a few seconds, and closes the `runtime` lane. It sees a field
+only when the run gives the page a reason to read it, so one that stands for a
+state the demo never reaches is still a unit test's to hold.
 
 Third-party imports are ruff's half of the same boundary: `websockets`,
 `elftools`, `asyncio`, `pexpect`, `subprocess`, `argparse` and `typer` each

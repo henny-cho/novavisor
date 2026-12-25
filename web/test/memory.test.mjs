@@ -65,9 +65,16 @@ const GUEST = {
 };
 const CPU = { id: "vm0.cpu", label: "VM 0 · CPU", role: "cpu", ground: "captured" };
 
+/* An answer as the bridge spells it, a part it has nothing for being null. */
+const answered = (said) => ({
+  root: "0x40000000", root_age: null, tree: null, isolation: null, probe: null, moving: null, through: null, beside: [],
+  ...said,
+});
+const mapped = (nodes) => answered({ regime: CPU.id, ground: "captured", tree: { nodes } });
+
 /* One address walked in a guest's own tables, and where the translation
    beneath puts the IPA that came out. */
-const CLOSED = {
+const CLOSED = answered({
   regime: GUEST.id,
   ground: "live",
   root: "0x100000",
@@ -96,8 +103,7 @@ const CLOSED = {
     },
   },
   moving: false,
-  beside: [],
-};
+});
 
 describe("address view: the chain", () => {
   it("shows the hop through the translation beneath", () => {
@@ -156,7 +162,7 @@ describe("address view: the recheck", () => {
        answer" about one walk would be evidence nobody produced. */
     const { memory, world, body } = harness();
     world([CPU]);
-    memory.answer({ regime: CPU.id, ground: "captured", root: "0x40000000", tree: { nodes: [] } });
+    memory.answer(mapped([]));
     const said = [...findAll(body, "mnote"), ...findAll(body, "mwarn")];
     assert.deepEqual(
       said.map((node) => node.textContent).filter((text) => /걸어|섞였다/.test(text)),
@@ -206,7 +212,7 @@ describe("address view: the age of the root", () => {
 
 describe("address view: what a live frame moves", () => {
   const HOSTROOT = { ...CPU, root: "0x100000" };
-  const CAPTURED = { regime: CPU.id, ground: "captured", root: "0x40000000", tree: { nodes: [] } };
+  const CAPTURED = mapped([]);
   const streamFrame = (values) => ({ topic: "smmu.stream", kind: "snapshot", data: { values } });
 
   it("waits for the batch to redraw the stream strip", () => {
@@ -251,7 +257,7 @@ describe("address view: an empty tree", () => {
   it("says a captured regime with no rows has none", () => {
     const { memory, world, body } = harness();
     world([CPU]);
-    memory.answer({ regime: CPU.id, ground: "captured", root: "0x40000000", tree: { nodes: [] } });
+    memory.answer(mapped([]));
     assert.match(find(body, "mempty").textContent, /매핑된 구간이 없다/);
   });
 
@@ -332,38 +338,14 @@ describe("address view: the probe box", () => {
   it("suggests the first address the machine mapped, not one typed into the page", () => {
     const { memory, world, input } = harness();
     world([CPU]);
-    memory.answer({
-      regime: CPU.id,
-      ground: "captured",
-      root: "0x40000000",
-      tree: {
-        nodes: [
-          {
-            kind: "table",
-            level: 0,
-            index: 0,
-            count: 1,
-            base: "0x0",
-            size: "512G",
-            output: "0x100000",
-            children: [
-              {
-                kind: "block",
-                level: 1,
-                index: 1,
-                count: 1,
-                base: "0x40000000",
-                size: "1G",
-                output: "0x40000000",
-                w: true,
-                x: false,
-                memory: "normal",
-              },
-            ],
-          },
-        ],
-      },
-    });
+    const row = { count: 1, children: [] };
+    const block = {
+      ...row, kind: "block", level: 1, index: 1, base: "0x40000000", size: "1G", output: "0x40000000",
+      w: true, x: false, memory: "normal",
+    };
+    memory.answer(mapped([
+      { ...row, kind: "table", level: 0, index: 0, base: "0x0", size: "512G", output: "0x100000", children: [block] },
+    ]));
 
     assert.equal(input.placeholder, "0x40000000");
   });

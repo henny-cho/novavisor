@@ -7,10 +7,12 @@ is testable without a socket.
 from __future__ import annotations
 
 import asyncio  # noqa: TID251 — the event loop lives here
+import contextlib
 import signal
 import sys
 import time
 import uuid
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from operator import itemgetter
 from pathlib import Path
@@ -680,49 +682,69 @@ def _cancel_on_signals(task: asyncio.Task) -> None:
         loop.add_signal_handler(signum, task.cancel)
 
 
+def _recorder(record: Path, target: Target | None) -> recording.Recorder:
+    return recording.Recorder(
+        record,
+        {
+            "demo": target.demo if target else None,
+            "variant": target.variant if target else None,
+            "board": hardware.DEFAULT_BOARD,
+        },
+    )
+
+
+@contextlib.asynccontextmanager
+async def _opened(bridge: Bridge) -> AsyncIterator[Bridge]:
+    """A bridge that knows this build before a client can ask, and is closed however its holder ends."""
+    _cancel_on_signals(asyncio.current_task())
+    try:
+        bridge.store.adopt_topology(initial_topology())
+        yield bridge
+    finally:
+        await bridge.close()
+
+
+def _live(
+    surfaces: Surfaces, recorder: recording.Recorder | None, trace_history: int = history.DEFAULT_CAPACITY
+) -> contextlib.AbstractAsyncContextManager[Bridge]:
+    """A bridge with surfaces for a machine to run on."""
+    return _opened(Bridge(
+        ui_root=config.WORKBENCH_UI_DIR, surfaces=surfaces, trace_history=trace_history, recorder=recorder
+    ))
+
+
+@contextlib.asynccontextmanager
+async def _replaying(loaded: recording.Recording) -> AsyncIterator[Bridge]:
+    """A bridge on a recorded run. No surfaces: a replay that needed QEMU would not be a thing you could send somebody."""
+    async with _opened(Bridge(ui_root=config.WORKBENCH_UI_DIR)) as bridge:
+        bridge.load_replay(loaded)
+        yield bridge
+
+
 async def _serve_forever(
     *,
     host: str,
     port: int,
     target: Target | None,
-    ui_root: Path,
     trace_history: int,
-    record: Path | None = None,
+    record: Path | None,
 ) -> None:
-    if not ui_root.is_dir():
-        raise SystemExit(f"[workbench] UI root missing: {ui_root}")
     with open_surfaces() as surfaces:
         recorder = None
         if record is not None:
             try:
-                recorder = recording.Recorder(
-                    record,
-                    {
-                        "demo": target.demo if target else None,
-                        "variant": target.variant if target else None,
-                        "board": hardware.DEFAULT_BOARD,
-                    },
-                )
+                recorder = _recorder(record, target)
             except OSError as error:
                 # Including a directory that already holds one: somebody's
                 # evidence is not something to open with "w".
                 raise SystemExit(f"[workbench] {error}") from error
             print(f"[workbench] recording to {recorder.directory}")
-        bridge = Bridge(
-            ui_root=ui_root, surfaces=surfaces, trace_history=trace_history, recorder=recorder
-        )
-        _cancel_on_signals(asyncio.current_task())
-        try:
-            # Topology first: a client racing the startup must never replay
-            # an empty world.
-            bridge.store.adopt_topology(initial_topology())
+        async with _live(surfaces, recorder, trace_history) as bridge:
             await bridge.open(host, port)
             print(f"[workbench] serving http://{host}:{bridge.port}/ (WebSocket on {WS_PATH})")
             if target is not None:
                 bridge.spawn(bridge.session.select(target))
             await asyncio.Future()
-        finally:
-            await bridge.close()
 
 
 # How often the measurement looks to see whether the machine has ended
@@ -749,14 +771,8 @@ async def _measure_forever(*, target: Target, record: Path, runs: int) -> None:
     Exits when a run does not start, or when its recording ended early: that recording is all this is for.
     """
     with open_surfaces() as surfaces:
-        _cancel_on_signals(asyncio.current_task())
-        recorder = recording.Recorder(
-            record,
-            {"demo": target.demo, "variant": target.variant, "board": hardware.DEFAULT_BOARD},
-        )
-        bridge = Bridge(ui_root=config.WORKBENCH_UI_DIR, surfaces=surfaces, recorder=recorder)
-        try:
-            bridge.store.adopt_topology(initial_topology())
+        recorder = _recorder(record, target)
+        async with _live(surfaces, recorder) as bridge:
             bridge.watch_machine()
             for number in range(1, runs + 1):
                 await bridge.session.select(target)
@@ -767,8 +783,6 @@ async def _measure_forever(*, target: Target, record: Path, runs: int) -> None:
                 await _until_gone(bridge.session, scenario.timeout_seconds if scenario else 30.0)
                 if recorder.failure:
                     break
-        finally:
-            await bridge.close()
         if recorder.failure:
             raise SystemExit(f"[measure] recording: {recorder.failure}")
 
@@ -786,21 +800,40 @@ def measure(*, target: Target, record: Path, runs: int) -> int:
     return 0
 
 
-async def _replay_forever(*, host: str, port: int, ui_root: Path, directory: Path) -> None:
-    if not ui_root.is_dir():
-        raise SystemExit(f"[workbench] UI root missing: {ui_root}")
+# Who a bridge was opened for: handed its address, it answers with a process's exit code.
+Visitor = Callable[[str], int]
+
+
+async def _visited(bridge: Bridge, visitor: Visitor) -> int:
+    host = "127.0.0.1"
+    await bridge.open(host, 0)
+    return await asyncio.to_thread(visitor, f"http://{host}:{bridge.port}/")
+
+
+async def _visit(record: Path, live: Visitor, replay: Visitor) -> int:
+    with open_surfaces() as surfaces:
+        async with _live(surfaces, _recorder(record, None)) as bridge:
+            code = await _visited(bridge, live)
+    if code:
+        return code
+    async with _replaying(recording.load(record)) as bridge:
+        return await _visited(bridge, replay)
+
+
+def visit(*, record: Path, live: Visitor, replay: Visitor) -> int:
+    """Open a live bridge to one visitor, then what was recorded of its visit to the next; the first failure ends it."""
+    try:
+        return asyncio.run(_visit(record, live, replay))
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        return 130
+
+
+async def _replay_forever(*, host: str, port: int, directory: Path) -> None:
     try:
         loaded = recording.load(directory)
     except (recording.Unreadable, OSError) as error:
         raise SystemExit(f"[workbench] {error}") from error
-    # No surfaces: there is no machine, so there is nothing to give one.
-    # The absence is the point — a replay that needed QEMU would not be
-    # a thing you could send somebody.
-    bridge = Bridge(ui_root=ui_root)
-    _cancel_on_signals(asyncio.current_task())
-    try:
-        bridge.store.adopt_topology(initial_topology())
-        bridge.load_replay(loaded)
+    async with _replaying(loaded) as bridge:
         await bridge.open(host, port)
         meta = loaded.meta
         # Say whether the run ended: a truncated recording answers like a whole one
@@ -814,26 +847,11 @@ async def _replay_forever(*, host: str, port: int, ui_root: Path, directory: Pat
         )
         print(f"[workbench] serving http://{host}:{bridge.port}/ (WebSocket on {WS_PATH})")
         await asyncio.Future()
-    finally:
-        await bridge.close()
 
 
-def replay(
-    *,
-    host: str = "127.0.0.1",
-    port: int = 8787,
-    directory: Path,
-    ui_root: Path | None = None,
-) -> int:
+def replay(*, host: str, port: int, directory: Path) -> int:
     try:
-        asyncio.run(
-            _replay_forever(
-                host=host,
-                port=port,
-                ui_root=ui_root or config.WORKBENCH_UI_DIR,
-                directory=directory,
-            )
-        )
+        asyncio.run(_replay_forever(host=host, port=port, directory=directory))
     except (KeyboardInterrupt, asyncio.CancelledError):
         pass
     except OSError as error:
@@ -844,23 +862,15 @@ def replay(
 
 def serve(
     *,
-    host: str = "127.0.0.1",
-    port: int = 8787,
-    target: Target | None = None,
-    ui_root: Path | None = None,
-    trace_history: int = history.DEFAULT_CAPACITY,
-    record: Path | None = None,
+    host: str,
+    port: int,
+    target: Target | None,
+    trace_history: int,
+    record: Path | None,
 ) -> int:
     try:
         asyncio.run(
-            _serve_forever(
-                host=host,
-                port=port,
-                target=target,
-                ui_root=ui_root or config.WORKBENCH_UI_DIR,
-                trace_history=trace_history,
-                record=record,
-            )
+            _serve_forever(host=host, port=port, target=target, trace_history=trace_history, record=record)
         )
     except (KeyboardInterrupt, asyncio.CancelledError):
         pass  # Ctrl-C and SIGTERM both unwound through the finally

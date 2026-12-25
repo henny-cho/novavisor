@@ -17,6 +17,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 from pathlib import Path
 from unittest import mock
 
@@ -657,6 +658,10 @@ class RunGuestsTest(unittest.TestCase):
         self.assertEqual(guest, {"slot": 1, "name": "pong", "vcpus": 1, "pa": 0x2000, "ipa": 0x9000,
                                  "size": 0x200, "uart": "vuart"})
 
+    def test_a_guest_named_after_its_slot_has_no_name_beside_it(self):
+        named = [{"name": "vm1", "load_addr": 0x2000}, {"name": "vm1", "load_addr": 0x1000}]
+        self.assertEqual([guest["name"] for guest in run_guests(named, self.CONFIGURED)], ["", "vm1"])
+
     def test_a_guest_loaded_where_the_image_places_none_is_refused(self):
         with self.assertRaisesRegex(SystemExit, "vm0"):
             run_guests([{"name": "vm0", "load_addr": 0x3000}], self.CONFIGURED)
@@ -1204,6 +1209,24 @@ class MeasureTest(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "disk full"):
                 server.measure(target=Target("any"), record=Path(directory), runs=1)
         self.assertIn("ended early: disk full", said.getvalue())
+
+    @unittest.skipUnless(importlib.util.find_spec("websockets"), "websockets is not installed")
+    def test_a_visitor_is_handed_a_bridge_that_answers_and_its_failure_ends_the_visit(self):
+        opened = []
+
+        def visitor(address: str) -> int:
+            with urllib.request.urlopen(address, timeout=5) as page:
+                opened.append(page.status)
+            return 3
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            mock.patch.object(server, "open_surfaces", return_value=contextlib.nullcontext()),
+            mock.patch.object(server, "initial_topology", return_value={}),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(server.visit(record=Path(directory), live=visitor, replay=self.fail), 3)
+        self.assertEqual(opened, [200])
 
 
 @unittest.skipUnless(importlib.util.find_spec("websockets"), "websockets is not installed")

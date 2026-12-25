@@ -59,12 +59,9 @@ def none_if_unset(value: object, info: elfsym.TypeInfo) -> object:
 
 
 def _binding(token: object) -> dict:
-    """Return the physical interrupt an EoI token holds open, or no fields at all when it holds none.
-
-    Omitted rather than nulled, so "no physical origin" never looks like "origin unknown".
-    """
+    """Return the physical interrupt an EoI token holds open: null where there is none, and EL2 made the interrupt up."""
     if not isinstance(token, dict) or not token.get("generation"):
-        return {}
+        return {"pintid": None, "generation": None}
     return {"pintid": token["physical_intid"], "generation": token["generation"]}
 
 

@@ -8,9 +8,6 @@ const UNSAID = {
 };
 const PARTS = Object.keys(UNSAID);
 
-/* Some manifests name a guest after its slot, which every view already says beside the name. */
-const named = (guest) => ({ ...guest, name: guest.name === `vm${guest.slot}` ? "" : (guest.name ?? "") });
-
 export function createWorld() {
   let held = UNSAID;
   let told = {}; /* each part as text, by which a change is known */
@@ -40,7 +37,7 @@ export function createWorld() {
         const text = JSON.stringify(said);
         if (text === told[part]) continue;
         told[part] = text;
-        next[part] = part === "guests" ? said.map(named) : said;
+        next[part] = said;
         changed.add(part);
       }
       held = next;

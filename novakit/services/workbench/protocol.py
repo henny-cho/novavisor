@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from urllib.parse import urlsplit
 
-PROTOCOL_VERSION = 12
+PROTOCOL_VERSION = 13
 REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}\Z")
 
 # A limit on a request field is part of the contract, not an

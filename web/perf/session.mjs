@@ -25,8 +25,8 @@ export const snapshot = (topic, values, src = "S") =>
   frame(topic, { values, ts: NOW + seq * US }, "snapshot", src);
 
 const GUESTS = [
-  { slot: 0, name: "vm0", vcpus: 2, pa: 0x48000000, ipa: 0x40000000, size: 64 << 20, uart: "vuart" },
-  { slot: 1, name: "vm1", vcpus: 2, pa: 0x4c000000, ipa: 0x40000000, size: 64 << 20, uart: "none" },
+  { slot: 0, name: "", vcpus: 2, pa: 0x48000000, ipa: 0x40000000, size: 64 << 20, uart: "vuart" },
+  { slot: 1, name: "", vcpus: 2, pa: 0x4c000000, ipa: 0x40000000, size: 64 << 20, uart: "none" },
 ];
 
 /* Everything a topology says about the machine rather than the run: the
@@ -186,7 +186,7 @@ const WALK = { read: 9, truncated: false, unreadable: [], wx: 0, wxn: true };
 
 const leaf = (index) => ({
   level: 2, index, count: 8, base: "0x20000000", size: "0x2000",
-  kind: "block", output: "0x48000000", w: true, x: false, memory: "RAM", af: true,
+  kind: "block", output: "0x48000000", children: [], w: true, x: false, memory: "RAM", af: true,
 });
 WALK.nodes = [
   {
@@ -205,9 +205,12 @@ export function memoryAnswer() {
     regime: "el2.self",
     ground: "captured",
     root: "0x48200000",
+    root_age: null,
     tree: WALK,
-    beside: [],
-    moving: false,
     isolation: null,
+    probe: null,
+    moving: null,
+    through: null,
+    beside: [],
   });
 }

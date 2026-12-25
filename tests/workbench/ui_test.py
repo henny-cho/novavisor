@@ -23,10 +23,8 @@ PROTOCOL_CONST = re.compile(r"PROTOCOL_VERSION\s*=\s*(\d+)")
 
 
 class ProtocolVersionTest(unittest.TestCase):
-    """The version stamped on every downlink envelope; the client checks
-    it on every frame and drops the whole stream without a word on a
-    mismatch, so the two copies drifting apart is invisible until a
-    browser opens the page."""
+    """The version on every downlink envelope: a page of another one shows no frame of the bridge's, only that it
+    cannot read them."""
 
     def test_the_client_expects_what_the_bridge_stamps(self):
         from novakit.services.workbench import protocol
@@ -115,23 +113,6 @@ class PaletteTest(unittest.TestCase):
             self.assertIn(f'[data-layer="{layer}"]{{--lay:var(--{layer})}}', style)
 
 
-class MemoryViewTest(unittest.TestCase):
-    """What the map is joined to: the manifest it reads."""
-
-    def test_the_map_reads_only_published_topics(self):
-        # The map is static under a run; what a stream is allowed to do
-        # is not, and only that is polled. A topic the manifest stopped
-        # publishing would leave the stream strip silently empty.
-        from novakit.services.workbench.observations import OBSERVATIONS
-
-        source = (UI / "js" / "memory.mjs").read_text()
-        table = re.search(r"const TOPICS = new Set\(\[(.*?)\]\);", source, re.S)
-        self.assertIsNotNone(table, "memory topic table not found")
-        wanted = set(re.findall(r'"([\w.]+)"', table.group(1)))
-        self.assertTrue(wanted)
-        self.assertLessEqual(wanted, {obs.topic for obs in OBSERVATIONS})
-
-
 @unittest.skipUnless(shared_image.ELF.is_file(), "debug ELF not built")
 class IndexDomainTest(unittest.TestCase):
     def test_the_page_names_every_domain_an_array_is_indexed_by(self):
@@ -152,20 +133,6 @@ class BoardViewTest(unittest.TestCase):
         header = VIEW_HEADER.search((UI / "index.html").read_text())
         self.assertIsNotNone(header, "board view header not found")
         self.assertIn('id="fold"', header.group(1))
-
-    def test_the_board_reads_only_published_topics(self):
-        # Each painter names the topics that dirty it, and the board's
-        # index is derived from those names; a topic the bridge never
-        # publishes reaches no painter and silently draws nothing.
-        from novakit.services.workbench.observations import OBSERVATIONS
-
-        source = (UI / "js" / "board.mjs").read_text()
-        table = re.search(r"const painters = \{(.*?)\n  \};", source, re.S)
-        self.assertIsNotNone(table, "board painter table not found")
-        wanted = set(re.findall(r'"([\w.]+)"', table.group(1)))
-        self.assertTrue(wanted)
-        published = {obs.topic for obs in OBSERVATIONS}
-        self.assertLessEqual(wanted, published, f"unpublished: {wanted - published}")
 
     def test_a_device_block_names_the_stream_it_issues_under(self):
         """The one fact joining a device to a row of the SMMU stream
@@ -190,7 +157,7 @@ class BoardAnchorTest(unittest.TestCase):
         # Strip segments are `<strip label>:<region kind>`, of the regions the board map holds.
         regions = hardware.board_map()["regions"]
         self.assertEqual([label.lower() for label in re.findall(r'strip\(column, "(\w+)"', source)], list(regions))
-        self.assertRegex(source, r"anchor\(`\$\{label\.toLowerCase\(\)\}:\$\{region\.kind\}`")
+        self.assertRegex(source, r"anchor\(`\$\{label\.toLowerCase\(\)\}:\$\{kind\}`")
         registered |= {f"{space}:{region['kind']}" for space, held in regions.items() for region in held}
         for name in (*paths.BANDS, *paths.CHIPS, *paths.SEGMENTS):
             with self.subTest(anchor=name):

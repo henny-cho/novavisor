@@ -170,6 +170,8 @@ class VgicInflightTest(unittest.TestCase):
                 "group1": True,
                 "prio": 0x80,
                 "eoi": True,
+                "pintid": None,
+                "generation": None,
             },
         )
 
@@ -186,14 +188,11 @@ class VgicInflightTest(unittest.TestCase):
         self.assertEqual(live[0]["pintid"], 106)
         self.assertEqual(live[0]["generation"], 4)
 
-    def test_an_untracked_interrupt_says_nothing_rather_than_null(self):
-        # post_private and post_spi bind no token because there is no
-        # physical interrupt behind them. Absent and null would read the
-        # same on the wire, and they are not the same fact: one is "the
-        # hypervisor made this", the other "we do not know".
+    def test_an_untracked_interrupt_says_it_has_no_silicon_behind_it(self):
+        # post_private and post_spi bind no token: the hypervisor made these.
         (live,) = self.shadow([self.lr(27, 1)])
-        self.assertNotIn("pintid", live[0])
-        self.assertNotIn("generation", live[0])
+        self.assertIsNone(live[0]["pintid"])
+        self.assertIsNone(live[0]["generation"])
 
     def test_the_token_is_read_from_the_slot_it_belongs_to(self):
         # Tokens are indexed by list register, not by position in the
@@ -212,7 +211,7 @@ class VgicInflightTest(unittest.TestCase):
         array = elfsym.TypeInfo("array", 8 * 16, element=U64, count=16)
         (live,) = derive.vgic_inflight([{"lr": [self.lr(27, 1)]}], array)
         self.assertEqual(live[0]["vintid"], 27)
-        self.assertNotIn("pintid", live[0])
+        self.assertIsNone(live[0]["pintid"])
 
 
 class VgicPostedTest(unittest.TestCase):

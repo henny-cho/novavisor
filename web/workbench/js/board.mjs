@@ -768,6 +768,10 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     }
   }
 
+  /* One stretch of an address strip: a region of the board map, or what a guest or a gap takes of one. */
+  const segment = ({ base, size, kind, name }, slot = null, said = bytes(size)) =>
+    ({ base, size, kind, name, slot, said });
+
   /* Split the board's guest window by what this run actually loaded, so
      the strip shows guests rather than one undivided block. */
   function physicalSegments() {
@@ -783,7 +787,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
         )
         .sort((a, b) => Number(a.pa) - Number(b.pa));
       if (region.kind !== "guest" || !inside.length) {
-        out.push(region);
+        out.push(segment(region));
         continue;
       }
       let cursor = region.base;
@@ -791,20 +795,20 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
         const base = Number(guest.pa);
         const size = Number(guest.size) || 0;
         if (base > cursor) {
-          out.push({ base: cursor, size: base - cursor, kind: "hole", name: "게스트 여유" });
+          out.push(segment({ base: cursor, size: base - cursor, kind: "hole", name: "게스트 여유" }));
         }
-        out.push({ base, size, kind: "guest", name: `vm${guest.slot} ${guest.name}`.trim(), slot: guest.slot });
+        out.push(segment({ base, size, kind: "guest", name: `vm${guest.slot} ${guest.name}`.trim() }, guest.slot));
         cursor = base + size;
       }
       const end = region.base + region.size;
       if (cursor < end) {
-        out.push({ base: cursor, size: end - cursor, kind: "hole", name: "게스트 여유" });
+        out.push(segment({ base: cursor, size: end - cursor, kind: "hole", name: "게스트 여유" }));
       }
     }
     return out;
   }
 
-  function strip(parent, label, regions) {
+  function strip(parent, label, segments) {
     const row = el("div", "striprow");
     row.append(el("div", "sl", label));
     const bar = el("div", "strip");
@@ -812,20 +816,18 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
        wanting "where does shared memory sit" gets an answer without
        knowing how many guests split the window this run. */
     const named = new Set();
-    for (const region of regions) {
+    for (const { base, size, kind, name, slot, said } of segments) {
       const seg = el("div", "seg");
-      if (region.kind && !named.has(region.kind)) {
-        named.add(region.kind);
-        anchor(`${label.toLowerCase()}:${region.kind}`, seg);
+      if (!named.has(kind)) {
+        named.add(kind);
+        anchor(`${label.toLowerCase()}:${kind}`, seg);
       }
-      if (region.kind === "hole") seg.classList.add("hole");
-      if (region.slot !== undefined) {
-        seg.classList.add("vm", vmAccent(region.slot));
-      }
-      seg.append(el("span", "sa", hex(region.base)));
-      const name = el("span", "sn", region.name);
-      name.title = `${region.name} · ${hex(region.base)} +${bytes(region.size)}`;
-      seg.append(name, el("span", "ss", region.sizeText || bytes(region.size)));
+      if (kind === "hole") seg.classList.add("hole");
+      if (slot !== null) seg.classList.add("vm", vmAccent(slot));
+      seg.append(el("span", "sa", hex(base)));
+      const title = el("span", "sn", name);
+      title.title = `${name} · ${hex(base)} +${bytes(size)}`;
+      seg.append(title, el("span", "ss", said));
       bar.append(seg);
     }
     row.append(bar);
@@ -848,11 +850,8 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     const windows = [...new Set(world.guests().map((guest) => Number(guest.size)).filter(Boolean))]
       .sort((a, b) => a - b)
       .map((size) => bytes(size));
-    const ipa = world.board().regions.ipa.map((region) => ({
-      ...region,
-      sizeText: region.kind === "guest" && windows.length ? windows.join(" / ") : undefined,
-    }));
-    strip(column, "IPA", ipa);
+    strip(column, "IPA", world.board().regions.ipa.map((region) =>
+      segment(region, null, region.kind === "guest" && windows.length ? windows.join(" / ") : undefined)));
   }
 
   /* The skeleton; every tick after it writes text into the nodes this left behind. */
@@ -1020,13 +1019,13 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
           /* Where the interrupt came from: a bound EoI token means silicon
              awaits deactivation; none means the hypervisor made it up, and
              no physical number is invented for it. */
-          const origin = carried?.pintid === undefined
+          const origin = (pintid, generation) => pintid === null
             ? "하이퍼바이저 생성 · 물리 대응 없음"
-            : `물리 SPI ${carried.pintid} · gen ${carried.generation}`;
+            : `물리 SPI ${pintid} · gen ${generation}`;
           const tip = carried
             ? `LR${at} vINTID ${carried.vintid} · ${carried.state} · prio ${carried.prio}` +
               ` · ${carried.group1 ? "Group1" : "Group0"}${carried.eoi ? " · EoI 유지보수" : ""}` +
-              ` · ${origin}`
+              ` · ${origin(carried.pintid, carried.generation)}`
             : `LR${at} 비어 있음`;
           if (cell.title !== tip) cell.title = tip;
         });

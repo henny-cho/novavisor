@@ -4,9 +4,8 @@
 
 import { bytes, clear, el, elapsed, streamWords } from "./format.mjs";
 
-/* S-layer topics this view reads, held to the manifest by a test that
-   reads this table and by the asking below. The stream table is polled
-   apart from what it points at because a fault quarantines a stream. */
+/* S-layer topics this view reads. The stream table is polled apart from what it points at because a fault
+   quarantines a stream. */
 const TOPICS = new Set(["smmu.stream"]);
 
 /* A probe lands on exactly one row per level. */
@@ -96,7 +95,7 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
       if (row.af === false) line.append(el("span", "mflag", "AF=0"));
     }
     into.append(line);
-    for (const child of row.children || []) renderRow(child, depth + 1, steps, into, wxn);
+    for (const child of row.children) renderRow(child, depth + 1, steps, into, wxn);
   }
 
   /* The first address this regime maps, for the probe box to suggest.
@@ -105,7 +104,7 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
   function firstMapped(rows) {
     for (const row of rows) {
       if (row.kind !== "table") return row.base;
-      const under = firstMapped(row.children || []);
+      const under = firstMapped(row.children);
       if (under) return under;
     }
     return "";
@@ -138,7 +137,7 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
       ["dma_only", "DMA만", "mside bad"],
     ];
     for (const [key, caption, className] of rows) {
-      const spans = isolation[key] || [];
+      const spans = isolation[key];
       if (!spans.length) continue;
       const line = el("div", className);
       line.append(el("span", "mside-h", caption));
@@ -150,8 +149,8 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
   /* The same address in this VM's other translation. One number, two
      answers — which is the comparison. */
   function renderBeside(beside, into) {
-    for (const other of beside || []) {
-      const probe = other.probe || {};
+    for (const other of beside) {
+      const { probe } = other;
       const line = el("div", probe.fault ? "mbeside bad" : "mbeside");
       line.append(el("span", "mbeside-h", other.label));
       line.append(
@@ -170,7 +169,7 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
   /* How old the root was when the walk read it. A guest's root is a shadow refreshed when the guest traps, so
      showing only where the walk landed would present a copy as the present. */
   function renderAge(ticks, into) {
-    if (ticks === undefined) return;
+    if (ticks === null) return;
     const us = readings.micros(ticks);
     into.append(el("div", "mnote", `뿌리는 ${us === null ? `${ticks}틱` : elapsed(us)} 전 사본`));
   }
@@ -180,7 +179,7 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
      whole address and either alone reads like the whole address. */
   function renderThrough(through, probe, into) {
     if (!through) return;
-    const next = through.probe || {};
+    const next = through.probe;
     const line = el("div", next.fault ? "mbeside bad" : "mbeside");
     line.append(el("span", "mbeside-h", `↳ ${through.label}`));
     line.append(
@@ -199,7 +198,7 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
      the same answer means the chain held still, and a different one means
      the address is moving — which is the reading, not a retry. */
   function renderMoving(moving, into) {
-    if (moving === undefined) return;
+    if (moving === null) return;
     into.append(
       el(
         "div",
@@ -226,7 +225,7 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
     if (shown.root) body.append(el("div", "mnote", `뿌리 ${shown.root}`));
     renderAge(shown.root_age, body);
     renderBeside(shown.beside, body);
-    renderThrough(shown.through, shown.probe || {}, body);
+    renderThrough(shown.through, shown.probe, body);
     renderMoving(shown.moving, body);
     renderIsolation(shown.isolation, body);
     /* The answer owns the order; the batch owns this section, in a slot
@@ -325,7 +324,7 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
       if (!chosen || data.regime !== chosen) return;
       shown = data;
       renderAnswer();
-      noteProbe(data.probe || null);
+      noteProbe(data.probe);
     },
 
     arrived: (topic) => touch([topic]),

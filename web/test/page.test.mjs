@@ -9,7 +9,7 @@ import { beforeEach, describe, it, mock } from "node:test";
 
 import { readings, snapshot } from "../perf/session.mjs";
 import { PROTOCOL_VERSION } from "../workbench/js/net.mjs";
-import { bubble, find, findAll, fire, gesture, installPage, layoutReads, resized, walk } from "./dom.mjs";
+import { bubble, find, findAll, fire, gesture, installPage, layoutReads, resized, visible, walk } from "./dom.mjs";
 
 const HTML = readFileSync(new URL("../workbench/index.html", import.meta.url), "utf8");
 
@@ -111,12 +111,6 @@ const left = ({ ref }) => ({
 });
 
 const FRESH = { card: "0줄", banner: "", held: "트레이스 대기", stop: "", verdict: "" };
-
-/* What a reader sees of it: a view hides a node and leaves its last words in it. */
-const visible = (node) =>
-  node.hidden || node.style?.display === "none"
-    ? ""
-    : node.own + (node.children ?? []).map(visible).join("");
 
 describe("workbench page", () => {
   /* The strip asks again for as long as it follows; with a timer that
@@ -408,7 +402,8 @@ describe("workbench page", () => {
     for (const tab of ref("panel-tabs").children) {
       if (tab.getAttribute("aria-pressed") === "false") fire(tab, "click");
     }
-    bridge.says("probe", { regime: "el2", ground: "live", root: "0x1000", probe: null });
+    bridge.says("probe", { regime: "el2", ground: "live", root: "0x1000", root_age: null, tree: null, isolation: null,
+      probe: null, moving: null, through: null, beside: [] });
     const shown = () => ["bands", "panels", "mmap"].map((id) => ref(id).children.map(visible).join(""));
     const unread = shown();
     const streams = [{ stream: 5, state: "translate", vmid: 1, root: "0x1000" }];

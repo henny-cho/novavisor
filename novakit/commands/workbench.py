@@ -9,7 +9,7 @@ from typing import Annotated
 
 import typer  # noqa: TID251 — typer stops at this layer
 
-from ..services import cmake, manifest, surfaces
+from ..services import cmake, manifest, surfaces, webcheck
 from ..services.workbench import (
     client,
     commands,
@@ -125,6 +125,30 @@ def replay(
     answer; a separate replay path would be free to differ from it.
     """
     code = server.replay(host=host, port=port, directory=directory)
+    if code:
+        raise typer.Exit(code)
+
+
+Checked = Annotated[
+    str,
+    typer.Argument(
+        metavar="[DEMO]",
+        help="Demo ID or directory name for the page to run.",
+        callback=_demo,
+        autocompletion=manifest.demo_names,
+    ),
+]
+
+
+@app.command()
+def check(demo: Checked = webcheck.DEMO) -> None:
+    """Hold the page to what a bridge really sends.
+
+    The shipped page is run in Node against a live bridge, driven through a
+    run of DEMO, then opened on that run's recording. It fails when a step
+    never shows, or when the page read a field no frame held.
+    """
+    code = webcheck.check(demo)
     if code:
         raise typer.Exit(code)
 

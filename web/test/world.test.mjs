@@ -8,7 +8,7 @@ import { createWorld } from "../workbench/js/world.mjs";
 const EDGE = { id: "trap", grade: "poll" };
 const TOPOLOGY = {
   demo: "12_zephyr",
-  guests: [{ slot: 0, name: "vm0", vcpus: 1 }, { slot: 1, name: "zephyr", vcpus: 2 }],
+  guests: [{ slot: 0, name: "", vcpus: 1 }, { slot: 1, name: "zephyr", vcpus: 2 }],
   board: { max_guests: 2, edges: [EDGE] },
   observations: { "sched.run": { rate: 20 } },
 };
@@ -40,9 +40,6 @@ describe("what a topology changed", () => {
 });
 
 describe("what a view asks the world", () => {
-  it("gives a guest no name where the manifest only repeats its slot", () => {
-    assert.deepEqual(adopted().guests().map(({ name }) => name), ["", "zephyr"]);
-  });
 
   it("hosts the slots the board has, and none before there is a board", () => {
     assert.deepEqual([0, 1, 2, -1, null].map(adopted().hosts), [true, true, false, false, false]);
