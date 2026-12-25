@@ -34,9 +34,9 @@ function harness(t) {
   const pen = canvas.getContext("2d");
   const drawn = new Set(); /* every colour a mark was filled in */
   const inked = []; /* and where, in order */
-  pen.fillRect = (x) => {
+  pen.fillRect = (x, _, w) => {
     drawn.add(pen.fillStyle);
-    inked.push({ x, colour: pen.fillStyle });
+    inked.push({ x, w, colour: pen.fillStyle });
   };
   canvas.getContext = () => pen;
   const followButton = element("button");
@@ -149,24 +149,34 @@ describe("timeline colours", () => {
 });
 
 describe("timeline bands", () => {
-  it("draws a long stretch that ends beside a short one, and none twice in one pixel", (t) => {
+  it("covers every pixel a stretch passes through, and none twice", (t) => {
     fake(t);
-    const { timeline, shapes, asked, drains, inked } = harness(t);
-    shapes({ stops: [{ id: "held", code: 1, layer: "el2", span: true }] });
-    drains(1000, 3_000_000);
-    const { from, to } = asked.at(-1);
-    const ends = [2_000_000, 2_000_100, 2_000_200, 2_000_300];
-    const starts = [1_999_900, 2_000_000, 2_000_100, 1_000_000];
-    inked.length = 0;
-    timeline.apply({
-      window: { from, to },
-      cols: {
-        ts: ends.map((ts) => ts - from), code: [1, 1, 1, 1], cpu: [0, 0, 0, 0],
-        start: starts.map((ts) => ts - from), end: ends.map((ts) => ts - from),
-      },
-    }, asked.at(-1));
-    const bands = inked.filter(({ colour }) => typeof colour !== "string").map(({ x }) => Math.round(x));
-    assert.deepEqual(bands, [2_000_000, 1_000_000].map((ts) => Math.round(xOf(ts, { from, to }))));
+    const long = (length) => Array.from({ length: 2000 }, (_, index) => [2_000_000 + index * 100 - length, 2_000_000 + index * 100]);
+    const recorded = {
+      "side by side, narrower than a pixel": long(100),
+      "each reaching back past the left edge, as a machine that is behind records them": long(2_500_000),
+      "a long one that began between two short ones apart": [[500_000, 500_100], [2_000_000, 2_000_100], [1_000_000, 2_000_300]],
+      "one inside another, and one that ends before the last began": [[1_400_000, 1_500_000], [1_000_000, 2_000_000], [200_000, 300_000]],
+    };
+    for (const [how, stretches] of Object.entries(recorded)) {
+      const { timeline, shapes, asked, drains, inked } = harness(t);
+      shapes({ stops: [{ id: "held", code: 1, layer: "el2", span: true }] });
+      drains(1000, 3_000_000);
+      const { from, to } = asked.at(-1);
+      inked.length = 0;
+      timeline.apply({
+        window: { from, to },
+        cols: {
+          ts: stretches.map((_, index) => 2_500_000 + index - from), code: stretches.map(() => 1), cpu: stretches.map(() => 0),
+          start: stretches.map(([start]) => start - from), end: stretches.map(([, end]) => end - from),
+        },
+      }, asked.at(-1));
+      const pixels = (at, end) => Array.from({ length: end - at }, (_, index) => at + index);
+      const covered = new Set(stretches.flatMap(([start, end]) =>
+        pixels(Math.max(96, Math.floor(xOf(start, { from, to }))), Math.ceil(xOf(end, { from, to })))));
+      const painted = inked.filter(({ colour }) => typeof colour !== "string").flatMap(({ x, w }) => pixels(x, x + w));
+      assert.deepEqual(painted, [...covered].sort((a, b) => a - b), how);
+    }
   });
 
   it("runs a stretch nobody saw open off the left edge, and draws an instant no band", (t) => {

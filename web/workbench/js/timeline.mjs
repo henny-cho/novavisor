@@ -415,35 +415,47 @@ export function createTimeline({
     context.fillRect(Math.round(x), 0, 2 * at.scale, at.height);
   }
 
-  /* Records covering a stretch are drawn as the stretch, one hatched sub-lane
-     per core, under the marks. A stretch with no `start` opened before
-     anything was recorded, so its band runs off the left edge. */
+  /* Records covering a stretch are drawn as the stretch, one hatched sub-lane per core, under the marks. One with
+     no `start` opened before anything was recorded. Thousands can share a pixel, in any order, so a sub-lane is
+     painted as what they cover together: how many open less how many close at each pixel. */
   function bands(window_, at, colours) {
     if (!lanes.some((id) => byId.get(id)?.span)) return;
     const width = Math.max(1, window_.to - window_.from);
-    const x = (ts) => at.gutter + ((ts - window_.from) / width) * at.plot;
     const cores = cpus();
-    const sub = (at.lane - 4 * at.scale) / cores;
-    const last = new Map(); /* sub-lane -> the band drawn there last */
+    const left = Math.floor(at.gutter);
+    const pixels = Math.ceil(at.gutter + at.plot) - left;
+    const x = (ts) => at.gutter + ((ts - window_.from) / width) * at.plot - left;
+    const rows = new Map();
     for (const stretch of shown()) {
       const [lo, hi] = within(stretch, window_);
       for (let index = lo; index < hi; index += 1) {
-        const { code, cpu: core, start, end: ends } = stretch.cols;
-        if (ends[index] === null) continue; /* an instant */
+        const { code, cpu: core, start, end } = stretch.cols;
+        if (end[index] === null) continue; /* an instant */
         const lane = laneOf[code[index]];
         if (lane === undefined) continue; /* it came before the catalogue that names it */
-        const from = start[index] === null ? at.gutter : Math.max(at.gutter, x(stretch.from + start[index]));
-        const end = Math.min(at.gutter + at.plot, x(stretch.from + ends[index]));
         /* Clamped because the count is 1 until a topology arrives, and a
            band has to stay inside its own lane. */
-        const cpu = Math.min(core[index], cores - 1);
-        const row = lane * cores + cpu;
-        const covered = last.get(row);
-        if (covered && from >= covered.from && end <= covered.to) continue; /* thousands can share a pixel */
-        const to = Math.max(from + 1, end);
-        last.set(row, { from, to });
-        context.fillStyle = hatch(colours.marks[lane][cpu], at.scale);
-        context.fillRect(from, lane * at.lane + 2 * at.scale + cpu * sub, to - from, Math.max(1, sub));
+        const row = lane * cores + Math.min(core[index], cores - 1);
+        if (!rows.has(row)) rows.set(row, new Int32Array(pixels + 1));
+        const opened = start[index] === null ? 0 : Math.floor(x(stretch.from + start[index]));
+        const from = Math.min(pixels - 1, Math.max(0, opened));
+        const to = Math.min(pixels, Math.max(from + 1, Math.ceil(x(stretch.from + end[index]))));
+        const edges = rows.get(row);
+        edges[from] += 1;
+        edges[to] -= 1;
+      }
+    }
+    const sub = (at.lane - 4 * at.scale) / cores;
+    for (const [row, edges] of rows) {
+      const [lane, cpu] = [Math.floor(row / cores), row % cores];
+      context.fillStyle = hatch(colours.marks[lane][cpu], at.scale);
+      let open = 0;
+      let from = 0;
+      for (let pixel = 0; pixel <= pixels; pixel += 1) {
+        if (!edges[pixel]) continue;
+        if (!open) from = pixel;
+        open += edges[pixel];
+        if (!open) context.fillRect(left + from, lane * at.lane + 2 * at.scale + cpu * sub, pixel - from, Math.max(1, sub));
       }
     }
   }
