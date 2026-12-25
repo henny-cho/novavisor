@@ -361,7 +361,6 @@ class Session:
                 command = board.attach_workbench(
                     command,
                     shm_path=self.surfaces.shm_path,
-                    qmp_path=self.surfaces.qmp_path,
                     gdb_path=self.surfaces.gdb_path,
                 )
             self.elf_path = Path(prepared.scenario.elf) if prepared.scenario.elf else None

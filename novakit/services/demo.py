@@ -95,7 +95,6 @@ def run(name: str, *, debug: bool = False) -> int:
         command = board.attach_workbench(
             list(command),
             shm_path=opened.shm_path,
-            qmp_path=opened.qmp_path,
             gdb_path=opened.gdb_path,
         )
         print(f"[{suite.SCOPE}] Press Ctrl-A x to exit QEMU.")

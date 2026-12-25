@@ -41,8 +41,7 @@ class Topic(StrEnum):
     # The counterpart of `target`: point the session at nothing, ending the
     # run without selecting another.
     STOP = "stop"
-    # The machine's stop and its advance, named for what it owns: the halt
-    # controller holds the stop, not QMP.
+    # The machine's stop and its advance.
     HALT = "halt"
     # Where in the run the reader is looking. Only a replay can answer
     # it: a live machine's "now" is the only point it has.

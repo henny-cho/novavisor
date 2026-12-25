@@ -285,8 +285,8 @@ rather than an artifact of `-O2` vectorization.
    as its own `-device loader` (skipped under `payload_mode: embedded`,
    where they travel inside the ELF), plus a `-device` for each board device the config assigns.
 4. When any step needs more than the console, attach the observation
-   surfaces — guest RAM as a file the reader maps, a QMP socket, a GDB
-   socket — and open the machine behind them.
+   surfaces — guest RAM as a file the reader maps, a GDB socket — and
+   open the machine behind them.
 5. Spawn QEMU, stream its output, and carry out each step within its
    deadline while the forbidden bands stay watched.
 6. Terminate on success or failure; exit 0 only if every step was

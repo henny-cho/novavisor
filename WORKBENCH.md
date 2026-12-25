@@ -313,9 +313,8 @@ finishes its transfers inside the first second of guest time. Selecting a stop
 before pressing 실행 arms it during EL2 boot, ahead of any guest code.
 
 The gdb connection *is* the stop: it is held while the machine is stopped and
-dropped to resume. The bridge never stops it over QMP: a QMP-stopped machine
-answers no `vCont` and no breakpoint packet at all, with no error. That socket
-only says whether a machine is still there, when dead runs are swept.
+dropped to resume. The machine is given no QMP socket: one stopped over QMP
+answers no `vCont` and no breakpoint packet at all, with no error.
 
 ### The trace layer (T)
 
@@ -584,13 +583,19 @@ lookup rather than a second table.
 
 ### Observation surfaces
 
-`board.attach_workbench(command, *, shm_path, qmp_path, gdb_path=None)` extends
+`board.attach_workbench(command, *, shm_path, gdb_path=None)` extends
 a composed QEMU command **additively** — the frozen `MACHINE_ARGS` are never
 edited. Guest RAM becomes a shareable file (`memory-backend-file`, `share=on`),
-and QMP/gdb listen on unix sockets. `open_surfaces()` holds the endpoints under
+and gdb listens on a unix socket. `open_surfaces()` holds the endpoints under
 a short `/dev/shm/nova-wb-*` directory (unix socket paths are limited to ~108
 bytes) and removes it when its `with` block ends; the session resets them
 between runs so a restart never reads stale RAM.
+
+The opener keeps that directory locked for as long as it lives, and the kernel
+lets go of the lock when it dies, however it dies. So `nova workbench command`
+and `trace` find only a run whose opener is alive, and the next run to open
+removes what a killed one left behind, once that has been untouched for a
+minute. A QEMU that outlives a killed `nova demo run` is not found either.
 
 Address translation is one constant: the image is identity-mapped from
 `RAM_BASE = 0x4000_0000`, so `file_offset = address − RAM_BASE`.

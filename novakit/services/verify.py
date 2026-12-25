@@ -69,7 +69,6 @@ def observable(
     attached = replace(scenario, command=tuple(board.attach_workbench(
         list(scenario.command),
         shm_path=opened.shm_path,
-        qmp_path=opened.qmp_path,
         gdb_path=opened.gdb_path,
     )))
     return attached, steps.Machine(attached.elf, opened.shm_path, on_reading=on_reading)

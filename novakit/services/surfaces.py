@@ -7,8 +7,9 @@ Reading them is the workbench package's job; this module only says where they ar
 from __future__ import annotations
 
 import contextlib
+import fcntl
+import os
 import shutil
-import socket
 import sys
 import tempfile
 import time
@@ -35,10 +36,6 @@ class Surfaces:
         return self.directory / "guest-ram"
 
     @property
-    def qmp_path(self) -> Path:
-        return self.directory / "qmp.sock"
-
-    @property
     def gdb_path(self) -> Path:
         return self.directory / "gdb.sock"
 
@@ -51,14 +48,33 @@ class Surfaces:
         # The port outlives a target change: it belongs to the bridge,
         # not to the machine the bridge happens to be running.
         self.shm_path.unlink(missing_ok=True)
-        self.qmp_path.unlink(missing_ok=True)
         self.gdb_path.unlink(missing_ok=True)
 
 
+@contextlib.contextmanager
+def _opened(directory: Path) -> Iterator[int]:
+    handle = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        yield handle
+    finally:
+        os.close(handle)
+
+
+def _held_since(directory: Path) -> float | None:
+    """When a directory whose opener still lives last changed, else None: the kernel drops a dead opener's lock."""
+    with contextlib.suppress(FileNotFoundError), _opened(directory) as handle:  # gone since it was listed
+        try:
+            fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return os.fstat(handle).st_mtime
+    return None
+
+
 def _latest(holds: Callable[[Surfaces], bool]) -> Surfaces | None:
-    """The run most recently opened on this host that `holds`, or None."""
-    found = filter(holds, map(Surfaces, _SHM.glob(f"{_PREFIX}*")))
-    return max(found, key=lambda run: run.directory.stat().st_mtime, default=None)
+    """Of the live runs that `holds`, the one whose directory changed last."""
+    runs = filter(holds, map(Surfaces, _SHM.glob(f"{_PREFIX}*")))
+    held = {run: since for run in runs if (since := _held_since(run.directory)) is not None}
+    return max(held, key=held.get, default=None)
 
 
 def bridged() -> Surfaces | None:
@@ -72,37 +88,19 @@ def machine() -> Surfaces | None:
 
 
 def sweep_stale_surfaces(base: Path, min_age_seconds: float = 60.0) -> None:
-    """Remove observation directories whose bridge died without cleanup.
-
-    Dead means a RAM file with nothing answering on its QMP socket; a directory younger than
-    `min_age_seconds` is skipped so a bridge still starting is never swept.
-    """
+    """Remove the directories nobody holds, but for one younger than `min_age_seconds`: its opener may be about to."""
     now = time.time()
     for directory in base.glob(f"{_PREFIX}*"):
-        try:
-            if not Surfaces(directory).shm_path.exists():
-                continue
-            if now - directory.stat().st_mtime < min_age_seconds:
-                continue
-            probe = Surfaces(directory).qmp_path
-            if probe.exists():
-                with socket.socket(socket.AF_UNIX) as sock:
-                    sock.settimeout(0.2)
-                    try:
-                        sock.connect(str(probe))
-                        continue  # a live QEMU still answers here
-                    except OSError:
-                        pass
-            shutil.rmtree(directory, ignore_errors=True)
-        except OSError:
-            continue
+        with contextlib.suppress(OSError):  # one that cannot be asked about is left alone
+            if now - directory.stat().st_mtime >= min_age_seconds and _held_since(directory) is None:
+                shutil.rmtree(directory, ignore_errors=True)
 
 
 @contextlib.contextmanager
 def open_surfaces(need_bytes: int = 0) -> Iterator[Surfaces]:
-    """A run's surfaces, removed when the block ends however it ends: on tmpfs when it can hold `need_bytes`, else disk.
+    """A run's surfaces, held while the block runs and removed with it: on tmpfs when it can hold `need_bytes`, else disk.
 
-    Sweeps dead bridges first. `need_bytes` is zero for a caller that does not yet know its
+    Sweeps what dead openers left first. `need_bytes` is zero for a caller that does not yet know its
     machine; the attach then refuses what does not fit.
     """
     base = _SHM
@@ -119,10 +117,12 @@ def open_surfaces(need_bytes: int = 0) -> Iterator[Surfaces]:
     else:
         base = None
     surfaces = Surfaces(Path(tempfile.mkdtemp(prefix=_PREFIX, dir=base)))
-    try:
-        yield surfaces
-    finally:
-        surfaces.reset()
-        surfaces.port_path.unlink(missing_ok=True)
-        with contextlib.suppress(OSError):
-            surfaces.directory.rmdir()
+    with _opened(surfaces.directory) as handle:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield surfaces
+        finally:
+            surfaces.reset()
+            surfaces.port_path.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                surfaces.directory.rmdir()

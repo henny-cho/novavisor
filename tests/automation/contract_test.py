@@ -60,7 +60,6 @@ class PublicCommandContractTest(unittest.TestCase):
         attached = board.attach_workbench(
             given,
             shm_path="/dev/shm/wb.ram",
-            qmp_path="/tmp/wb.qmp",
             gdb_path="/tmp/wb.gdb",
         )
 
@@ -70,7 +69,6 @@ class PublicCommandContractTest(unittest.TestCase):
             "memory-backend-file,id=wbram,size=1024M,mem-path=/dev/shm/wb.ram,share=on",
             attached,
         )
-        self.assertIn("unix:/tmp/wb.qmp,server=on,wait=off", attached)
         self.assertIn("unix:/tmp/wb.gdb,server=on,wait=off", attached)
         # The observation surfaces are additive: the list that went in,
         # the model it was built from and the frozen tuple are all left
@@ -91,7 +89,6 @@ class PublicCommandContractTest(unittest.TestCase):
                     board.attach_workbench(
                         board.command(kernel=Path("novavisor.elf"), cpu_model="cortex-a57", guest_config=config.DEFAULT_CONFIG),
                         shm_path=Path(directory) / "guest-ram",
-                        qmp_path=Path(directory) / "qmp.sock",
                     )
         said = str(refused.exception)
         self.assertIn("1024 MiB", said)

@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import importlib.util
 import io
 import json
 import os
 import signal
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -261,7 +264,6 @@ class SessionTest(Draining):
             joined = " ".join(launched[0])
             self.assertIn("memory-backend-file,id=wbram,size=1024M", joined)
             self.assertIn(str(surfaces.shm_path), joined)
-            self.assertIn(f"unix:{surfaces.qmp_path},server=on,wait=off", joined)
             self.assertIn("virt,memory-backend=wbram", joined)
 
     async def test_the_run_takes_its_image_from_the_scenario(self):
@@ -524,57 +526,77 @@ class VerifyInterruptTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(phases[-1], "idle")
 
 
-class SurfaceSweepTest(unittest.TestCase):
-    def test_sweep_removes_only_dead_surfaces(self):
-        from novakit.services.surfaces import sweep_stale_surfaces
+class HeldSurfacesTest(unittest.TestCase):
+    """A run is there for as long as its opener lives, whatever files it has made so far."""
 
-        with tempfile.TemporaryDirectory() as base_name:
-            base = Path(base_name)
-            old = (0, 0)  # epoch: comfortably past the age gate
+    LONG_AGO = (0, 0)
 
-            dead = base / "nova-wb-dead"
-            dead.mkdir()
-            (dead / "guest-ram").write_bytes(b"x")
-            os.utime(dead, old)
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.shm = Path(directory.name)
+        patched = mock.patch.object(surfaces, "_SHM", self.shm)
+        patched.start()
+        self.addCleanup(patched.stop)
 
-            live = base / "nova-wb-live"
-            live.mkdir()
-            (live / "guest-ram").write_bytes(b"x")
-            listener = socket.socket(socket.AF_UNIX)
-            listener.bind(str(live / "qmp.sock"))
-            listener.listen(1)
-            os.utime(live, old)
+    def abandoned(self, *names: str) -> Surfaces:
+        run = Surfaces(Path(tempfile.mkdtemp(prefix="nova-wb-", dir=self.shm)))
+        for name in names:
+            (run.directory / name).touch()
+        return run
 
-            young = base / "nova-wb-young"
-            young.mkdir()
-            (young / "guest-ram").write_bytes(b"x")
+    def test_a_sweep_takes_only_what_nobody_holds(self):
+        with surfaces.open_surfaces() as waiting, surfaces.open_surfaces() as finished:
+            finished.shm_path.touch()  # what a machine that ended leaves its bridge to read
+            killed, killed_idle = self.abandoned("guest-ram", "port"), self.abandoned("port")
+            for run in (waiting, finished, killed, killed_idle):
+                os.utime(run.directory, self.LONG_AGO)
+            starting = self.abandoned()
 
-            idle = base / "nova-wb-idle"
-            idle.mkdir()
-            os.utime(idle, old)
+            surfaces.sweep_stale_surfaces(self.shm)
 
-            try:
-                sweep_stale_surfaces(base)
-            finally:
-                listener.close()
+            left = set(self.shm.iterdir())
+            self.assertEqual(left, {run.directory for run in (waiting, finished, starting)})
 
-            self.assertFalse(dead.exists(), "a dead session's RAM file must be reclaimed")
-            self.assertTrue(live.exists(), "an answering QMP socket marks a live bridge")
-            self.assertTrue(young.exists(), "a starting bridge is never swept")
-            self.assertTrue(idle.exists(), "an idle bridge holds no RAM file to reclaim")
+    def test_a_killed_opener_is_no_longer_found(self):
+        script = (
+            "import pathlib, sys, time\n"
+            "from novakit.services import surfaces\n"
+            "surfaces._SHM = pathlib.Path(sys.argv[1])\n"
+            "with surfaces.open_surfaces() as run:\n"
+            "    run.port_path.touch(); run.shm_path.touch()\n"
+            "    print('open', flush=True); time.sleep(60)\n"
+        )
+        opener = subprocess.Popen(
+            [sys.executable, "-c", script, str(self.shm)], stdout=subprocess.PIPE, text=True,
+        )
+        with opener:
+            self.assertEqual(opener.stdout.readline(), "open\n")
+            found = surfaces.bridged(), surfaces.machine()
+            opener.kill()
+        (left,) = map(Surfaces, self.shm.iterdir())
+        self.assertEqual(found, (left, left))
+        self.assertTrue(left.port_path.exists(), "nobody was there to clean up")
+        self.assertEqual((surfaces.bridged(), surfaces.machine()), (None, None))
+        surfaces.sweep_stale_surfaces(self.shm, min_age_seconds=0)
+        self.assertFalse(left.directory.exists())
 
-    def test_the_run_found_is_the_one_opened_last_whatever_its_name(self):
-        with tempfile.TemporaryDirectory() as base_name, mock.patch.object(surfaces, "_SHM", Path(base_name)):
-            self.assertIsNone(surfaces.machine())
-            for age, name in enumerate(("mmm", "zzz", "aaa")):
-                run = Surfaces(Path(base_name) / f"nova-wb-{name}")
-                run.directory.mkdir()
+    def test_a_directory_that_cannot_be_asked_about_is_left_alone(self):
+        run = self.abandoned("guest-ram")
+        with mock.patch.object(surfaces.fcntl, "flock", side_effect=OSError(errno.ENOLCK, "no locks")):
+            surfaces.sweep_stale_surfaces(self.shm, min_age_seconds=0)
+        self.assertTrue(run.directory.exists())
+
+    def test_the_run_found_is_the_one_that_changed_last(self):
+        self.assertIsNone(surfaces.machine())
+        with surfaces.open_surfaces() as alone, surfaces.open_surfaces() as older, surfaces.open_surfaces() as newer:
+            for age, run in enumerate((alone, newer, older)):
                 run.shm_path.touch()
-                if name != "mmm":
+                if run is not alone:
                     run.port_path.touch()
                 os.utime(run.directory, (1000 - age, 1000 - age))
-            self.assertEqual(surfaces.machine().directory.name, "nova-wb-mmm")
-            self.assertEqual(surfaces.bridged().directory.name, "nova-wb-zzz")
+            self.assertEqual(surfaces.machine(), alone)
+            self.assertEqual(surfaces.bridged(), newer)
 
 
 class CatalogTest(unittest.TestCase):

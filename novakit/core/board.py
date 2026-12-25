@@ -121,13 +121,12 @@ def attach_workbench(
     command: list[str],
     *,
     shm_path: Path | str,
-    qmp_path: Path | str,
     gdb_path: Path | str | None = None,
 ) -> list[str]:
     """Extend a composed command with the workbench's observation surfaces.
 
-    Adds a shareable guest-RAM file sized from the command's own -m and a QMP socket, leaving
-    MACHINE_ARGS untouched. Refused when the file's filesystem cannot hold the guest's RAM.
+    Adds a shareable guest-RAM file sized from the command's own -m, and a gdb socket when it is
+    given a path, leaving MACHINE_ARGS untouched. Refused when the file's filesystem cannot hold the guest's RAM.
     """
     argv = list(command)
     memory_mib = argv[argv.index("-m") + 1]
@@ -142,8 +141,6 @@ def attach_workbench(
     argv += [
         "-object",
         f"memory-backend-file,id=wbram,size={memory_mib}M,mem-path={shm_path},share=on",
-        "-qmp",
-        f"unix:{qmp_path},server=on,wait=off",
     ]
     if gdb_path is not None:
         argv += ["-gdb", f"unix:{gdb_path},server=on,wait=off"]
