@@ -410,7 +410,9 @@ how many of each kind, broken down where the kind alone is too coarse to
 act on (traps by EC, `timer.late` by timer, `vm.lifecycle` by VM,
 `vcpu.wait` by vCPU slot), whether
 the trace is whole, and for each counted span row the p99.9 its own
-samples support. A quantile is claimed only for a complete run, because
+samples support. The bridge names each row the way it names a record's own
+values, `trap ec=DataAbortLower`, and `nova perf firmware` prints the same
+name. A quantile is claimed only for a complete run, because
 a lost record is a lost sample. The row is part of the run's log, so a
 browser that joined after the seal still reads it.
 
@@ -606,7 +608,7 @@ Every frame is one envelope; a WebSocket message is a **batch** (JSON array)
 flushed every 50 ms:
 
 ```json
-{"v": 11, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
+{"v": 12, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
  "ts": 3417000000, "src": "S", "data": {"values": [...]}}
 ```
 
@@ -793,8 +795,9 @@ record under, what the record's three words hold (`fields`, with `x|y` where
 one word carries two values), which of them are addresses (`hex`), which
 word ends the stretch a record covers (`span`), which one a run's totals are
 broken down by (`group`, one value and never a pair), the ABI define family
-that names a coded one (`names`), and the value a field holds when it holds
-nothing (`empty`). An entry with no symbol is a record kind and not a stop —
+that names a coded one (`names`), the table that names one only the image can
+(`image`: a timer's address, an exception class), and the value a field holds
+when it holds nothing (`empty`). An entry with no symbol is a record kind and not a stop —
 the two that have none say so by omission rather than by a second table.
 
 **Adding a record kind is that one entry.** `decode()` is derived from the

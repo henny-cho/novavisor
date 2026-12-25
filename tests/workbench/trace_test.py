@@ -7,6 +7,7 @@ accounts for every record between its cursor and the writer's head.
 
 from __future__ import annotations
 
+import json
 import struct
 import tempfile
 import unittest
@@ -733,9 +734,17 @@ class DecodeTest(unittest.TestCase):
         says whose it is, and an address it does not name stays one."""
         record = trace.Record(ts=self.TS, code=events.BY_ID["timer.late"].code, cpu=0,
                               a=0, b=self.B, c=0x4008_0040)
-        self.assertEqual(trace.decode(record, {0x4008_0040: "nova::vcpu::g_slice[1]"})["timer"],
+        self.assertEqual(trace.decode(record, {"timers": {0x4008_0040: "nova::vcpu::g_slice[1]"}})["timer"],
                          "nova::vcpu::g_slice[1]")
-        self.assertEqual(trace.decode(record, {0x1: "other"})["timer"], "0x40080040")
+        self.assertEqual(trace.decode(record, {"timers": {0x1: "other"}})["timer"], "0x40080040")
+
+    def test_the_names_an_image_gives_are_read_off_the_topology_live_or_recorded(self):
+        live = {"timers": {"0x40080040": "g_slice[1]"}, "taxonomy": {"esr_ec": {36: "DataAbortLower"}}}
+        names = {"timers": {0x4008_0040: "g_slice[1]"}, "esr_ec": {36: "DataAbortLower"}}
+        self.assertEqual(trace.image_names(live), names)
+        self.assertEqual(trace.image_names(json.loads(json.dumps(live))), names)
+        self.assertEqual(trace.image_names({}), {"timers": {}, "esr_ec": {}})
+        self.assertEqual({table for event in events.EVENTS for table in event.image.values()}, set(names))
 
     def test_a_code_the_vocabulary_does_not_name_stays_a_number(self):
         """A reader older than the firmware it is reading is not an

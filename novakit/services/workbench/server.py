@@ -181,12 +181,8 @@ class Bridge:
         # timestamps are in comes from the meta.
         self._history.freq_hz = int(rec.meta.get("freq_hz", 0))
         self._history.adopt(rec.records)
-        # Adopt the recording's world (catalogue, board map, request limits) from its
-        # last topology frame: a run republishes it as what it can witness changes.
-        for frame in reversed(rec.frames):
-            if frame["topic"] == Topic.TOPO.value:
-                self.store.adopt_topology(frame["data"])
-                break
+        if rec.topology:  # a run that ended in its build never said its world
+            self.store.adopt_topology(rec.topology)
         # Numbered once, so a client that reconnects recognises what it already has. A page asks for its own answers.
         self._replay_frames = [
             self.store.number(frame)
@@ -345,9 +341,8 @@ class Bridge:
             # more thing free to disagree with the stream.
             self._recorder.note(**totals.raw())
         # `freq_hz` travels with it so sealed ticks read as durations.
-        self.store.announce(
-            LifeEvent.RUN_SEALED, {"run_id": run, "freq_hz": self._history.freq_hz, **totals.as_dict()}
-        )
+        said = totals.as_dict(trace.image_names(self.store.topology))
+        self.store.announce(LifeEvent.RUN_SEALED, {"run_id": run, "freq_hz": self._history.freq_hz, **said})
         return totals
 
     def _connect_payload(self) -> list[dict]:
@@ -591,9 +586,9 @@ class Bridge:
         """Answer a stretch as decoded records, oldest first; only their count when more than `limit`."""
         first, last = _stretch(request.data, self._history.span())
         limit = _size(request.data, "limit", DEFAULT_BUCKETS)
-        timers = self.store.topology.get("timers", {})
+        names = trace.image_names(self.store.topology)
         answer = await self._answer_off_loop(
-            _records_payload, self._history.slice(first, last), first, last, limit, timers
+            _records_payload, self._history.slice(first, last), first, last, limit, names
         )
         self._reply(request.asker, Topic.RECORDS, Kind.SNAPSHOT, answer, src=Src.TRACE)
 
@@ -646,13 +641,12 @@ def _size(data: dict, name: str, default: int) -> int:
     return size
 
 
-def _records_payload(packed: bytes, first: int, last: int, limit: int, timers: dict[str, str]) -> dict:
-    """Decode copied records, naming timers from the topology's table, whose addresses are spelled in hex."""
+def _records_payload(packed: bytes, first: int, last: int, limit: int, names: trace.Names) -> dict:
+    """Decode copied records, or only count more than `limit`."""
     count = len(packed) // trace.REC_SIZE
     payload = {"window": {"from": first, "to": last, "n": count}}
     if count <= limit:
-        named = {int(address, 16): label for address, label in timers.items()}
-        payload["records"] = [trace.decode(record, named) for record in trace.unpack_all(packed)]
+        payload["records"] = [trace.decode(record, names) for record in trace.unpack_all(packed)]
     return payload
 
 

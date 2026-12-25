@@ -101,9 +101,10 @@ class Machine:
 
     def after_anchor(self):
         """Yield `(index, decoded record)` for every record past the scenario's anchor."""
-        timers = self.view().timers
+        # Only the timers: a scenario states an exception class by its number.
+        names = {"timers": self.view().timers}
         for index in range(self._anchor, len(self.records())):
-            yield index, trace.decode(self._records[index], timers)
+            yield index, trace.decode(self._records[index], names)
 
     def anchor_at(self, index: int) -> None:
         """Move the anchor forward to `index`; it never moves back.

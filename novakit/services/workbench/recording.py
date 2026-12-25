@@ -31,7 +31,7 @@ from .state import RECORDED
 
 # Bumped whenever a recorded shape changes; load() refuses any other version
 # rather than misdraw an old file.
-VERSION = 15
+VERSION = 16
 META = "meta.json"
 WIRE = "wire.jsonl"
 RECORDS = "trace.bin"
@@ -296,16 +296,14 @@ class Recording:
         fill(self, "ledger", book)
 
     @property
-    def image(self) -> str:
-        """The build this run was of, by content, or "" if it never said.
+    def topology(self) -> dict:
+        """The world as this run last published it, which it does again as what it can witness changes."""
+        return next((frame["data"] for frame in reversed(self.frames) if frame["topic"] == TOPO), {})
 
-        Read off the last topology, the same frame a replay adopts, so
-        the identity and the world it describes cannot come apart.
-        """
-        for frame in reversed(self.frames):
-            if frame["topic"] == TOPO:
-                return frame["data"].get("image") or ""
-        return ""
+    @property
+    def image(self) -> str:
+        """The build this run was of, by content, or "" if it never said."""
+        return self.topology.get("image") or ""
 
     def last_state(self) -> dict:
         """What the session last said it was, or nothing where this file launched no machine: it opens on the last

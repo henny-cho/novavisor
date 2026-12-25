@@ -1,11 +1,11 @@
 /* The words beside the strip: what the run holds, what the reader picked,
    and the offer to stop the machine where that mark is. */
 
-import { budgetWords, elapsed, enumName } from "./format.mjs";
+import { budgetWords, elapsed } from "./format.mjs";
 
 const WAITING = "트레이스 대기";
 
-export function createReadout({ held, picked, stopButton, world, readings, request, onStop }) {
+export function createReadout({ held, picked, stopButton, readings, request, onStop }) {
   let marked = null; /* the event a picked mark names, for "stop here" */
   let chosen = null; /* the mark on the line, and the question asked about it */
 
@@ -13,15 +13,14 @@ export function createReadout({ held, picked, stopButton, world, readings, reque
     if (marked) onStop(marked);
   });
 
-  /* What the bridge decoded, as `name=value`. A duration reads as one, an exception class by its name, and a
-     field holding nothing says so. */
+  /* What the bridge decoded, as `name=value`. A duration reads as one and a field holding nothing says so. */
   function said(name, value) {
     if (value === null) return "—";
     if (name === "ticks") {
       const us = readings.micros(value);
       return us === null ? value : elapsed(us);
     }
-    return (name === "ec" && enumName(world.taxonomy(), "esr_ec", value)) || value;
+    return value;
   }
 
   function mark(event) {

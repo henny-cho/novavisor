@@ -120,7 +120,7 @@ export function createSession({ views, world, readings, ask, send }) {
   function noteSealed(ts, sealed) {
     events.addNotice(ts, `런 ${sealed.run_id} 봉인`, {
       severity: sealed.complete ? "INFO" : "WARN",
-      fields: sealedFields(sealed, world.stops(), world.taxonomy(), world.timers()),
+      fields: sealedFields(sealed),
     });
   }
 

@@ -133,18 +133,9 @@ describe("enumName", () => {
   });
 });
 
-/* One sealed run, as the bridge states it: a trap row broken down by its
-   EC, a late timer row broken down by the timer, and a lifecycle span
-   whose quantile is the only thing on screen that says how long a reset
-   took. The catalogue and both vocabularies are the topology's. */
-const STOPS = [
-  { code: 1, id: "trap" },
-  { code: 18, id: "timer.late" },
-  { code: 20, id: "vm.lifecycle" },
-  { code: 23, id: "vcpu.wait" },
-];
-const TAXONOMY = { esr_ec: { 22: "HvcAa64" } };
-const TIMERS = { "0x1": "nova::vm_power::g_quiesce_timer[0]" };
+/* One sealed run, as the bridge states it, every row already named: one broken
+   down by a word, one by nothing, and a lifecycle span whose quantile is the
+   only thing on screen that says how long a reset took. */
 const SEALED = {
   run_id: 2,
   freq_hz: 62_500_000,
@@ -153,8 +144,11 @@ const SEALED = {
   tail_drained: true,
   producer_dead: true,
   absent: false,
-  events: { "1:22": 314, "18:1": 2, "20:0": 1, "23:4": 6 },
-  latency: { "18:1": 62_500, "20:0": 1_250_000 },
+  rows: [
+    { event: "trap", by: { ec: "HvcAa64" }, count: 314, p99_9: null },
+    { event: "vgic.bind", by: {}, count: 6, p99_9: null },
+    { event: "vm.lifecycle", by: { vm: 0 }, count: 1, p99_9: 1_250_000 },
+  ],
 };
 
 /* The stall W1 measured: 664 ms of which the bridge's own drain was
@@ -219,40 +213,23 @@ describe("budgetWords", () => {
 });
 
 describe("sealedFields", () => {
-  it("names each counted key by the catalogue and its own vocabulary", () => {
-    assert.deepEqual(sealedFields(SEALED, STOPS, TAXONOMY, TIMERS), {
+  it("writes a counted row the way a record's own values are written", () => {
+    assert.deepEqual(sealedFields(SEALED), {
       트레이스: "완전",
-      "trap HvcAa64": 314,
-      "timer.late nova::vm_power::g_quiesce_timer[0]": 2,
-      "vm.lifecycle vm0": 1,
-      "vcpu.wait s4": 6,
-      "timer.late nova::vm_power::g_quiesce_timer[0] p99.9": "1.0ms",
-      "vm.lifecycle vm0 p99.9": "20.0ms",
+      "trap ec=HvcAa64": 314,
+      "vgic.bind": 6,
+      "vm.lifecycle vm=0": 1,
+      "vm.lifecycle vm=0 p99.9": "20.0ms",
     });
   });
 
   it("says what an incomplete run lost, and why it is incomplete", () => {
-    const fields = sealedFields(
-      { ...SEALED, complete: false, lost: 7, tail_drained: false, events: {}, latency: {} },
-      STOPS,
-      TAXONOMY,
-      TIMERS,
-    );
+    const fields = sealedFields({ ...SEALED, complete: false, lost: 7, tail_drained: false, rows: [] });
     assert.deepEqual(fields, { 트레이스: "불완전", 유실: "7건", 꼬리: "미회수" });
   });
 
   it("keeps a quantile in ticks until the clock is known", () => {
-    const fields = sealedFields({ ...SEALED, freq_hz: 0, events: {} }, STOPS, TAXONOMY, TIMERS);
-    assert.equal(fields["vm.lifecycle vm0 p99.9"], "1250000틱");
-  });
-
-  it("keeps a key it has no catalogue or vocabulary for", () => {
-    const fields = sealedFields(
-      { ...SEALED, events: { "9:27": 4, "99:0": 1 }, latency: {} },
-      STOPS,
-      TAXONOMY,
-      TIMERS,
-    );
-    assert.deepEqual(fields, { 트레이스: "완전", "code 9 27": 4, "code 99": 1 });
+    const fields = sealedFields({ ...SEALED, freq_hz: 0 });
+    assert.equal(fields["vm.lifecycle vm=0 p99.9"], "1250000틱");
   });
 });

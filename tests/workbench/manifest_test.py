@@ -313,7 +313,7 @@ class StopCatalogueTest(unittest.TestCase):
 
     def test_a_value_named_where_the_record_holds_none_is_refused(self):
         """At construction, not at the first record decoded."""
-        for named in ({"empty": {"prev": 1}}, {"hex": ("prev",)}, {"timer": "prev"}):
+        for named in ({"empty": {"prev": 1}}, {"hex": ("prev",)}, {"image": {"prev": "timers"}}):
             with self.subTest(named=named), self.assertRaises(ValueError):
                 events.Event("x", "sym", fields=("slot", "since", ""), **named)
 

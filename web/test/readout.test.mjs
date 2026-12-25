@@ -10,7 +10,7 @@ import { fed } from "./fed.mjs";
 const mark = (id, stop, rest = {}) => ({ record: { id, stop, cpu: 0, ts: 10, ...rest }, dt: null });
 
 describe("readout", () => {
-  let asked, held, picked, readings, shapes, stopButton, stopped, readout;
+  let asked, held, picked, readings, stopButton, stopped, readout;
   beforeEach(() => {
     installDom();
     asked = [];
@@ -18,8 +18,8 @@ describe("readout", () => {
     picked = element("span");
     stopButton = element("button");
     stopped = [];
-    ({ view: readout, readings, shapes } = fed(({ world, readings: read }) => createReadout({
-      held, picked, stopButton, world, readings: read,
+    ({ view: readout, readings } = fed(({ readings: read }) => createReadout({
+      held, picked, stopButton, readings: read,
       request: (question) => asked.push(question),
       onStop: (event) => stopped.push(event),
     })));
@@ -52,11 +52,10 @@ describe("readout", () => {
   });
 
   it("says what the picked record holds once the bridge has decoded it", () => {
-    shapes({ taxonomy: { esr_ec: { 36: "DataAbortLowerEl" } } });
     const records = [
       { event: "trap", cpu: 1, ts: 10, ec: 1 },
       { event: "late", cpu: 0, ts: 10, ticks: 5, timer: "g_slice[1]" },
-      { event: "trap", cpu: 0, ts: 10, ec: 36, far: "0xffff800012345678", prev: null },
+      { event: "trap", cpu: 0, ts: 10, ec: "DataAbortLowerEl", far: "0xffff800012345678", prev: null },
     ];
     readout.record(mark("trap", true));
     const line = picked.textContent;

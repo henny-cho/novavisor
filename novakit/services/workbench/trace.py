@@ -14,8 +14,10 @@ import struct
 import sys
 import time
 from collections import Counter, deque
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from types import MappingProxyType
 
 from ...image import abi
 from . import events
@@ -70,6 +72,10 @@ _VOCABULARY = {
 # the catalogue rather than the ABI header a second time: one entry names
 # the moment, its number, and what its words mean.
 GAP_CODE = events.BY_ID["trace.gap"].code
+
+# What only the image can name, by the tables the catalogue's `image` points at: table -> value -> name.
+Names = Mapping[str, Mapping[int, str]]
+UNNAMED: Names = MappingProxyType({})
 
 # The window a fill rate is measured over, from the header that declares the rate
 # a board is sized against; measured over any other span the two would not compare.
@@ -613,10 +619,14 @@ class RunTotals:
         """What a file must store; everything else follows from the records."""
         return {name: getattr(self, name) for name in self.RAW}
 
-    def as_dict(self) -> dict:
+    def as_dict(self, names: Names = UNNAMED) -> dict:
+        """The totals as the wire carries them, each row named the way a record of it would be."""
         return {
-            "events": {wire_key(key): count for key, count in sorted(self.events.items())},
-            "latency": {wire_key(key): ticks for key, ticks in sorted(self.latency.items())},
+            "rows": [
+                {"event": event, "by": by, "count": count, "p99_9": self.latency.get(key)}
+                for key, count in sorted(self.events.items())
+                for event, by in [name_of(key, names)]
+            ],
             "lost": self.lost,
             **self.raw(),
             "complete": self.complete,
@@ -727,9 +737,13 @@ def key_of(record: Record) -> tuple[int, int]:
     return (record.code, place.of(record) if place else 0)
 
 
-def wire_key(key: tuple[int, int]) -> str:
-    """A counted key as the wire spells it, for both totals that carry one."""
-    return f"{key[0]}:{key[1]}"
+def name_of(key: tuple[int, int], names: Names = UNNAMED) -> tuple[str, dict]:
+    """A counted key as its event and the value it was broken down by, each as `decode` would say it."""
+    code, arg = key
+    entry = events.BY_CODE.get(code)
+    if entry is None:
+        return str(code), {}
+    return entry.id, {entry.group: _spelled(entry, entry.group, arg, names)} if entry.group else {}
 
 
 def dropped_in(records: list[Record]) -> int:
@@ -742,7 +756,7 @@ def dropped_in(records: list[Record]) -> int:
     return sum(record.a for record in records if record.code == GAP_CODE)
 
 
-def summarise(records: list[Record]) -> dict:
+def summarise(records: list[Record], names: Names = UNNAMED) -> dict:
     """Summarise a batch for the wire: per-path counts, each path's last record, `dropped`, and any reply.
 
     The records themselves stay on the bridge; a batch without a reply omits `command`.
@@ -762,10 +776,10 @@ def summarise(records: list[Record]) -> dict:
         newest[entry.edge] = record
     summary = {
         "edges": edges,
-        "last": {edge: decode(record) for edge, record in newest.items()},
+        "last": {edge: decode(record, names) for edge, record in newest.items()},
         "dropped": dropped_in(records),
     }
-    return summary if answered is None else summary | {"command": decode(answered)}
+    return summary if answered is None else summary | {"command": decode(answered, names)}
 
 
 def window(
@@ -820,11 +834,31 @@ def window(
     return count, hist, cols
 
 
-def decode(record: Record, timers: dict[int, str] | None = None) -> dict:
+def image_names(topology: dict) -> Names:
+    """What the run's image names, read off the topology a page is sent: live, or out of a recording."""
+    codes = topology.get("taxonomy", {}).get("esr_ec", {})
+    return {
+        "timers": {int(address, 16): label for address, label in topology.get("timers", {}).items()},
+        "esr_ec": {int(code): label for code, label in codes.items()},  # JSON keys by text, the image by number
+    }
+
+
+def _spelled(entry: events.Event, name: str, value: int, names: Names) -> object:
+    """One value a record holds, as a reader is told it: the one rule for a record and for a row that counts them."""
+    if name in entry.names:
+        # A member this reader does not know stays the number: not an error, a newer build.
+        return _VOCABULARY[entry.names[name]].get(value, str(value))
+    if value == entry.empty.get(name):
+        return None
+    named = names.get(entry.image.get(name, ""), {})
+    return named.get(value) or (f"{value:#x}" if name in entry.hex else value)
+
+
+def decode(record: Record, names: Names = UNNAMED) -> dict:
     """Return a record as its event with named arguments, spelled by the catalogue's fields.
 
     A pair is two values, a span reports `ticks` (None when nobody saw it begin), a name family gives the member's
-    name, a field holding nothing is None, and a timer address is named from `timers`.
+    name and a field holding nothing is None. What only the image can name goes by `names`, and unnamed otherwise.
     """
     entry = events.BY_CODE.get(record.code)
     out: dict = {"event": entry.id if entry else str(record.code), "cpu": record.cpu, "ts": record.ts}
@@ -842,17 +876,7 @@ def decode(record: Record, timers: dict[int, str] | None = None) -> dict:
         # A flag word rather than a value: width in the low byte, direction in the bit above it.
         access = said.pop("access")
         out |= {"size": access & 0xFF, "write": bool(access & 0x100)}
-    for name, value in said.items():
-        if name in entry.names:
-            # A member this reader does not know stays the number: not an error, a newer build.
-            out[name] = _VOCABULARY[entry.names[name]].get(value, str(value))
-        elif value == entry.empty.get(name):
-            out[name] = None
-        elif name == entry.timer and timers and value in timers:
-            out[name] = timers[value]
-        else:
-            out[name] = f"{value:#x}" if name in entry.hex else value
-    return out
+    return out | {name: _spelled(entry, name, value, names) for name, value in said.items()}
 
 
 def report(shm_path: Path, ram_base: int, trace_pa: int, region_size: int, limit: int = 40) -> int:

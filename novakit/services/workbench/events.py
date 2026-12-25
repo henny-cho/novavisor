@@ -85,9 +85,9 @@ class Event:
     # For a field that holds a code, the ABI header and define prefix whose family
     # names it: decode() reports the member's name, not the number.
     names: dict[str, tuple[Path, str]] = field(default_factory=dict)
-    # The field holding a soft timer's address, which decode() names from
-    # the image's timer table: the image says who owns which timer.
-    timer: str = ""
+    # For a field only the image can name, the table of `trace.image_names` that does: which timer an address
+    # is, or what the build calls a member of one of its enums.
+    image: dict[str, str] = field(default_factory=dict)
     # For a field that may hold nothing, the value the firmware writes for that: decode() reports null.
     empty: dict[str, int] = field(default_factory=dict)
 
@@ -102,8 +102,8 @@ class Event:
         if self.span and "|" in self.fields[1]:
             raise ValueError(f"{self.id}: a span begins at the whole of its second word, not at {self.fields[1]!r}")
         # A pair counted or named whole would be its packing, so what these name is one value each.
-        single = [name for name in (self.group, self.timer) if name]
-        for name in (*self.hex, *self.names, *self.empty, *single):
+        single = [self.group] if self.group else []
+        for name in (*self.hex, *self.names, *self.image, *self.empty, *single):
             if name not in self.places:
                 raise ValueError(f"{self.id}: {name!r} is not one of the values it holds, {tuple(self.places)}")
 
@@ -175,11 +175,11 @@ EVENTS: tuple[Event, ...] = (
           fields=("slot", "vintid|pintid", "generation")),
     Event("trap", "nova::trap::route_lower_sync", paths.EDGE_TRAP, (),
           "EL1에서 EL2로 동기 예외", code=_CODES["NOVA_TRACE_EV_TRAP"],
-          fields=("ec|slot", "esr", "far"), hex=("esr", "far"), group="ec"),
+          fields=("ec|slot", "esr", "far"), hex=("esr", "far"), group="ec", image={"ec": "esr_ec"}),
     # No edge: a path that ended in a fault is no evidence that it works.
     Event("guest.fault", "nova::vcpu::handle_guest_fault", "", ("", "slot"),
           "게스트 폴트", layer=Layer.EL2, code=_CODES["NOVA_TRACE_EV_GUEST_FAULT"],
-          fields=("slot|ec", "elr", "far"), hex=("elr", "far")),
+          fields=("slot|ec", "elr", "far"), hex=("elr", "far"), image={"ec": "esr_ec"}),
     Event("mmio", "nova::trap::dispatch_data_abort", paths.EDGE_MMIO, (),
           "게스트 MMIO 접근 트랩", code=_CODES["NOVA_TRACE_EV_MMIO"],
           fields=("access|slot", "ipa", "value"), hex=("ipa", "value")),
@@ -247,7 +247,8 @@ EVENTS: tuple[Event, ...] = (
     # late slice is told apart from a late watchdog.
     Event("timer.late", "nova::soft_timer::(anonymous)::drain_expired", "", (),
           "소프트 타이머 지연 처리", layer=Layer.EL2, code=_CODES["NOVA_TRACE_EV_TIMER_LATE"],
-          fields=("", "deadline", "timer"), hex=("timer",), span="ts", group="timer", timer="timer"),
+          fields=("", "deadline", "timer"), hex=("timer",), span="ts", group="timer",
+          image={"timer": "timers"}),
     # The one span the firmware does not write at the end of: both ends
     # are the guest's own counter reads, and the stamp is the hypercall
     # that carried them out. Grouped by vINTID, because two timers on one

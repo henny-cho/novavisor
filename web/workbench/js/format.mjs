@@ -80,12 +80,6 @@ export function vmState(word, taxonomy) {
   return phase ? `전환 중 · ${phase}` : `phase ${word.phase}`; /* no image to name it by */
 }
 
-/* A soft timer's address as the image names its holder; one it does not name stays an address. */
-function timerName(timers, address) {
-  const key = `0x${Number(address).toString(16)}`;
-  return timers?.[key] || key;
-}
-
 /* The raw facts of a seal, chipped only when they are not what a whole
    run shows: a chip for the normal value would ride every run. */
 const RAW_CHIP = {
@@ -94,48 +88,23 @@ const RAW_CHIP = {
   absent: [false, "링", "없음"],
 };
 
-/* The word a counted key is broken down by, as a reader can name it.
-   Keyed by catalogue id, so an event whose breakdown has a vocabulary
-   in the topology gets it and every other number reads as itself. */
-const GROUP_WORD = {
-  trap: (arg, { taxonomy }) => enumName(taxonomy, "esr_ec", arg) || `EC ${arg}`,
-  "timer.late": (arg, { timers }) => timerName(timers, arg),
-  "vm.lifecycle": (arg) => `vm${arg}`,
-  "vcpu.wait": (arg) => `s${arg}`,
-};
-
-/* One counted key — the code and the word it was broken down by — as
-   the catalogue names it. An unknown code keeps its number: a build the
-   reader does not know an event of is a newer build, not an error. */
-function keyLabel(key, byCode, world) {
-  const [code, arg] = String(key).split(":").map(Number);
-  const id = byCode.get(code)?.id || `code ${code}`;
-  const word = GROUP_WORD[id] ? GROUP_WORD[id](arg, world) : arg ? String(arg) : "";
-  return word ? `${id} ${word}` : id;
-}
-
 /* A sealed run as event-log chips: whether its trace is whole, what it
    counted, and the quantile its span samples support. Pure, so the row
    is pinned by a test rather than by opening a browser after a run. */
-export function sealedFields(data = {}, stops = [], taxonomy = {}, timers = {}) {
-  const world = { taxonomy, timers: timers && typeof timers === "object" ? timers : {} };
-  const byCode = new Map(
-    (Array.isArray(stops) ? stops : []).map((entry) => [entry.code, entry]),
-  );
+export function sealedFields(data = {}) {
   const fields = { 트레이스: data.complete ? "완전" : "불완전" };
   if (data.lost) fields.유실 = `${data.lost}건`;
   for (const [name, [normal, key, text]] of Object.entries(RAW_CHIP)) {
     if (Boolean(data[name]) !== normal) fields[key] = text;
   }
-  for (const [key, count] of Object.entries(data.events || {})) {
-    fields[keyLabel(key, byCode, world)] = count;
-  }
-  for (const [key, ticks] of Object.entries(data.latency || {})) {
+  for (const { event, by, count, p99_9 } of data.rows || []) {
+    const name = [event, ...Object.entries(by).map((pair) => pair.join("="))].join(" ");
+    fields[name] = count;
+    if (p99_9 === null) continue;
     /* Ticks until the clock is known: a duration computed at a
        frequency of zero would be wrong by whatever it turns out to be. */
-    const us = micros(ticks, data.freq_hz);
-    fields[`${keyLabel(key, byCode, world)} p99.9`] =
-      us === null ? `${ticks}틱` : elapsed(us);
+    const us = micros(p99_9, data.freq_hz);
+    fields[`${name} p99.9`] = us === null ? `${p99_9}틱` : elapsed(us);
   }
   return fields;
 }

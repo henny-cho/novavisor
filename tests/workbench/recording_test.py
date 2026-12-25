@@ -672,6 +672,15 @@ class IdentityTest(Recorded):
                 )
                 self.assertTrue(any("replay" in text for text in said), said)
 
+    def test_a_run_that_never_said_its_world_leaves_the_one_the_bridge_opened_with(self):
+        recorder = self.recorder({"freq_hz": 1})
+        recorder.frame(life(1, "failed"))
+        recorder.close()
+        bridge = support.bridge(ui_root=self.ui)
+        bridge.store.adopt_topology({"stops": [{"id": "trap"}]})
+        bridge.load_replay(recording.load(self.directory))
+        self.assertEqual(bridge.store.topology["stops"], [{"id": "trap"}])
+
     def test_the_recorded_world_is_the_one_the_client_is_given(self):
         """Its catalogue, its board map, its limits — not this process's
         guesses about a machine that is not here. And exactly one

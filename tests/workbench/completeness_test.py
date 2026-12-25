@@ -15,7 +15,6 @@ from unittest import mock
 
 from novakit.services.workbench import (
     events,
-    history,
     recording,
     server,
     trace,
@@ -115,7 +114,6 @@ class SpanSampleTest(unittest.TestCase):
         book = self.ledger(self.late(110, 100), self.late(230, 200), self.late(305, 300))
         totals = book.seal(producer_dead=True, tail_drained=True)
         self.assertEqual(totals.latency, {(LATE, 1): 30})
-        self.assertEqual(totals.as_dict()["latency"], {f"{LATE}:1": 30})
 
     def test_any_permille_is_answered_from_the_kept_samples(self):
         """The wire carries the SLO's own quantile; a report may ask for
@@ -177,6 +175,7 @@ class SealedWireTest(unittest.TestCase):
         """Ticks alone would need a second frame joined against them."""
         made = support.bridge()
         made._history.freq_hz = 1_000_000
+        made.store.adopt_topology({"timers": {"0x1": "g_slice[0]"}})
         with mock.patch.object(made._trace_service, "drain_to_head", return_value=self.totals()):
             made.finalize_run(4, True)
         (said,) = made.store.drain()
@@ -184,8 +183,8 @@ class SealedWireTest(unittest.TestCase):
         data = said["data"]
         self.assertEqual(data["run_id"], 4)
         self.assertEqual(data["freq_hz"], 1_000_000)
-        self.assertEqual(data["latency"], {f"{LATE}:1": 20})
-        self.assertEqual(data["events"], {f"{LATE}:1": 2})
+        self.assertEqual(data["rows"], [
+            {"event": "timer.late", "by": {"timer": "g_slice[0]"}, "count": 2, "p99_9": 20}])
 
 
 class CountingDimensionTest(unittest.TestCase):
@@ -241,7 +240,20 @@ class CountingDimensionTest(unittest.TestCase):
         )
         totals = book.seal(producer_dead=True, tail_drained=True)
         self.assertEqual(totals.events, {(trap.code, 0x16): 2, (trap.code, 0x24): 1})
-        self.assertEqual(totals.as_dict()["events"], {f"{trap.code}:22": 2, f"{trap.code}:36": 1})
+
+    def test_a_row_says_its_value_the_way_a_record_of_it_does(self):
+        names = {"esr_ec": {11: "HvcAa64"}, "timers": {33: "g_slice[1]"}}
+        for event in events.EVENTS:
+            if not event.code or event.code == trace.GAP_CODE:
+                continue
+            with self.subTest(event=event.id):
+                record = self.record(event.code)
+                said = trace.decode(record, names)
+                self.assertEqual(trace.name_of(trace.key_of(record), names),
+                                 (event.id, {event.group: said[event.group]} if event.group else {}))
+        self.assertEqual(trace.name_of((events.BY_ID["trap"].code, 11), names), ("trap", {"ec": "HvcAa64"}))
+        self.assertEqual(trace.name_of((events.BY_ID["trap"].code, 12), names), ("trap", {"ec": 12}))
+        self.assertEqual(trace.name_of((999, 27), names), ("999", {}))
 
 
 class FlushHeldTest(unittest.TestCase):
@@ -477,50 +489,22 @@ class RunBoundaryTest(unittest.IsolatedAsyncioTestCase):
 class SealOnceTest(unittest.TestCase):
     """A run's totals are decided by whichever boundary arrives first."""
 
-    class _Bridge:
-        """Just the part of the bridge that seals — the rest is a machine."""
-
-        def __init__(self, totals: trace.RunTotals):
-            self._sealed: dict[int, trace.RunTotals] = {}
-            self._totals = totals
-            self._recorder = None
-            self._history = history.History(1)
-            self.drains = 0
-
-        finalize_run = server.Bridge.finalize_run
-
-        @property
-        def _trace_service(self):
-            bridge = self
-
-            class _Service:
-                def drain_to_head(self, _producer_dead: bool) -> trace.RunTotals:
-                    bridge.drains += 1
-                    return bridge._totals
-
-            return _Service()
-
-        @property
-        def store(self):
-            class _Store:
-                def announce(self, *args, **kwargs) -> None:
-                    pass
-
-            return _Store()
+    def sealing(self) -> tuple[server.Bridge, mock.Mock]:
+        made = support.bridge()
+        totals = trace.RunLedger().seal(producer_dead=True, tail_drained=True)
+        drain = mock.patch.object(made._trace_service, "drain_to_head", return_value=totals)
+        return made, self.enterContext(drain)
 
     def test_the_second_boundary_is_handed_what_the_first_found(self):
-        totals = trace.RunLedger().seal(producer_dead=True, tail_drained=True)
-        bridge = self._Bridge(totals)
-        first = bridge.finalize_run(3, True)
-        second = bridge.finalize_run(3, False)
-        self.assertIs(first, second)
-        self.assertEqual(bridge.drains, 1, "a run is drained once, not once per boundary")
+        bridge, drain = self.sealing()
+        self.assertIs(bridge.finalize_run(3, True), bridge.finalize_run(3, False))
+        drain.assert_called_once_with(True)
 
     def test_a_different_run_is_sealed_on_its_own(self):
-        bridge = self._Bridge(trace.RunLedger().seal(producer_dead=True, tail_drained=True))
+        bridge, drain = self.sealing()
         bridge.finalize_run(1, True)
         bridge.finalize_run(2, True)
-        self.assertEqual(bridge.drains, 2)
+        self.assertEqual(drain.call_count, 2)
 
 
 if __name__ == "__main__":

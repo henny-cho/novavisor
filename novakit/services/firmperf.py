@@ -40,27 +40,18 @@ def _summarise(report: dict) -> dict:
     }
 
 
-def _label(code: int, arg: int, timers: dict[int, str]) -> str:
-    """A counted key as a reader sees it: the event, then its breakdown.
-
-    The catalogue owns both halves — which event a code is, and which of
-    its words the totals were broken down by — so a key printed here
-    cannot name a field the records do not hold.
-    """
-    entry = events.BY_CODE.get(code)
-    if entry is None:
-        return f"code:{code}"
-    if entry.group and entry.group == entry.timer:
-        return f"{entry.id}={timers.get(arg, f'{arg:#x}')}" # the variable's name stays put across builds
-    return f"{entry.id}={arg:#x}" if entry.group else entry.id
+def _label(key: tuple[int, int], names: trace.Names) -> str:
+    event, by = trace.name_of(key, names)
+    return " ".join([event, *(f"{name}={value}" for name, value in by.items())])
 
 
-def _dynamic(runs: list[recording.Recording], timers: dict[int, str]) -> dict:
-    """How often each event fired, as a spread across every run that was measured.
+def _dynamic(runs: list[recording.Recording]) -> dict:
+    """How often each event fired, as a spread across every run that was measured: runs of one image, which names them.
 
     A run whose trace was not whole is counted and marked, never dropped: its counts are a floor.
     """
     totals = [run.totals() for run in runs]
+    names = trace.image_names(runs[0].topology)
     # Every key every run saw, sampled across all of them: a run that
     # never fired an event contributes a zero rather than a gap, or the
     # spread would describe a different set of runs per row.
@@ -71,7 +62,7 @@ def _dynamic(runs: list[recording.Recording], timers: dict[int, str]) -> dict:
         "complete": sum(1 for one in totals if one.complete),
         "lost": sum(one.lost for one in totals),
         "events": {
-            _label(*key, timers): {
+            _label(key, names): {
                 # median_low: an even count's median averages two runs into a value
                 # no run saw. Like the SLO quantile, it reports a produced number.
                 "median": statistics.median_low(samples),
@@ -159,11 +150,7 @@ def report(preset: str, *, rebuild: bool = False, recorded: Path | None = None) 
             _joinable(runs, elf)
         except (recording.Unreadable, Mismatch, OSError) as refusal:
             raise SystemExit(f"cannot read {recorded}: {refusal}") from None
-        try:
-            timers = observe.view_of(elf).timers
-        except observe.Stale as refusal:
-            raise SystemExit(f"cannot name {preset}'s timers: {refusal}") from None
-        found["dynamic"] = _dynamic(runs, timers)
+        found["dynamic"] = _dynamic(runs)
     return {"preset": preset, **found}
 
 

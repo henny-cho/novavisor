@@ -154,7 +154,7 @@ class TraceDrain:
         self.store.publish(
             Topic.TRACE,
             Kind.EVENT,
-            trace.summarise(records)
+            trace.summarise(records, trace.image_names(self.store.topology))
             | {
                 "span": self.history.span().as_dict(),
                 "budget": self.budget.as_dict(),
