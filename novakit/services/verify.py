@@ -12,8 +12,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..core import board
-from . import expect, report, spawn, surfaces
-from .workbench import steps
+from . import expect, report, spawn, steps, surfaces
 
 
 @dataclass(frozen=True)

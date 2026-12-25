@@ -14,9 +14,9 @@ from pathlib import Path
 
 from ...core import board, cpu_profiles
 from ...image import observe
-from .. import artifacts, cmake, expect, manifest, spawn, verify
+from .. import artifacts, cmake, expect, manifest, spawn, steps, verify
 from ..surfaces import Surfaces
-from . import anchors, derive, events, hardware, paths, steps
+from . import anchors, derive, events, hardware, paths
 from .observations import observation_rates
 from .protocol import (
     MAX_BUCKETS,
@@ -115,7 +115,7 @@ def _world(view: observe.View | None, elf: Path | None) -> dict:
         # Every soft timer by address, as the image names it: a trace record and a queue head carry only
         # the address.
         "timers": {} if view is None else {f"{address:#x}": label for address, label in view.timers.items()},
-        "observations": observation_rates(view),
+        "observations": observation_rates(view, manifest.asserted_names()),
         "limits": {
             "buckets": MAX_BUCKETS, "steps": MAX_STEPS, "repeats": MAX_REPEATS, "period": MAX_PERIOD,
             "restarts": derive.MAX_RESTARTS,

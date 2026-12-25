@@ -327,7 +327,7 @@ class ElfRamProviderTest(unittest.TestCase):
             polled = {obs.topic for obs in provider.observations}
 
         self.assertNotIn("smmu.stream", polled)
-        self.assertEqual(polled, set(observation_rates(short)))
+        self.assertEqual(polled, set(observation_rates(short, set())))
 
 
 class Publisher:

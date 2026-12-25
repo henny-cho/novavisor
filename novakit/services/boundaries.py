@@ -1,6 +1,6 @@
 """Reject board-specific references and facade bypasses from reusable trees.
 
-Also checks novakit itself: import layering, single-owner facts and the workbench seam.
+Also checks novakit itself: import layering, single-owner facts and who may not know how a machine is read.
 Which third-party packages a module may import is ruff's banned-api half.
 """
 
@@ -74,8 +74,9 @@ def _layer_of(path: Path, base: Path) -> str:
 COMMANDS_MAY_REACH = {"commands", "services"}
 
 # Modules that decide what a run must do but not how the machine is read: their
-# non-console steps arrive as injected callables, and an import here breaks that seam.
-BLIND_TO_WORKBENCH = ("services/expect.py",)
+# non-console steps arrive as injected callables, and importing a reader breaks that seam.
+BLIND = ("services/expect.py",)
+READERS = {"steps", "workbench"}
 
 
 def find_layer_violations(root: Path) -> list[tuple[Path, int, str, str]]:
@@ -127,14 +128,17 @@ def find_ownership_violations(root: Path) -> list[tuple[Path, int, str, str]]:
 def find_seam_violations(root: Path) -> list[tuple[Path, int, str, str]]:
     """Report a module reaching through a seam it exists to keep shut."""
     violations: list[tuple[Path, int, str, str]] = []
-    for name in BLIND_TO_WORKBENCH:
+    for name in BLIND:
         path = root / PACKAGE / name
         if not path.is_file():
             continue
-        for line_number, line in enumerate(path.read_text().splitlines(), start=1):
-            if "workbench" in line and line.lstrip().startswith(("import ", "from ")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(node, (ast.Import, ast.ImportFrom)):
+                continue
+            named = [alias.name for alias in node.names] + [getattr(node, "module", None) or ""]
+            if READERS.intersection(part for one in named for part in one.split(".")):
                 violations.append(
-                    (path.relative_to(root), line_number,
+                    (path.relative_to(root), node.lineno,
                      f"{name} must not know how a machine is read", "seam")
                 )
     return violations

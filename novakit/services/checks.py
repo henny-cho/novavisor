@@ -9,16 +9,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from ...core import config
-from ...image import elfsym, observe
-from . import commands, snapshot
-from .events import EVENTS, STOPS
-from .observations import (
-    OBSERVATIONS,
-    asserted_names,
-    issued_ops,
-)
-from .paths import EDGES
+from ..core import config
+from ..image import elfsym, observe
+from . import manifest
+from .workbench import commands, snapshot
+from .workbench.events import EVENTS, STOPS
+from .workbench.observations import OBSERVATIONS
+from .workbench.paths import EDGES
 
 
 def _shape(info: elfsym.TypeInfo) -> str:
@@ -142,7 +139,7 @@ def verify_manifest(elf: Path | None = None) -> int:
 
 def _report_census() -> None:
     """Print how many S, T and C observables any demo asserts or issues; a dial, not a gate."""
-    asserted = asserted_names()
+    asserted = manifest.asserted_names()
     for layer, names in (
         ("S", [obs.topic for obs in OBSERVATIONS]),
         ("T", [event.id for event in EVENTS]),
@@ -154,7 +151,7 @@ def _report_census() -> None:
         )
     # The host's own side: what this build will carry out, against what
     # any run ever asks it to.
-    issued = issued_ops()
+    issued = manifest.issued_ops()
     sent = sum(1 for op in commands.OPS if op in issued)
     print(
         f"[workbench] C: {len(commands.OPS)} opcodes, {sent} issued by a demo, "

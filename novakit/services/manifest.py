@@ -10,23 +10,14 @@ import re
 import sys
 from pathlib import Path
 
+import yaml
+
 from ..core import config
-
-
-def _require_yaml():
-    # Pure verifier tests do not parse manifests. Load this optional runtime
-    # dependency only for commands that need it.
-    try:
-        import yaml
-        return yaml
-    except ImportError:
-        sys.exit(
-            "nova demo: missing PyYAML. Install python3-yaml or PyYAML."
-        )
+from . import expect
+from .workbench.observations import EL1_BANKS
 
 
 def load_manifest(name: str) -> tuple[Path, dict]:
-    yaml = _require_yaml()
     manifest_path = config.DEMO_DIR / name / "manifest.yml"
     if not manifest_path.exists():
         sys.exit(f"nova demo: no manifest at {manifest_path}")
@@ -44,7 +35,6 @@ def demo_names() -> list[str]:
 
 
 def iter_demos() -> list[tuple[str, dict]]:
-    yaml = _require_yaml()
     out = []
     for name in demo_names():
         with open(config.DEMO_DIR / name / "manifest.yml") as manifest_file:
@@ -149,3 +139,31 @@ def payload_mode(manifest: dict) -> str:
     if mode not in ("loader", "embedded"):
         raise SystemExit("[nova demo] payload_mode must be 'loader' or 'embedded'")
     return mode
+
+
+def asserted_names() -> set[str]:
+    """Return every observable a demo's steps name; a walk step names the `ctx.el1` bank it roots in."""
+    named: set[str] = set()
+    for _name, demo in iter_demos():
+        for variant in manifest_variants(demo):
+            for step in variant.get("steps", []):
+                kind = expect.step_kind(step)
+                if kind in ("observe", "event"):
+                    named.add(expect.step_subject(step))
+                elif kind == "walk":
+                    # A walk names a regime, which is not an observable.
+                    # What it holds a run to is the bank it roots itself
+                    # in: the walk reads that and follows what it says.
+                    named.add(EL1_BANKS)
+    return named
+
+
+def issued_ops() -> set[str]:
+    """Return every host command opcode a demo's steps issue."""
+    return {
+        str(expect.step_subject(step)).split()[0]
+        for _name, demo in iter_demos()
+        for variant in manifest_variants(demo)
+        for step in variant.get("steps", [])
+        if expect.step_kind(step) == "command"
+    }

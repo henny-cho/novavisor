@@ -955,7 +955,7 @@ class StepAnchorTest(unittest.TestCase):
             return Writer
 
     def test_a_second_event_step_looks_past_the_first(self):
-        from novakit.services.workbench import steps
+        from novakit.services import steps
 
         machine = self.FakeMachine([
             {"event": "smmu.attach", "stream": 16},   # at boot
@@ -969,7 +969,7 @@ class StepAnchorTest(unittest.TestCase):
         self.assertEqual(handler({"event": "smmu.attach"})(), expect.PENDING)
 
     def test_the_fault_first_makes_the_attach_mean_recovery(self):
-        from novakit.services.workbench import steps
+        from novakit.services import steps
 
         machine = self.FakeMachine([
             {"event": "smmu.attach", "stream": 16},
@@ -986,7 +986,7 @@ class StepAnchorTest(unittest.TestCase):
     def test_a_command_anchors_where_it_was_issued_not_where_it_answered(self):
         """EL2 emits a verdict after carrying the command out, so the
         records a command caused are older than its answer."""
-        from novakit.services.workbench import steps
+        from novakit.services import steps
 
         machine = self.FakeMachine([
             {"event": "smmu.attach", "stream": 16},   # at boot
@@ -1007,7 +1007,7 @@ class StepAnchorTest(unittest.TestCase):
 class ObservationStepTest(unittest.TestCase):
     def test_a_publication_in_progress_is_retried(self):
         from novakit.image import elfsym
-        from novakit.services.workbench import steps
+        from novakit.services import steps
 
         class Machine:
             def __init__(self):
@@ -1025,6 +1025,24 @@ class ObservationStepTest(unittest.TestCase):
 
         self.assertEqual(poll(), expect.PENDING)
         self.assertEqual(poll(), expect.CARRIED)
+
+
+class NamedByDemosTest(unittest.TestCase):
+    """What the demos hold a run to and ask of it, read off the steps of every variant."""
+
+    DEMOS = [
+        ("plain", {"steps": [{"pattern": "ready"}, {"observe": "sched.slots"}, {"command": "stop 2"}]}),
+        ("varied", {"variants": [{"steps": [{"event": "trap"}, {"command": "mark 7"}]}, {"steps": [{"walk": "vm1"}]}, {}]}),
+    ]
+
+    def setUp(self):
+        self.enterContext(mock.patch.object(manifest, "iter_demos", return_value=self.DEMOS))
+
+    def test_an_observation_an_event_and_the_bank_a_walk_roots_in_are_asserted(self):
+        self.assertEqual(manifest.asserted_names(), {"sched.slots", "trap", "ctx.el1"})
+
+    def test_an_issued_command_is_its_opcode(self):
+        self.assertEqual(manifest.issued_ops(), {"stop", "mark"})
 
 
 class TerminalCommandTest(unittest.TestCase):
@@ -1065,7 +1083,7 @@ class TerminalCommandTest(unittest.TestCase):
         return Machine
 
     def test_the_verdict_comes_back_as_the_machines_own_result_name(self):
-        from novakit.services.workbench import steps
+        from novakit.services import steps
 
         machine = self.machine_with(["stop"], [])
 
@@ -1075,7 +1093,7 @@ class TerminalCommandTest(unittest.TestCase):
         self.assertEqual(said, "stop 7 -> range")
 
     def test_an_op_this_run_does_not_offer_is_named_with_what_it_does(self):
-        from novakit.services.workbench import steps
+        from novakit.services import steps
 
         machine = self.machine_with(["stop", "start"], [])
 
@@ -1087,7 +1105,7 @@ class TerminalCommandTest(unittest.TestCase):
 
     def test_an_image_composed_without_the_ring_is_refused_at_once(self):
         """Its symbols name no command page, so no wait would bring one."""
-        from novakit.services.workbench import steps
+        from novakit.services import steps
 
         machine = steps.Machine(Path("image.elf"), Path("guest-ram"))
         slept = []
@@ -1098,7 +1116,8 @@ class TerminalCommandTest(unittest.TestCase):
         self.assertFalse(slept)
 
     def test_waiting_out_a_ring_that_never_appears_says_so(self):
-        from novakit.services.workbench import regions, steps
+        from novakit.services import steps
+        from novakit.services.workbench import regions
 
         class Silent:
             @staticmethod

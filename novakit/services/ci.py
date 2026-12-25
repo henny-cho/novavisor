@@ -12,8 +12,19 @@ from functools import partial
 
 from ..core import actions, config, cpu_profiles, proc
 from ..image import abi, observe
-from . import cmake, demo, firmperf, gates, manifest, report, suite, tfa, webcheck
-from .workbench import checks, events, recording
+from . import (
+    checks,
+    cmake,
+    demo,
+    firmperf,
+    gates,
+    manifest,
+    report,
+    suite,
+    tfa,
+    webcheck,
+)
+from .workbench import events, recording
 
 RUNTIME_PRESETS = (
     "aarch64-release",

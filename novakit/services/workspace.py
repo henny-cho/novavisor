@@ -6,8 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..core import board, proc
-from . import artifacts, cmake
-from .workbench import checks
+from . import artifacts, checks, cmake
 
 INSPECTORS: dict[str, Callable[[Path], list[str]]] = {
     "size": lambda elf: ["aarch64-none-elf-size", str(elf)],

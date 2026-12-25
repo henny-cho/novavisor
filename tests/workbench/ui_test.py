@@ -121,7 +121,7 @@ class IndexDomainTest(unittest.TestCase):
 
         named = set(re.findall(r"(\w+): \{ entries:", (UI / "js" / "world.mjs").read_text()))
         self.assertTrue(named, "domain table not found")
-        wire = observations.observation_rates(shared_image.view())
+        wire = observations.observation_rates(shared_image.view(), set())
         self.assertEqual({info["index"] for info in wire.values() if "index" in info}, named)
 
 

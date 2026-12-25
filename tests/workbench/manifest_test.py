@@ -13,13 +13,12 @@ import unittest
 from unittest import mock
 
 from novakit.image import abi, observe
+from novakit.services import checks, steps
 from novakit.services.workbench import (
-    checks,
     events,
     hardware,
     observations,
     snapshot,
-    steps,
     trace,
 )
 from tests.support import image as shared_image
@@ -68,7 +67,7 @@ class ObservationWireTest(unittest.TestCase):
     }
 
     def test_only_what_a_reader_consumes_travels(self):
-        wire = observations.observation_rates()
+        wire = observations.observation_rates(None, set())
         self.assertEqual(set(wire["sched.slots"]), {"rate", "asserted"})
         self.assertEqual(wire["ctx.el1"]["as_of"], "ctx.synced")
         for topic, info in wire.items():
@@ -82,7 +81,7 @@ class ObservationWireTest(unittest.TestCase):
 
         The image cannot separate them, so only the declaration is
         checkable — not the join's field list, which a shape rewrites."""
-        wire = observations.observation_rates()
+        wire = observations.observation_rates(None, set())
         for topic, words in self.WORDS.items():
             with self.subTest(topic=topic):
                 self.assertEqual({key: wire[topic][key] for key in words}, words)
@@ -105,17 +104,21 @@ class AdvertisedTopicTest(unittest.TestCase):
         return observe.View(resolved=dict.fromkeys(self.TOPICS - set(lacking)), symbols=None)
 
     def test_a_full_image_advertises_the_whole_manifest(self):
-        self.assertEqual(set(observations.observation_rates(self.image())), self.TOPICS)
+        self.assertEqual(set(observations.observation_rates(self.image(), set())), self.TOPICS)
 
     def test_a_topic_this_image_lacks_is_neither_named_nor_rated(self):
         # What a profile composing no SMMU leaves unresolved.
-        wire = observations.observation_rates(self.image("smmu.stream", "dev.dma"))
+        wire = observations.observation_rates(self.image("smmu.stream", "dev.dma"), set())
         self.assertEqual(set(wire), self.TOPICS - {"smmu.stream", "dev.dma"})
+
+    def test_a_topic_says_whether_a_demo_asserts_it(self):
+        wire = observations.observation_rates(None, {"sched.slots", "trap"})  # an event is no topic
+        self.assertEqual({topic for topic, info in wire.items() if info["asserted"]}, {"sched.slots"})
 
     def test_no_image_still_advertises_everything(self):
         # A pre-run topology has none to ask, and the manifest is all
         # there is to describe.
-        self.assertEqual(set(observations.observation_rates()), self.TOPICS)
+        self.assertEqual(set(observations.observation_rates(None, set())), self.TOPICS)
 
 
 class StepFieldTest(unittest.TestCase):

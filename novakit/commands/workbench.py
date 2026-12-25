@@ -9,7 +9,7 @@ from typing import Annotated
 
 import typer  # noqa: TID251 — typer stops at this layer
 
-from ..services import cmake, manifest, surfaces, webcheck
+from ..services import cmake, manifest, steps, surfaces, webcheck
 from ..services.workbench import (
     client,
     commands,
@@ -17,7 +17,6 @@ from ..services.workbench import (
     history,
     server,
     session,
-    steps,
     trace,
 )
 

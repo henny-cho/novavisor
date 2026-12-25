@@ -9,7 +9,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ...image import abi, observe
-from .. import expect, manifest
 from . import derive, hardware
 
 # Board facts the page observations are placed by, read from the header that defines them.
@@ -214,41 +213,12 @@ EL1_BANKS = "ctx.el1"
 COMMAND_PAGE = "nova::command::(anonymous)::g_page"
 
 
-def asserted_names() -> set[str]:
-    """Return every observable a demo's steps name; a walk step names the `ctx.el1` bank it roots in."""
-    named: set[str] = set()
-    for _name, demo in manifest.iter_demos():
-        for variant in manifest.manifest_variants(demo):
-            for step in variant.get("steps", []):
-                kind = expect.step_kind(step)
-                if kind in ("observe", "event"):
-                    named.add(expect.step_subject(step))
-                elif kind == "walk":
-                    # A walk names a regime, which is not an observable.
-                    # What it holds a run to is the bank it roots itself
-                    # in: the walk reads that and follows what it says.
-                    named.add(EL1_BANKS)
-    return named
-
-
-def issued_ops() -> set[str]:
-    """Return every host command opcode a demo's steps issue."""
-    return {
-        str(expect.step_subject(step)).split()[0]
-        for _name, demo in manifest.iter_demos()
-        for variant in manifest.manifest_variants(demo)
-        for step in variant.get("steps", [])
-        if expect.step_kind(step) == "command"
-    }
-
-
-def observation_rates(view: observe.View | None = None) -> dict[str, dict]:
+def observation_rates(view: observe.View | None, asserted: set[str]) -> dict[str, dict]:
     """Return, for each topic this image answers, what the UI shows beside its value.
 
-    Sample rate, whether a demo asserts it, its `as_of`, stamps and durations when declared, and what indexes its
-    array when the image's type says.
+    Sample rate, whether it is one of the `asserted`, its `as_of`, stamps and durations when declared, and what
+    indexes its array when the image's type says.
     """
-    asserted = asserted_names()
     out: dict[str, dict] = {}
     for obs in available_observations(view):
         info: dict = {"rate": obs.rate_hz, "asserted": obs.topic in asserted}

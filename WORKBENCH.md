@@ -513,13 +513,14 @@ Bridge modules (`novakit/services/workbench/`):
 | `regimes.py` | the translation regimes a run has, and the tables behind them |
 | `translation.py` | descriptor encodings, and the walk over them |
 | `commands.py` | what the host may ask a running machine for, and how it asks |
-| `steps.py` | the steps a console cannot carry: read state, wait for an event, drive the machine |
 | `recording.py` | writing a run down as the wire carried it, and reading it back |
 | `client.py` | the other end of the wire: a terminal asking a running bridge for what it holds |
-| `checks.py` | manifest-vs-image contract (CI step) and the `inspect symbols` report |
 
 Reading the ELF is not one of them: symbol addresses and DWARF layouts are a
-build input, read by `novakit/image/elfsym.py`.
+build input, read by `novakit/image/elfsym.py`. Nor is what verification and CI
+do with these readers: `novakit/services/steps.py` carries out the steps a
+console cannot, and `checks.py` beside it holds the manifest to an image and
+prints the `inspect symbols` report.
 
 UI modules (`web/workbench/js/`): `main.mjs` (wiring), `net.mjs`
 (reconnect + seq dedup), `session.mjs` (what a frame means to the page, and
