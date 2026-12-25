@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
 import shlex
 import subprocess  # noqa: TID251 — this is the process boundary
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from . import config
@@ -15,6 +17,20 @@ def log(argv: Sequence[str]) -> None:
     visible = argv[:12]
     suffix = f" ... +{len(argv) - len(visible)} args" if len(argv) > len(visible) else ""
     print(f"$ {shlex.join(visible)}{suffix}", file=sys.stderr)
+
+
+@contextlib.contextmanager
+def progress() -> Iterator[None]:
+    """What this process and its children print while the block runs is on the way to a result: it goes to stderr."""
+    sys.stdout.flush()
+    result = os.dup(1)
+    os.dup2(2, 1)
+    try:
+        yield
+    finally:
+        sys.stdout.flush()
+        os.dup2(result, 1)
+        os.close(result)
 
 
 def run(

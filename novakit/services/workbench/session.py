@@ -97,11 +97,9 @@ def image_capability(view: observe.View | None, tracing: bool = False) -> set[st
     return events.observable(None if view is None else view.symbols, tracing)
 
 
-def world(view: observe.View | None, elf: Path | None) -> dict:
+def _world(view: observe.View | None, elf: Path | None) -> dict:
     """Return what every topology says whatever the target: board, catalogue, stops, vocabulary, timers,
     observations, limits and image identity.
-
-    Public so the perf harness stages this world rather than a second copy of it.
     """
     identity = (
         cpu_profiles.runtime_profile(view.runtime_cpu).presented_identity
@@ -139,7 +137,7 @@ def initial_topology() -> dict:
     return {
         "demo": None,
         "guests": [],
-        **world(image_answers(), cmake.default_image()),
+        **_world(image_answers(), cmake.default_image()),
     }
 
 
@@ -193,7 +191,7 @@ def prepare(target: Target) -> Prepared:
             demo_manifest.get("guests", []),
             board.configured_guests(manifest.variant_config(variant)),
         ),
-        **world(view, elf),
+        **_world(view, elf),
     }
     return Prepared(scenario, topology, view)
 

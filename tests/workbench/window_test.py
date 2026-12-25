@@ -371,7 +371,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
                 active -= 1
             return {"window": {"from": first, "to": last, "n": 0}, "cols": {}}
 
-        with mock.patch.object(server, "_window_payload", side_effect=build):
+        with mock.patch.object(server, "window_answer", side_effect=build):
             for index in range(3):
                 bridge._dispatcher.handle(
                     json.dumps({
@@ -413,7 +413,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
                 for frame in support.heard(bridge, page)
             ]
 
-        with mock.patch.object(server, "_window_payload", side_effect=build):
+        with mock.patch.object(server, "window_answer", side_effect=build):
             for page, first in ((slow, 1), (fast, 2)):
                 support.join(bridge, page)
                 bridge._dispatcher.handle(json.dumps({
@@ -446,7 +446,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
             support.relaunch(bridge)
             return {"window": {}, "cols": {}}
 
-        with mock.patch.object(server, "_window_payload", side_effect=changes_run):
+        with mock.patch.object(server, "window_answer", side_effect=changes_run):
             support.ask(bridge, json.dumps({
                 "topic": "trace",
                 "data": {"op": "window", "from": 0, "to": 10},
@@ -476,7 +476,7 @@ class WindowRequestTest(unittest.IsolatedAsyncioTestCase):
             release.wait(1)
             return {"window": {}, "cols": {}}
 
-        with mock.patch.object(server, "_window_payload", side_effect=build):
+        with mock.patch.object(server, "window_answer", side_effect=build):
             bridge._dispatcher.handle(json.dumps({
                 "topic": "trace",
                 "data": {"op": "window", "from": 0, "to": 10},

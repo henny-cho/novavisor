@@ -61,7 +61,7 @@ Recorded = Annotated[
         "--recording",
         exists=True,
         file_okay=False,
-        help="A directory written by `workbench serve --record`, to read counts from.",
+        help="A directory written by `workbench serve --record`, to measure instead of running anything.",
     ),
 ]
 
@@ -80,16 +80,18 @@ Check = Annotated[
 
 
 @app.command()
-def web(samples: Samples = 21, as_json: AsJson = False, check: Check = False) -> None:
+def web(samples: Samples = 21, as_json: AsJson = False, check: Check = False, recording: Recorded = None) -> None:
     """Measure the workbench UI in a browser, against the page itself.
 
-    Each scenario is one batch the bridge really sends — a boot burst, a
-    tick of the topics that publish twenty times a second, the window the
-    trace strip asks for — fed to the real client over a stubbed socket.
+    Each scenario is one batch of what a real run was recorded sending — a
+    boot burst, a tick of the topics that publish twenty times a second, the
+    window the trace strip asks for — fed to the real client over a stubbed
+    socket. `--recording` names the run; without it one is taken first.
+
     Script time and the style and layout it leaves behind are reported
     apart, because a fix for one is not a fix for the other.
     """
-    code = webperf.measure(samples=samples, as_json=as_json, check=check)
+    code = webperf.measure(samples=samples, as_json=as_json, check=check, recorded=recording)
     if code:
         raise typer.Exit(code)
 

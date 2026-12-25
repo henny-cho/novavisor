@@ -9,7 +9,7 @@ import { createPanels } from "../workbench/js/panels.mjs";
 import { Cursor, plain } from "../workbench/js/cursor.mjs";
 import { BareCell, table } from "../workbench/js/primitives/table.mjs";
 import { element, find, findAll, fire, installDom, movedIn, rowsOf, walk } from "./dom.mjs";
-import { fed } from "./fed.mjs";
+import { DRAWN, fed } from "./fed.mjs";
 
 /* `open` is what a previous session left in storage, which is the only
    way into the restore path. */
@@ -31,11 +31,7 @@ const snapshot = (topic, values, changed) => ({
 });
 
 /* What every manifest declares, beside what a test is about. */
-const DECLARED = Object.fromEntries([
-  "sched.cpu", "sched.slots", "sched.run", "sched.affinity", "sched.slice", "vgic.resident",
-  "timer.queue", "timer.programmed", "timer.cntvoff", "ctx.trap", "ctx.el1", "ctx.syndrome", "ivc.page",
-  "smp.lifecycle", "smp.claim", "smp.online", "smp.mail", "smp.budget", "dev.uart", "dev.dma", "dev.watchdog",
-].map((topic) => [topic, {}]));
+const DECLARED = Object.fromEntries(DRAWN.map((topic) => [topic, {}]));
 
 const titles = (host, className) =>
   findAll(host, className).map((node) => node.textContent);

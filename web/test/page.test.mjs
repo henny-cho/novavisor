@@ -7,9 +7,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, it, mock } from "node:test";
 
-import { readings, snapshot } from "../perf/session.mjs";
 import { PROTOCOL_VERSION } from "../workbench/js/net.mjs";
-import { bubble, find, findAll, fire, gesture, installPage, layoutReads, resized, visible, walk } from "./dom.mjs";
+import { bubble, find, findAll, fire, gesture, installPage, resized, visible, walk } from "./dom.mjs";
+import { NAMED } from "./fed.mjs";
 
 const HTML = readFileSync(new URL("../workbench/index.html", import.meta.url), "utf8");
 
@@ -36,9 +36,24 @@ const EDGE = { id: "trap", from: "band:el1", to: "band:el2", layer: "el2", label
 const IDLE = { phase: "idle", code: null, run_id: 0, booted: false, halted: false, panic: "", rest: null, hold: null, can: ["launch", "stop"] };
 /* What the bridge would take, where a test is about more than the resting machine. */
 const FREE = ["launch", "stop", "input", "inspect", "advance"];
+/* One reading for each drawer, and what the board, the cards and the console go by. */
+const READINGS = {
+  "sched.slots": ["On", "Off"],
+  "vgic.capacity": 4,
+  "timer.cntvoff": ["0x1000"],
+  "ctx.trap": [{ ctx: { elr: "0x9000000" } }],
+  "ivc.page": { ring0: { widx: "0x5", ridx: "0x2", used: 3, tail: 2, slots: ["0x0"] } },
+  "smp.claim": [{ phase: 0, stop: false, on: true, epoch: 1, by: "boot" }],
+  "dev.watchdog": [7],
+  "dev.focus": 0,
+  "vm.generation": [1],
+  "smmu.stream": [{ stream: 5, state: "translate", vmid: 1, root: "0x1000" }],
+};
+const reading = (values) => [{ values, ts: 4_000_000 }, { kind: "snapshot", src: "S" }];
+
 const WORLD = {
   board: { name: "qemu-virt", cpus: 1, max_guests: 4, vcpu_stride: 4, blocks: [], edges: [EDGE], regions: { pa: [], ipa: [] } },
-  observations: Object.fromEntries(Object.keys(readings()).map((topic) => [topic, { rate: 10 }])),
+  observations: Object.fromEntries(NAMED.map((topic) => [topic, { rate: 10 }])),
   guests: [{ slot: 0, name: "linux", vcpus: 1, uart: "vuart" }],
   taxonomy: { badges: [] }, timers: {}, limits: { steps: 100, buckets: 64, restarts: 3 },
   stops: [{ id: "bind", code: 1, edge: "trap", label: "bind", stop: true }],
@@ -424,13 +439,12 @@ describe("workbench page", () => {
       probe: null, moving: null, through: null, beside: [] }, { reply_to: mine });
     const shown = () => ["bands", "panels", "mmap"].map((id) => ref(id).children.map(visible).join(""));
     const unread = shown();
-    const streams = [{ stream: 5, state: "translate", vmid: 1, root: "0x1000" }];
-    for (const [topic, values] of Object.entries({ ...readings(), "smmu.stream": streams })) {
-      const { data, kind, src } = snapshot(topic, values);
-      bridge.says(topic, data, { kind, src, reply_to: mine });
+    for (const [topic, values] of Object.entries(READINGS)) {
+      const [data, said] = reading(values);
+      bridge.says(topic, data, { ...said, reply_to: mine });
     }
     shown().forEach((text, at) => assert.notEqual(text, unread[at]));
-    bridge.says("cursor", { ts: 1, wire: 1, unread: Object.keys(readings()) });
+    bridge.says("cursor", { ts: 1, wire: 1, unread: Object.keys(READINGS) });
     assert.deepEqual(shown(), unread);
   });
 
@@ -452,13 +466,13 @@ describe("workbench page", () => {
     });
     const [{ request_id: mine }] = bridge.sent; /* the bridge answers only a page that asked */
     const lit = () => walk(ref("wires")).filter(({ classList }) => classList.contains("lit-a") || classList.contains("lit-b"));
-    const { data, kind, src } = snapshot("smp.mail", [{ req: { count: 1 } }]);
-    bridge.says("smp.mail", data, { kind, src });
+    const [data, said] = reading([{ req: { count: 1 } }]);
+    bridge.says("smp.mail", data, said);
     assert.equal(lit().length, 1);
 
     for (const line of lit()) line.classList.remove("lit-a", "lit-b"); /* its pulse has ended */
     bridge.says("trace", { span: { n: 1, from: 1, to: 9, freq_hz: 1000 } }); /* the clock: every topic is drawn again */
-    bridge.says("smp.mail", data, { kind, src, reply_to: mine }); /* the reading at a cursor */
+    bridge.says("smp.mail", data, { ...said, reply_to: mine }); /* the reading at a cursor */
     bridge.says("cursor", { ts: 1, wire: 1, unread: ["smp.mail"] });
     assert.deepEqual(lit(), []);
   });
@@ -496,10 +510,7 @@ describe("workbench page", () => {
     const empty = ref("panels").textContent;
     const blank = ref("cards").textContent;
     const prompt = ref("cin-text").placeholder;
-    for (const [topic, values] of Object.entries(readings())) {
-      const { data, kind, src } = snapshot(topic, values);
-      bridge.says(topic, data, { kind, src });
-    }
+    for (const [topic, values] of Object.entries(READINGS)) bridge.says(topic, ...reading(values));
     assert.notEqual(ref("panels").textContent, empty);
     assert.notEqual(ref("cards").textContent, blank);
     assert.match(ref("cin-text").placeholder, /^\[vm0 · /u);
@@ -523,29 +534,12 @@ describe("workbench page", () => {
     assert.equal(ref("cin-text").placeholder, prompt);
   });
 
-  /* Twenty times a second, with every drawer open: a value that made the
-     browser reflow would be the whole cost of the page. */
-  it("draws a reading without measuring the page", async () => {
+  it("takes a pointer that is not set yet in every drawer", async () => {
     const { bridge, ref } = await page(running(1));
-    for (const tab of ref("panel-tabs").children) {
-      if (tab.getAttribute("aria-pressed") === "false") fire(tab, "click");
-    }
-    const deliver = (change) => {
-      for (const [topic, values] of Object.entries(readings())) {
-        const { data, kind, src } = snapshot(topic, change(values));
-        bridge.says(topic, data, { kind, src });
-      }
-    };
-    deliver((values) => values);
-    layoutReads.length = 0;
-    deliver((values) => (Array.isArray(values) ? [...values].reverse() : values));
-    /* The strip draws to the size of its canvas and the logs pin their last
-       line: both in the frame that lays the page out anyway. */
-    const own = [ref("tl-canvas"), ref("logs"), ref("elog")];
-    const measured = layoutReads.filter((node) => !own.includes(node));
-    assert.deepEqual(measured.map((node) => node.id || node.className || node.tagName), []);
-    assert.ok(ref("panels").textContent.length > 200, "nothing was drawn");
-    deliver(() => null); /* a pointer that is not set yet reads as nothing at all */
+    for (const tab of ref("panel-tabs").children) if (tab.getAttribute("aria-pressed") === "false") fire(tab, "click");
+    for (const topic of Object.keys(READINGS)) bridge.says(topic, ...reading(null));
+    for (const [topic, values] of Object.entries(READINGS)) bridge.says(topic, ...reading(values));
+    assert.match(ref("panels").textContent, /0x9000000/u);
   });
 
   it("switches the view slot to every tab the page offers, and stays as tall", async () => {

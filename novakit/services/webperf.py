@@ -1,7 +1,7 @@
 """What the workbench UI costs, and whether it keeps up.
 
-The browser measurement lives beside the page; this picks its toolchain and judges and prints the
-numbers. `core` is cost times the bridge's publish rate, as a fraction of one core.
+The browser measurement lives beside the page; this picks its toolchain, takes what the page is fed out of
+a recorded run, and judges and prints the numbers. `core` is cost times the bridge's publish rate, as a fraction of one core.
 """
 
 from __future__ import annotations
@@ -10,13 +10,21 @@ import json
 import shutil
 import subprocess  # noqa: TID251 — one probe that must answer rather than raise
 import sys
+import tempfile
+from collections import Counter
 from pathlib import Path
 
 from ..core import config, proc
-from .workbench import session
+from . import firmperf
+from .workbench import history, recording, regimes, server, session
+from .workbench.protocol import MAX_BUCKETS, Clock, Envelopes, Kind, Phase, Src, Topic
 
 # Enough of a core that the UI is visibly behind for as long as it lasts.
 BUSY_SHARE = 0.5
+# What one answer to a strip that follows covers: it asks this often.
+FOLLOWED_SECONDS = 0.25
+# The topic that moves a walk on screen, which an image without an SMMU does not have.
+MOVER = "smmu.stream"
 
 
 def _browser() -> Path | None:
@@ -106,21 +114,82 @@ def _findings(document: dict) -> list[str]:
     return said
 
 
-def measure(samples: int, as_json: bool, check: bool) -> int:
+def _followed(run: recording.Recording) -> dict | None:
+    """The answer to a following strip that holds the most records of any in this run, as one that lists them."""
+    stride = int(run.meta.get("freq_hz", 0) * FOLLOWED_SECONDS)
+    if not stride:
+        return None
+    counts = Counter(record.ts // stride for record in run.records)
+    at = max((at for at, count in counts.items() if count <= MAX_BUCKETS), key=counts.get, default=None)
+    if at is None:
+        return None
+    held = history.History()
+    held.freq_hz = run.meta["freq_hz"]
+    held.adopt(run.records)
+    first, last = at * stride, (at + 1) * stride - 1
+    return server.window_answer(
+        held.slice(first, last), held.span().as_dict(), first, last, MAX_BUCKETS, MAX_BUCKETS, set())
+
+
+def staged(run: recording.Recording) -> dict:
+    """What one recorded run gives a page, as frames: what it opens on, the lines and rows the run logged, the newest
+    reading of every topic, a drain's summary, and the answers to a following strip, a walk and a cursor."""
+    said: dict[str, list[dict]] = {}
+    for frame in run.frames:
+        said.setdefault(frame["topic"], []).append(frame)
+    world = run.topology
+    state = next((f["data"] for f in reversed(said.get(Topic.SESSION, [])) if f["data"]["phase"] == Phase.RUNNING), None)
+    drains = [f for f in said.get(Topic.TRACE, []) if f["data"].get("edges")]
+    followed = _followed(run)
+    tables = world.get("memory") or {"regimes": []}
+    walked = next((entry["id"] for entry in tables["regimes"] if entry["ground"] == regimes.CAPTURED), None)
+    held = {
+        "a running machine": state, "console lines": said.get(Topic.CONSOLE), "log rows": said.get(Topic.EV),
+        "a drain": drains, "a stretch of trace short enough to list": followed, "page tables": walked,
+        **{topic: said.get(topic) for topic in (*world.get("observations", {}), MOVER)},
+    }
+    if missing := [name for name, what in held.items() if not what]:
+        raise SystemExit(f"[perf] {run.directory} lacks {', '.join(missing)}")
+
+    envelopes = Envelopes(Clock())
+    return {
+        "opening": [
+            envelopes.private(Topic.TOPO, Kind.SNAPSHOT, {**world, "bridge": "perf", "session": state}),
+            *said.get(Topic.LIFE, []),
+        ],
+        "lines": said[Topic.CONSOLE],
+        "rows": said[Topic.EV],
+        "readings": [said[topic][-1] for topic in world["observations"]],
+        "summary": max(drains, key=lambda frame: sum(frame["data"]["edges"].values())),
+        "window": envelopes.answer("", Topic.TRACE, Kind.SNAPSHOT, followed, src=Src.TRACE),
+        "walk": envelopes.answer(
+            "", Topic.PROBE, Kind.SNAPSHOT, regimes.answer(tables, {"regime": walked}), src=Src.SNAP),
+        "mover": said[MOVER][-1],
+        "cursor": envelopes.answer("", Topic.CURSOR, Kind.SNAPSHOT, {"ts": 0, "wire": 0, "unread": []}),
+    }
+
+
+def measure(samples: int, as_json: bool, check: bool, recorded: Path | None) -> int:
+    """Feed the page what `recorded` holds, or a run of the measured workload taken for this and thrown away."""
     code = _toolchain()
     if code:
         return code
+    with tempfile.TemporaryDirectory(prefix="nova-perf-") as taken:
+        if recorded is None:
+            code = server.measure(target=session.Target(demo=firmperf.WORKLOAD), record=Path(taken), runs=1)
+            if code:
+                return code
+        try:
+            run = recording.load(recorded or Path(taken))
+        except (recording.Unreadable, OSError) as error:
+            raise SystemExit(f"[perf] {error}") from error
 
-    # The page is the real one, so the machine it is fed is the real one
-    # too: the same answers the bridge puts in every topology frame. No
-    # image, because what a staged session shows is the machine rather
-    # than a run of it.
     finished = proc.run(
         ["node", "perf/measure.mjs", str(samples)],
         cwd=config.WEB_DIR,
         capture=True,
         check=False,
-        stdin=json.dumps(session.world(None, None)),
+        stdin=json.dumps(staged(run)),
     )
     if not finished.stdout.strip():
         sys.stderr.write(finished.stderr)

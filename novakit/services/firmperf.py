@@ -17,6 +17,9 @@ from ..image import elfstruct, observe
 from . import cmake, manifest
 from .workbench import events, protocol, recording, server, session, trace
 
+# The demo a measurement is taken of where nobody named one: it traps, injects and is interrupted all through its run.
+WORKLOAD = "19_irq_latency"
+
 
 class Mismatch(Exception):
     """This recording is not of this image, so the columns cannot join."""

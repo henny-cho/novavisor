@@ -120,10 +120,9 @@ def _structure() -> int:
     return firmperf.gate()
 
 
-# The workload a measurement is taken of, and the line it closes with.
+# The line the measured workload closes with, and how many samples it owes.
 # The floor is the isolation protocol's rather than the guest's count:
 # a workload that produced more would still be measuring the same thing.
-MEASURED_DEMO = "19_irq_latency"
 SAMPLES = 100_000
 REPORTED = re.compile(r"irq_latency: (\d+)")
 # The row judged — the guest's samples, split by the vINTID they came
@@ -141,10 +140,10 @@ def _measurement() -> int:
     rules hold for what they wrote. Whether a machine actually records
     what those rules assume needs a machine, which is this lane.
     """
-    preset = firmperf.demo_preset(MEASURED_DEMO)
-    into = cmake.preset_dir(preset) / "measurements" / MEASURED_DEMO
+    preset = firmperf.demo_preset(firmperf.WORKLOAD)
+    into = cmake.preset_dir(preset) / "measurements" / firmperf.WORKLOAD
     shutil.rmtree(into, ignore_errors=True)  # the lane's own scratch
-    firmperf.measure(MEASURED_DEMO, runs=2)
+    firmperf.measure(firmperf.WORKLOAD, runs=2)
     firmperf.verify(
         recording.load_all(into), key=LATENCY_ROW, samples=SAMPLES, reported=REPORTED
     )

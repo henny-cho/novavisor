@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from operator import itemgetter
 from pathlib import Path
 
-from ...core import config
+from ...core import config, proc
 from ..surfaces import Surfaces, open_surfaces
 from . import commands, hardware, history, recording, regimes, static, trace
 from .dispatcher import Dispatcher, Handler, QueryCancelled, Request
@@ -546,7 +546,7 @@ class Bridge:
         # the drain cannot interleave with it; the decode is a hundred
         # times the cost and is the part that would hold the loop.
         answer = await self._answer_off_loop(
-            _window_payload,
+            window_answer,
             self._history.slice(first, last),
             span.as_dict(),
             first,
@@ -610,7 +610,7 @@ def _records_payload(packed: bytes, first: int, last: int, limit: int, names: tr
     return payload
 
 
-def _window_payload(
+def window_answer(
     packed: bytes,
     span: dict,
     first: int,
@@ -746,13 +746,15 @@ async def _measure_forever(*, target: Target, record: Path, runs: int) -> None:
 
 
 def measure(*, target: Target, record: Path, runs: int) -> int:
-    """Record `runs` runs of one demo, for a report to read afterwards."""
+    """Record `runs` runs of one demo, for a report to read afterwards.
+
+    An interrupt is the exit status alone: the runs already written are still evidence.
+    """
     try:
-        asyncio.run(_measure_forever(target=target, record=record, runs=runs))
+        with proc.progress():
+            asyncio.run(_measure_forever(target=target, record=record, runs=runs))
     except (KeyboardInterrupt, asyncio.CancelledError):
-        # The runs already written are still evidence; the report says
-        # how many it found rather than assuming it got what it asked for.
-        pass
+        return 130
     except OSError as error:
         raise SystemExit(f"[measure] {error}") from error
     return 0
