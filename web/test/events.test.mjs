@@ -15,12 +15,15 @@ function harness() {
   const filters = element("div");
   const resetButton = element("button");
   const clearButton = element("button");
-  const { view: events, shapes } = fed(({ world }) => createEvents({ list, filters, resetButton, clearButton, world }));
+  let released = 0;
+  const { view: events, shapes } = fed(({ world }) => createEvents({
+    list, filters, resetButton, clearButton, world, onAll: () => (released += 1),
+  }));
   shapes({ taxonomy: { badges: [{ name: "GIC", layer: "ic" }, { name: "SMP", layer: "pe" }] } });
   events.addEvent(1e9, { badge: "GIC", message: "spi 33" });
   events.addEvent(2e9, { badge: "SMP", message: "cross" });
   events.addNotice(3e9, "연결됨");
-  return { events, shapes, list, filters, resetButton, clearButton };
+  return { events, shapes, list, filters, resetButton, clearButton, released: () => released };
 }
 
 const chip = (filters, name) =>
@@ -33,7 +36,7 @@ const showing = (list) =>
 
 describe("event log filters", () => {
   it("keeps the board's narrowing out of the reader's muting", () => {
-    const { events, list, filters, resetButton } = harness();
+    const { events, list, filters, resetButton, released } = harness();
     assert.deepEqual(showing(list), ["GIC", "SMP", "LIFE"]);
 
     fire(chip(filters, "SMP"), "click");
@@ -50,8 +53,11 @@ describe("event log filters", () => {
     assert.deepEqual(showing(list), ["GIC", "LIFE"], "narrowing wrote the reader's filter");
     assert.equal(filters.classes.has("narrowed"), false);
 
+    /* Everything again lets go of the board's narrowing too, which is the board's to undo. */
+    assert.equal(released(), 0);
     fire(resetButton, "click");
     assert.deepEqual(showing(list), ["GIC", "SMP", "LIFE"]);
+    assert.equal(released(), 1);
   });
 
   it("does not leave a vanished badge's rows hidden", () => {

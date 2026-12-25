@@ -80,6 +80,7 @@ b{font-weight:700}
   background:var(--sunken);border:1px solid var(--line2);border-radius:7px;
   color:var(--ink);font-family:var(--mono);font-size:var(--fs-body);padding:5px 7px;
 }
+.pick.sm{min-width:0;max-width:16ch;padding:3px 7px;font-size:var(--fs-meta)}
 .btn{
   padding:5px 11px;border:1px solid var(--line2);border-radius:7px;background:var(--raised);
   font-size:var(--fs-body);white-space:nowrap;transition:border-color .15s,background .15s,color .15s
@@ -562,13 +563,15 @@ b{font-weight:700}
 .cin input:disabled{opacity:.55}
 
 /* ---------------- right column ---------------- */
-/* Flex, not grid tracks: every pane is content-sized behind its own scroller
-   and only the last takes the remainder, so no pane can collapse another. */
 .side{
-  display:flex;flex-direction:column;min-height:0;
+  display:flex;flex-direction:column;min-height:0;overflow-y:auto;
   background:var(--panel);border-left:1px solid var(--line)
 }
-.side>.pane:last-child{flex:1;min-height:0}
+/* The drawers and the log share what the cards and the commands leave, and not by what they hold: both change every
+   tick, and a height that followed would walk the column. A column too short for the least of each scrolls. */
+.side>.pane{flex:none}
+.side>.pane.shares{flex:1 1 0;min-height:auto}
+.side>.shares>:last-child{flex:1 1 0;overflow:auto}
 .about{
   flex:none;padding:6px var(--wb-pad) 0;font-size:var(--fs-meta);color:var(--ink2);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap
@@ -591,6 +594,8 @@ b{font-weight:700}
   display:flex;align-items:center;gap:7px;padding:4px 10px 7px;
   font-family:var(--mono);font-size:var(--fs-label);color:var(--ink3)
 }
+.card .cops{display:flex;flex-wrap:wrap;gap:3px 10px;padding:0 10px 7px}
+.card .cops:empty{display:none}
 .card .cf .live{width:6px;height:6px;border-radius:50%;background:var(--line2);margin-left:auto;flex:none}
 .card.act .cf .live{background:var(--vmc);box-shadow:0 0 var(--lamp) var(--vmc);transition:background .3s}
 
@@ -610,12 +615,12 @@ b{font-weight:700}
   border:1px dashed var(--line2);background:none;color:var(--ink3);text-decoration:line-through
 }
 .elog{
-  flex:1;min-height:0;overflow-y:auto;overflow-anchor:none;padding:6px 8px;
+  min-height:100px;overflow-anchor:none;padding:6px 8px;
   background:var(--sunken);font-family:var(--mono);font-size:var(--fs-meta);line-height:1.55
 }
 .elog .chunk{contain-intrinsic-size:auto calc(var(--rows, 100) * (1lh + 2px))}
 .erow{
-  display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;
+  display:flex;align-items:baseline;gap:6px;
   padding:1px 5px 1px 6px;border-left:2px solid transparent;border-radius:3px;
   content-visibility:auto;contain-intrinsic-size:auto calc(1lh + 2px) /* one line plus the padding */
 }
@@ -629,7 +634,7 @@ b{font-weight:700}
 }
 .erow .em{min-width:0;color:var(--ink2);word-break:break-all}
 .erow .ef{
-  flex:none;font-size:var(--fs-label);color:var(--ink3);
+  display:inline-block;max-width:100%;margin-left:6px;font-size:var(--fs-label);color:var(--ink3);
   padding:0 4px;border:1px solid var(--line);border-radius:4px;background:var(--panel)
 }
 /* A badge says how serious its row is before it says whose it is. */
@@ -647,7 +652,6 @@ b{font-weight:700}
 }
 @media (max-width:1080px){
   .cards{max-height:34vh}
-  .panels{height:28vh}
 }
 
 @media (prefers-reduced-motion:reduce){
@@ -656,10 +660,7 @@ b{font-weight:700}
 }
 
 /* ---- live measurement panels (S layer) ---- */
-/* A fixed viewport, not a content-sized one: the tables below change row
-   count every tick, and a growing/shrinking pane would walk the whole
-   column up and down 20 times a second. Changes scroll inside instead. */
-.panels { overflow: auto; height: 34vh; padding: 4px 8px 8px; }
+.panels { min-height: 140px; padding: 4px 8px 8px; }
 .panel-body { display: flex; flex-direction: column; gap: 4px; }
 /* Stacked panels name themselves; the stamp shares the header row. */
 .phead {
@@ -782,19 +783,20 @@ b{font-weight:700}
 .mstream.off{border-color:var(--warn);color:var(--warn)}
 
 /* --- Drive ----------------------------------------------------------
-   The only controls that act on the machine. Sized down from the top
-   bar's: these sit in a side pane and are pressed while reading the
-   timeline beside them, not while setting a run up. */
+   What acts on the machine, on a card and in the pane alike. Sized down
+   from the top bar's: these are pressed while reading the timeline
+   beside them, not while setting a run up. */
 .drive{padding:6px var(--wb-pad) 8px}
+.drive:empty{display:none}
 .drow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:3px 0}
+.drive .dlabel{min-width:7ch}
 .dlabel{
-  min-width:7ch;font-family:var(--mono);font-size:var(--fs-meta);
+  font-family:var(--mono);font-size:var(--fs-meta);
   letter-spacing:.04em;color:var(--ink3)
 }
 .btn.sm{padding:3px 9px;font-size:var(--fs-meta)}
-.pick.sm{min-width:0;max-width:16ch;padding:3px 7px;font-size:var(--fs-meta)}
 .dnum{
-  width:7ch;padding:3px 7px;border:1px solid var(--line2);border-radius:6px;
+  width:10ch;padding:3px 7px;border:1px solid var(--line2);border-radius:6px;
   background:var(--sunken);color:var(--ink);font-family:var(--mono);font-size:var(--fs-meta)
 }
 /* What the machine said back, in the header where the wait it promised

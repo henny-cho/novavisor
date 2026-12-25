@@ -6,7 +6,7 @@ import { clear, el } from "./format.mjs";
 
 const usText = (us) => (us >= 1000 ? `${Math.round(us / 1000)} ms` : `${us} us`);
 
-export function createDrive({ root, note, world, send }) {
+export function createDrive({ root, seatOf, note, world, send }) {
   let counter = 0; /* which mark this is, so two are distinguishable */
   let live = false; /* whether the bridge would take a command now */
   const buttons = []; /* the issuing controls on screen */
@@ -21,21 +21,6 @@ export function createDrive({ root, note, world, send }) {
     control.addEventListener("click", onClick);
     buttons.push(control);
     return control;
-  }
-
-  /* A select rather than a number: EL2 refuses a VM that is not
-     running, and being refused for typing 9 is a poor way to learn the
-     machine has two. */
-  function vmPicker(arg) {
-    const pick = el("select", "pick sm");
-    pick.setAttribute("aria-label", "대상 VM");
-    for (const { slot, name } of world.guests()) {
-      if (slot < arg.lo || slot > arg.hi) continue;
-      const option = el("option", "", [`vm${slot}`, name].filter(Boolean).join(" · "));
-      option.value = String(slot);
-      pick.append(option);
-    }
-    return pick;
   }
 
   /* A bounded number wears its band; a free one is a tag, which is what
@@ -53,38 +38,44 @@ export function createDrive({ root, note, world, send }) {
     return input;
   }
 
-  /* One control per row: as many inputs as the op reads, each dressed
-     by what its argument means. Nothing here knows an opcode — an op
-     this build added arrives as a row and gets a control for free. */
-  function renderOp(into, op) {
-    /* The row names itself; an op the bridge sent without prose is
-       drawn under the word the machine uses for it. */
-    const labelText = op.label || op.name;
-    const actionText = op.action || op.name;
-    const row = el("div", "drow");
-    row.append(el("span", "dlabel", labelText));
-    const fields = op.args.map((arg) =>
-      arg.kind === "vm" ? vmPicker(arg) : numberInput(arg),
-    );
-    row.append(...fields);
-    const bounds = op.args
-      .filter((arg) => !arg.free && arg.kind !== "vm")
+  /* An op and the inputs it still needs once its first arguments are `known`, each dressed by what the argument
+     means. Nothing here knows an opcode: one this build added arrives as a row and gets a control for free. */
+  function control(op, known = []) {
+    const args = op.args.slice(known.length);
+    const fields = args.map(numberInput);
+    const bounds = args
+      .filter((arg) => !arg.free)
       .map((arg) => (arg.kind === "micros" ? `${usText(arg.lo)}–${usText(arg.hi)}` : `${arg.lo}–${arg.hi}`))
       .join(" ");
+    const label = op.label || op.name;
+    const action = op.action || op.name;
+    const row = el("div", "drow");
+    if (fields.length || label !== action) row.append(el("span", "dlabel", label), ...fields);
     /* The description if the row carried one, and the bands it declared
        otherwise — a tooltip that repeats the button says nothing. */
-    const btnTitle = op.desc || (bounds ? `${op.name} · ${bounds}` : op.name);
+    const title = op.desc || (bounds ? `${op.name} · ${bounds}` : op.name);
     row.append(
-      button(actionText, btnTitle, () => {
-        const [a = 0, b = 0] = fields.map((field) => Number(field.value));
-        issue(op.name, a, b);
+      button(action, title, () => {
+        issue(op.name, ...known, ...fields.map((field) => Number(field.value)));
         /* A free tag is spent once it is sent. */
         fields.forEach((field, index) => {
-          if (op.args[index].free) field.value = String((counter += 1));
+          if (args[index].free) field.value = String((counter += 1));
         });
       }),
     );
-    into.append(row);
+    return row;
+  }
+
+  /* An op on a VM is on the card of every guest it can name, so there is no VM to pick wrong. */
+  function place(op) {
+    const [vm] = op.args;
+    if (vm?.kind !== "vm") {
+      root.append(control(op));
+      return;
+    }
+    for (const { slot } of world.guests()) {
+      if (slot >= vm.lo && slot <= vm.hi) seatOf(slot).append(control(op, [slot]));
+    }
   }
 
   /* The wait the run promised and the depth of its ring, which a refusal is read against. */
@@ -112,9 +103,9 @@ export function createDrive({ root, note, world, send }) {
       if (!parts.has("command") && !parts.has("guests")) return;
       root.hidden = !world.command();
       sayContract();
-      clear(root);
+      for (const place of [root, ...world.guests().map(({ slot }) => seatOf(slot))]) clear(place);
       buttons.length = 0;
-      for (const op of world.command()?.ops ?? []) renderOp(root, op);
+      for (const op of world.command()?.ops ?? []) place(op);
     },
 
     /* The verdict beside the contract was the last run's. */

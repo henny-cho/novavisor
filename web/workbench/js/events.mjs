@@ -5,7 +5,7 @@ const ROW_CAP = 2000;
 /* UI-local chip for lifecycle rows: not part of the bridge taxonomy. */
 const LIFE = "LIFE";
 
-export function createEvents({ list, filters, resetButton, clearButton, world }) {
+export function createEvents({ list, filters, resetButton, clearButton, world, onAll }) {
   /* Badges the user switched off. */
   const muted = new Set();
   /* Badges the board is asking to see, or null for "no narrowing". */
@@ -99,12 +99,9 @@ export function createEvents({ list, filters, resetButton, clearButton, world })
     row.dataset.layer = layers.get(name) ?? "";
     row.append(el("span", "et", stamp(ts)));
     row.append(el("span", "eb", name));
-    row.append(el("span", "em", message === undefined || message === null ? "" : message));
-    if (fields && typeof fields === "object") {
-      for (const [key, value] of Object.entries(fields)) {
-        row.append(el("span", "ef", `${key}=${value}`));
-      }
-    }
+    const said = el("span", "em", message);
+    for (const [key, value] of Object.entries(fields ?? {})) said.append(el("span", "ef", `${key}=${value}`));
+    row.append(said);
     /* Stamped by the stream with the moment it describes, so a cursor
        moved into the past does not leave the log showing what the
        machine had not done yet. This session's own remarks go unstamped:
@@ -152,6 +149,7 @@ export function createEvents({ list, filters, resetButton, clearButton, world })
     muted.clear();
     for (const chip of chips.values()) chip.setAttribute("aria-pressed", "true");
     refresh();
+    onAll();
   });
   clearButton.addEventListener("click", newSession);
 

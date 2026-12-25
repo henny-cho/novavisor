@@ -344,36 +344,33 @@ class TypeScaleTest(unittest.TestCase):
 
 
 SIDE_COLUMN = re.compile(r'<aside class="side">(.*?)</aside>', re.S)
-SIDE_RULE = re.compile(r"\.side\s*\{([^}]*)\}")
-GRID_ROWS = re.compile(r"grid-template-rows:([^;}]*)")
-TRACK = re.compile(r"minmax\([^)]*\)|\S+")
 
 
 class SideColumnLayoutTest(unittest.TestCase):
-    """The right column stacks independent panes; each needs a size."""
+    """The right column stacks independent panes, and none is sized by what changes every tick.
 
-    def test_every_pane_is_sized_explicitly(self):
-        # A pane in an implicit grid row is sized by its own content, and the
-        # event log grows without bound: it would squeeze the panel drawer to
-        # nothing, blinking the panels and losing their tab strip's scroll.
+    A drawer or a log whose height followed its rows would walk the column, and the log grows
+    without bound: it would squeeze the drawers to nothing.
+    """
+
+    def setUp(self):
         side = SIDE_COLUMN.search((UI / "index.html").read_text())
         self.assertIsNotNone(side, "side column markup not found")
-        panes = len(re.findall(r'<section class="pane"', side.group(1)))
-        self.assertGreaterEqual(panes, 3)
+        self.panes = re.findall(r'<section class="pane( shares)?">(.*?)</section>', side.group(1), re.S)
+        self.css = (UI / "css" / "workbench.css").read_text()
 
-        css = (UI / "css" / "workbench.css").read_text()
-        rule = SIDE_RULE.search(css)
-        self.assertIsNotNone(rule, ".side rule not found")
-        declarations = rule.group(1).replace(" ", "")
-        rows = GRID_ROWS.search(declarations)
-        if rows:
-            tracks = len(TRACK.findall(rows.group(1)))
-            self.assertGreaterEqual(
-                tracks, panes, f"{panes} panes but {tracks} row tracks"
-            )
-        else:
-            self.assertIn("display:flex", declarations)
-            self.assertRegex(css, r"\.side\s*>\s*\.pane:last-child\s*\{[^}]*flex:\s*1")
+    def test_the_drawers_and_the_log_share_what_the_rest_leaves(self):
+        sharing = [body for shares, body in self.panes if shares]
+        self.assertEqual(len(sharing), 2)
+        self.assertIn('id="panels"', sharing[0])
+        self.assertIn('id="elog"', sharing[1])
+        self.assertRegex(self.css, r"\.side>\.pane\.shares\{flex:1 1 0;")
+        self.assertRegex(self.css, r"\.side>\.shares>:last-child\{flex:1 1 0;overflow:auto\}")
+
+    def test_each_of_them_keeps_a_least_height_and_the_column_scrolls_past_it(self):
+        for box in ("panels", "elog"):
+            self.assertRegex(self.css, rf"\.{box}\s*\{{[^}}]*min-height:\s*\d+px")
+        self.assertRegex(self.css, r"\.side\{[^}]*overflow-y:auto")
 
 
 class PanelStyleTest(unittest.TestCase):

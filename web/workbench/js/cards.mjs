@@ -1,7 +1,8 @@
 /* VM cards: one per guest in the topology snapshot, each showing what the
    bridge knows of it — identity, vCPU count, power state and who last
    changed it, console volume and the last line that guest printed — under a
-   line saying what the run they belong to is. No state is inferred here. */
+   line saying what the run they belong to is. No state is inferred here. A
+   card also seats the commands that name its guest, which are not its own. */
 
 import { clear, el, placed, vmAccent, vmState } from "./format.mjs";
 
@@ -25,6 +26,7 @@ export function createCards({ root, about, world, readings }) {
   function makeCard(id, name, vcpus) {
     if (!cards.size) clear(root); /* drop the empty state */
     const node = el("article", `card ${vmAccent(id)}`);
+    node.setAttribute("aria-label", [`vm${id}`, name].filter(Boolean).join(" "));
     const head = el("div", "ch");
     head.append(el("span", "cvm", `vm${id}`));
     if (name) head.append(el("span", "cnm", name));
@@ -38,10 +40,11 @@ export function createCards({ root, about, world, readings }) {
     const count = el("span", "cc", "0줄");
     foot.append(count);
     foot.append(el("span", "live"));
-    node.append(head, life, watchdog, last, foot);
+    const seat = el("div", "cops");
+    node.append(head, life, watchdog, last, foot, seat);
     root.append(node);
 
-    const card = { node, state, life, watchdog, last, count, lines: 0, text: "", timer: 0 };
+    const card = { node, seat, state, life, watchdog, last, count, lines: 0, text: "", timer: 0 };
     cards.set(id, card);
     return card;
   }
@@ -159,6 +162,8 @@ export function createCards({ root, about, world, readings }) {
   emptyState();
   return {
     reshape,
+    /* Where a command on this guest is drawn: in place until the guests change. */
+    seatOf: (slot) => cards.get(slot).seat,
     touch,
     arrived: (topic) => touchTopics([topic]),
     redraw: touchTopics,

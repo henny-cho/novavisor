@@ -106,7 +106,7 @@ client — the bridge and QEMU keep running for the next connection.
   bytes to the focused guest (`Enter` to send; the `Ctrl-T` button, or the key
   itself, sends `0x14` to rotate console focus between VMs). It stands down
   wherever the bridge would refuse the bytes — no running machine, a paused
-  one, or a replay — and so do the command panel's buttons, for the same
+  one, or a replay — and so do the command buttons, for the same
   reason: what a paused machine is handed, it acts on at the resume. A command
   EL2 has not taken within half a second of running time is reported in the
   event log, because no trace record has come to answer it: a machine never
@@ -120,12 +120,18 @@ client — the bridge and QEMU keep running for the next connection.
   its name from the demo manifest, its slot and vCPU count from the
   configuration the image is built from, its power state, how many lives and
   warm resets it has had, who asked for the last lifecycle, how long until the
-  heartbeat it owes, and the last line it printed.
-- **Measurement panels** — live firmware state; see below.
+  heartbeat it owes, and the last line it printed. A command that names a VM
+  (`정지`, `리셋`, `기동`, an SPI) is on the card of each VM it can name.
+- **Measurement panels** — live firmware state; see below. They and the event
+  log share the height the cards and the commands leave, and a column too short
+  for the least of each scrolls.
+- **Commands** — what the running firmware accepts that names no VM, how long an
+  answer can take, and EL2's answer to the last command from any of the buttons.
 - **Event log** — console lines classified into subsystem badges
   (TRAP, IRQ, SCHED, SMP, …) with severity; badges act as filters. A badge is
   in the colour of the layer whose work it is, and of its severity on a row
-  that is a warning or worse.
+  that is a warning or worse. `전체` shows every badge again: it switches the
+  muted ones back on and lets go of a block picked on the board.
 
 ### What a colour means
 
@@ -225,7 +231,7 @@ The `일시정지` (pause) button appears while a session runs:
    to the **Sysreg** panel — and then the whole observation manifest.
 3. The machine **stays stopped** until you press `재개` (resume).
 
-While paused, the console input line and the command panel stand down (the pty
+While paused, the console input line and the command buttons stand down (the pty
 and the command ring would hold what they were given until the resume). If the register sweep fails after the attach
 already landed — say the gdb socket is taken by an external debugger — the
 bridge lets go of the machine before reporting, so a failed pause never

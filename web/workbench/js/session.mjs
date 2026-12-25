@@ -56,7 +56,7 @@ export function createSession({ views, world, readings, ask, send }) {
   const controls = [launch, stepper, terminal, drive, timeline, readout];
   /* Everything whose content is one run's: each starts over with the next. */
   const runViews = [terminal, cards, board, panels, memory, timeline, readout, stepper, drive];
-  /* Everything that draws what a run is made of. */
+  /* Everything that draws what a run is made of; the cards before what seats its controls on them. */
   const shaped = [launch, terminal, cards, events, panels, board, memory, drive, stepper, timeline];
   const batched = [terminal, events, panels, board, cards, memory];
   const readers = [panels, board, memory, cards, terminal];

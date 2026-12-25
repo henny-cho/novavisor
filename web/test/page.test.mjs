@@ -163,6 +163,21 @@ describe("workbench page", () => {
     }
   });
 
+  it("puts a command on a VM on that VM's card, and moves it with the guests", async () => {
+    const args = [{ kind: "vm", lo: 0, hi: 3, default: 0, free: false }];
+    const command = { ...WORLD.command, ops: [{ name: "stop", args }] };
+    const { bridge, ref } = await page(running(1), { command });
+    const press = () => {
+      const [button, ...more] = walk(ref("cards")).filter((node) => node.tagName === "BUTTON");
+      assert.equal(more.length, 0);
+      fire(button, "click");
+      return bridge.sent.filter(({ topic }) => topic === "cmd").at(-1).data;
+    };
+    assert.deepEqual(press(), { op: "stop", a: 0, b: 0 });
+    bridge.world({ command, guests: [{ slot: 2, name: "other", vcpus: 1 }] });
+    assert.deepEqual(press(), { op: "stop", a: 2, b: 0 });
+  });
+
   it("draws a path in the layer the bridge gives it", async () => {
     const { ref } = await page();
     const paths = walk(ref("wires")).filter((node) => node.getAttribute("class") === `edge ${EDGE.grade}`);
@@ -330,6 +345,12 @@ describe("workbench page", () => {
     assert.ok(chips(ref).length);
 
     bubble(ref("bands"), "keydown", { key: "Escape" });
+    assert.equal(ref("bands").classes.has("focusing"), false);
+    assert.equal(chips(ref).length, 0);
+
+    /* So does the log's own way back to every badge. */
+    bubble(wire(ref), "click");
+    bubble(ref("ev-all"), "click");
     assert.equal(ref("bands").classes.has("focusing"), false);
     assert.equal(chips(ref).length, 0);
 

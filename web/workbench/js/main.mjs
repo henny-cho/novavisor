@@ -53,6 +53,8 @@ const events = createEvents({
   filters: ref("filters"),
   resetButton: ref("ev-all"),
   clearButton: ref("ev-clear"),
+  /* A block picked on the board narrows the log too, and is let go with the rest. */
+  onAll: () => board.focusPath(null),
 });
 
 const cards = createCards({ root: ref("cards"), about: ref("about"), world, readings });
@@ -89,6 +91,7 @@ const memory = createMemory({
 
 const drive = createDrive({
   root: ref("drive"),
+  seatOf: cards.seatOf,
   note: ref("drive-note"),
   world,
   send: (data) => send("cmd", data),

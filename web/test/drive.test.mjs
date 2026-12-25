@@ -33,10 +33,8 @@ const RUN = {
   guests: [{ slot: 0, name: "ping" }, { slot: 2, name: "pong" }],
 };
 
-/* Where the SPI control's INTID input lands among the panel's numbers:
-   mark's tag comes first, so this names the field rather than assuming
-   the first one found is it. */
-const intidField = (root) => findAll(root, "dnum")[1];
+/* The INTID an SPI for this guest would carry: the one number on its card. */
+const intidField = (seats, slot = 0) => find(seats.get(slot), "dnum");
 
 /* A fresh answer with the same content, which is what a republished
    topology looks like from here. */
@@ -51,12 +49,17 @@ const DEAF = { can: [] };
 
 function harness({ live = true } = {}) {
   installDom();
+  const panel = element("div"); /* the pane and the cards, as the page holds them */
   const root = element("div");
   const note = element("div");
+  const seats = new Map([0, 1, 2, 3].map((slot) => [slot, element("div")]));
+  panel.append(root, ...seats.values());
   const sent = [];
-  const { view: drive, shapes } = fed(({ world }) => createDrive({ root, note, world, send: (data) => sent.push(data) }));
+  const { view: drive, shapes } = fed(({ world }) => createDrive({
+    root, seatOf: (slot) => seats.get(slot), note, world, send: (data) => sent.push(data),
+  }));
   if (live) drive.setState(LIVE);
-  return { drive, shapes, root, note, sent };
+  return { drive, shapes, panel, root, seats, note, sent };
 }
 
 const issuers = (root) => findAll(root, "btn");
@@ -69,96 +72,95 @@ const press = (root, label) =>
 
 describe("drive panel", () => {
   it("issues nothing before the wire has said anything", () => {
-    const { shapes, root, sent } = harness({ live: false });
+    const { shapes, panel, sent } = harness({ live: false });
     shapes(RUN);
 
     /* The rows are drawn from the topology, but a page that has not
        heard from the bridge has no machine to issue to. */
-    assert.ok(issuers(root).every((control) => control.disabled));
-    press(root, "주입");
+    assert.ok(issuers(panel).every((control) => control.disabled));
+    press(panel, "주입");
     assert.deepEqual(sent, []);
   });
 
   it("stands down where the bridge would refuse and comes back with the machine", () => {
-    const { drive, shapes, root, sent } = harness();
+    const { drive, shapes, panel, sent } = harness();
     shapes(RUN);
-    assert.ok(issuers(root).every((control) => !control.disabled));
+    assert.ok(issuers(panel).every((control) => !control.disabled));
 
     drive.setState(DEAF);
-    assert.ok(issuers(root).every((control) => control.disabled));
-    press(root, "주입");
+    assert.ok(issuers(panel).every((control) => control.disabled));
+    press(panel, "주입");
     /* A world rebuilt meanwhile draws its controls in the same standing. */
     shapes(again({ period_us: 3000 }));
-    assert.ok(issuers(root).every((control) => control.disabled));
-    press(root, "주입");
+    assert.ok(issuers(panel).every((control) => control.disabled));
+    press(panel, "주입");
     assert.deepEqual(sent, []);
 
     drive.setState(LIVE);
-    press(root, "주입");
+    press(panel, "주입");
     assert.deepEqual(sent, [{ op: "spi", a: 0, b: 32 }]);
   });
 
   it("builds a control for each op the run declares and no other", () => {
-    const { shapes, root } = harness();
+    const { shapes, panel } = harness();
     shapes(again({ ops: [RUN.command.ops[0]] }));
 
-    assert.deepEqual(
-      findAll(root, "dlabel").map((label) => label.textContent),
-      ["표식"],
-    );
-    assert.equal(find(root, "pick"), null, "offered a control the run refuses");
+    assert.deepEqual(issuers(panel).map((control) => control.textContent), ["남기기"]);
   });
 
   it("builds a control for an op it was never taught", () => {
     /* The point of the rows: a firmware that added an opcode gets a
        control here without this file moving. Unlabelled, so it shows
        the machine's own word rather than a stale translation. */
-    const { shapes, root, sent } = harness();
+    const { shapes, panel, sent } = harness();
     shapes(
-      again({ ops: [{ name: "stop", code: 4, args: [band("vm", 0, 1)] }] }),
+      again({ ops: [{ name: "nudge", code: 9, args: [band("plain", 0, 1)] }] }),
     );
 
     assert.deepEqual(
-      findAll(root, "dlabel").map((label) => label.textContent),
-      ["stop"],
+      findAll(panel, "dlabel").map((label) => label.textContent),
+      ["nudge"],
     );
-    find(root, "pick").value = "1";
-    press(root, "stop");
-    assert.deepEqual(sent.at(-1), { op: "stop", a: 1, b: 0 });
+    find(panel, "dnum").value = "1";
+    press(panel, "nudge");
+    assert.deepEqual(sent.at(-1), { op: "nudge", a: 1, b: 0 });
   });
 
-  it("offers a VM by its slot, not its place in the list", () => {
-    const { shapes, root } = harness();
+  it("puts a command on a VM on the card of each guest it can name", () => {
+    const { shapes, root, seats, sent } = harness();
     shapes(RUN);
-    assert.deepEqual(
-      findAll(root, "pick")[0].children.map((option) => [option.value, option.textContent]),
-      [["0", "vm0 · ping"], ["2", "vm2 · pong"]],
-    );
+    assert.deepEqual([...seats].filter(([, seat]) => issuers(seat).length).map(([slot]) => slot), [0, 2]);
+    assert.deepEqual(issuers(root).map((control) => control.textContent), ["남기기", "적용"]);
+
+    /* The card says which VM, by its slot and not by its place in the list. */
+    intidField(seats, 2).value = "40";
+    press(seats.get(2), "주입");
+    press(seats.get(0), "주입");
+    assert.deepEqual(sent, [{ op: "spi", a: 2, b: 40 }, { op: "spi", a: 0, b: 32 }]);
+  });
+
+  it("offers no command on a guest outside the range the op declares", () => {
+    const { shapes, seats } = harness();
+    shapes(again({ ops: [{ name: "stop", code: 4, args: [band("vm", 0, 1)] }] }));
+    assert.equal(issuers(seats.get(0)).length, 1);
+    assert.equal(issuers(seats.get(2)).length, 0);
   });
 
   it("bounds the SPI control by the range the run declares", () => {
-    const { shapes, root, sent } = harness();
+    const { shapes, seats } = harness();
     shapes(RUN);
 
-    const intid = intidField(root);
+    const intid = intidField(seats);
     assert.equal(intid.min, "32");
     assert.equal(intid.max, "63");
     assert.equal(intid.value, "32");
-
-    press(root, "주입");
-    assert.deepEqual(sent.at(-1), { op: "spi", a: 0, b: 32 });
-
-    find(root, "pick").value = "2";
-    intid.value = "40";
-    press(root, "주입");
-    assert.deepEqual(sent.at(-1), { op: "spi", a: 2, b: 40 });
   });
 
   it("offers the quantum's own band and starts at the value it booted with", () => {
     const { shapes, root, sent } = harness();
     shapes(RUN);
 
-    const quantum = findAll(root, "dnum")[2];
+    const quantum = findAll(root, "dnum")[1];
     assert.equal(quantum.min, "500");
     assert.equal(quantum.max, "1000");
     assert.equal(quantum.value, "500");
@@ -171,11 +173,11 @@ describe("drive panel", () => {
   it("numbers each mark, so two of them are distinguishable", () => {
     /* The count follows the free tag, not the opcode: an argument with
        no band is a tag, and a tag nobody varies brackets nothing. */
-    const { shapes, root, sent } = harness();
+    const { shapes, panel, sent } = harness();
     shapes(RUN);
 
-    press(root, "남기기");
-    press(root, "남기기");
+    press(panel, "남기기");
+    press(panel, "남기기");
     assert.deepEqual(sent, [
       { op: "mark", a: 1, b: 0 },
       { op: "mark", a: 2, b: 0 },
@@ -183,48 +185,48 @@ describe("drive panel", () => {
   });
 
   it("keeps what a reader typed when the run repeats what it accepts", () => {
-    const { shapes, root } = harness();
+    const { shapes, seats } = harness();
     shapes(RUN);
-    const intid = intidField(root);
+    const intid = intidField(seats);
     intid.value = "40";
 
     shapes(again());
 
-    assert.equal(intidField(root), intid, "rebuilt on an unchanged answer");
-    assert.equal(intidField(root).value, "40");
+    assert.equal(intidField(seats), intid, "rebuilt on an unchanged answer");
+    assert.equal(intidField(seats).value, "40");
   });
 
   it("rebuilds when the run changes what it accepts", () => {
-    const { shapes, root } = harness();
+    const { shapes, seats } = harness();
     shapes(RUN);
-    intidField(root).value = "40";
+    intidField(seats).value = "40";
 
     const widened = structuredClone(RUN.command.ops);
     widened[1].args[1] = band("plain", 32, 95, 32);
     shapes(again({ ops: widened }));
 
-    const intid = intidField(root);
+    const intid = intidField(seats);
     assert.equal(intid.max, "95");
     assert.equal(intid.value, "32", "kept a bound the run had moved");
   });
 
   it("says so when a run takes no commands at all", () => {
-    const { drive, shapes, root, note } = harness();
+    const { shapes, panel, root, note } = harness();
     shapes(RUN);
 
     shapes({ guests: RUN.guests });
 
     assert.equal(root.hidden, true);
-    assert.equal(findAll(root, "drow").length, 0);
+    assert.equal(findAll(panel, "drow").length, 0, "left a command on a card");
     assert.equal(note.textContent, "이 실행은 명령을 받지 않는다");
   });
 });
 
 describe("drive verdict", () => {
   it("reports nothing until the machine answers", () => {
-    const { shapes, root, note } = harness();
+    const { shapes, panel, note } = harness();
     shapes(RUN);
-    press(root, "남기기");
+    press(panel, "남기기");
     /* The wait and the ring's depth: the ring refuses when it is full,
        so the depth is the number a refusal is read against. */
     assert.equal(note.textContent, "≤2 ms · 8칸");
