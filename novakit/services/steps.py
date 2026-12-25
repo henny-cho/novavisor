@@ -23,13 +23,9 @@ class Machine:
     A reader reopened per step would restart its cursor and re-report the whole ring.
     """
 
-    def __init__(self, run: surfaces.Surfaces, *, on_reading=None):
+    def __init__(self, run: surfaces.Surfaces):
         self._elf = run.image_path
         self._shm = run.shm_path
-        # What a predicate read, offered to whoever else is watching this
-        # run. One read, two audiences: a screen showing a different
-        # value from the one that was judged would be a second reader.
-        self._on_reading = on_reading
         self._view: observe.View | None = None
         self._provider = None
         self._capture: regimes.Capture | None = None
@@ -63,10 +59,7 @@ class Machine:
             raise KeyError(f"this composition does not publish {topic}")
         for obs in OBSERVATIONS:
             if obs.topic == topic:
-                value = self.provider().read(obs).value
-                if self._on_reading is not None:
-                    self._on_reading(topic, value)
-                return value
+                return self.provider().read(obs).value
         raise KeyError(f"this build publishes no observation named {topic}")
 
     def walk(self, regime: str, address: str) -> dict | None:

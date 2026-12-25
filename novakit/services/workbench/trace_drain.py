@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from ...machine import trace
 from ...machine.regions import LayoutMismatch, NotYet
-from .protocol import Kind, LifeEvent, Phase, Src, Topic
+from .protocol import Kind, LifeEvent, Src, Topic
 
 if TYPE_CHECKING:
     from .history import History
@@ -232,7 +232,7 @@ class TraceDrain:
                     await asyncio.sleep(
                         TRACE_DRAIN_SECONDS if hurry else POLL_INTERVAL_SECONDS
                     )
-                if self.session.state.phase is not Phase.RUNNING:
+                if not self.session.state.readable:
                     behind = False
                     continue
                 try:

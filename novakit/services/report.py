@@ -112,7 +112,7 @@ def report_failure(
               f"elapsed {result.elapsed_seconds:.1f}s, "
               f"remaining {result.remaining_seconds:.1f}s)", file=sys.stderr)
 
-    if result.termination_attempted and not result.termination_succeeded:
+    if result.survived:
         print(f"\n[{scope}] FAIL: QEMU cleanup: {result.termination_error}",
               file=sys.stderr)
 

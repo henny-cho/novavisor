@@ -114,7 +114,7 @@ class ObservationPoller:
     async def ensure_poller(self) -> snapshot.SnapshotPoller | None:
         """The S reader for this run, built once and shared."""
         session = self.session
-        if session.state.phase is not Phase.RUNNING or session.elf_path is None:
+        if not session.state.readable or session.elf_path is None:
             return None
         if session.surfaces is None:
             return None

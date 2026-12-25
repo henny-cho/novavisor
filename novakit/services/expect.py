@@ -139,6 +139,11 @@ class VerificationResult:
         return self.failure is None and self.termination_succeeded
 
     @property
+    def survived(self) -> bool:
+        """Whether a child that was started outlived every attempt to end it."""
+        return self.termination_attempted and not self.termination_succeeded
+
+    @property
     def termination_attempted(self) -> bool:
         # Only a failed spawn leaves nothing to terminate.
         return self.failure != FailureKind.SPAWN

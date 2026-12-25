@@ -63,6 +63,11 @@ class SessionState:
         """With another machine where the last one stood, numbered after it."""
         return SessionState(phase, machine=Machine(run_id=self.machine.run_id + 1))
 
+    @property
+    def readable(self) -> bool:
+        """Whether a machine stands whose memory can be read, whoever judges it."""
+        return self.phase in (Phase.RUNNING, Phase.VERIFYING)
+
     def heard(self, event: LifeEvent, data: dict) -> SessionState:
         """After a line of the firmware's own console."""
         said = {

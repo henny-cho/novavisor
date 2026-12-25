@@ -305,6 +305,11 @@ class Session:
         if producer_dead and self.surfaces is not None:
             self.surfaces.reset()
 
+    def _say_survived(self) -> None:
+        """A child that survived SIGKILL keeps its RAM pinned in tmpfs: the slate is not clean."""
+        target = self._store.topology.get("demo") or "current machine"
+        self._store.announce(LifeEvent.STOP_FAILED, {"target": target})
+
     def _become(self, state: SessionState) -> None:
         """The one place the session's state changes, said whole each time it does."""
         if state != self.state:
@@ -379,14 +384,14 @@ class Session:
                 return None
             self.scenario = prepared.scenario
             self._store.set_topology(prepared.topology)
-            if target.verify:
-                await self._verify_locked(target, scenario)
-                return None
             self.elf_path = Path(prepared.scenario.elf) if prepared.scenario.elf else None
             # Set before the machine starts, so the observer stands by for
             # the first instruction instead of arriving seconds into the
             # boot it was meant to watch.
             self.view = prepared.view
+            if target.verify:
+                await self._verify_locked(target, scenario)
+                return None
             try:
                 self._live = self._deps.launch(scenario.command)
             except (Exception, SystemExit) as error:
@@ -404,7 +409,7 @@ class Session:
         shares the interactive pty; its console text still flows through
         the same assembler and anchor pipeline.
         """
-        self._launched(Phase.VERIFYING, target.demo)
+        run_id = self._launched(Phase.VERIFYING, target.demo)
         loop = asyncio.get_running_loop()
         self._assembler = anchors.LineAssembler()
         writer = _LoopWriter(loop, self._ingest_text)
@@ -419,12 +424,7 @@ class Session:
             # stop() reach in and end the run early.
             loop.call_soon_threadsafe(setattr, self, "_verify_child", child)
 
-        # The bridge's own loops rest while a scenario runs, so its reader is the only one,
-        # and what it reads is published here: the panels show the values that were judged.
-        machine = None if self.surfaces is None else steps.Machine(
-            self.surfaces,
-            on_reading=lambda topic, value: loop.call_soon_threadsafe(self._publish_reading, topic, value),
-        )
+        machine = None if self.surfaces is None else steps.Machine(self.surfaces)
         try:
             run = await loop.run_in_executor(
                 None, self._deps.run_verify, scenario, writer, on_step, on_spawn,
@@ -432,6 +432,7 @@ class Session:
             )
         except (Exception, SystemExit) as error:
             self._verify_child = None
+            self._end_run(run_id, False)
             self._enter(Phase.FAILED, error=str(error))
             return
         finally:
@@ -447,8 +448,9 @@ class Session:
         for raw in self._assembler.flush():
             self._ingest(raw)
         result = run.result
-        if result.termination_succeeded and self.surfaces is not None:
-            self.surfaces.reset()
+        self._end_run(run_id, result.termination_succeeded)
+        if result.survived:
+            self._say_survived()
         data = {
             "carried": len(result.results),
             "total": total,
@@ -460,10 +462,6 @@ class Session:
         outcome = LifeEvent.VERIFY_PASS if result.ok else LifeEvent.VERIFY_FAIL
         self._store.announce(outcome, data, src=Src.SERIAL)
         self._enter(Phase.EXITED, code=0 if result.ok else 1)
-
-    def _publish_reading(self, topic: str, value: object) -> None:
-        """Publish a value a verify step read on its own topic, exactly as the poller would."""
-        self._store.publish(topic, Kind.SNAPSHOT, {"values": value}, src=Src.SNAP)
 
     def _publish_step(self, step: expect.StepResult, total: int) -> None:
         # The step's kind and subject travel, not a bare pattern:
@@ -524,10 +522,7 @@ class Session:
         dead = await asyncio.get_running_loop().run_in_executor(None, live.terminate)
         self._end_run(run, dead)
         if not dead:
-            # A child that survived SIGKILL keeps its RAM backend pinned
-            # in tmpfs; say so instead of pretending the slate is clean.
-            target = self._store.topology.get("demo") or "current machine"
-            self._store.announce(LifeEvent.STOP_FAILED, {"target": target})
+            self._say_survived()
         self._enter(Phase.IDLE)
         return dead
 

@@ -152,8 +152,7 @@ class Recorder:
             self._world = frame
         elif phase in (Phase.RUNNING, Phase.VERIFYING):
             self._launched = True
-            if phase == Phase.RUNNING:
-                self._note(run_id=frame["data"]["run_id"], **_named(self._world))
+            self._note(run_id=frame["data"]["run_id"], **_named(self._world))
 
     @_writes
     def drained(self, records: list[trace.Record]) -> None:
@@ -385,8 +384,8 @@ def _run_index(directory: Path) -> tuple[int, str]:
 def load_all(directory: Path) -> list[Recording]:
     """Load every run under a `--record` directory in recorded order; a single run's directory loads as one.
 
-    Orders by the recorder's run number, not mtime, skips files no machine ran in, and raises `Unreadable`
-    when none remain.
+    Orders by the recorder's run number, not mtime, skips files no machine ran in (a build that failed), and
+    raises `Unreadable` when none remain.
     """
     directory = Path(directory)
     if (directory / META).is_file():

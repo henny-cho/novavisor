@@ -55,9 +55,9 @@ nova workbench serve [DEMO] [--host ADDR] [--port N] [--variant NAME] [--verify]
   `nova workbench replay DIR` serves it back with no QEMU and no image. Each
   run gets its own `run-N` directory, opened where the run opens — at its
   build — so a run's topology, launch and seal are all in one file and a
-  restarted machine's clock never runs backwards inside one. A verify or a
-  build that failed opens a directory too, but only one an interactive
-  machine ran in counts as a run when the root is replayed or read as a set.
+  restarted machine's clock never runs backwards inside one. A build that
+  failed opens a directory too, but only one a machine ran in, interactive or
+  verifying, counts as a run when the root is replayed or read as a set.
 - One QEMU session per bridge. Run several bridges on different ports if you
   need parallel targets.
 
@@ -404,7 +404,8 @@ been. Of the rest:
   detach.
 
 **A run is sealed once.** Whichever boundary arrives first — the bridge
-closing, a target replaced, the machine exiting on its own — the run's
+closing, a target replaced, the machine exiting on its own, its scenario
+ending — the run's
 records are added up and published as one event-log row (`런 N 봉인`):
 how many of each kind, broken down where the kind alone is too coarse to
 act on (traps by EC, `timer.late` by timer, `vm.lifecycle` by VM,
@@ -439,6 +440,12 @@ waited for, a walk, a command — and how long it waited, which is what names th
 slow step in a scenario that ran long. The session ends with a `verify-pass`
 badge or a `verify-fail` badge, both carrying how many steps were carried of
 how many, and the failing one also the failure kind and the step that failed.
+
+A verifying machine is observed and recorded like any other: its state and its
+trace fill the panels while the scenario judges it, and its totals are sealed
+after the last step and before the outcome. Only the scenario drives it, so
+input, commands, `일시정지` and the stop controls are refused until it ends;
+`정지` still ends it.
 
 ### The CLI twin
 

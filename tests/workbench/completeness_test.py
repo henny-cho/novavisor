@@ -171,9 +171,9 @@ class DrainToHeadTest(unittest.TestCase):
 class RunBoundaryTest(unittest.IsolatedAsyncioTestCase):
     """Every way a run can end reports it, and it is sealed once.
 
-    Three paths reach the end of a run — the bridge stopping the machine,
-    a target replacing it, and the machine exiting on its own — and a
-    reader that only heard about one would drain a live ring or none.
+    The bridge stopping the machine, a target replacing it, the machine
+    exiting on its own, the scenario that judged it ending: a reader that
+    only heard about one would drain a live ring or none.
     """
 
     def session_with(self, live) -> tuple[Session, list[tuple[int, bool]]]:

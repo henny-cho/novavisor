@@ -289,16 +289,15 @@ class RoundTripTest(Recorded):
         self.assertEqual(second["host"], "ci")  # what the recording knew as a whole
 
     def test_a_directory_no_launch_numbered_is_not_a_run(self):
-        """A verify, or a build that failed, opens a file of its own; a
-        measurement reading the root as a set of runs must not count it
-        as a run that saw nothing, and a replay of the root must not open
-        it as the newest machine."""
+        """A build that failed opens a file of its own; a measurement reading the root
+        as a set of runs must not count it as a run that saw nothing, and a replay of
+        the root must not open it as the newest machine."""
         recorder = recording.Recorder(self.directory, {})
         recorder.frame(life(1, "building"))
         recorder.frame(launched(1))
         recorder.drained(records(3))
-        recorder.frame(life(2, "building"))  # a verify: built, never launched
-        recorder.frame(life(3, "verifying"))
+        recorder.frame(life(2, "building"))
+        recorder.frame(life(3, "failed"))
         recorder.close()
 
         self.assertEqual(sorted(c.name for c in self.directory.iterdir()), ["run-1", "run-2"])
@@ -308,17 +307,21 @@ class RoundTripTest(Recorded):
         # Named directly, the file still opens: it is evidence of the build.
         self.assertEqual(len(recording.load(self.directory / "run-2").frames), 2)
 
-    def test_a_run_after_a_verify_opens_its_own_file(self):
+    def test_a_verifying_machine_is_a_run_of_its_own(self):
         """Two machines in one file would be drawn as one."""
         recorder = recording.Recorder(self.directory, {})
         recorder.frame(life(1, "building"))
         recorder.frame(life(2, "verifying", run_id=1))
+        recorder.drained(records(3))
         recorder.frame(life(3, "building"))
         recorder.frame(launched(2, seq=4))
         recorder.close()
 
-        (run,) = recording.load_all(self.directory)
-        self.assertEqual((run.directory.name, len(run.frames), run.meta["run_id"]), ("run-2", 2, 2))
+        runs = recording.load_all(self.directory)
+        self.assertEqual(
+            [(run.directory.name, len(run.frames), run.meta["run_id"]) for run in runs], [("run-1", 2, 1), ("run-2", 2, 2)]
+        )
+        self.assertEqual(len(runs[0].records), 3)
 
     def test_a_root_where_no_machine_ran_says_so(self):
         recorder = recording.Recorder(self.directory, {})

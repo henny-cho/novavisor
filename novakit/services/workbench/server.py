@@ -118,7 +118,7 @@ class Bridge:
         self._pages: dict[object, Page] = {}
         self._tasks: set[asyncio.Task] = set()
         self._watching = False
-        # Run ids already sealed. finalize_run is reached from three
+        # Run ids already sealed. finalize_run is reached from several
         # places that can race, and a run's totals are decided once.
         self._sealed: dict[int, trace.RunTotals] = {}
         self._closing = False
@@ -318,7 +318,7 @@ class Bridge:
         self.store.forget_run()
 
     def finalize_run(self, run: int, producer_dead: bool) -> trace.RunTotals:
-        """Seal one run's totals once, whichever of the three run boundaries arrives first.
+        """Seal one run's totals once, whichever boundary of it arrives first.
 
         The first caller drains the rings to the dead writer's heads; later callers get the same totals.
         """

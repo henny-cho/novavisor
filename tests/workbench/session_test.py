@@ -23,7 +23,17 @@ from unittest import mock
 
 from novakit.core import board
 from novakit.image import observe
-from novakit.machine import derive, events, halt, hardware, paths, snapshot, trace
+from novakit.machine import (
+    commands,
+    derive,
+    events,
+    halt,
+    hardware,
+    observations,
+    paths,
+    snapshot,
+    trace,
+)
 from novakit.machine.observations import Obs
 from novakit.machine.regions import NotYet, Refused
 from novakit.services import expect, manifest, spawn, surfaces
@@ -502,6 +512,7 @@ class VerifyInterruptTest(unittest.IsolatedAsyncioTestCase):
                 run_verify=run_verify,
             ),
         )
+        session.on_run_end = sealed = mock.Mock()
 
         select = asyncio.create_task(session.select(Target(demo="10", verify=True)))
         deadline = asyncio.get_running_loop().time() + 2
@@ -513,6 +524,7 @@ class VerifyInterruptTest(unittest.IsolatedAsyncioTestCase):
         await select
 
         self.assertTrue(killed.is_set())
+        sealed.assert_called_once_with(1, True)
         phases = named(f["data"] for f in state.drain() if f["topic"] == "life")
         self.assertIn("verify-fail", phases)
         self.assertIn("exited", phases)
@@ -1939,10 +1951,8 @@ class ServerSmokeTest(unittest.IsolatedAsyncioTestCase):
                 await bridge.close()
 
 class VerifyObservationTest(unittest.IsolatedAsyncioTestCase):
-    """A verify run the bridge serves is made readable the same way one
-    the demo runner serves is, and what its steps read reaches the
-    panels — the bridge's own loops rest while it runs, so a panel drawn
-    from anywhere else would be drawn from nothing."""
+    """A verify run the bridge serves is a machine like any other: readable
+    while it is judged, sealed when it ends, and its memory gone with it."""
 
     @staticmethod
     def _run_verify(seen):
@@ -1980,30 +1990,112 @@ class VerifyObservationTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("memory-backend=wbram", " ".join(seen["command"]))
         self.assertEqual(seen["handlers"], ["command", "event", "observe", "walk"])
 
-    async def test_its_memory_goes_with_a_machine_that_ended(self):
+    def verifying(self, run_verify, *, view: observe.View | None = None) -> Bridge:
+        """A bridge whose scenario is `run_verify`, on a run's own directory."""
+        run = Surfaces(Path(self.enterContext(tempfile.TemporaryDirectory())))
+        command = ("qemu", "-machine", "virt", "-m", "1")
+        scenario = expect.Scenario(
+            label="demo", phase=1, command=command, timeout_seconds=5, steps=(), elf=run.image_path
+        )
+        deps = Deps(
+            prepare=lambda target, _into: Prepared(scenario, {"demo": target.demo}, view), run_verify=run_verify
+        )
+        bridge = Bridge(ui_root=support.NOWHERE, surfaces=run, deps=deps)
+        bridge.store.drain()
+        return bridge
+
+    async def test_its_trace_is_followed_while_it_is_judged_and_sealed_before_the_outcome(self):
+        region = Region(rings=1, capacity=8)
+        self.addCleanup(region.cleanup)
+        shm, drained = [], threading.Event()
+
+        def run_verify(_scenario, _stream, on_step, *_rest) -> spawn.Run:
+            for ts in range(3):
+                region.emit(0, ts=ts, code=events.BY_ID["trap"].code)
+            shm[0].write_bytes(bytes(region.buffer))
+            self.assertTrue(drained.wait(5), "nobody read the rings of a machine being judged")
+            on_step(expect.StepResult(0, "pattern", "ready", 0.1, 0.1, 4.9))
+            return spawn.Run(expect.VerificationResult(), spawn.OutputCapture(None))
+
+        bridge = self.verifying(run_verify)
+        bridge._board = {"NOVA_BOARD_PHYS_RAM_BASE": RAM_BASE, "NOVA_BOARD_TRACE_PA": TRACE_PA,
+                         "NOVA_BOARD_TRACE_SIZE": REGION_SIZE}
+        shm.append(bridge.session.surfaces.shm_path)
+        bridge.watch_machine()
+        self.addAsyncCleanup(bridge.close)
+        selecting = asyncio.create_task(bridge.session.select(Target(demo="d", verify=True)))
+        while not len(bridge._history):
+            self.assertFalse(selecting.done())
+            await asyncio.sleep(0.01)
+        drained.set()
+        await selecting
+
+        told = [frame["data"] for frame in bridge._connect_payload()[1:] if frame["topic"] in ("life", "verify")]
+        order = [said.get("event") or said.get("phase") or said["subject"] for said in told]
+        self.assertEqual([o for o in order if o in ("ready", "run-sealed", "verify-pass", "exited")],
+                         ["ready", "run-sealed", "verify-pass", "exited"])
+
+    async def test_its_state_is_polled_and_its_command_ring_left_alone(self):
+        # A second turn of the loop: what it opens beside the readings is opened by the end of the first.
+        polled, reads = threading.Event(), []
+
+        class Provider:
+            regimes: dict = {}
+            observations = (Obs("sched.cpu", "nova::vcpu::g_sched"),)
+
+            def read(self, _obs, *, live=True, since=None):
+                del live, since
+                reads.append(_obs)
+                if len(reads) == 2:
+                    polled.set()
+                return snapshot.Reading({"n": 1})
+
+            def close(self):
+                pass
+
+        def run_verify(*_args) -> spawn.Run:
+            polled.wait(5)
+            return spawn.Run(expect.VerificationResult(), spawn.OutputCapture(None))
+
+        view = _image(observations.COMMAND_PAGE)
+        view.symbols.extent_of = lambda _name: (0, 0)
+        bridge = self.verifying(run_verify, view=view)
+        self.addAsyncCleanup(bridge.close)
+        with (
+            mock.patch.object(snapshot, "open_provider", return_value=Provider()),
+            mock.patch.object(commands, "Writer") as writer,
+        ):
+            bridge.watch_machine()
+            await bridge.session.select(Target(demo="d", verify=True))
+        self.assertTrue(polled.is_set(), "nobody polled a machine being judged")
+        writer.assert_not_called()
+        self.assertNotIn("command", bridge.store.topology)
+
+    async def test_a_machine_that_ended_is_sealed_whole_and_its_memory_goes(self):
         for ended in (True, False):
-            with self.subTest(ended=ended), tempfile.TemporaryDirectory() as directory:
-                run = Surfaces(Path(directory))
+            with self.subTest(ended=ended):
+                bridge = self.verifying(lambda *_args, ended=ended: spawn.Run(
+                    expect.VerificationResult(termination_succeeded=ended), spawn.OutputCapture(None)))
+                sealed, memory = mock.Mock(), bridge.session.surfaces.shm_path
+                bridge.session.on_run_end = sealed
+                bridge.session.on_run_start = memory.touch
+                await bridge.session.select(Target(demo="d", verify=True))
+                sealed.assert_called_once_with(1, ended)
+                self.assertEqual(memory.exists(), not ended)
+                said = [frame["data"].get("event") for frame in bridge.store.drain() if frame["topic"] == "life"]
+                self.assertEqual("stop-failed" in said, not ended)
 
-                def run_verify(*_args, ended=ended, run=run) -> spawn.Run:
-                    run.shm_path.touch()
-                    result = expect.VerificationResult(termination_succeeded=ended)
-                    return spawn.Run(result, spawn.OutputCapture(None))
+    async def test_a_machine_that_never_started_is_not_said_to_have_survived(self):
+        never = expect.spawn_failure(OSError("no such file"))
+        bridge = self.verifying(lambda *_args: spawn.Run(never, spawn.OutputCapture(None)))
+        await bridge.session.select(Target(demo="d", verify=True))
+        said = [frame["data"].get("event") for frame in bridge.store.drain() if frame["topic"] == "life"]
+        self.assertIn("verify-fail", said)
+        self.assertNotIn("stop-failed", said)
 
-                command = ("qemu", "-machine", "virt", "-m", "1")
-                scenario = expect.Scenario(label="demo", phase=1, command=command, timeout_seconds=5, steps=())
-                deps = Deps(
-                    prepare=lambda _target, _into, scenario=scenario: Prepared(scenario, {}),
-                    launch=lambda _command: None, run_verify=run_verify,
-                )
-                await Session(store(), deps, run).select(Target(demo="d", verify=True))
-                self.assertEqual(run.shm_path.exists(), not ended)
-
-    async def test_a_reading_a_step_made_reaches_the_panels(self):
-        state = store()
-        session = Session(state, Deps(prepare=lambda _t, _into: None, launch=lambda _c: None))
-
-        session._publish_reading("smmu.stream", [{"stream": 16, "state": "abort"}])
-
-        frames = [f for f in state.drain() if f["topic"] == "smmu.stream"]
-        self.assertEqual(frames[0]["data"], {"values": [{"stream": 16, "state": "abort"}]})
+    async def test_a_scenario_that_raised_seals_a_machine_nobody_saw_end(self):
+        bridge = self.verifying(mock.Mock(side_effect=OSError("no pty left")))
+        bridge.session.on_run_end = sealed = mock.Mock()
+        await bridge.session.select(Target(demo="d", verify=True))
+        sealed.assert_called_once_with(1, False)
+        self.assertIs(bridge.session.state.phase, Phase.FAILED)
