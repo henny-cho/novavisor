@@ -504,7 +504,8 @@ when the views start over), `world.mjs` (what a run is made of) and
 line under the time axis), `topology.mjs` (the launch group and the guest
 rail), `stepper.mjs` (the stop picker and the three ways to reach one),
 `console.mjs`, `cards.mjs`, `events.mjs`, `panels.mjs` (the panel
-drawers), `board.mjs` (the machine drawn as layers), `memory.mjs` (what
+drawers), `view_slot.mjs` (which view is over the console, and how tall),
+`board.mjs` (the machine drawn as layers), `memory.mjs` (what
 an address means on this machine), `drive.mjs` (the command ring),
 `timeline.mjs` (the time axis), `cursor.mjs` (one reading as a view takes
 it), `format.mjs`, and `primitives/` — the
@@ -512,10 +513,12 @@ table and stream-log widgets the views share.
 
 ### The time axis
 
-Under the board, in the same view so its height comes from the board's
-share rather than from the column the console already negotiates for.
-One `<canvas>`: a few thousand marks as DOM nodes would spend the board's
-per-batch layout budget many times over.
+Under the board, in the same slot, so its height comes from the board's
+share rather than from the column the console already negotiates for. It
+says the height its lanes need and `view_slot.mjs` finds it: the slot is as
+tall as the board and the strip together ask for, short of what the console
+keeps, and the same on either tab. One `<canvas>`: a few thousand marks as
+DOM nodes would spend the board's per-batch layout budget many times over.
 
 Everything is binned into the columns the strip actually has. Two
 hundred events in one pixel drawn as two hundred marks is a solid block,

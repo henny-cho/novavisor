@@ -354,11 +354,11 @@ describe("address view: the probe box", () => {
     world([GUEST]);
 
     input.value = "0x40000000";
-    memory.refresh();
+    memory.opened();
     assert.deepEqual(asked.at(-1), { regime: GUEST.id, address: "0x40000000" });
 
     input.value = "";
-    memory.refresh();
+    memory.opened();
     /* The walk reads an absent address as the map alone. */
     assert.deepEqual(asked.at(-1), { regime: GUEST.id, address: "" });
   });

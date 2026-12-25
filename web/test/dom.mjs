@@ -361,7 +361,7 @@ export function installDom() {
   globalThis.localStorage = new Storage();
   globalThis.getComputedStyle = (node) => {
     layoutReads.push(node);
-    return new Style();
+    return Object.assign(new Style(), { paddingTop: "0px", paddingBottom: "0px" });
   };
   globalThis.requestAnimationFrame = (frame) => {
     frame();

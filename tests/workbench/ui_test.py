@@ -54,7 +54,7 @@ class UiStructureTest(unittest.TestCase):
                     self.assertTrue((module.parent / target).is_file(), target)
 
 
-VIEW_HEADER = re.compile(r'<div class="view-h">(.*?)</div>\s*<div class="board"', re.S)
+VIEW_HEADER = re.compile(r'<div class="view-h" id="view-h">(.*?)</div>\s*<div class="board"', re.S)
 
 
 def _luminance(colour: tuple[float, ...]) -> float:
@@ -135,16 +135,10 @@ class BoardViewTest(unittest.TestCase):
     """The board draws structure it is given, and stays reachable."""
 
     def test_the_fold_control_survives_folding(self):
-        # Hiding the whole view hides the button that unfolds it, which
-        # strands the reader with no way back. The control lives in the
-        # header and the rule collapses only the body.
-        markup = (UI / "index.html").read_text()
-        header = VIEW_HEADER.search(markup)
+        """Folding takes the views out of the slot, so the button that unfolds it lives in the header."""
+        header = VIEW_HEADER.search((UI / "index.html").read_text())
         self.assertIsNotNone(header, "board view header not found")
         self.assertIn('id="fold"', header.group(1))
-        css = (UI / "css" / "workbench.css").read_text()
-        self.assertRegex(css, r"\.view\.folded\s*>\s*\.board\s*\{[^}]*display:\s*none")
-        self.assertNotRegex(css, r"\.view\[hidden\]")
 
     def test_the_board_reads_only_published_topics(self):
         # Each painter names the topics that dirty it, and the board's

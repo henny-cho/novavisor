@@ -117,6 +117,21 @@ const paint = () => {
   globalThis.getComputedStyle = () => ({ getPropertyValue: (name) => TOKENS[name] ?? "" });
 };
 
+describe("timeline lanes", () => {
+  it("asks for the height that shows every lane this run has had", (t) => {
+    fake(t);
+    const { timeline, canvas, fill } = harness(t);
+    const least = () => Number.parseInt(canvas.style.minHeight, 10);
+    fill([{ ts: 1000, code: 1 }]);
+    const one = least();
+    assert.ok(one > 0);
+    fill([{ ts: 1100, code: 2 }, { ts: 1300, code: 1 }], { from: 1000, to: 1300 });
+    assert.equal(least(), 2 * one);
+    timeline.newRun();
+    assert.equal(least(), 0);
+  });
+});
+
 describe("timeline colours", () => {
   it("draws a lane in its layer's colour, and a further core's marks nearer the ink", (t) => {
     fake(t);

@@ -359,7 +359,7 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
 
     /* Asked again when the view opens: a run that started since the
        last look has different tables. */
-    refresh() {
+    opened() {
       ask(input.value.trim());
     },
   };

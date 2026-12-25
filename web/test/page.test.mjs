@@ -9,7 +9,7 @@ import { beforeEach, describe, it, mock } from "node:test";
 
 import { readings, snapshot } from "../perf/session.mjs";
 import { PROTOCOL_VERSION } from "../workbench/js/net.mjs";
-import { bubble, find, findAll, fire, gesture, installPage, layoutReads, walk } from "./dom.mjs";
+import { bubble, find, findAll, fire, gesture, installPage, layoutReads, resized, walk } from "./dom.mjs";
 
 const HTML = readFileSync(new URL("../workbench/index.html", import.meta.url), "utf8");
 
@@ -504,12 +504,25 @@ describe("workbench page", () => {
     deliver(() => null); /* a pointer that is not set yet reads as nothing at all */
   });
 
-  it("switches the view slot to every tab the page offers", async () => {
-    const { ref } = await page();
+  it("switches the view slot to every tab the page offers, and stays as tall", async () => {
+    globalThis.innerHeight = 1080;
+    const { ref } = await page(running(1));
+    const [column, header, bands] = [ref("view").parentElement, ref("view-h"), ref("bands")];
+    const tall = () => ref("view").style.getPropertyValue("--wb-view");
+    column.rect.height = 1000;
+    header.rect.height = 40;
+    bands.scrollHeight = 300;
+    resized(bands);
+    resized(column);
+    const before = tall();
+    assert.equal(before, "340px");
     for (const tab of globalThis.document.querySelectorAll(".vtab[data-view]")) {
       fire(tab, "click", gesture());
       assert.equal(tab.getAttribute("aria-selected"), "true");
       assert.equal([ref("board"), ref("mmap")].filter((node) => !node.hidden).length, 1);
+      bands.scrollHeight = ref("board").hidden ? 0 : 300; /* what a browser says of a node out of sight */
+      resized(header);
+      assert.equal(tall(), before);
     }
   });
 });

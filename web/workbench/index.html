@@ -83,7 +83,7 @@
            of the things the board draws, so they have to be readable at
            the same time. -->
       <div class="view" id="view">
-        <div class="view-h">
+        <div class="view-h" id="view-h">
           <div class="view-title"><span>System map</span><strong id="view-name">실행 보드</strong></div>
           <div class="vtabs" role="tablist" aria-label="뷰 전환">
             <button class="vtab" role="tab" aria-selected="true" type="button"
@@ -104,8 +104,7 @@
           </div>
           <!-- Lives in the header, not the body: folding the whole view
                would hide the control that unfolds it. -->
-          <button class="mini" id="fold" type="button" aria-expanded="true"
-                  title="보드 접기 / 펼치기">접기</button>
+          <button class="mini" id="fold" type="button" aria-expanded="true">접기</button>
         </div>
         <div class="board" id="board">
           <div class="bands" id="bands"><svg class="wires" id="wires" aria-hidden="true"></svg></div>
@@ -159,7 +158,7 @@
       </div>
 
       <div class="split" id="split" role="separator" aria-orientation="horizontal"
-           aria-label="보드와 콘솔 크기 조절" tabindex="0"
+           aria-label="뷰와 콘솔 크기 조절" tabindex="0"
            title="드래그 또는 화살표 키로 조절"></div>
 
       <div class="pane-h">콘솔<div class="tabs" id="tabs" role="tablist" aria-label="콘솔 탭"></div></div>

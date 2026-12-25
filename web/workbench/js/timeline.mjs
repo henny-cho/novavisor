@@ -74,14 +74,14 @@ export function createTimeline({
       byId.set(stop.id, stop);
       order.push(stop.id);
     }
-    indexLanes();
+    layLanes();
   }
 
   function newRun() {
     tail = [];
     due = null;
     seen.clear();
-    lanes.length = 0;
+    layLanes();
     span = null;
     view = null;
     /* A selection is an index into a set of records that no longer
@@ -101,16 +101,15 @@ export function createTimeline({
     const ids = cols ? cols.code.map((code) => byCode.get(code)?.id) : Object.keys(hist);
     const known = seen.size;
     for (const id of ids) if (byId.has(id)) seen.add(id);
-    if (seen.size === known) return;
-    lanes.length = 0;
-    for (const id of order) if (seen.has(id)) lanes.push(id);
-    indexLanes();
+    if (seen.size !== known) layLanes();
   }
 
-  /* The lane index, from the two things that decide it: the catalogue
-     that names codes and the lanes seen so far. Both can move, so both
-     callers come here rather than each keeping the map in step. */
-  function indexLanes() {
+  /* The lanes, their index and the height that shows them all, from the two things that decide them: the catalogue
+     and the events seen so far. */
+  function layLanes() {
+    lanes.length = 0;
+    for (const id of order) if (seen.has(id)) lanes.push(id);
+    canvas.style.minHeight = `${lanes.length * LANE_MIN}px`;
     laneOf = [];
     for (const entry of byCode.values()) {
       const lane = lanes.indexOf(entry.id);

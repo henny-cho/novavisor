@@ -190,10 +190,11 @@ b{font-weight:700}
   height:var(--wb-view,520px);
   border-bottom:1px solid var(--line);background:var(--panel)
 }
-/* Fold the body, keep the header: the control that unfolds it lives up
-   there, so hiding the whole view would strand the reader. */
+/* Folded, no view is in the slot, and the header stays: the control that
+   unfolds it lives up there. */
 .view.folded{height:auto}
-.view.folded>.board{display:none}
+/* The board's legend keeps its place, so that no view moves the header. */
+.view:not([data-view="board"]) .legend{visibility:hidden}
 .view-h{
   display:flex;flex-wrap:wrap;align-items:center;gap:5px 12px;flex:none;min-height:36px;white-space:nowrap;
   padding:5px var(--wb-pad);border-bottom:1px solid var(--line);background:var(--panel)
@@ -236,10 +237,10 @@ b{font-weight:700}
    is taken from the board's share rather than from the column, so the
    console's floor keeps meaning what it meant. */
 .tl{
-  flex:none;display:flex;flex-direction:column;height:112px;
+  flex:none;display:flex;flex-direction:column;min-height:112px;
   border-top:1px solid var(--line);background:var(--panel)
 }
-.tl.folded{height:auto}
+.tl.folded{min-height:0}
 .tl.folded>.tl-c{display:none}
 .tl-h{
   display:flex;align-items:center;gap:8px;flex:none;min-height:22px;
@@ -249,7 +250,7 @@ b{font-weight:700}
   font-size:var(--fs-label);letter-spacing:.12em;text-transform:uppercase;
   color:var(--ink3);font-weight:700
 }
-/* The strip's height is fixed, so the two lines of words give way here
+/* The strip's height is its lanes', so the two lines of words give way here
    rather than wrap; the tip of the first holds the whole of it. */
 .tl-note{
   min-width:0;overflow:hidden;text-overflow:ellipsis;
@@ -270,8 +271,9 @@ b{font-weight:700}
 }
 .tl[data-follow="on"] #tl-follow{border-color:var(--act);color:var(--act)}
 /* Sized by its box and painted at device resolution: the element is the
-   output, and the records it is drawn from live in the module. */
-.tl-c{flex:1;min-height:0;width:100%;display:block}
+   output, and the records it is drawn from live in the module, which
+   says the least height its lanes need. */
+.tl-c{flex:1 0 0;height:0;width:100%;display:block}
 
 .split{
   flex:none;height:8px;cursor:row-resize;background:var(--panel);
@@ -727,7 +729,6 @@ b{font-weight:700}
    One row per run of table slots, indented by walk depth, in fixed-width
    columns so addresses compare down the page. */
 .mmap{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--bg)}
-.view.folded>.mmap{display:none}
 .mmap-h{
   display:flex;align-items:center;gap:10px;flex:none;flex-wrap:wrap;
   padding:6px var(--wb-pad);border-bottom:1px solid var(--line);background:var(--panel)

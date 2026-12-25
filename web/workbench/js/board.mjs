@@ -4,19 +4,8 @@
 
 import { read } from "./cursor.mjs";
 import { clear, el, elapsed, enumName, stamp, streamWords, vmAccent, wear } from "./format.mjs";
-import { load, save } from "./primitives/stored.mjs";
 
-const SIZE_KEY = "nv-wb-view-h";
-const FOLD_KEY = "nv-wb-view-folded";
 const NS = "http://www.w3.org/2000/svg";
-const MIN_HEIGHT = 200;
-/* What the console keeps when the board opens itself: its header, a
-   readable number of lines, and the input row. Dragging the split may
-   go past this — that is the reader's decision, not the layout's. */
-const CONSOLE_FLOOR = 300;
-const DRAG_FLOOR = 220;
-/* Below this the console has no room left worth sharing. */
-const SHORT_WINDOW = 800;
 
 /* A list register's state, as a mark that survives being printed in
    one colour. The bridge names the states; these are the marks. */
@@ -71,7 +60,7 @@ function put(node, text) {
 
 const evidence = (label) => el("span", "src", label);
 
-export function createBoard({ view, board, bands, wires, split, foldButton, world, readings, onFocus, onTour }) {
+export function createBoard({ view, board, bands, wires, world, readings, onFocus, onTour, onResize }) {
   /* Nodes the tick writes into, filled in while the skeleton is built.
      Rebuilding markup instead would drop hover, selection and focus. */
   let live = {};
@@ -86,10 +75,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, worl
   let byId = new Map(); // path id -> the path, for measured stops
   const lit = new Set(); // topics that arrived this batch
   let focused = null; // anchor id the reader is looking at
-  let userSized = false;
-  let fitting = false;
 
-  const folded = () => view.classList.contains("folded");
   /* How coarse a sample is, and whether anything holds a run to it,
      both belong to the manifests that know. A value on screen with no
      demo checking it is a claim; one with a predicate is a guarantee,
@@ -103,54 +89,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, worl
     }
     return badge;
   };
-  /* ---------------- geometry: split, fold, fit ---------------- */
-
-  function setHeight(px, persist = true) {
-    const room = view.parentElement.getBoundingClientRect().height;
-    const max = Math.max(MIN_HEIGHT, room - DRAG_FLOOR);
-    const next = Math.round(Math.min(max, Math.max(MIN_HEIGHT, px)));
-    view.style.setProperty("--wb-view", `${next}px`);
-    if (persist) {
-      save(SIZE_KEY, String(next));
-    }
-    drawOverlay();
-  }
-
-  /* Open to what the content needs, capped at most of the column. A
-     fixed height silently clips the bottom band on a short window, and
-     an overflow delta cannot detect "too large" — scrollHeight never
-     drops below clientHeight — so the target is computed directly. */
-  function fitHeight(passes = 3) {
-    if (userSized || folded() || fitting) return;
-    fitting = true;
-    requestAnimationFrame(() => {
-      fitting = false;
-      if (userSized || folded()) return;
-      const style = getComputedStyle(board);
-      const pad = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-      const chrome = view.getBoundingClientRect().height - board.clientHeight;
-      const cap = Math.max(MIN_HEIGHT,
-        view.parentElement.getBoundingClientRect().height - CONSOLE_FLOOR);
-      setHeight(Math.min(bands.scrollHeight + pad + chrome, cap), false);
-      if (passes > 1) fitHeight(passes - 1);
-    });
-  }
-
-  function setFolded(on, persist = true) {
-    view.classList.toggle("folded", on);
-    split.hidden = on;
-    foldButton.textContent = on ? "펼치기" : "접기";
-    foldButton.setAttribute("aria-expanded", String(!on));
-    if (persist) {
-      save(FOLD_KEY, on ? "1" : "");
-    }
-    if (!on) {
-      /* Everything was measured at zero while the body was hidden. */
-      invalidate();
-      paintAll();
-      fitHeight();
-    }
-  }
+  /* ---------------- geometry ---------------- */
 
   function invalidate() {
     geometry = null;
@@ -162,31 +101,20 @@ export function createBoard({ view, board, bands, wires, split, foldButton, worl
   const watch = new ResizeObserver(() => {
     invalidate();
     drawOverlay();
-    fitHeight();
+    onResize();
   });
 
-  let dragging = false;
-  split.addEventListener("pointerdown", (event) => {
-    dragging = true;
-    split.setPointerCapture(event.pointerId);
-  });
-  split.addEventListener("pointermove", (event) => {
-    if (!dragging) return;
-    userSized = true;
-    setHeight(event.clientY - view.getBoundingClientRect().top);
-  });
-  split.addEventListener("pointerup", () => {
-    dragging = false;
-  });
-  split.addEventListener("keydown", (event) => {
-    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-    event.preventDefault();
-    userSized = true;
-    const step = event.shiftKey ? 40 : 12;
-    const now = view.getBoundingClientRect().height;
-    setHeight(now + (event.key === "ArrowUp" ? -step : step));
-  });
-  foldButton.addEventListener("click", () => setFolded(!folded()));
+  /* The height that shows every band: all there is until it has been measured, and out of sight, where nothing has
+     a size, the last answer. */
+  let needed = Infinity;
+  function needs() {
+    if (!board.hidden) {
+      const style = getComputedStyle(board);
+      const bar = board.getBoundingClientRect().height - board.clientHeight; /* a sideways scrollbar takes its own */
+      needed = bands.scrollHeight + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + bar;
+    }
+    return needed;
+  }
 
   /* ---------------- wiring ---------------- */
 
@@ -318,7 +246,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, worl
      do. Measuring once here means neither layer can force a layout of
      its own, and both stay in the same coordinate space. */
   function drawOverlay() {
-    if (!wires || folded()) return;
+    if (board.hidden) return;
     if (!geometry) geometry = measure();
     if (!geometry) {
       for (const link of live.links || []) showWire(link, false);
@@ -441,6 +369,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, worl
   /* Light a path because evidence for it just arrived. `exact` picks the
      motion, not the colour: smooth for a console line, stepped for a sample. */
   function flash(edge, exact) {
+    if (board.hidden) return;
     edge.turn ^= 1;
     const next = PULSE[(exact ? 2 : 0) + edge.turn];
     edge.line.classList.remove(...PULSE);
@@ -562,7 +491,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, worl
       put(edge.tip, edgeTitle(edge));
       /* Exact motion even on a sampled path: for this one pulse the
          console is the better evidence, and it should look like it. */
-      if (!folded()) flash(edge, true);
+      flash(edge, true);
     }
   }
 
@@ -584,7 +513,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, worl
         : "";
       edge.last = { ts, message: `${counts[id]}회${named ? ` · ${named}` : ""}` };
       put(edge.tip, edgeTitle(edge));
-      if (!folded()) flash(edge, true);
+      flash(edge, true);
     }
   }
 
@@ -599,7 +528,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, worl
       .join(" ");
     edge.last = { ts, message: named || data.event || "" };
     put(edge.tip, edgeTitle(edge));
-    if (!folded()) flash(edge, true);
+    flash(edge, true);
   }
 
   /* ---------------- skeleton ---------------- */
@@ -1306,7 +1235,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, worl
   }
 
   function paint(sections) {
-    if (folded() || !live.routes) return;
+    if (board.hidden || !live.routes) return;
     const reading = (topic) => readings.at(topic).shown ?? undefined;
     const moved = residency(reading(RESIDENCY));
     for (const name of sections) {
@@ -1324,14 +1253,6 @@ export function createBoard({ view, board, bands, wires, split, foldButton, worl
   function paintAll() {
     paint(Object.keys(painters));
   }
-
-  const saved = Number(load(SIZE_KEY));
-  if (saved > 0) {
-    userSized = true;
-    setHeight(saved, false);
-  }
-  if (load(FOLD_KEY)) setFolded(true, false);
-  if (!folded() && window.innerHeight < SHORT_WINDOW) setFolded(true, false);
 
   /* One listener for the whole overlay rather than one per path: a pulse
      drops its own class when it ends, so nothing accumulates. Swapping
@@ -1375,13 +1296,11 @@ export function createBoard({ view, board, bands, wires, split, foldButton, worl
       setFocus(edge ? edge.from : null);
       return Boolean(edge);
     },
-    /* Shown again after the view slot held something else: the body
-       had no size, so everything measured at zero — the same state
-       unfolding leaves behind. */
-    reveal() {
+    needs,
+    /* In sight again. Out of it nothing was painted, and everything measured at zero. */
+    opened() {
       invalidate();
       paintAll();
-      fitHeight();
     },
     note,
     stopped,
@@ -1390,9 +1309,6 @@ export function createBoard({ view, board, bands, wires, split, foldButton, worl
        that a path was used, and some for both: `smp.mail` paints nothing and
        still has to arrive, or the crosscall never lights. */
     arrived(topic) {
-      /* A folded board costs nothing: no paint, layout, wires or animation.
-         Unfolding repaints every section, so skipping them loses nothing. */
-      if (folded()) return;
       touch([topic]);
       /* Arrival is the delta. The bridge's change gate only sends a
          topic whose value moved, so there is nothing to compare here. */
@@ -1428,7 +1344,7 @@ export function createBoard({ view, board, bands, wires, split, foldButton, worl
         world.expectTopics([...dirtiedBy.keys(), ...sampledBy]);
         build();
         paintAll();
-        fitHeight();
+        onResize();
       } else if (parts.has("taxonomy") || parts.has("timers")) {
         paintAll();
       }

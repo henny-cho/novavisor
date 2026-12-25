@@ -1,6 +1,6 @@
 /* The composition root: the page's elements, the views built on them, and
-   the one session that decides what they show. Only the theme and the
-   choice between board and map are this module's own. */
+   the one session that decides what they show. Only the theme is this
+   module's own. */
 
 import { connect } from "./net.mjs";
 import { createBoard } from "./board.mjs";
@@ -17,6 +17,7 @@ import { createSession } from "./session.mjs";
 import { createStepper } from "./stepper.mjs";
 import { createTimeline } from "./timeline.mjs";
 import { createTopology } from "./topology.mjs";
+import { createViewSlot } from "./view_slot.mjs";
 import { createWorld } from "./world.mjs";
 import { load, save } from "./primitives/stored.mjs";
 
@@ -61,8 +62,6 @@ const board = createBoard({
   board: ref("board"),
   bands: ref("bands"),
   wires: ref("wires"),
-  split: ref("split"),
-  foldButton: ref("fold"),
   world,
   readings,
   /* Focusing a block narrows the log to the subsystems that explain it.
@@ -70,6 +69,7 @@ const board = createBoard({
      log keeps that separate from what the reader muted by hand. */
   onFocus: (badges) => events.narrow(badges),
   onTour: (edge) => session.tour(edge),
+  onResize: () => slot.fit(),
 });
 
 const panels = createPanels({ tabs: ref("panel-tabs"), host: ref("panels"), world, readings });
@@ -172,22 +172,20 @@ session = createSession({
   send,
 });
 
-/* ---------------- the view slot ---------------- */
-
-const VIEWS = {
-  board: { node: ref("board"), name: "실행 보드", shown: () => board.reveal() },
-  memory: { node: ref("mmap"), name: "메모리 맵", shown: () => memory.refresh() },
-};
-const viewTabs = document.querySelectorAll(".vtab[data-view]");
-
-function showView(wanted) {
-  for (const [id, view] of Object.entries(VIEWS)) view.node.hidden = id !== wanted;
-  for (const tab of viewTabs) tab.setAttribute("aria-selected", String(tab.dataset.view === wanted));
-  ref("view-name").textContent = VIEWS[wanted].name;
-  VIEWS[wanted].shown();
-}
-
-for (const tab of viewTabs) tab.addEventListener("click", () => showView(tab.dataset.view));
+const slot = createViewSlot({
+  slot: ref("view"),
+  header: ref("view-h"),
+  strip: ref("tl"),
+  split: ref("split"),
+  foldButton: ref("fold"),
+  title: ref("view-name"),
+  tabs: document.querySelectorAll(".vtab[data-view]"),
+  views: {
+    board: { node: ref("board"), name: "실행 보드", opened: () => board.opened() },
+    memory: { node: ref("mmap"), name: "메모리 맵", opened: () => memory.opened() },
+  },
+  needs: () => board.needs(),
+});
 
 /* ---------------- theme ---------------- */
 

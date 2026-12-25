@@ -21,13 +21,8 @@ const BOARD = {
   regions: { pa: [], ipa: [] },
 };
 
-/* The board reads its own height from the element it hangs in, so the
-   view needs a parent the way it has one on the page. */
 function harness(observations, edges = []) {
   installDom();
-  const host = element("div");
-  const view = element("div");
-  host.append(view);
   const said = [];
   const bands = element("div");
   const spoke = console.error;
@@ -35,14 +30,13 @@ function harness(observations, edges = []) {
   try {
     const { view: board, ...bridge } = fed((held) => createBoard({
       ...held,
-      view,
+      view: element("div"),
       board: element("div"),
       bands,
       wires: element("div"),
-      split: element("div"),
-      foldButton: element("button"),
       onFocus: () => {},
       onTour: () => {},
+      onResize: () => {},
     }));
     bridge.shapes({ board: { ...BOARD, edges }, observations, guests: [{ slot: 0, name: "linux", vcpus: 2 }] });
     board.settle();
