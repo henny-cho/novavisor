@@ -9,9 +9,9 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 
-from novakit.services.workbench import events, hardware, paths
-from novakit.services.workbench.observations import OBSERVATIONS
-from novakit.services.workbench.taxonomy import LAYER_OF, Badge, Layer
+from novakit.machine import events, hardware, paths
+from novakit.machine.observations import OBSERVATIONS
+from novakit.machine.taxonomy import LAYER_OF, Badge, Layer
 
 GRADES = {paths.GRADE_CONSOLE, paths.GRADE_POLL, paths.GRADE_NONE}
 

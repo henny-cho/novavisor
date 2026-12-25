@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from ...image import abi, elfsym, observe
+from ..image import abi, elfsym, observe
 from . import translation
 from .observations import EL1_BANKS, OBSERVATIONS, Obs
 from .regions import NOT_YET, Refused

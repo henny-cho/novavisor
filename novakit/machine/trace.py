@@ -19,7 +19,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 
-from ...image import abi
+from ..image import abi
 from . import events
 from .regions import LayoutMismatch, NotYet, ram_file
 

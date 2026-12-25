@@ -5,8 +5,8 @@ from __future__ import annotations
 import unittest
 
 from novakit.image import elfsym
-from novakit.services.workbench import derive, translation
-from novakit.services.workbench.observations import OBSERVATIONS, POLICY
+from novakit.machine import derive, translation
+from novakit.machine.observations import OBSERVATIONS, POLICY
 
 # The STE field positions, from the header the encoder compiles against.
 # Spelled out here they would be the copy the shape exists to avoid.

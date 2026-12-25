@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import trace
+from ...machine import trace
 from .protocol import OWN, Phase, Topic
 from .state import RECORDED
 

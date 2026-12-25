@@ -18,8 +18,10 @@ from operator import itemgetter
 from pathlib import Path
 
 from ...core import config, proc
+from ...machine import commands, hardware, regimes, trace
+from ...machine.regions import Refused
 from ..surfaces import Surfaces, open_surfaces
-from . import commands, hardware, history, recording, regimes, static, trace
+from . import history, recording, static
 from .dispatcher import Dispatcher, Handler, QueryCancelled, Request
 from .inspector import HaltController
 from .poller import ObservationPoller
@@ -41,7 +43,6 @@ from .protocol import (
     names,
     number,
 )
-from .regions import Refused
 from .session import Deps, Session, Target, initial_topology
 from .state import Act
 from .store import StateStore

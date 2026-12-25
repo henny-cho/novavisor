@@ -15,8 +15,9 @@ from collections import Counter
 from pathlib import Path
 
 from ..core import config, proc
+from ..machine import regimes
 from . import firmperf
-from .workbench import history, recording, regimes, server, session
+from .workbench import history, recording, server, session
 from .workbench.protocol import MAX_BUCKETS, Clock, Envelopes, Kind, Phase, Src, Topic
 
 # Enough of a core that the UI is visibly behind for as long as it lasts.

@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ...image import elfsym
+from ..image import elfsym
 from . import events
 from .regions import Refused
 

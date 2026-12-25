@@ -13,8 +13,8 @@ from pathlib import Path
 from unittest import mock
 
 from novakit.image import elfsym, observe
+from novakit.machine import regions
 from novakit.services import artifacts, expect, report, steps
-from novakit.services.workbench import regions
 
 
 class CopyImageTest(unittest.TestCase):

@@ -6,8 +6,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from novakit.machine import regimes, trace
 from novakit.services import webperf
-from novakit.services.workbench import recording, regimes, trace
+from novakit.services.workbench import recording
 from novakit.services.workbench.protocol import MAX_BUCKETS, Phase
 from novakit.services.workbench.state import Machine, SessionState
 

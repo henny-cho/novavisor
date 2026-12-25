@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ...image import abi, observe
+from ..image import abi, observe
 from . import derive, hardware
 
 # Board facts the page observations are placed by, read from the header that defines them.

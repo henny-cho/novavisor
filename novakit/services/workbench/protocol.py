@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from urllib.parse import urlsplit
 
-from .regions import Refused
+from ...machine.regions import Refused
 
 PROTOCOL_VERSION = 13
 REQUEST_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}\Z")

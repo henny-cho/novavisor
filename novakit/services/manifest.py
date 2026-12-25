@@ -13,8 +13,8 @@ from pathlib import Path
 import yaml
 
 from ..core import config
+from ..machine.observations import EL1_BANKS
 from . import expect
-from .workbench.observations import EL1_BANKS
 
 
 def load_manifest(name: str) -> tuple[Path, dict]:

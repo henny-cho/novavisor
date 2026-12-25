@@ -12,7 +12,7 @@ import unittest
 from novakit.core import board as machine
 from novakit.core import config
 from novakit.image import abi, dtb
-from novakit.services.workbench import hardware
+from novakit.machine import hardware
 from tests import REPO
 
 BOARDS = sorted(path.name for path in config.BOARD_DIR.iterdir() if (path / "board.cmake").is_file())

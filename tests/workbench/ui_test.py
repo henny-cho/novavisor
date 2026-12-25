@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import unittest
 
-from novakit.services.workbench.taxonomy import Layer
+from novakit.machine.taxonomy import Layer
 from tests import REPO
 from tests.support import image as shared_image
 
@@ -117,7 +117,7 @@ class PaletteTest(unittest.TestCase):
 class IndexDomainTest(unittest.TestCase):
     def test_the_page_names_every_domain_an_array_is_indexed_by(self):
         """A domain it has no name for would draw bare numbers, and rows for what the run does not have."""
-        from novakit.services.workbench import observations
+        from novakit.machine import observations
 
         named = set(re.findall(r"(\w+): \{ entries:", (UI / "js" / "world.mjs").read_text()))
         self.assertTrue(named, "domain table not found")
@@ -147,7 +147,7 @@ class BoardAnchorTest(unittest.TestCase):
         # The bridge names endpoints; the board has to have them. An id
         # nothing registered resolves to no box and the path is dropped
         # without a word — the exact silence the table exists to break.
-        from novakit.services.workbench import hardware, paths
+        from novakit.machine import hardware, paths
 
         source = (UI / "js" / "board.mjs").read_text()
         registered = set(re.findall(r'anchor\("([\w:]+)"', source))
@@ -167,7 +167,7 @@ class BoardAnchorTest(unittest.TestCase):
         """The trace reservation is drawn: sized by the stall it has to
         survive it spans megabytes, and a map showing it as "unused"
         misstates what is at those addresses."""
-        from novakit.services.workbench import hardware
+        from novakit.machine import hardware
 
         regions = hardware.board_map()["regions"]["pa"]
         traced = [region for region in regions if region["kind"] == hardware.KIND_TRACE]
@@ -191,7 +191,7 @@ class StepperTest(unittest.TestCase):
         A list spelled out here would be a copy of that vocabulary, and
         it agrees with it only until a grade is added.
         """
-        from novakit.services.workbench import paths
+        from novakit.machine import paths
 
         found = {
             value

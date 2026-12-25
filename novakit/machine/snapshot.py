@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
-from ...image import abi, elfsym, observe
+from ..image import abi, elfsym, observe
 from .observations import OBSERVATIONS, PUBLISH_HZ, Obs, available_observations
 from .regions import NOT_YET, LayoutMismatch, NotYet, ram_file
 

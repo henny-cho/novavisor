@@ -14,10 +14,13 @@ from pathlib import Path
 
 from ...core import board, cpu_profiles
 from ...image import observe
+from ...machine import derive, events, hardware, paths
+from ...machine.observations import observation_rates
+from ...machine.regions import Refused
+from ...machine.taxonomy import vocabulary
 from .. import artifacts, cmake, expect, manifest, spawn, steps, verify
 from ..surfaces import Surfaces
-from . import anchors, derive, events, hardware, paths
-from .observations import observation_rates
+from . import anchors
 from .protocol import (
     MAX_BUCKETS,
     MAX_PERIOD,
@@ -29,10 +32,8 @@ from .protocol import (
     Src,
     Topic,
 )
-from .regions import Refused
 from .state import Act, Hold, SessionState, refusal
 from .store import StateStore
-from .taxonomy import vocabulary
 
 
 @dataclass(frozen=True)

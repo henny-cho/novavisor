@@ -23,21 +23,13 @@ from unittest import mock
 
 from novakit.core import board
 from novakit.image import observe
+from novakit.machine import derive, events, halt, hardware, paths, snapshot, trace
+from novakit.machine.observations import Obs
+from novakit.machine.regions import NotYet, Refused
 from novakit.services import expect, manifest, spawn, surfaces
 from novakit.services.surfaces import Surfaces
-from novakit.services.workbench import (
-    derive,
-    events,
-    halt,
-    hardware,
-    paths,
-    recording,
-    server,
-    snapshot,
-    trace,
-)
+from novakit.services.workbench import recording, server
 from novakit.services.workbench import session as session_module
-from novakit.services.workbench.observations import Obs
 from novakit.services.workbench.protocol import (
     MAX_BUCKETS,
     MAX_PERIOD,
@@ -49,7 +41,6 @@ from novakit.services.workbench.protocol import (
     Kind,
     Topic,
 )
-from novakit.services.workbench.regions import NotYet, Refused
 from novakit.services.workbench.server import Bridge
 from novakit.services.workbench.session import (
     Deps,
@@ -66,11 +57,11 @@ from novakit.services.workbench.trace_drain import (
     TRACE_DRAIN_FLOOR,
     TRACE_TURN_SECONDS,
 )
-from tests.support import bridge as support
-from tests.support.regions import trace_region
 
 # The T-layer fixture, and the board numbers it is placed at.
-from tests.workbench.trace_test import RAM_BASE, REGION_SIZE, TRACE_PA, Region
+from tests.machine.trace_test import RAM_BASE, REGION_SIZE, TRACE_PA, Region
+from tests.support import bridge as support
+from tests.support.regions import trace_region
 
 
 class FakeLive:

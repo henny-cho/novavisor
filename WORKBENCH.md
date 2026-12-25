@@ -484,11 +484,31 @@ flowchart LR
     MF[observe.py<br/>observations.py<br/>manifest] -.single source.-> PR & CI[CI manifest step] & CLI[nova inspect symbols]
 ```
 
-Bridge modules (`novakit/services/workbench/`):
+Two layers, each importing only what is below it. The machine's readers
+(`novakit/machine/`) import only `core` and `image`, and so nothing of demos, of
+the bridge or of how a machine is launched:
 
 | Module | Responsibility |
 |---|---|
 | `taxonomy.py` | badge, layer and severity vocabulary — single source, shipped to the UI in the topo snapshot |
+| `observations.py` | **half the observation manifest**: how each topic is sampled and spelled (see below) |
+| `derive.py` | firmware bit encodings turned into what they mean, once, before the wire |
+| `regions.py` | opening the guest RAM file, and what is answered where its content cannot be: not yet, laid out in a way this build does not read, or refused as asked |
+| `snapshot.py` | `SnapshotProvider` seam, `ElfRamProvider`, `SnapshotPoller`, hand-declared guest-page layouts |
+| `halt.py` | `GdbClient` (RSP), `HaltInspector` |
+| `trace.py` | `TraceReader` (T layer), the wire summary, window shaping, a run's totals, and the `nova workbench trace` report |
+| `events.py` | **the event catalogue** — where the machine can be stopped, what each record's words hold, which path a stop is evidence for, and what this run can actually witness |
+| `paths.py` | the paths the board draws, and the rule that none may look more certain than what watches it |
+| `hardware.py` | the board map the UI draws, read from the headers that already define it |
+| `regimes.py` | the translation regimes a run has, and the tables behind them |
+| `translation.py` | descriptor encodings, and the walk over them |
+| `commands.py` | what the host may ask a running machine for, and how it asks |
+
+The bridge (`novakit/services/workbench/`) launches a machine, reads it through
+those, and serves what they say:
+
+| Module | Responsibility |
+|---|---|
 | `anchors.py` | pty chunks → lines → classified events (pure functions) |
 | `protocol.py` | envelope construction, uplink validation, session clock |
 | `store.py` | frame batching window, what a late joiner is told again |
@@ -497,22 +517,10 @@ Bridge modules (`novakit/services/workbench/`):
 | `server.py` | the only socket owner: WS serving, static files, the loops it drives, the handler table every uplink is admitted by |
 | `dispatcher.py` | uplink parsing, asking the session before a handler acts, query slotting and cancellation |
 | `static.py` | pure static-file resolution for the UI |
-| `observations.py` | **half the observation manifest**: how each topic is sampled and spelled (see below) |
-| `derive.py` | firmware bit encodings turned into what they mean, once, before the wire |
-| `regions.py` | opening the guest RAM file, and the two answers a region in it can give besides its content: not yet, or laid out in a way this build does not read |
-| `snapshot.py` | `SnapshotProvider` seam, `ElfRamProvider`, `SnapshotPoller`, hand-declared guest-page layouts |
 | `poller.py` | the poll loop: publishes S-layer snapshots and keeps the observation and memory-map state |
-| `halt.py` | `GdbClient` (RSP), `HaltInspector` |
 | `inspector.py` | the H layer's asynchronous half: pause, step, advance, and what a stop publishes |
-| `trace.py` | `TraceReader` (T layer), the wire summary, window shaping, a run's totals, and the `nova workbench trace` report |
 | `trace_drain.py` | the drain loop and the turnaround budget it paces itself by |
 | `history.py` | the bridge's memory of a run: an overwriting ring of drained records, and the span it publishes |
-| `events.py` | **the event catalogue** — where the machine can be stopped, what each record's words hold, which path a stop is evidence for, and what this run can actually witness |
-| `paths.py` | the paths the board draws, and the rule that none may look more certain than what watches it |
-| `hardware.py` | the board map the UI draws, read from the headers that already define it |
-| `regimes.py` | the translation regimes a run has, and the tables behind them |
-| `translation.py` | descriptor encodings, and the walk over them |
-| `commands.py` | what the host may ask a running machine for, and how it asks |
 | `recording.py` | writing a run down as the wire carried it, and reading it back |
 | `client.py` | a running machine from a terminal: its trace, asked of the bridge where one runs, and one command into its ring |
 
@@ -754,7 +762,7 @@ for one tick; the next tick sees a consistent value.
 1. Append a `Want` to `observe.OBSERVED` and a `Policy` to `POLICY`, under
    the same topic.
 2. Confirm resolution: `./nova inspect symbols` (or run
-   `tests/workbench/manifest_test.py` with the debug ELF built).
+   `tests/machine/manifest_test.py` with the debug ELF built).
 3. CI enforces it from now on — the static lane's `manifest` step resolves
    every entry against the freshly built image, so a renamed symbol or a
    reshaped struct **fails the pipeline** instead of silently blanking a panel.
@@ -877,11 +885,11 @@ moved count and topic routing are generic.
 | Test | Guards |
 |---|---|
 | `tests/workbench/ui_test.py` | the agreements no one language's tools see: markup → stylesheet → module (every referenced asset exists, every import resolves), and the vocabulary the bridge publishes against the UI that names it |
-| `tests/workbench/manifest_test.py` | the layouts the manifest reads by hand and the shape rules that hold with no image at all (that every entry *resolves* is the static lane's `manifest` step) |
-| `tests/workbench/snapshot_test.py` | poll gating and change reporting (fake provider), `ElfRamProvider` against seeded RAM, short-backend rejection |
-| `tests/workbench/trace_test.py` | the reader against a region the test writes: geometry it refuses, every record between cursor and head, and one synthetic record per catalogued kind held to its decoded output |
-| `tests/workbench/completeness_test.py` | whether a run's totals are all of it, and the seal that says so |
-| `tests/workbench/halt_test.py` | `GdbClient` against a scripted fake stub (target.xml regnum sequencing) |
+| `tests/machine/manifest_test.py` | that the image as built carries every entry, the layouts the manifest reads by hand, and the shape rules that hold with no image at all |
+| `tests/machine/snapshot_test.py` | poll gating and change reporting (fake provider), `ElfRamProvider` against seeded RAM, short-backend rejection |
+| `tests/machine/trace_test.py` | the reader against a region the test writes: geometry it refuses, every record between cursor and head, and one synthetic record per catalogued kind held to its decoded output |
+| `tests/machine/completeness_test.py`, `tests/workbench/completeness_test.py` | whether a run's totals are all of it, and the seal that says so |
+| `tests/machine/halt_test.py` | `GdbClient` against a scripted fake stub (target.xml regnum sequencing) |
 | `tests/workbench/session_test.py` | session lifecycle, surfaces attachment, verify streaming, uplink rejection paths |
 | `tests/workbench/recording_test.py` | a recording holds what was broadcast — same envelopes, same order, same records |
 | `tests/automation/contract_test.py` | public CLI leaves (`workbench serve`, `inspect symbols`, …), `attach_workbench` leaves the board model frozen |

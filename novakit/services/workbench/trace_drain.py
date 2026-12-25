@@ -7,9 +7,9 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from . import trace
+from ...machine import trace
+from ...machine.regions import LayoutMismatch, NotYet
 from .protocol import Kind, LifeEvent, Phase, Src, Topic
-from .regions import LayoutMismatch, NotYet
 
 if TYPE_CHECKING:
     from .history import History

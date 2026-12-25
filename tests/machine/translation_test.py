@@ -6,7 +6,7 @@ import itertools
 import unittest
 
 from novakit.image import abi
-from novakit.services.workbench import translation
+from novakit.machine import translation
 
 # The firmware's own presets and type encodings. Spelled out here they
 # would be the second copy this module exists to avoid, and the test

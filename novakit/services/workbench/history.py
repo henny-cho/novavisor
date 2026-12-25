@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from . import trace
+from ...machine import trace
 
 # Records the history holds: 2^19 * 32 B = 16 MiB of the bridge's memory. Stated
 # in records, which is the cost; the seconds that buys depend on the run.

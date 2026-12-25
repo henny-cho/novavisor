@@ -11,8 +11,8 @@ import sys
 import time
 from collections.abc import Iterator
 
+from ...machine import commands, hardware, trace
 from .. import cmake, steps, surfaces
-from . import commands, hardware, trace
 from .protocol import MAX_BUCKETS, PROTOCOL_VERSION, REFUSALS
 
 # Rounds of narrowing before giving up. The ratio below converges in one

@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 from novakit.image import abi
-from novakit.services.workbench import translation
+from novakit.machine import translation
 from tests import REPO
 
 

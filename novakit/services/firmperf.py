@@ -14,8 +14,9 @@ from pathlib import Path
 
 from ..core import proc
 from ..image import elfstruct, observe
+from ..machine import events, trace
 from . import cmake, manifest
-from .workbench import events, protocol, recording, server, session, trace
+from .workbench import protocol, recording, server, session
 
 # The demo a measurement is taken of where nobody named one: it traps, injects and is interrupted all through its run.
 WORKLOAD = "19_irq_latency"

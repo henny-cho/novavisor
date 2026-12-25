@@ -11,7 +11,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import NamedTuple
 
-from ...image import abi
+from ..image import abi
 from . import paths
 from .taxonomy import Layer
 

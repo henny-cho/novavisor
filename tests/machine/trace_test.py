@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 
 from novakit.image import abi
-from novakit.services.workbench import commands, events, regions, trace
+from novakit.machine import commands, events, regions, trace
 from tests.support.regions import trace_region
 
 L = abi.read_defines(

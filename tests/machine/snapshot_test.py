@@ -11,8 +11,8 @@ import unittest
 from pathlib import Path
 
 from novakit.image import abi, elfsym
-from novakit.services.workbench import hardware, regions, snapshot
-from novakit.services.workbench.observations import (
+from novakit.machine import hardware, regions, snapshot
+from novakit.machine.observations import (
     OBSERVATIONS,
     PUBLISH_HZ,
     Obs,

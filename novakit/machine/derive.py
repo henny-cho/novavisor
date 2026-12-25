@@ -7,8 +7,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from ...core import config
-from ...image import abi, elfsym, observe
+from ..core import config
+from ..image import abi, elfsym, observe
 from . import translation
 
 Shape = Callable[[object, elfsym.TypeInfo], object]

@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import unittest
 
-from novakit.services.workbench import history, trace
+from novakit.machine import trace
+from novakit.services.workbench import history
 
 
 def records(stamps, code: int = 1) -> list[trace.Record]:

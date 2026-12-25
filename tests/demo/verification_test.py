@@ -1116,8 +1116,8 @@ class TerminalCommandTest(unittest.TestCase):
         self.assertFalse(slept)
 
     def test_waiting_out_a_ring_that_never_appears_says_so(self):
+        from novakit.machine import regions
         from novakit.services import steps
-        from novakit.services.workbench import regions
 
         class Silent:
             @staticmethod

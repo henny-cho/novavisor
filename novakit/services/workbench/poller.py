@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...image import observe
-from . import commands, observations, regimes, snapshot
+from ...machine import commands, observations, regimes, snapshot
+from ...machine.regions import LayoutMismatch, NotYet
 from .protocol import Kind, LifeEvent, Phase, Src
-from .regions import LayoutMismatch, NotYet
 
 if TYPE_CHECKING:
     from .session import Session

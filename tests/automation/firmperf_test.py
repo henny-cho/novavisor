@@ -16,8 +16,9 @@ from unittest import mock
 from typer.testing import CliRunner
 
 from novakit import cli
+from novakit.machine import events, trace
 from novakit.services import firmperf
-from novakit.services.workbench import events, recording, trace
+from novakit.services.workbench import recording
 
 RUNNER = CliRunner()
 BIND = events.BY_ID["vgic.bind"].code

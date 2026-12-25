@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
    very thing the rule below forbids the UI from doing. */
 const badges = () => {
   const source = new URL(
-    "../novakit/services/workbench/taxonomy.py",
+    "../novakit/machine/taxonomy.py",
     import.meta.url,
   );
   const enumerated = readFileSync(source, "utf8")

@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
-from ...image import elfsym
+from ..image import elfsym
 
 
 class NotYet(Exception):

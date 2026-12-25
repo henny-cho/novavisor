@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 import unittest
 
+from novakit.machine.taxonomy import Badge, Severity
 from novakit.services.workbench import anchors
-from novakit.services.workbench.taxonomy import Badge, Severity
 from tests import REPO
 
 # (line, badge, severity, field subset) — verbatim firmware shapes.

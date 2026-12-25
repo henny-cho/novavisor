@@ -11,8 +11,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Protocol
 
-from ...core import config
-from ...image import abi
+from ..core import config
+from ..image import abi
 
 _CORE_MMU = config.component_dir("core_mmu") / "include" / "core_mmu"
 STAGE2_DESCRIPTOR = _CORE_MMU / "stage2_descriptor.hpp"

@@ -11,8 +11,8 @@ import re
 from dataclasses import dataclass
 
 from ...image import abi
+from ...machine.taxonomy import Badge, Severity
 from .protocol import LifeEvent
-from .taxonomy import Badge, Severity
 
 # The two firmware strings this module recognises, from the headers that
 # define them: the failure report's prefix and a guest's exit line.

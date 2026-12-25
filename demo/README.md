@@ -98,7 +98,7 @@ only on a value that stays — a sampler asked about a moment answers
 whichever side of it the look landed on.
 
 Topics come from the observation manifest
-(`novakit/services/workbench/observations.py`);
+(`novakit/machine/observations.py`);
 `./nova inspect symbols` prints the ones a build carries, and the ones
 its composition does not.
 
@@ -119,7 +119,7 @@ a second `event` step means "and then this", not "this again". A hole in
 the ring is reported as itself: "it did not happen" and "the reader was
 too far behind to see it" are different findings.
 
-The catalogue is `novakit/services/workbench/events.py`.
+The catalogue is `novakit/machine/events.py`.
 
 ### `walk` — where an address actually lands
 

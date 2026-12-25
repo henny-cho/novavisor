@@ -139,7 +139,7 @@ class AutomationLayerTests(unittest.TestCase):
         # A command adapts one service call to the CLI. Reaching a
         # foundation directly puts that knowledge in the top layer, and
         # depth alone would allow it — core sits below services.
-        for spelling in ("from ..core import proc", "from ..image import dtb"):
+        for spelling in ("from ..core import proc", "from ..image import dtb", "from ..machine import trace"):
             with self.subTest(spelling=spelling), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 (self._package(root) / "commands" / "one.py").write_text(f"{spelling}\n")
@@ -384,8 +384,8 @@ class SeamBoundaryTests(unittest.TestCase):
         target.write_text(body)
 
     def test_reaching_for_a_reader_is_reported(self):
-        for reach in ("from .workbench import trace", "from . import steps", "from .steps import Machine",
-                      "import novakit.services.workbench.trace"):
+        for reach in ("from ..machine import trace", "from .workbench import server", "from . import steps", "from .steps import Machine",
+                      "import novakit.machine.trace"):
             with self.subTest(reach), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 self._staged(root, f"{reach}\n")

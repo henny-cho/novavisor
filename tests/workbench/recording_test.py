@@ -16,7 +16,8 @@ from pathlib import Path
 from unittest import mock
 
 from novakit.image import abi
-from novakit.services.workbench import events, recording, trace
+from novakit.machine import events, trace
+from novakit.services.workbench import recording
 from novakit.services.workbench.protocol import (
     Clock,
     Envelopes,

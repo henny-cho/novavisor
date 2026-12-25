@@ -11,11 +11,11 @@ from pathlib import Path
 
 from ..core import config
 from ..image import elfsym, observe
+from ..machine import commands, snapshot
+from ..machine.events import EVENTS, STOPS
+from ..machine.observations import OBSERVATIONS
+from ..machine.paths import EDGES
 from . import manifest
-from .workbench import commands, snapshot
-from .workbench.events import EVENTS, STOPS
-from .workbench.observations import OBSERVATIONS
-from .workbench.paths import EDGES
 
 
 def _shape(info: elfsym.TypeInfo) -> str:

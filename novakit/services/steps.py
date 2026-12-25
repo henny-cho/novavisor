@@ -9,11 +9,11 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..image import observe
+from ..machine import commands, hardware, regimes, trace
+from ..machine.observations import COMMAND_PAGE, OBSERVATIONS
+from ..machine.regions import NOT_YET, LayoutMismatch, Refused
+from ..machine.snapshot import open_provider
 from . import expect
-from .workbench import commands, hardware, regimes, trace
-from .workbench.observations import COMMAND_PAGE, OBSERVATIONS
-from .workbench.regions import NOT_YET, LayoutMismatch, Refused
-from .workbench.snapshot import open_provider
 
 # A terminal waits at the same cadence a scenario does.
 _POLL_SECONDS = expect.POLL_SECONDS

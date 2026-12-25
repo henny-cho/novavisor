@@ -9,8 +9,8 @@ from __future__ import annotations
 import sys
 from collections.abc import Iterable
 
-from ...core.board import BOARD, inventory_path, layout_header
-from ...image import abi, dtb
+from ..core.board import BOARD, inventory_path, layout_header
+from ..image import abi, dtb
 from . import paths
 from .taxonomy import Layer
 

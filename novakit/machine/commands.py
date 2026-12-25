@@ -12,7 +12,7 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from ...image import abi
+from ..image import abi
 from .regions import LayoutMismatch, NotYet, Refused, ram_file
 
 _OP_PREFIX = "NOVA_CMD_OP_"

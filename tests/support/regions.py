@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from novakit.image import abi
-from novakit.services.workbench import commands, trace
+from novakit.machine import commands, trace
 
 _TRACE = abi.read_define_family(abi.TRACE_RING, "NOVA_TRACE_")
 _CMD = abi.read_define_family(abi.COMMAND_RING, "NOVA_CMD_")

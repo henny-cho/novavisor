@@ -5,8 +5,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import mock
 
+from novakit.machine import commands
 from novakit.services import steps, surfaces
-from novakit.services.workbench import client, commands
+from novakit.services.workbench import client
 
 
 class TerminalTest(unittest.TestCase):

@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 
 from novakit.image import elfsym
-from novakit.services.workbench import events, halt
-from novakit.services.workbench.regions import Refused
+from novakit.machine import events, halt
+from novakit.machine.regions import Refused
 
 TARGET_XML = (
     '<?xml version="1.0"?><target>'

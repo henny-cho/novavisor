@@ -35,8 +35,9 @@ FORBIDDEN_COMPONENT_INCLUDES = (
 
 PACKAGE = Path("novakit")
 # Lower may not import higher. core and image are both foundations: core
-# owns the outside world, image owns what the build graph runs.
-LAYER_DEPTH = {"core": 0, "image": 0, "services": 1, "commands": 2, "": 3}
+# owns the outside world, image owns what the build graph runs. machine
+# reads a running one through them.
+LAYER_DEPTH = {"core": 0, "image": 0, "machine": 1, "services": 2, "commands": 3, "": 4}
 # A fact about the tree that one module derives and the rest are handed.
 # Spelling it twice is how the second copy goes stale unnoticed.
 SINGLE_OWNER = {
@@ -76,7 +77,7 @@ COMMANDS_MAY_REACH = {"commands", "services"}
 # Modules that decide what a run must do but not how the machine is read: their
 # non-console steps arrive as injected callables, and importing a reader breaks that seam.
 BLIND = ("services/expect.py",)
-READERS = {"steps", "workbench"}
+READERS = {"machine", "steps", "workbench"}
 
 
 def find_layer_violations(root: Path) -> list[tuple[Path, int, str, str]]:

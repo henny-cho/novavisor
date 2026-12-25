@@ -8,9 +8,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from novakit.machine.regions import NotYet, Refused
 from novakit.services.workbench import protocol, static
 from novakit.services.workbench.dispatcher import Dispatcher, Handler
-from novakit.services.workbench.regions import NotYet, Refused
 from novakit.services.workbench.state import Act
 from novakit.services.workbench.store import FrameWindow, StateStore
 from tests.support import bridge as support

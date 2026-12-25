@@ -9,8 +9,8 @@ from __future__ import annotations
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
 
+from ...machine.regions import NOT_YET, Refused
 from .protocol import Asker, ProtocolError, Topic, UplinkError, parse_uplink
-from .regions import NOT_YET, Refused
 from .state import Act
 
 

@@ -9,7 +9,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from . import halt, snapshot
+from ...machine import halt, snapshot
+from ...machine.regions import NotYet, Refused
 from .dispatcher import Request, told
 from .protocol import (
     MAX_PERIOD,
@@ -24,7 +25,6 @@ from .protocol import (
     names,
     number,
 )
-from .regions import NotYet, Refused
 from .state import Act, Hold
 
 if TYPE_CHECKING:
