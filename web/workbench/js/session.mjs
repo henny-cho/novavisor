@@ -78,13 +78,14 @@ export function createSession({ views, world, readings, ask, send }) {
     tell("setState", state);
   }
 
-  /* Send what changes the machine: every control stands down until the bridge answers. False where the link is down. */
+  /* Send what changes the machine: every control stands down until the bridge answers. Gives the request's id, or
+     null where the link is down. */
   function request(topic, data) {
     const id = send(topic, data);
-    if (id === null) return false;
+    if (id === null) return null;
     state.pending = id;
     tell("setState", state);
-    return true;
+    return id;
   }
 
   /* Another request refused, or one nobody made, leaves the one in flight in flight. */
@@ -363,7 +364,7 @@ export function createSession({ views, world, readings, ask, send }) {
         memory.answer(data, asked);
         break;
       case "life":
-        if (asked) tell("refused", asked, data.reason);
+        if (frame.reply_to) tell("refused", asked ?? frame.reply_to, data.reason);
         if (data.phase !== undefined) onPhase(frame.ts, data);
         else onEvent(frame.ts, data, frame.reply_to);
         break;

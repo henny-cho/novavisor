@@ -11,7 +11,24 @@ export function createDrive({ root, seatOf, note, world, send }) {
   let live = false; /* whether the bridge would take a command now */
   const buttons = []; /* the issuing controls on screen */
 
-  const issue = (op, a = 0, b = 0) => send({ op, a, b });
+  let sent = null; /* the last command of this page, which a refusal may name */
+
+  /* Trailing zero arguments are dropped and interior ones kept: `spi 0 33` names VM 0. */
+  function spelled(op, ...args) {
+    while (args.length && !args[args.length - 1]) args.pop();
+    return [op, ...args].join(" ");
+  }
+
+  function issue(op, a = 0, b = 0) {
+    sent = { id: send({ op, a, b }), text: spelled(op, a, b) };
+  }
+
+  /* `outcome` is what became of the last command. A line cut short by its pane is whole in the title. */
+  function say(outcome = "", bad = false) {
+    note.classList.toggle("bad", bad);
+    note.textContent = outcome ? `${contract()} · ${outcome}` : contract();
+    note.title = note.textContent;
+  }
 
   function button(label, title, onClick) {
     const control = el("button", "btn sm", label);
@@ -84,11 +101,6 @@ export function createDrive({ root, seatOf, note, world, send }) {
     return command ? `≤${usText(command.period_us)} · ${command.slots}칸` : "이 실행은 명령을 받지 않는다";
   }
 
-  function sayContract() {
-    note.classList.remove("bad");
-    note.textContent = contract();
-  }
-
   return {
     /* The shared control state: the rows stay readable in a replay, the
        buttons that would ask the machine for something do not. */
@@ -102,24 +114,27 @@ export function createDrive({ root, seatOf, note, world, send }) {
     reshape(parts) {
       if (!parts.has("command") && !parts.has("guests")) return;
       root.hidden = !world.command();
-      sayContract();
+      say();
       for (const place of [root, ...world.guests().map(({ slot }) => seatOf(slot))]) clear(place);
       buttons.length = 0;
       for (const op of world.command()?.ops ?? []) place(op);
     },
 
-    /* The verdict beside the contract was the last run's. */
-    newRun: sayContract,
+    /* The verdict beside the contract was the last run's, and so is a refusal still on its way. */
+    newRun() {
+      sent = null;
+      say();
+    },
 
-    /* EL2's own verdict, shown beside the wait. Trailing zero arguments are
-       dropped and interior ones kept: `spi 0 33` names VM 0. */
+    /* EL2's own verdict, shown beside the wait. */
     answered(record) {
       if (!record || !world.command()) return;
-      const args = [record.a, record.b];
-      while (args.length && !args[args.length - 1]) args.pop();
-      note.classList.toggle("bad", record.result !== "ok");
-      note.textContent =
-        `${contract()} · ${record.op}${args.length ? ` ${args.join(" ")}` : ""} → ${record.result}`;
+      say(`${spelled(record.op, record.a, record.b)} → ${record.result}`, record.result !== "ok");
+    },
+
+    /* The bridge's word for a command not taken. */
+    refused(which, reason) {
+      if (sent && which === sent.id) say(`${sent.text} 거절 — ${reason}`, true);
     },
   };
 }

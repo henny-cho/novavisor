@@ -286,6 +286,27 @@ describe("workbench page", () => {
     assert.equal(run.disabled, false);
   });
 
+  it("says why a command was refused beside the button that sent it", async () => {
+    const { bridge, ref, log } = await page(running(1));
+    fire(find(ref("drive"), "btn"), "click");
+    const { topic, request_id: mine } = bridge.sent.at(-1);
+    assert.equal(topic, "cmd");
+    bridge.says("life", { event: "uplink-rejected", reason: "cmd: EL2 took nothing" }, { reply_to: mine });
+    assert.match(ref("drive-note").textContent, /거절 — cmd: EL2 took nothing$/u);
+    assert.match(log(), /EL2 took nothing/u);
+  });
+
+  it("says why a step was refused in place of the step under way, and gives the button back", async () => {
+    const { bridge, ref } = await page(running(1));
+    fire(ref("step"), "click");
+    assert.match(ref("stop-note").textContent, /명령 진행 중$/u);
+    assert.equal(ref("step").disabled, true);
+    const { request_id: mine } = bridge.sent.at(-1);
+    bridge.says("life", { event: "uplink-rejected", reason: "halt: machine is running" }, { reply_to: mine });
+    assert.equal(ref("stop-note").textContent, "거절 — halt: machine is running");
+    assert.equal(ref("step").disabled, false);
+  });
+
   it("sends one 일시정지 for two presses", async () => {
     const { bridge, ref } = await page(running(1));
     for (let press = 0; press < 2; press += 1) fire(ref("pause"), "click");

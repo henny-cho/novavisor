@@ -56,7 +56,7 @@ function harness({ live = true } = {}) {
   panel.append(root, ...seats.values());
   const sent = [];
   const { view: drive, shapes } = fed(({ world }) => createDrive({
-    root, seatOf: (slot) => seats.get(slot), note, world, send: (data) => sent.push(data),
+    root, seatOf: (slot) => seats.get(slot), note, world, send: (data) => `wb:${sent.push(data)}`,
   }));
   if (live) drive.setState(LIVE);
   return { drive, shapes, panel, root, seats, note, sent };
@@ -245,6 +245,28 @@ describe("drive verdict", () => {
     drive.answered({ op: "mark", a: 1, b: 0, result: "refused" });
     assert.equal(note.textContent, "≤2 ms · 8칸 · mark 1 → refused");
     assert.equal(note.classes.has("bad"), true);
+  });
+
+  it("says why its own command was not taken, until another one is", () => {
+    const { drive, shapes, panel, note } = harness();
+    shapes(RUN);
+    press(panel, "남기기");
+    drive.refused("wb:0", "cmd: read-only");
+    assert.equal(note.textContent, "≤2 ms · 8칸", "somebody else's refusal");
+    drive.refused("wb:1", "cmd: read-only");
+    assert.equal(note.textContent, "≤2 ms · 8칸 · mark 1 거절 — cmd: read-only");
+    assert.equal(note.title, note.textContent, "a pane too narrow for it cuts the reason off");
+    assert.equal(note.classes.has("bad"), true);
+
+    press(panel, "남기기");
+    drive.answered({ op: "mark", a: 2, b: 0, result: "ok" });
+    assert.equal(note.textContent, "≤2 ms · 8칸 · mark 2 → ok");
+    assert.equal(note.classes.has("bad"), false);
+
+    drive.newRun();
+    drive.refused("wb:2", "cmd: the run ended");
+    assert.equal(note.textContent, "≤2 ms · 8칸", "a refusal of the last run's");
+    assert.equal(note.title, note.textContent);
   });
 
   it("ignores an answer from a run it is not driving", () => {

@@ -51,7 +51,7 @@ function harness({ stops = () => [], storage = null } = {}) {
     request: (topic, data) => {
       sent.push([topic, data]);
       view.setState(Object.assign(state, { pending: "wb:1" }));
-      return true;
+      return "wb:1";
     },
     stops,
     onStart: () => {},

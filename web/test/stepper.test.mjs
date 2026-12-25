@@ -50,8 +50,9 @@ function harness({ sends = true, fresh = true } = {}) {
     /* session.mjs's half: what was sent stands until the next thing the bridge reports. */
     request: (topic, data) => {
       sent.push([topic, data]);
-      if (sends) view.setState(Object.assign(state, { pending: "wb:1" }));
-      return sends;
+      if (!sends) return null;
+      view.setState(Object.assign(state, { pending: "wb:1" }));
+      return "wb:1";
     },
     onNotice: (message) => notices.push(message),
   }));
@@ -340,6 +341,29 @@ describe("stepper", () => {
     assert.equal(kit.autoButton.disabled, false);
     kit.at({}); /* uplink-rejected: the attempt is over, nothing was held */
     assert.equal(kit.autoButton.getAttribute("aria-pressed"), "false");
+  });
+
+  it("says why its request was refused, and gives the controls back", () => {
+    const kit = harness();
+    kit.shapes({ stops: CATALOGUE });
+    kit.pick.value = "bind";
+    kit.running();
+    fire(kit.advanceButton, "click");
+    const underWay = kit.note.textContent;
+    assert.equal(underWay, "대기 · bind");
+
+    kit.view.refused("wb:9", "halt: machine is paused");
+    assert.equal(kit.note.textContent, underWay, "somebody else's refusal");
+    kit.view.refused("wb:1", "halt: machine is paused");
+    kit.at({});
+    assert.equal(kit.note.textContent, "거절 — halt: machine is paused");
+    assert.equal(kit.advanceButton.disabled, false);
+
+    fire(kit.advanceButton, "click");
+    assert.equal(kit.note.textContent, underWay, "the last refusal stood beside a new request");
+    kit.view.newRun();
+    kit.view.refused("wb:2", "halt: the run ended");
+    assert.equal(kit.note.textContent, "", "a refusal of the last run's");
   });
 
   it("lets 자동 be taken back while its own request is in flight", () => {

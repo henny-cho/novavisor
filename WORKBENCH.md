@@ -90,9 +90,10 @@ client — the bridge and QEMU keep running for the next connection.
   it, and either way it disarms until the bridge answers, so a click storm
   is one request. So does every control that drives the machine: the session
   as it now stands is an answer, and so is a refusal of that very request, never
-  one of another. A `정지` pressed while the build is still running takes effect
-  when the build ends, and no machine comes up — the notice says so rather than
-  implying an immediate stop. What `실행` sends next is the launch
+  one of another. The reason is in the event log, and for a command or a stop
+  control also beside it. A `정지` pressed while the build is still running takes
+  effect when the build ends, and no machine comes up — the notice says so rather
+  than implying an immediate stop. What `실행` sends next is the launch
   this page last made or saw — demo, variant and verify — remembered for the
   next reload: a machine launched by the CLI or another page becomes that
   launch as it comes up, so `정지` then `실행` runs the same machine again,
@@ -118,9 +119,10 @@ client — the bridge and QEMU keep running for the next connection.
   wherever the bridge would refuse the bytes — no running machine, a paused
   one, or a replay — and so do the command buttons, for the same
   reason: what a paused machine is handed, it acts on at the resume. A command
-  EL2 has not taken within half a second of running time is reported in the
-  event log, because no trace record has come to answer it: a machine never
-  sent a command halts as its last guest ends, and may drain none after that.
+  EL2 has not taken within half a second of running time is reported beside the
+  commands and in the event log, because no trace record has come to answer it: a
+  machine never sent a command halts as its last guest ends, and may drain none
+  after that.
   A dot marks the tab of the VM host input goes to, and the input line names
   it with its power state, or that it has no console. The firmware moves on
   from a VM that cannot take input only when the next byte arrives, and that
@@ -136,7 +138,8 @@ client — the bridge and QEMU keep running for the next connection.
   log share the height the cards and the commands leave, and a column too short
   for the least of each scrolls.
 - **Commands** — what the running firmware accepts that names no VM, how long an
-  answer can take, and EL2's answer to the last command from any of the buttons.
+  answer can take, and EL2's answer to the last command from any of the
+  buttons, or why it was not taken.
 - **Event log** — console lines classified into subsystem badges
   (TRAP, IRQ, SCHED, SMP, …) with severity; badges act as filters. A badge is
   in the colour of the layer whose work it is, and of its severity on a row

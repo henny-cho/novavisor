@@ -30,6 +30,7 @@ export function createStepper({
 }) {
   let autoRunning = false;
   let ready = false; /* whether the machine would take an advance now */
+  let asked = null; /* the last advance sent, which a refusal may name */
   let lastArmed = null; /* the stops the current hold last armed, as one key */
 
   /* One line beside the controls saying what the machine is doing right
@@ -46,7 +47,15 @@ export function createStepper({
   }
 
   /* Every command but 중지 ends in an answer, which the controls wait for. */
-  const halt = (data) => reached(request("halt", data));
+  function halt(data) {
+    asked = request("halt", data);
+    return reached(asked !== null);
+  }
+
+  /* What the note said was under way is not. */
+  function refused(which, reason) {
+    if (asked !== null && which === asked) say(`거절 — ${reason}`);
+  }
 
   /* 중지 only raises a flag at the bridge. The hold it ends is what takes it off screen. */
   function abort() {
@@ -136,22 +145,28 @@ export function createStepper({
       say("정지 지점을 선택하세요");
       return false;
     }
-    return halt({ cmd: "run", stops, ...extra });
+    if (!halt({ cmd: "run", stops, ...extra })) return false;
+    say(`대기 · ${stops.join(", ")}`);
+    return true;
   }
 
   /* A timeline mark and the picker name the same catalogue entry, so
      stopping at a mark is the picker being set and advanced. */
   function stopAt(id) {
     pick.value = id;
-    if (!runTo()) return false;
-    say(`대기 · ${id}`);
-    return true;
+    return runTo();
   }
 
   /* The machine moved past whatever the note and the 자동 toggle described. */
   function released() {
     setAuto(false);
     say("");
+  }
+
+  /* A refusal still on its way is of the last machine. */
+  function newRun() {
+    asked = null;
+    released();
   }
 
   advanceButton.addEventListener("click", () => runTo());
@@ -188,5 +203,5 @@ export function createStepper({
   countInput.value = load(STEP_KEY) || "";
   count();
 
-  return { setState, reshape, chosen, say, stopAt, released, newRun: released, armed };
+  return { setState, reshape, chosen, say, stopAt, released, newRun, armed, refused };
 }
