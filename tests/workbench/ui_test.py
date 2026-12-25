@@ -12,6 +12,7 @@ import unittest
 
 from novakit.services.workbench.taxonomy import Layer
 from tests import REPO
+from tests.support import image as shared_image
 
 UI = REPO / "web" / "workbench"
 
@@ -129,6 +130,18 @@ class MemoryViewTest(unittest.TestCase):
         wanted = set(re.findall(r'"([\w.]+)"', table.group(1)))
         self.assertTrue(wanted)
         self.assertLessEqual(wanted, {obs.topic for obs in OBSERVATIONS})
+
+
+@unittest.skipUnless(shared_image.ELF.is_file(), "debug ELF not built")
+class IndexDomainTest(unittest.TestCase):
+    def test_the_page_names_every_domain_an_array_is_indexed_by(self):
+        """A domain it has no name for would draw bare numbers, and rows for what the run does not have."""
+        from novakit.services.workbench import observations
+
+        named = set(re.findall(r"(\w+): \{ entries:", (UI / "js" / "world.mjs").read_text()))
+        self.assertTrue(named, "domain table not found")
+        wire = observations.observation_rates(shared_image.view())
+        self.assertEqual({info["index"] for info in wire.values() if "index" in info}, named)
 
 
 class BoardViewTest(unittest.TestCase):

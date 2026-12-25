@@ -229,7 +229,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
         return dot;
       });
       /* Where a guest's vCPU lives is that guest's own fact. */
-      for (const node of [line, ...dots]) node.setAttribute("class", vmAccent(vmOfSlot(link.slot)));
+      for (const node of [line, ...dots]) node.setAttribute("class", vmAccent(world.vmOfSlot(link.slot)));
       Object.assign(link, { casing, line, tip, dots, nodes: [casing, line, ...dots] });
       wires.append(...link.nodes);
     }
@@ -558,10 +558,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     return metaNode;
   }
 
-  const stride = () => world.board()?.vcpu_stride ?? 1;
   const cpuCount = () => world.board()?.cpus ?? 1;
-  const slotOf = (vm, index) => vm * stride() + index;
-  const vmOfSlot = (slot) => Math.floor(slot / stride());
 
   /* Name a block so a wire or an edge can point at it: once per block at build,
      never from a paint. An edge naming an unregistered id is hidden. */
@@ -664,9 +661,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
       }
       node.append(placement);
       const vcpus = [];
-      const count = Math.max(1, Number(guest.vcpus) || 1);
-      for (let index = 0; index < count; index += 1) {
-        const slot = slotOf(guest.slot, index);
+      for (const slot of world.slotsOf(guest)) {
         const row = el("div", "vcpu");
         const dot = el("i", "dot");
         const state = el("span", "", "—");
@@ -971,8 +966,8 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
       const cpu = cpus[index];
       const current = present(resident[index]) ? Number(resident[index]) : null;
       entry.route.classList.toggle("idle", current === null);
-      wear(entry.route, current === null ? null : vmOfSlot(current));
-      put(entry.who, current === null ? "—" : `vm${vmOfSlot(current)}.s${current}`);
+      wear(entry.route, current === null ? null : world.vmOfSlot(current));
+      put(entry.who, current === null ? "—" : world.slotName(current));
       /* A core holding no vCPU waits in its idle loop; nothing else empties it. A vCPU keeps its core while it
          waits, so holding one is not running it. */
       const held = run[current]?.state === "kBlocked" ? `대기${waited(run[current])}` : "RUN";
@@ -1168,8 +1163,8 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     (live.cores || []).forEach((entry, index) => {
       const cpu = cpus[index] || {};
       const resident = [...where.entries()].find(([, at]) => at === index);
-      wear(entry.home, resident ? vmOfSlot(resident[0]) : null);
-      put(entry.home, resident ? `vm${vmOfSlot(resident[0])}.s${resident[0]}` : "없음");
+      wear(entry.home, resident ? world.vmOfSlot(resident[0]) : null);
+      put(entry.home, resident ? world.slotName(resident[0]) : "없음");
       put(
         entry.rest,
         ` · FP ${present(cpu.fp) ? `s${cpu.fp}` : "—"}`,

@@ -31,7 +31,7 @@ from .state import RECORDED
 
 # Bumped whenever a recorded shape changes; load() refuses any other version
 # rather than misdraw an old file.
-VERSION = 12
+VERSION = 13
 META = "meta.json"
 WIRE = "wire.jsonl"
 RECORDS = "trace.bin"

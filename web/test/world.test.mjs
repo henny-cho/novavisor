@@ -49,6 +49,20 @@ describe("what a view asks the world", () => {
     assert.equal(createWorld().hosts(0), false);
   });
 
+  it("answers for the entries a run has of what an array is indexed by, and for no other array", () => {
+    const world = adopted();
+    world.adopt({
+      ...TOPOLOGY,
+      board: { cpus: 2, max_guests: 4, vcpu_stride: 2 },
+      observations: { core: { index: "Cpu" }, vm: { index: "Vm" }, slot: { index: "VcpuSlot" }, stream: {} },
+    });
+    const names = (topic) => world.entriesOf(topic).map(({ at, name }) => `${at} ${name}`);
+    assert.deepEqual(names("core"), ["0 cpu0", "1 cpu1"]);
+    assert.deepEqual(names("vm"), ["0 vm0", "1 vm1"]);
+    assert.deepEqual(names("slot"), ["0 vm0.s0", "2 vm1.s2", "3 vm1.s3"]);
+    assert.equal(world.entriesOf("stream"), null);
+  });
+
   it("names an undeclared topic once per manifest, and none before one has arrived", (t) => {
     const said = t.mock.method(console, "error", () => {}).mock;
     const world = createWorld();

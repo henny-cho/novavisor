@@ -36,6 +36,23 @@ export function createPanels({ tabs, host, world, readings }) {
 
   const at = (topic) => readings.at(topic, reference);
 
+  /* The elements of an array reading this run has, each under its name; every one of them where its type does not say
+     what indexes it. */
+  const entriesOf = (topic, held) =>
+    world.entriesOf(topic) ?? held.rows().map((_, index) => ({ at: index, name: index }));
+
+  /* A heading over some of an array's elements says how many of them it leaves out. */
+  const counted = (title, shown, held) => (shown < held ? `${title} ${shown}/${held}` : title);
+
+  /* An array reading as a table, a row to an element: what every drawing of one per core, VM or vCPU goes through.
+     One not read yet has no rows, since an empty cell would say the machine holds nothing there. */
+  function listed(body, title, topic, headers, cells) {
+    const held = at(topic);
+    const entries = Array.isArray(held.shown) ? entriesOf(topic, held) : [];
+    body.append(section(counted(title, entries.length, held.rows().length)));
+    body.append(table(["", ...headers], entries.map((entry) => [plain(entry.name), ...cells(held.get(entry.at), entry.at)])));
+  }
+
   /* Drawings a drawer does itself. Each is a join (Scheduler crosses four
      topics into one table), so the unit is the drawer, not the topic.
      `draws` the body renders itself and the rest of the bundle follows as
@@ -47,37 +64,21 @@ export function createPanels({ tabs, host, world, readings }) {
       draws: ["sched.cpu", "sched.slots", "sched.run", "sched.affinity", "sched.slice"],
       reads: ["vgic.resident"],
       render(body) {
-        body.append(section("pCPU"));
         const resident = at("vgic.resident");
-        body.append(
-          table(
-            /* `since` is when the vGIC's resident arrived, so the pair
-               reads as which vCPU is on this core and for how long. */
-            ["cpu", "resident", "since", "fp", "fp_trap"],
-            at("sched.cpu")
-              .rows()
-              .map((cpu, index) => [
-                plain(index),
-                resident.get(index),
-                cpu.get("since"),
-                cpu.get("fp"),
-                cpu.get("fp_trap"),
-              ]),
-          ),
-        );
-        const power = at("sched.slots");
+        /* `since` is when the resident arrived, so the pair reads as which vCPU is on this core and for how long. */
+        listed(body, "pCPU", "sched.cpu", ["resident", "since", "fp", "fp_trap"], (cpu, index) => [
+          resident.get(index),
+          cpu.get("since"),
+          cpu.get("fp"),
+          cpu.get("fp_trap"),
+        ]);
         const run = at("sched.run");
-        /* A slot its VM does not configure has no core: `aff` reads empty. */
         const affinity = at("sched.affinity");
-        body.append(section("vCPU 슬롯"));
-        body.append(
-          table(
-            ["slot", "power", "run", "aff"],
-            power
-              .rows()
-              .map((state, slot) => [plain(slot), state, run.get(slot).get("state"), affinity.get(slot)]),
-          ),
-        );
+        listed(body, "vCPU 슬롯", "sched.slots", ["power", "run", "aff"], (state, slot) => [
+          state,
+          run.get(slot).get("state"),
+          affinity.get(slot),
+        ]);
         const slice = at("sched.slice");
         if (slice.shown !== undefined) {
           body.append(note(`slice: ${read(slice)}`, slice.moved, slice.title));
@@ -90,65 +91,46 @@ export function createPanels({ tabs, host, world, readings }) {
       draws: ["timer.queue", "timer.programmed", "timer.cntvoff"],
       render(body) {
         const heads = at("timer.queue");
-        body.append(
-          table(
-            ["cpu", "programmed", "next"],
-            at("timer.programmed")
-              .rows()
-              .map((deadline, cpu) => {
-                const head = heads.get(cpu);
-                /* The image's name for the timer this core fires next, published once in the topology. */
-                const name = head.shown ? (world.timers()[head.shown] ?? head.shown) : "—";
-                return [plain(cpu), deadline, new Cell(name, head.moved)];
-              }),
-          ),
-        );
-        body.append(section("per-VM"));
-        body.append(
-          table(
-            ["vm", "cntvoff"],
-            at("timer.cntvoff")
-              .rows()
-              .map((offset, vm) => [plain(vm), offset]),
-          ),
-        );
+        listed(body, "pCPU", "timer.programmed", ["programmed", "next"], (deadline, cpu) => {
+          const head = heads.get(cpu);
+          /* The image's name for the timer this core fires next, published once in the topology. */
+          const name = head.shown ? (world.timers()[head.shown] ?? head.shown) : "—";
+          return [deadline, new Cell(name, head.moved)];
+        });
+        listed(body, "VM", "timer.cntvoff", ["cntvoff"], (offset) => [offset]);
       },
     },
     {
       id: "ctx",
       title: "Context",
       draws: ["ctx.trap", "ctx.el1", "ctx.syndrome"],
-      reads: ["sched.affinity"],
       render(body) {
-        const affinity = at("sched.affinity");
         const traps = at("ctx.trap");
         const banks = at("ctx.el1");
         const hits = at("ctx.syndrome");
+        const slots = entriesOf("ctx.trap", traps);
+        const picked = slots.find((slot) => slot.at === ctxSlot) ?? slots[0];
+        if (!picked) return;
         /* Both shadow registers that live in hardware, so the heading
            carries when this slot's copy last became true rather than a
            sentence about when that usually happens. */
         const aged = (topic) => {
-          const age = shadowAge(topic, ctxSlot);
+          const age = shadowAge(topic, picked.at);
           return age ? ` — ${age}` : "";
         };
         const picker = el("div", "pslots");
-        /* Every reading of a slot offers it: the frame is polled at a
-           tenth the rate of the syndrome, so a picker built from the
-           frame alone would have no slots to pick early in a run. */
-        const count = Math.max(traps.rows().length, banks.rows().length, hits.rows().length);
-        for (let slot = 0; slot < count; slot += 1) {
-          const pick = el("button", "pslot", `s${slot}`);
+        for (const slot of slots) {
+          const pick = el("button", "pslot", slot.name);
           pick.type = "button";
-          if (slot === ctxSlot) pick.classList.add("on");
-          if (affinity.get(slot).shown === null) pick.classList.add("off"); // not configured
+          if (slot === picked) pick.classList.add("on");
           pick.addEventListener("click", () => {
-            ctxSlot = slot;
+            ctxSlot = slot.at;
             render("ctx");
           });
           picker.append(pick);
         }
         body.append(picker);
-        const trap = traps.get(ctxSlot).get("ctx");
+        const trap = traps.get(picked.at).get("ctx");
         if (trap.shown) {
           /* Two register pairs per row, so the dump reads in a column
              rather than forty rows deep. `named` is [label, cursor]. */
@@ -163,13 +145,13 @@ export function createPanels({ tabs, host, world, readings }) {
           for (let index = 0; index < named.length; index += 2) {
             rows.push(named.slice(index, index + 2).flat());
           }
-          body.append(section(`s${ctxSlot} TrapContext${aged("ctx.trap")}`));
+          body.append(section(`${picked.name} TrapContext${aged("ctx.trap")}`));
           body.append(table(["reg", "value", "reg", "value"], rows));
         }
         /* Why the trap was taken, as one line: the bridge split the
            syndrome into its words and the topology names the class, so
            nothing here reads a bit of it. */
-        const hit = hits.get(ctxSlot);
+        const hit = hits.get(picked.at);
         if (hit.shown) {
           const ec = hit.get("ec").shown;
           const said = [
@@ -181,9 +163,9 @@ export function createPanels({ tabs, host, world, readings }) {
           ].join(" · ");
           body.append(note(said, hit.moved));
         }
-        const bank = banks.get(ctxSlot).get("el1");
+        const bank = banks.get(picked.at).get("el1");
         if (bank.shown) {
-          body.append(section(`s${ctxSlot} EL1 뱅크${aged("ctx.el1")}`));
+          body.append(section(`${picked.name} EL1 뱅크${aged("ctx.el1")}`));
           body.append(
             table(
               ["reg", "value"],
@@ -235,43 +217,28 @@ export function createPanels({ tabs, host, world, readings }) {
         const online = at("smp.online");
         const mail = at("smp.mail");
         const bits = Math.max(online.rows().length, 1);
-        body.append(section("VM 라이프사이클"));
-        body.append(
-          table(
-            ["vm", "phase", "on", "stop", "epoch", "pending", "budget", "by"],
-            at("smp.lifecycle")
-              .rows()
-              /* The quiesce tracker is its pending mask alone, so it decodes as the number. */
-              .map((pending, index) => {
-                const word = claim.get(index);
-                const phase = word.get("phase");
-                return [
-                  plain(index),
-                  /* The firmware's own enum names the phase, published once in the topology. */
-                  new Cell(enumName(world.taxonomy(), "lifecycle_phase", phase.shown), phase.moved),
-                  word.get("on"),
-                  word.get("stop"),
-                  word.get("epoch"),
-                  /* Rendered as bits, so the cell is the reading in
-                     another base rather than a computed one — it keeps
-                     the cursor's provenance. */
-                  new Cell(
-                    `0b${(pending.shown ?? 0).toString(2).padStart(bits, "0")}`,
-                    pending.moved,
-                  ),
-                  budget.get(index),
-                  word.get("by"),
-                ];
-              }),
-          ),
-        );
-        body.append(section("코어"));
-        body.append(
-          table(
-            ["cpu", "online", "mail"],
-            online.rows().map((state, cpu) => [plain(cpu), state, mail.get(cpu).get("req").get("count")]),
-          ),
-        );
+        /* The quiesce tracker is its pending mask alone, so it decodes as the number. */
+        const lifecycle = ["phase", "on", "stop", "epoch", "pending", "budget", "by"];
+        listed(body, "VM 라이프사이클", "smp.lifecycle", lifecycle, (pending, vm) => {
+          const word = claim.get(vm);
+          const phase = word.get("phase");
+          return [
+            /* The firmware's own enum names the phase, published once in the topology. */
+            new Cell(enumName(world.taxonomy(), "lifecycle_phase", phase.shown), phase.moved),
+            word.get("on"),
+            word.get("stop"),
+            word.get("epoch"),
+            /* Rendered as bits, so the cell is the reading in another base rather than a computed one — it keeps
+               the cursor's provenance. */
+            new Cell(`0b${(pending.shown ?? 0).toString(2).padStart(bits, "0")}`, pending.moved),
+            budget.get(vm),
+            word.get("by"),
+          ];
+        });
+        listed(body, "코어", "smp.online", ["online", "mail"], (state, cpu) => [
+          state,
+          mail.get(cpu).get("req").get("count"),
+        ]);
       },
     },
     {
@@ -279,20 +246,8 @@ export function createPanels({ tabs, host, world, readings }) {
       title: "Devices",
       draws: ["dev.uart", "dev.dma", "dev.watchdog"],
       render(body) {
-        body.append(section("vUART FIFO"));
-        body.append(
-          table(
-            ["vm", "count", "head", "imsc"],
-            at("dev.uart")
-              .rows()
-              .map((uart, vm) => [
-                plain(vm),
-                uart.get("count"),
-                uart.get("head"),
-                uart.get("imsc"),
-              ]),
-          ),
-        );
+        const fifo = ["count", "head", "imsc"];
+        listed(body, "vUART FIFO", "dev.uart", fifo, (uart) => fifo.map((name) => uart.get(name)));
         const device = at("dev.dma");
         if (device.shown) {
           body.append(section("DMA 장치"));
@@ -303,15 +258,7 @@ export function createPanels({ tabs, host, world, readings }) {
             ),
           );
         }
-        body.append(section("워치독 갱신 시퀀스"));
-        body.append(
-          table(
-            ["vm", "seq"],
-            at("dev.watchdog")
-              .rows()
-              .map((seq, vm) => [plain(vm), seq]),
-          ),
-        );
+        listed(body, "워치독 갱신 시퀀스", "dev.watchdog", ["seq"], (seq) => [seq]);
       },
     },
     {
@@ -341,7 +288,7 @@ export function createPanels({ tabs, host, world, readings }) {
   ];
 
   const drawers = new Map(); // id -> {title, override, watch, rest}
-  const interest = new Map(); // topic -> Set(drawer ids); sched.affinity feeds two
+  const interest = new Map(); // topic -> Set(drawer ids); vgic.resident feeds two
   const bodies = new Map(); // id -> {tab, body}, in screen order
 
   /* The drawers, from the manifest's own topic names. An override keeps
@@ -365,7 +312,7 @@ export function createPanels({ tabs, host, world, readings }) {
       const draws = override?.draws ?? [];
       const bundle = topics.filter((topic) => drawerOf(topic) === id);
       /* Redrawn for its own bundle and whatever an override reads
-         elsewhere (Context reads sched.affinity), or a drawer watching only
+         elsewhere (Scheduler reads vgic.resident), or a drawer watching only
          its prefix sits still on the frame that moved it. The moved badge
          reads the same union, so a closed drawer counts right too. */
       const watch = [...new Set([...bundle, ...draws, ...(override?.reads ?? [])])];
@@ -525,8 +472,10 @@ export function createPanels({ tabs, host, world, readings }) {
         for (const topic of drawer.rest) {
           const held = at(topic);
           if (held.shown === undefined) continue;
-          nodes.body.append(section(topic));
-          nodes.body.append(generic(held, world.observationOf(topic)?.as_of ? (index) => shadowAge(topic, index) : null));
+          const entries = entriesOf(topic, held);
+          const dated = world.observationOf(topic)?.as_of ? (index) => shadowAge(topic, index) : null;
+          nodes.body.append(section(counted(topic, entries.length, held.rows().length)));
+          nodes.body.append(generic(held, entries, dated));
         }
       } catch (error) {
         /* Nothing escapes: a throw would leave the dirty set uncleared and
@@ -574,19 +523,18 @@ export function createPanels({ tabs, host, world, readings }) {
       reference = next;
       renderAll();
     },
-    /* The manifest's topic names say which drawers there are; the vocabularies name what is in them. */
+    /* The manifest's topic names say which drawers there are; the rest name what is in them. */
     reshape(parts) {
       if (parts.has("observations")) {
         project();
         sync(); /* a rebuilt strip starts with every body hidden */
-      } else if (!parts.has("timers") && !parts.has("taxonomy")) {
+      } else if (!["guests", "board", "timers", "taxonomy"].some((part) => parts.has(part))) {
         return;
       }
       renderAll();
     },
     newRun() {
       reference = null; /* it named a mark in a run that is over */
-      ctxSlot = 0; /* the new run may not have the old slot */
       renderAll();
     },
   };

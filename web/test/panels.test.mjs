@@ -216,6 +216,7 @@ describe("drawers from the manifest", () => {
         "ctx.novel": {},
       }),
     );
+    says(snapshot("ctx.trap", [null]));
     says(snapshot("ctx.el1", [{ el1: { sctlr: "0x1" } }]));
     says(snapshot("ctx.novel", [{ ec: 36, far: "0x9000000" }]));
     panels.settle();
@@ -232,20 +233,84 @@ describe("drawers from the manifest", () => {
   });
 
   it("redraws a drawer for the topic its override reads elsewhere", () => {
-    const { panels, host, says, world } = harness(["ctx"]);
-    world(TOPO({ "ctx.el1": {}, "sched.affinity": {} }));
-    says(snapshot("ctx.el1", [{ el1: { sctlr: "0x1" } }, { el1: { sctlr: "0x2" } }]));
+    const { panels, host, says, world } = harness(["sched"]);
+    world(TOPO({ "sched.cpu": {}, "vgic.resident": {} }));
+    says(SCHED);
     panels.settle();
-    assert.equal(findAll(host, "pslot").length, 2);
-    assert.deepEqual(findAll(host, "pslot").map((pick) => pick.classes.has("off")), [false, false]);
+    const residents = () => rowsOf(findAll(host, "ptable")[0]).map((row) => row[1]);
+    assert.deepEqual(residents(), ["—", "—"]);
 
-    /* `sched.affinity` belongs to another drawer, and Context reads it to
-       mark a slot that holds no vCPU. A drawer watching only its own
-       prefix would sit still on this frame — the regression this
-       union exists to prevent. */
-    says(snapshot("sched.affinity", [null, null]));
+    /* `vgic.resident` belongs to another drawer, and Scheduler reads it. A drawer watching only its own prefix
+       would sit still on this frame — the regression this union exists to prevent. */
+    says(RESIDENT);
     panels.settle();
-    assert.deepEqual(findAll(host, "pslot").map((pick) => pick.classes.has("off")), [true, true]);
+    assert.deepEqual(residents(), ["3", "7"]);
+  });
+
+  /* Two guests of a board that can hold four, each owning two of eight vCPU slots. */
+  const ONE_AND_TWO = {
+    board: { cpus: 2, max_guests: 4, vcpu_stride: 2 },
+    guests: [{ slot: 2, name: "b", vcpus: 2 }, { slot: 0, name: "a", vcpus: 1 }],
+  };
+  const eight = (of) => Array.from({ length: 8 }, (_, slot) => of(slot));
+
+  it("draws the rows a run has, each under its name, and says how many it leaves out", () => {
+    const { panels, host, says, world } = harness(["sched", "timer"]);
+    world({
+      ...TOPO({
+        "sched.cpu": { index: "Cpu" }, "sched.slots": { index: "VcpuSlot" }, "sched.affinity": { index: "VcpuSlot" },
+        "timer.cntvoff": { index: "Vm" },
+      }),
+      ...ONE_AND_TWO,
+    });
+    says(SCHED);
+    panels.settle();
+    assert.deepEqual(rowsOf(findAll(host, "ptable")[1]), [], "slots not read yet read as empty ones");
+    says(snapshot("sched.slots", eight((slot) => `state${slot}`)));
+    says(snapshot("sched.affinity", eight((slot) => slot)));
+    says(snapshot("timer.cntvoff", ["0x0", "0x1", "0x2", "0x3"]));
+    panels.settle();
+
+    const [cores, slots, , offsets] = findAll(host, "ptable").map(rowsOf);
+    assert.deepEqual(cores.map((row) => row[0]), ["cpu0", "cpu1"]);
+    assert.deepEqual(slots, [
+      ["vm0.s0", "state0", "—", "0"],
+      ["vm2.s4", "state4", "—", "4"],
+      ["vm2.s5", "state5", "—", "5"],
+    ]);
+    assert.deepEqual(offsets, [["vm0", "0x0"], ["vm2", "0x2"]]);
+    assert.deepEqual(titles(host, "psec-h"), ["pCPU", "vCPU 슬롯 3/8", "pCPU", "VM 2/4"]);
+  });
+
+  it("draws a topic no drawer claims by the same rows, and none of a slot left out", () => {
+    const { panels, tabs, host, says, world } = harness();
+    world({ ...TOPO({ "novel.lr": { index: "VcpuSlot" } }), ...ONE_AND_TWO });
+    fire(chipNamed(tabs, "novel"), "click");
+    says(snapshot("novel.lr", eight((slot) => [{ [`only${slot % 4}`]: slot }])));
+    panels.settle();
+    /* Slots 1, 2, 3, 6 and 7 hold no vCPU of this run, so neither their rows nor their columns are here. */
+    assert.deepEqual(rowsOf(find(host, "ptable")), [
+      ["vm0.s0", "0", "—"],
+      ["vm2.s4", "4", "—"],
+      ["vm2.s5", "—", "5"],
+    ]);
+    assert.deepEqual(titles(host, "psec-h"), ["novel.lr 3/8"]);
+  });
+
+  it("offers the slots a run has, and the first of them when it has not the one picked", () => {
+    const { panels, host, says, world } = harness(["ctx"]);
+    const manifest = TOPO({ "ctx.trap": { index: "VcpuSlot" }, "ctx.el1": { index: "VcpuSlot" } });
+    world({ ...manifest, ...ONE_AND_TWO });
+    says(snapshot("ctx.el1", eight((slot) => ({ el1: { sctlr: slot } }))));
+    panels.settle();
+    const offered = () => findAll(host, "pslot").map((pick) => [pick.textContent, pick.classes.has("on")]);
+    assert.deepEqual(offered(), [["vm0.s0", true], ["vm2.s4", false], ["vm2.s5", false]]);
+    fire(findAll(host, "pslot")[1], "click");
+    assert.deepEqual(rowsOf(find(host, "ptable")), [["sctlr", "4"]]);
+
+    world({ ...manifest, ...ONE_AND_TWO, guests: [ONE_AND_TWO.guests[1]] });
+    assert.deepEqual(offered(), [["vm0.s0", true]]);
+    assert.deepEqual(rowsOf(find(host, "ptable")), [["sctlr", "0"]]);
   });
 
   it("leaves a guest's generation to the drawer whose topic it is", () => {
@@ -448,9 +513,10 @@ describe("a counter value as the time it names", () => {
   it("names the class of the trap the picked slot took", () => {
     const { panels, host, says, world } = harness(["ctx"]);
     world({
-      observations: { "ctx.syndrome": { rate: 10 } },
+      observations: { "ctx.trap": {}, "ctx.syndrome": { rate: 10 } },
       taxonomy: { esr_ec: { 22: "kHvcAa64" } },
     });
+    says(snapshot("ctx.trap", [null, null]));
     says(
       snapshot("ctx.syndrome", [
         null,

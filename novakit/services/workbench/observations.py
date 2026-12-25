@@ -245,7 +245,8 @@ def issued_ops() -> set[str]:
 def observation_rates(view: observe.View | None = None) -> dict[str, dict]:
     """Return, for each topic this image answers, what the UI shows beside its value.
 
-    Sample rate, whether a demo asserts it, and its `as_of`, stamps and durations when declared.
+    Sample rate, whether a demo asserts it, its `as_of`, stamps and durations when declared, and what indexes its
+    array when the image's type says.
     """
     asserted = asserted_names()
     out: dict[str, dict] = {}
@@ -257,5 +258,8 @@ def observation_rates(view: observe.View | None = None) -> dict[str, dict]:
             info["stamps"] = list(obs.stamps)
         if obs.durations:
             info["durations"] = list(obs.durations)
+        held = view.resolved.get(obs.topic) if view else None
+        if held is not None and held.type.index:
+            info["index"] = held.type.index
         out[obs.topic] = info
     return out

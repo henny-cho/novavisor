@@ -176,9 +176,9 @@ all and **Devices** without the DMA device.
 
 | Drawer | What it shows |
 |---|---|
-| **Scheduler** | per-pCPU resident vCPU (the vGIC's record) and how long it has been resident, FP ownership/trap; per-slot power (`kOff/kOnPending/kOn`), run state, affinity (empty for an unconfigured slot); slice length |
+| **Scheduler** | per-pCPU resident vCPU (the vGIC's record) and how long it has been resident, FP ownership/trap; per-slot power (`kOff/kOnPending/kOn`), run state, affinity; slice length |
 | **Timer** | per-CPU programmed deadline and the soft timer it fires next, named as the image names its holder (`nova::vcpu::g_slice[0]`, `nova::g_heartbeat[1]`, …); per-VM CNTVOFF |
-| **Context** | one vCPU slot at a time (picker `s0…s7`): the trap frame `x0–x30, sp, elr, spsr, esr, far` from the last EL2 entry, why it was taken as one line (`EC` and its name, `IL`, `ISS`, `FAR`, `ELR`), and the saved EL1 register bank |
+| **Context** | one vCPU slot at a time (picked from the run's own): the trap frame `x0–x30, sp, elr, spsr, esr, far` from the last EL2 entry, why it was taken as one line (`EC` and its name, `IL`, `ISS`, `FAR`, `ELR`), and the saved EL1 register bank |
 | **IVC** | both shared-memory rings at PA `0x6000_0000`: write/read indices and a 16-cell occupancy strip |
 | **PSCI·SMP** | per-VM lifecycle (claim phase, stop, on, epoch, pending core mask, restart budget, who asked for the last one) and per-core online/mailbox state |
 | **Devices** | vUART FIFO head/count/IMSC, the VM host input goes to, the DMA device (owner, state, generation, deadline), watchdog update sequences and the heartbeat deadline each VM owes |
@@ -189,6 +189,10 @@ all and **Devices** without the DMA device.
 
 Reading values:
 
+- An array per core, per VM or per vCPU has a row for each core and for each
+  guest this run loads, under its name (`cpu0`, `vm1`, `vm1.s2`, where `s2` is
+  the flat vCPU slot). A heading that leaves some out says how many it shows
+  (`3/8`); a VM the image configures and the demo loads no guest for is left out.
 - Register-like values are hex strings (they are bit patterns; JSON numbers
   lose exactness past 2^53).
 - An empty `std::optional` or a saturated 64-bit sentinel (`kNoDeadline`, …) renders as `—`.
@@ -576,7 +580,7 @@ Every frame is one envelope; a WebSocket message is a **batch** (JSON array)
 flushed every 50 ms:
 
 ```json
-{"v": 8, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
+{"v": 9, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
  "ts": 3417000000, "src": "S", "data": {"values": [...]}}
 ```
 
@@ -684,6 +688,8 @@ Obs("ivc.page", pa=_BOARD["NOVA_BOARD_IVC_SHM_PA"],
   and which a count of ticks. No ELF can say it — the DWARF reader folds a
   typedef into its underlying type — so it is declared here beside `hex`, and
   it is what lets a panel show a time instead of a number.
+- What indexes an array is not declared: its type says it
+  (`DomainArray<VmId, …>`), and `elfsym.py` reads it from there.
 - `pa` + `layout` — for state in **guest memory** (no DWARF): a fixed physical
   address decoded with a hand-declared layout from `snapshot.PAGE_LAYOUTS`.
 
@@ -771,16 +777,19 @@ naming what it draws and what it reads:
 
 ```js
 {
-  id: "ctx",
-  title: "Context",
-  draws: ["ctx.trap", "ctx.el1", "ctx.syndrome"],
-  reads: ["sched.affinity"],       // another drawer's topic, joined in here
+  id: "sched",
+  title: "Scheduler",
+  draws: ["sched.cpu", "sched.slots", "sched.run", "sched.affinity", "sched.slice"],
+  reads: ["vgic.resident"],        // another drawer's topic, joined in here
   render(body) { /* build DOM from at(topic) cursors */ },
 }
 ```
 
 Rules the tests enforce and the design assumes:
 
+- **One answer for an array's rows** — which entries the run has, and what each
+  is called, is `world.entriesOf()`'s to say, for a drawer's own table and the
+  generic one alike. It has a name for every domain an array is indexed by.
 - **Latest-value re-render** — every view draws from `readings.mjs`, which
   holds the newest value of each topic, what moved in it and the counter's
   rate, so frame order and rate never matter. Never accumulate frames, and
@@ -801,7 +810,7 @@ Rules the tests enforce and the design assumes:
   draw follows it as a generic table of the shape the bridge sent, and a topic
   it reads from another drawer has to be declared or the drawer sits still on
   the frame that moved it. A topic may feed several drawers (the interest map
-  is `topic → Set`; `sched.affinity` feeds Scheduler and Context).
+  is `topic → Set`; `vgic.resident` feeds Scheduler and **vgic**).
 - **Open drawers are a set, not a selection.** The strip is `role="group"` of
   `aria-pressed` toggles — a `tablist` would promise single selection that
   the drawer does not honour. A frame marks only the *visible* drawers its

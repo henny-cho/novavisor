@@ -16,6 +16,20 @@ export function createWorld() {
   let told = {}; /* each part as text, by which a change is known */
   const unknown = new Set(); /* topics a view asked about that the manifest does not declare */
 
+  /* vCPU slots are flat: a VM owns a fixed stride of them. */
+  const stride = () => held.board?.vcpu_stride ?? 1;
+  const vmOfSlot = (slot) => Math.floor(slot / stride());
+  const slotName = (slot) => `vm${vmOfSlot(slot)}.s${slot}`;
+  const slotsOf = (guest) =>
+    Array.from({ length: guest.vcpus ?? 1 }, (_, index) => guest.slot * stride() + index);
+
+  /* The entries this run has in each domain the firmware indexes an array by, and what one is called. */
+  const DOMAINS = {
+    Cpu: { entries: () => Array.from({ length: held.board?.cpus ?? 0 }, (_, cpu) => cpu), name: (cpu) => `cpu${cpu}` },
+    Vm: { entries: () => held.guests.map(({ slot }) => slot), name: (vm) => `vm${vm}` },
+    VcpuSlot: { entries: () => held.guests.flatMap(slotsOf), name: slotName },
+  };
+
   return {
     /* Answers with the parts that changed, which is every one of them for the first topology of a session. */
     adopt(topology) {
@@ -45,7 +59,18 @@ export function createWorld() {
        like a tag, and mints no tab and no card. */
     hosts: (vm) => Number.isInteger(vm) && vm >= 0 && vm < (held.board?.max_guests ?? 0),
 
+    vmOfSlot,
+    slotName,
+    slotsOf,
+
     observationOf: (topic) => held.observations?.[topic],
+
+    /* Which entries of an array topic this run has, each under its name; null where the array's type does not say
+       what indexes it. */
+    entriesOf(topic) {
+      const domain = DOMAINS[held.observations?.[topic]?.index];
+      return domain?.entries().sort((a, b) => a - b).map((at) => ({ at, name: domain.name(at) })) ?? null;
+    },
 
     /* A view names what it reads, once a manifest has arrived. An undeclared topic would draw an ordinary surface
        that never fills, so it is said, once per name per manifest. */

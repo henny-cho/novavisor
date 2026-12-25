@@ -720,7 +720,6 @@ b{font-weight:700}
 .pslots { display: flex; gap: 4px; flex-wrap: wrap; }
 .pslot { font: var(--fs-body) var(--mono); color: var(--ink2); border: 1px solid var(--line2); border-radius: 4px; padding: 1px 7px; }
 .pslot.on { color: var(--act); border-color: var(--act); font-weight: 700; }
-.pslot.off { border-style: dashed; color: var(--ink3); }
 .pcells { display: flex; gap: 3px; padding: 2px 0 4px; }
 .pcell { width: 15px; height: 15px; border: 1px solid var(--line2); border-radius: 3px; }
 .pcell.on { background: var(--el2); border-color: var(--el2); }

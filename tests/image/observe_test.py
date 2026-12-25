@@ -42,7 +42,7 @@ def _view() -> observe.View:
                 "nova::soft_timer::(anonymous)::g_queue",
                 0x4008_0000,
                 32,
-                elfsym.TypeInfo("array", 32, element=_SLOT, count=2),
+                elfsym.TypeInfo("array", 32, element=_SLOT, count=2, index="Cpu"),
             ),
             "sched.cpu": elfsym.ResolvedSymbol("nova::vcpu::g_sched", 0x4008_1000, 8, _U64),
             # A per-core table: each element padded out to its own cache line.
@@ -205,6 +205,15 @@ class AgainstTheImageTest(unittest.TestCase):
                 self.assertIn(label, by_label)
         self.assertEqual(by_label["nova::vcpu::g_slice[1]"] - by_label["nova::vcpu::g_slice[0]"], 64)
         self.assertEqual(len(set(timers)), len(timers))
+
+    def test_an_array_says_what_indexes_it(self):
+        """The type is the only place that says it: two arrays of eight can be eight vCPUs or eight of anything."""
+        resolved = shared_image.view().resolved
+        for topic, index in {
+            "sched.cpu": "Cpu", "sched.slots": "VcpuSlot", "timer.cntvoff": "Vm", "smmu.stream": "", "sched.slice": "",
+        }.items():
+            with self.subTest(topic=topic):
+                self.assertEqual(resolved[topic].type.index, index)
 
     def test_every_enum_the_ui_speaks_is_in_the_view(self):
         view = shared_image.view()

@@ -107,6 +107,7 @@ class TypeInfo:
     count: int = 0  # array
     stride: int = 0  # bytes one array element occupies, when padding makes it more than `size`
     enumerators: tuple[tuple[int, str], ...] = ()  # enum
+    index: str = ""  # array: the domain its entries are addressed by, where the type names one
 
     @property
     def step(self) -> int:
@@ -351,8 +352,8 @@ class ElfIndex:
 
     def _bounded(self, die, members: list[Field], size: int) -> TypeInfo:
         """nova::BoundedVec<T, N>: raw bytes holding `count_` elements of T, which the template names."""
-        element_die, capacity = _template_args(die)
-        element = self._resolve_type(element_die)
+        element = self._resolve_type(_type_param(die))
+        capacity = _template_param(die, "DW_TAG_template_value_param").attributes["DW_AT_const_value"].value
         by_name = {member.name: member for member in members}
         items = TypeInfo("array", element.step * capacity, element=element, count=capacity)
         count = by_name["count_"]
@@ -394,6 +395,8 @@ class ElfIndex:
         # A padded wrapper (a per-core slot aligned to a cache line) keeps its size as the stride.
         if len(members) == 1 and members[0].offset == 0:
             inner = members[0].type
+            if _name_of(die).startswith("DomainArray<"):
+                inner = replace(inner, index=_domain_of(die))
             padded = 0 if size is None else size.value
             return replace(inner, stride=padded) if padded > inner.size else inner
         if _name_of(die).startswith("optional<"):
@@ -408,13 +411,18 @@ class ElfIndex:
         )
 
 
-def _template_args(die) -> tuple[object, int]:
-    """A class template's first type argument DIE and first value argument."""
-    kinds = {child.tag: child for child in die.iter_children()}
-    return (
-        kinds["DW_TAG_template_type_param"].get_DIE_from_attribute("DW_AT_type"),
-        kinds["DW_TAG_template_value_param"].attributes["DW_AT_const_value"].value,
-    )
+def _template_param(die, tag: str) -> object:
+    """A class template's first parameter of one kind."""
+    return next(child for child in die.iter_children() if child.tag == tag)
+
+
+def _type_param(die) -> object:
+    return _template_param(die, "DW_TAG_template_type_param").get_DIE_from_attribute("DW_AT_type")
+
+
+def _domain_of(die) -> str:
+    """The domain of a nova::DomainArray<Index<Tag, N>, T>, as its tag names it: VmTag is Vm."""
+    return _name_of(_type_param(_type_param(die))).removesuffix("Tag")
 
 
 def _optional(members: list[Field], size: int) -> TypeInfo:

@@ -48,33 +48,27 @@ const columnsOf = (items) => [
   ),
 ];
 
-/* Generic table renderer for a topic no drawer draws itself. `dated`, for one that shadows something else, says
-   how old an element of its outer list is. */
-export function generic(cursor, dated = null) {
+/* Generic table renderer for a topic no drawer draws itself. `entries` are the elements of its outer list to draw,
+   each under its name, and `dated`, for one that shadows something else, says how old an element is. */
+export function generic(cursor, entries, dated = null) {
   const age = dated ? ["시점"] : [];
-  const aged = (index) => (dated ? [plain(dated(index) ?? "—")] : []);
+  const aged = (at) => (dated ? [plain(dated(at) ?? "—")] : []);
   const held = cursor.shown;
   if (Array.isArray(held)) {
-    const rows = cursor.rows();
+    const drawn = entries.map(({ at }) => held[at]);
     /* A list per core or per VM of records — a list register shadow, a
        timer queue — flattened with the outer index as its first column,
        so the reading is one table and not a JSON blob per core. Elements
        that are not records fall through to the two-column form below. */
-    const inner = held.some(Array.isArray) ? columnsOf(held.flat()) : [];
-    if (inner.length) {
-      const flat = [];
-      rows.forEach((row, index) =>
-        row.rows().forEach((item) => flat.push([plain(index), ...inner.map((key) => item.get(key)), ...aged(index)])),
-      );
-      return table(["#", ...inner, ...age], flat);
-    }
-    const columns = columnsOf(held);
-    if (!columns.length) {
-      return table(["#", "value", ...age], rows.map((row, index) => [plain(index), row, ...aged(index)]));
-    }
+    const inner = drawn.some(Array.isArray) ? columnsOf(drawn.flat()) : [];
+    const columns = inner.length ? inner : columnsOf(drawn);
+    const cells = (row) => (columns.length ? columns.map((key) => row.get(key)) : [row]);
     return table(
-      ["#", ...columns, ...age],
-      rows.map((row, index) => [plain(index), ...columns.map((key) => row.get(key)), ...aged(index)]),
+      ["#", ...(columns.length ? columns : ["value"]), ...age],
+      entries.flatMap(({ at, name }) => {
+        const row = cursor.get(at);
+        return (inner.length ? row.rows() : [row]).map((item) => [plain(name), ...cells(item), ...aged(at)]);
+      }),
     );
   }
   if (held && typeof held === "object") {
