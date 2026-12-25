@@ -134,7 +134,7 @@ def soak(
         ok = all(attempt.ok for attempt in attempts)
         report.append_github_summary(f"{name} recovery soak", attempts, summary)
         if not ok and paths is not None:
-            report.collect_evidence(paths, name, demo_manifest, [opened.image_path for _, opened in prepared])
+            report.collect_evidence(paths, name, demo_manifest)
     return 0 if ok else 1
 
 
@@ -157,12 +157,8 @@ def _attempts(
 
     def verify_once(attempt_number: int) -> int:
         for variant_number, (scenario, opened) in enumerate(prepared, start=1):
-            tail = (
-                None
-                if paths is None
-                else paths.repeat_tail(attempt_number, variant_number)
-            )
-            result = verify.run_scenario(scenario, suite.sink(tail), scope=suite.SCOPE, opened=opened)
+            kept = None if paths is None else paths.repeat_run(attempt_number, variant_number)
+            result = verify.run_scenario(scenario, suite.sink(kept), scope=suite.SCOPE, opened=opened)
             if result != 0:
                 return result
         return 0

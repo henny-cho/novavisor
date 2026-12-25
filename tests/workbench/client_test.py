@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest import mock
 
 from novakit.machine import commands
+from novakit.machine.regions import NotYet
 from novakit.services import steps, surfaces
 from novakit.services.workbench import client
 from tests.support import run_dirs
@@ -18,7 +19,7 @@ class TerminalTest(unittest.TestCase):
     def setUp(self):
         self.enterContext(run_dirs.under(Path(self.enterContext(TemporaryDirectory()))))
         self.tail = self.enterContext(mock.patch.object(client, "_tail", return_value=0))
-        self.report = self.enterContext(mock.patch.object(client.trace, "report", return_value=0))
+        self.report = self.enterContext(mock.patch.object(client.trace, "report"))
         self.machine = self.enterContext(mock.patch.object(steps, "Machine"))
         self.carry_out = self.enterContext(mock.patch.object(steps, "carry_out", return_value=("ok", "")))
 
@@ -52,6 +53,11 @@ class TerminalTest(unittest.TestCase):
         code, _, err = self.said(client.show, 40, True, 5.0)
         self.assertEqual(code, 0)
         self.assertIn("--follow needs a bridge", err)
+
+    def test_a_machine_without_rings_is_said_and_not_a_traceback(self):
+        self.opened(age=0, driven=False)
+        self.report.side_effect = NotYet("no trace region yet")
+        self.assertEqual(self.said(client.show, 40, False, 5.0), (1, "", "[workbench] trace: no trace region yet\n"))
 
     def test_a_trace_is_a_bridges_history_once_its_machine_ended(self):
         self.opened(age=0, port=8790, machine=False)

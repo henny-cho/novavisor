@@ -12,6 +12,7 @@ import time
 from collections.abc import Iterator
 
 from ...machine import commands, hardware, trace
+from ...machine.regions import LayoutMismatch, NotYet
 from .. import steps, surfaces
 from .protocol import MAX_BUCKETS, PROTOCOL_VERSION, REFUSALS
 
@@ -34,14 +35,12 @@ def show(limit: int, follow: bool, since: float) -> int:
         return _tail(port, since, limit, follow)
     if follow:  # the rings have no history to seek in and no notification to wait on
         _say("trace", "--follow needs a bridge running the machine; showing the rings once")
-    board = hardware.platform()
-    return trace.report(
-        run.shm_path,
-        board["NOVA_BOARD_PHYS_RAM_BASE"],
-        board["NOVA_BOARD_TRACE_PA"],
-        board["NOVA_BOARD_TRACE_SIZE"],
-        limit,
-    )
+    try:
+        trace.report(run.shm_path, hardware.platform(), limit)
+    except (OSError, NotYet, LayoutMismatch) as error:
+        _say("trace", str(error))
+        return 1
+    return 0
 
 
 def issue(op: str, wait: float) -> int:

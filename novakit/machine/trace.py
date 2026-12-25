@@ -8,16 +8,17 @@ events. The cursor lives in host memory, and losses are derived rather than accu
 
 from __future__ import annotations
 
+import contextlib
 import gc
 import mmap
 import struct
-import sys
 import time
 from collections import Counter, deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
+from typing import TextIO
 
 from ..image import abi
 from . import events
@@ -879,18 +880,21 @@ def decode(record: Record, names: Names = UNNAMED) -> dict:
     return out | {name: _spelled(entry, name, value, names) for name, value in said.items()}
 
 
-def report(shm_path: Path, ram_base: int, trace_pa: int, region_size: int, limit: int = 40) -> int:
+def report(shm_path: Path, platform: dict[str, int], limit: int, *, into: Path | None = None) -> None:
     """The terminal twin of the T layer, read off the rings themselves.
 
     The fallback path: no bridge, so no history, and what arrives here
     is only what the rings still hold. Needs no browser and no image
     either, which is what makes it the answer when nothing else runs.
+    `into` names a file for it, made only once there are rings to read.
+    Raises what `TraceReader` does where there are none.
     """
-    try:
-        reader = TraceReader(shm_path, ram_base, trace_pa, region_size)
-    except (NotYet, LayoutMismatch, OSError) as error:
-        print(f"[workbench] trace: {error}", file=sys.stderr)
-        return 1
+    reader = TraceReader(
+        shm_path,
+        platform["NOVA_BOARD_PHYS_RAM_BASE"],
+        platform["NOVA_BOARD_TRACE_PA"],
+        platform["NOVA_BOARD_TRACE_SIZE"],
+    )
     try:
         records = reader.drain()
         geometry = reader.geometry
@@ -898,16 +902,17 @@ def report(shm_path: Path, ram_base: int, trace_pa: int, region_size: int, limit
         reader.close()
 
     lost = dropped_in(records)
-    print(
-        f"rings {geometry.rings}  capacity {geometry.capacity}  "
-        f"cntfrq {geometry.freq_hz}  records {len(records)}  dropped {lost}  "
-        f"early {geometry.early}"
-    )
-    print_records([decode(record) for record in records], geometry.freq_hz, limit)
-    return 0
+    with contextlib.nullcontext() if into is None else into.open("w", encoding="utf-8") as out:
+        print(
+            f"rings {geometry.rings}  capacity {geometry.capacity}  "
+            f"cntfrq {geometry.freq_hz}  records {len(records)}  dropped {lost}  "
+            f"early {geometry.early}",
+            file=out,
+        )
+        print_records([decode(record) for record in records], geometry.freq_hz, limit, out)
 
 
-def print_records(records: list[dict], freq_hz: int, limit: int) -> None:
+def print_records(records: list[dict], freq_hz: int, limit: int, out: TextIO | None = None) -> None:
     """Ordered decoded records as lines, newest `limit` of them.
 
     One printer for both sources. The rings and the bridge's history
@@ -916,7 +921,7 @@ def print_records(records: list[dict], freq_hz: int, limit: int) -> None:
     """
     counts = Counter(record["event"] for record in records)
     if counts:
-        print("  " + "  ".join(f"{name}={count}" for name, count in sorted(counts.items())))
+        print("  " + "  ".join(f"{name}={count}" for name, count in sorted(counts.items())), file=out)
     shown = records[-limit:]
     base = shown[0]["ts"] if shown else 0
     for record in shown:
@@ -933,7 +938,8 @@ def print_records(records: list[dict], freq_hz: int, limit: int) -> None:
         # nothing a reader can use, and the frequency is right here.
         print(
             f"  {_micros(record['ts'] - base, freq_hz):>10}us "
-            f"cpu{record['cpu']} {record['event']:<13} {detail}"
+            f"cpu{record['cpu']} {record['event']:<13} {detail}",
+            file=out,
         )
 
 

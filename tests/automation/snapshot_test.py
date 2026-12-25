@@ -106,16 +106,22 @@ class EvidenceTest(unittest.TestCase):
         evidence.keep_image(self.root / "absent.elf")
         self.assertEqual(list(evidence.root.iterdir()), [])
 
-    def test_a_failed_demo_bundle_carries_the_view_of_every_variant(self):
-        """The bundle is opened after the run is gone; it must still answer."""
-        snapshots = [self.image(self.root / "snap" / f"v{index}" / "novavisor.elf")
-                     for index in (1, 2)]
-        with mock.patch.object(report.config, "BUILD_ROOT", self.root / "build"):
-            report.collect_evidence(self.paths, "10_console_mux", {}, snapshots)
-        kept = {path.name for path in (self.root / "evidence").iterdir()}
-        for index in (1, 2):
-            self.assertIn(f"variant-{index}-novavisor.elf", kept)
-            self.assertIn(f"variant-{index}-novavisor.observe.json", kept)
+    def test_a_new_run_clears_only_the_names_it_makes(self):
+        """`--artifacts` may name a directory that holds more than evidence, a build's own among them."""
+        built = self.image(self.root / "novavisor.elf")
+        kept = [self.paths.verify_run("10_console_mux", 1), self.paths.repeat_run(3, 2)]
+        for run in kept:
+            for path in (run.tail, run.diagnostics, run.trace):
+                path.touch()
+            self.image(run.image)
+        self.paths.initialize()
+        self.assertEqual(sorted(self.root.iterdir()), sorted((built, observe.artifact_of(built))))
+
+    def test_attempts_of_one_variant_keep_one_image(self):
+        first, second, other = (self.paths.repeat_run(*run) for run in ((1, 1), (2, 1), (2, 2)))
+        self.assertEqual(first.image, second.image)
+        self.assertNotIn(other.image, (first.image, second.image))
+        self.assertEqual(len({first.trace, second.trace, other.trace}), 3)
 
     def test_a_kept_preset_carries_the_view_too(self):
         with mock.patch.object(report.config, "BUILD_ROOT", self.root / "build"):

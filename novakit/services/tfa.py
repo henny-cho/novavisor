@@ -15,7 +15,7 @@ from pathlib import Path
 
 from ..core import board, config, proc
 from ..image.payload import make_record
-from . import artifacts, cmake, expect, manifest, verify
+from . import artifacts, cmake, expect, manifest, report, verify
 
 REPOSITORY = "https://github.com/ARM-software/arm-trusted-firmware.git"
 
@@ -283,7 +283,7 @@ def verify_chain(
             # The chain boots a flash image, so the CPU comes from the
             # profile's own image rather than from the payload handed in.
             _chain_scenario(flash, artifacts.runtime_cpu(_profile_image("qemu-tfa"))),
-            verify.Sink(stream=log, diagnostics=diagnostics),
+            verify.Sink(stream=log, paths=report.RunPaths(diagnostics=diagnostics)),
             scope="nova firmware",
         )
 

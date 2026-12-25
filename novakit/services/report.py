@@ -19,12 +19,13 @@ from ..image import observe
 from .expect import FailureKind, RepeatAttempt, VerificationResult
 
 
-def diagnostics_path_for_tail(tail_path: Path) -> Path:
-    suffix = ".qemu-tail.log"
-    name = tail_path.name
-    if name.endswith(suffix):
-        name = name[:-len(suffix)]
-    return tail_path.with_name(f"{name}.diagnostics.json")
+@dataclass(frozen=True)
+class RunPaths:
+    """Where the evidence of one failed run goes; None is evidence nobody asked for."""
+    tail: Path | None = None
+    diagnostics: Path | None = None
+    trace: Path | None = None
+    image: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -44,16 +45,27 @@ class ArtifactPaths:
         self.root.mkdir(parents=True, exist_ok=True)
         # The bundle checksums whatever its directory holds, so a previous run's must not be there.
         shutil.rmtree(self.root / "evidence", ignore_errors=True)
-        for pattern in ("*.qemu-tail.log", "*.diagnostics.json"):
-            for stale in self.root.glob(pattern):
+        left = self._run("*variant-??", "*variant-??")
+        for pattern in (left.tail, left.diagnostics, left.trace, left.image, observe.artifact_of(left.image)):
+            for stale in self.root.glob(pattern.name):
                 if stale.is_file():
                     stale.unlink()
 
-    def verify_tail(self, name: str, variant: int) -> Path:
-        return self.root / f"{name}-variant-{variant:02d}.qemu-tail.log"
+    def verify_run(self, name: str, variant: int) -> RunPaths:
+        run = f"{name}-variant-{variant:02d}"
+        return self._run(run, run)
 
-    def repeat_tail(self, attempt: int, variant: int) -> Path:
-        return self.root / f"attempt-{attempt:02d}-variant-{variant:02d}.qemu-tail.log"
+    def repeat_run(self, attempt: int, variant: int) -> RunPaths:
+        """Every attempt boots its variant's one image, so that is kept once."""
+        return self._run(f"attempt-{attempt:02d}-variant-{variant:02d}", f"variant-{variant:02d}")
+
+    def _run(self, run: str, image: str) -> RunPaths:
+        return RunPaths(
+            tail=self.root / f"{run}.qemu-tail.log",
+            diagnostics=self.root / f"{run}.diagnostics.json",
+            trace=self.root / f"{run}.trace.txt",
+            image=self.root / f"{image}.elf",
+        )
 
 
 def write_diagnostics(
@@ -220,12 +232,9 @@ def collect_evidence(
     artifacts: ArtifactPaths,
     name: str,
     manifest: dict,
-    elf_snapshots: list[Path],
 ) -> None:
-    """Everything one demo's failure investigation needs, next to its tails."""
+    """What a failed demo was built from, next to what its runs left."""
     evidence = Evidence(artifacts)
-    for index, snapshot in enumerate(elf_snapshots, start=1):
-        evidence.keep_image(snapshot, f"variant-{index}-novavisor.elf")
     preset_dir = config.BUILD_ROOT / config.HV_PRESET
     evidence.keep(preset_dir / "active_config.yml")
     evidence.keep(preset_dir / "active_payloads.yml")

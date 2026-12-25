@@ -50,7 +50,7 @@ AllDemos = Annotated[
 ]
 Artifacts = Annotated[
     Path | None,
-    typer.Option(metavar="DIR", help="Write failure artifacts under this directory."),
+    typer.Option(metavar="DIR", help="Keep what a failed run leaves here: its console, diagnostics, trace and image."),
 ]
 Debug = Annotated[
     bool,

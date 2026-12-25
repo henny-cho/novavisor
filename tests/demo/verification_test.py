@@ -13,6 +13,7 @@ from unittest import mock
 
 from novakit.core import board, config
 from novakit.image import abi, elfsym, observe
+from novakit.machine import events
 from novakit.services import (
     artifacts,
     demo,
@@ -23,6 +24,7 @@ from novakit.services import (
     surfaces,
     verify,
 )
+from tests.machine.trace_test import RAM_BASE, REGION_SIZE, TRACE_PA, Region
 from tests.support import command_ring, run_dirs
 
 # The guard a run that is not about the panic path carries.
@@ -116,7 +118,7 @@ class ScenarioHarness(unittest.TestCase):
         )
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        tail_path = Path(directory.name) / f"{label}.qemu-tail.log"
+        paths = report.ArtifactPaths(Path(directory.name)).verify_run(label, 1)
         console = io.StringIO()
         patches = [
             mock.patch.object(spawn, "_require_pexpect", return_value=FakePexpect),
@@ -135,12 +137,12 @@ class ScenarioHarness(unittest.TestCase):
                 # Entered last, so it unwinds first and takes the escape
                 # before the redirects come off.
                 opened.enter_context(self.assertRaises(KeyboardInterrupt))
-            code = verify.run_scenario(prepared, verify.Sink(tail=tail_path), scope="nova demo")
+            code = verify.run_scenario(prepared, verify.Sink(paths=paths), scope="nova demo")
         return Ran(
             code,
             console.getvalue(),
-            tail_path,
-            json.loads(report.diagnostics_path_for_tail(tail_path).read_text()),
+            paths.tail,
+            json.loads(paths.diagnostics.read_text()),
         )
 
 
@@ -887,36 +889,137 @@ class RunSurfacesTest(unittest.TestCase):
         launch.assert_not_called()
 
 
-class SoakTest(unittest.TestCase):
-    """Every variant's image is built once and kept; their machines take turns."""
+class KeptMachineTest(unittest.TestCase):
+    """A failed run leaves the image it booted and the records its machine still held."""
 
-    def test_one_machines_memory_is_there_at_a_time(self):
-        shm = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(run_dirs.under(shm))
-        ran = []
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (self.root / "run").mkdir()
+        self.opened = surfaces.Surfaces(self.root / "run")
+        self.opened.image_path.write_text("booted")
+        self.paths = report.ArtifactPaths(self.root / "kept")
+        self.paths.initialize()
 
-        def scenario_for(_name, _manifest, variant, *, into, **_built):
-            into.write_text(variant["name"])
-            return replace(RunSurfacesTest.SCENARIO, label=variant["name"], elf=into)
+    def failed(self, ram: bytes | None) -> tuple[report.RunPaths, str]:
+        """A run whose machine left `ram` behind and then failed, and what the terminal was told."""
+        def observe(*_args, **_kwargs):
+            if ram is not None:
+                self.opened.shm_path.write_bytes(ram)
+            return spawn.Run(expect.VerificationResult(failure=expect.FailureKind.EOF), spawn.OutputCapture(None))
 
-        def observe(scenario, **_kwargs):
-            Path(scenario.command[-3].split("mem-path=")[1].split(",")[0]).touch()
-            ran.append((scenario.label, scenario.elf.read_text(), len(list(shm.glob("*/guest-ram")))))
-            return spawn.Run(expect.VerificationResult(), spawn.OutputCapture(None))
-
-        variants = {"enabled": True, "variants": [{"name": "one"}, {"name": "two"}]}
+        paths, said = self.paths.verify_run("d", 1), io.StringIO()
+        platform = {"NOVA_BOARD_PHYS_RAM_BASE": RAM_BASE, "NOVA_BOARD_TRACE_PA": TRACE_PA,
+                    "NOVA_BOARD_TRACE_SIZE": REGION_SIZE}
         with (
+            mock.patch.object(spawn, "observe", side_effect=observe),
+            mock.patch.object(verify.hardware, "platform", return_value=platform),
+            contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(said),
+        ):
+            code = verify.run_scenario(RunSurfacesTest.SCENARIO, verify.Sink(paths=paths), scope="t", opened=self.opened)
+        self.assertEqual(code, 1)
+        self.assertFalse(self.opened.shm_path.exists())
+        return paths, said.getvalue()
+
+    def rings(self) -> bytes:
+        """The RAM of a machine whose rings hold three traps."""
+        region = Region(rings=1, capacity=8)
+        self.addCleanup(region.cleanup)
+        for ts in range(3):
+            region.emit(0, ts=ts, code=events.BY_ID["trap"].code)
+        return bytes(region.buffer)
+
+    def test_its_records_are_kept_as_the_terminal_prints_them(self):
+        paths, said = self.failed(self.rings())
+        self.assertEqual(paths.image.read_text(), "booted")
+        kept = paths.trace.read_text().splitlines()
+        self.assertIn("records 3", kept[0])
+        self.assertEqual(sum("cpu0 trap" in line for line in kept), 3)
+        self.assertNotIn("evidence:", said)
+
+    def test_a_machine_without_rings_leaves_the_rest_and_no_empty_file(self):
+        paths, said = self.failed(bytes(TRACE_PA - RAM_BASE + REGION_SIZE))
+        self.assertTrue(paths.image.is_file() and paths.tail.is_file() and paths.diagnostics.is_file())
+        self.assertFalse(paths.trace.exists())
+        self.assertIn("[t] evidence:", said)
+
+    def test_evidence_that_cannot_be_kept_costs_neither_the_rest_nor_the_failure(self):
+        run = self.paths.verify_run("d", 1)
+        for lost in (run.tail, run.diagnostics, run.trace, run.image):
+            with self.subTest(lost=lost.name):
+                self.paths.initialize()
+                if lost is run.image:
+                    self.opened.image_path.unlink()
+                else:
+                    lost.mkdir()  # a name that cannot be written to
+                paths, said = self.failed(self.rings())
+                left = [path for path in (paths.tail, paths.diagnostics, paths.trace, paths.image) if path.is_file()]
+                self.assertEqual(len(left), 3, said)
+                self.assertIn("EOF before", said)
+                self.assertEqual(said.count("evidence:"), 1)
+                if lost.is_dir():
+                    lost.rmdir()
+
+
+class VariantsTest(unittest.TestCase):
+    """A demo of two variants, verified and soaked: each boots the image built for it, one machine at a time."""
+
+    def setUp(self):
+        self.shm = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.kept = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(run_dirs.under(self.shm))
+        self.ran: list[tuple] = []
+        self.fails = ""  # the variant that does
+        variants = {"enabled": True, "variants": [{"name": "one"}, {"name": "two"}]}
+        for patch in (
             mock.patch.object(demo.manifest, "load_manifest", return_value=(None, variants)),
             mock.patch.object(demo.artifacts, "build_demos"),
-            mock.patch.object(demo.artifacts, "scenario_for", side_effect=scenario_for),
+            mock.patch.object(demo.artifacts, "scenario_for", side_effect=self.scenario_for),
             mock.patch.object(demo.report, "append_github_summary"),
-            mock.patch.object(spawn, "observe", side_effect=observe),
+            mock.patch.object(spawn, "observe", side_effect=self.observe),
             contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
         ):
-            self.assertEqual(demo.soak("d", 2), 0)
+            self.enterContext(patch)
 
-        self.assertEqual(ran, [("one", "one", 1), ("two", "two", 1)] * 2)
-        self.assertEqual(list(shm.iterdir()), [])
+    @staticmethod
+    def scenario_for(_name, _manifest, variant, *, into, **_built):
+        into.write_text(variant["name"])
+        observe.artifact_of(into).write_text("{}")
+        return replace(RunSurfacesTest.SCENARIO, label=variant["name"], elf=into)
+
+    def observe(self, scenario, **_kwargs):
+        Path(scenario.command[-3].split("mem-path=")[1].split(",")[0]).touch()
+        self.ran.append((scenario.label, scenario.elf.read_text(), len(list(self.shm.glob("*/guest-ram")))))
+        failure = expect.FailureKind.EOF if scenario.label == self.fails else None
+        return spawn.Run(expect.VerificationResult(failure=failure), spawn.OutputCapture(None))
+
+    def left(self) -> dict[str, str]:
+        """The files beside the bundle, and what the images hold."""
+        return {path.name: path.read_text() if path.suffix == ".elf" else "" for path in self.kept.iterdir() if path.is_file()}
+
+    def test_a_soak_builds_each_once_and_one_machines_memory_is_there_at_a_time(self):
+        self.assertEqual(demo.soak("d", 2), 0)
+        self.assertEqual(self.ran, [("one", "one", 1), ("two", "two", 1)] * 2)
+        self.assertEqual(list(self.shm.iterdir()), [])
+
+    def test_a_soak_keeps_the_image_that_failed_once_and_each_attempts_own_files(self):
+        self.fails = "two"
+        self.assertEqual(demo.soak("d", 2, artifact_dir=self.kept), 1)
+        self.assertEqual(self.left(), {
+            "variant-02.elf": "two", "variant-02.observe.json": "",
+            **{f"attempt-{attempt}-variant-02.{kind}": "" for attempt in ("01", "02")
+               for kind in ("qemu-tail.log", "diagnostics.json")},
+        })
+        self.assertTrue((self.kept / "evidence" / "sha256sums.txt").is_file())
+
+    def test_a_verification_keeps_the_image_that_failed_and_stops_there(self):
+        self.fails = "one"
+        self.assertEqual(demo.verify_one("d", self.kept), 1)
+        self.assertEqual([label for label, *_ in self.ran], ["one"])
+        self.assertEqual(self.left(), {
+            "d-variant-01.elf": "one", "d-variant-01.observe.json": "",
+            "d-variant-01.qemu-tail.log": "", "d-variant-01.diagnostics.json": "",
+        })
 
 
 class StepAnchorTest(unittest.TestCase):

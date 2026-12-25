@@ -8,7 +8,6 @@ promises stays in manifest.py. This owns only the set and the loop.
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 
 from ..core import actions, config, proc
 from . import artifacts, cmake, manifest, report, surfaces, verify
@@ -16,12 +15,12 @@ from . import artifacts, cmake, manifest, report, surfaces, verify
 SCOPE = "nova demo"
 
 
-def sink(tail: Path | None = None) -> verify.Sink:
+def sink(paths: report.RunPaths | None) -> verify.Sink:
     # In Actions the uploaded log is the record, so streaming would double
     # every line in the job output; locally the live output is the point.
     return verify.Sink(
         stream=None if actions.in_actions() else sys.stdout,
-        tail=tail,
+        paths=paths or report.RunPaths(),
     )
 
 
@@ -36,10 +35,10 @@ def verify_one(name: str, paths: report.ArtifactPaths | None = None) -> int:
     # the shared guests list. demo/11_configurable uses this to verify
     # the same guest under two configs.
     for index, variant in enumerate(manifest.manifest_variants(demo_manifest), start=1):
-        tail = None if paths is None else paths.verify_tail(name, index)
+        kept = None if paths is None else paths.verify_run(name, index)
         with surfaces.open_surfaces(driven=True) as opened:
             scenario = artifacts.scenario_for(name, demo_manifest, variant, into=opened.image_path)
-            rc = verify.run_scenario(scenario, sink(tail), scope=SCOPE, opened=opened)
+            rc = verify.run_scenario(scenario, sink(kept), scope=SCOPE, opened=opened)
         if rc != 0:
             return rc
     return 0

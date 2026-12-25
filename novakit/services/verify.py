@@ -7,30 +7,24 @@ place.
 from __future__ import annotations
 
 import contextlib
+import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
-from pathlib import Path
 
+from ..image import observe
+from ..machine import hardware, trace
+from ..machine.regions import LayoutMismatch, NotYet
 from . import expect, report, spawn, steps, surfaces
+
+# Newest records a failed run's trace is kept to: a long stretch of any demo, in a file a reader can open.
+_KEPT_RECORDS = 20_000
 
 
 @dataclass(frozen=True)
 class Sink:
-    """Where a run's output and a failure's evidence go. Console only by default.
-
-    A tail path implies its diagnostics sibling; name `diagnostics` only when
-    the file has to sit somewhere else.
-    """
+    """Where a run's output and a failure's evidence go. Console only by default."""
     stream: object | None = None
-    tail: Path | None = None
-    diagnostics: Path | None = None
-
-    def diagnostics_path(self) -> Path | None:
-        if self.diagnostics is not None:
-            return self.diagnostics
-        if self.tail is None:
-            return None
-        return report.diagnostics_path_for_tail(self.tail)
+    paths: report.RunPaths = report.RunPaths()
 
 
 def announce(scope: str, scenario: expect.Scenario) -> Callable[[expect.StepResult], None]:
@@ -71,6 +65,16 @@ def _launchable(
         opened.reset()
 
 
+@contextlib.contextmanager
+def _evidence(scope: str) -> Iterator[None]:
+    """One piece of what a failure leaves. One that cannot be kept is said in a line, and costs neither the rest
+    nor the failure's own words."""
+    try:
+        yield
+    except (OSError, NotYet, LayoutMismatch) as error:
+        print(f"[{scope}] evidence: {error}", file=sys.stderr)
+
+
 def run_scenario(
     scenario: expect.Scenario, sink: Sink, *, scope: str, opened: surfaces.Surfaces | None = None
 ) -> int:
@@ -80,10 +84,20 @@ def run_scenario(
 
     def persist(capture, result: expect.VerificationResult) -> None:
         report.report_failure(result, scope=scope)
-        spawn.preserve_tail(capture, sink.tail, scope=scope)
-        diagnostics = sink.diagnostics_path()
-        if diagnostics is not None:
-            report.write_diagnostics(diagnostics, scenario.label, result)
+        kept = sink.paths
+        with _evidence(scope):
+            spawn.preserve_tail(capture, kept.tail, scope=scope)
+        if kept.diagnostics is not None:
+            with _evidence(scope):
+                report.write_diagnostics(kept.diagnostics, scenario.label, result)
+        if opened is None:
+            return
+        if kept.trace is not None:  # ahead of the image, which can be built again
+            with _evidence(scope):
+                trace.report(opened.shm_path, hardware.platform(), _KEPT_RECORDS, into=kept.trace)
+        if kept.image is not None:
+            with _evidence(scope):
+                observe.copy_image(opened.image_path, kept.image)
 
     with _launchable(scenario, opened) as (launched, handlers):
         try:
