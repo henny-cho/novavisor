@@ -107,7 +107,7 @@ describe("the clock they are on", () => {
     readings.setClock(1e6);
     readings.apply(said("due", 4_998_000, { ts: 4_000_000 }));
     readings.apply(said("plain", 1, { ts: 5_000_000 }));
-    assert.equal(read(readings.at("due")), "-2.0ms");
+    assert.equal(read(readings.at("due")), "2.0ms 전");
     assert.equal(readings.at("due").title, "4998000틱");
     assert.equal(read(readings.at("due", 4_997_000)), "+1.0ms");
   });

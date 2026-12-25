@@ -640,7 +640,7 @@ export function createTimeline({
 
   function showPlaying() {
     playButton.setAttribute("aria-pressed", String(playing !== null));
-    playButton.textContent = playing !== null ? "정지" : "재생";
+    playButton.textContent = playing !== null ? "멈춤" : "재생";
   }
 
   /* A reader moving the selection, by key or by button: neither the tail nor

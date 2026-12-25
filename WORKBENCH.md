@@ -176,10 +176,10 @@ all and **Devices** without the DMA device.
 
 | Drawer | What it shows |
 |---|---|
-| **Scheduler** | per-pCPU resident vCPU (the vGIC's record) and how long it has been resident, FP ownership/trap; per-slot power (`kOff/kOnPending/kOn`), run state, affinity; slice length |
+| **Scheduler** | per-pCPU resident vCPU (the vGIC's record) and how long it has been resident, FP ownership/trap; per-slot power (`Off/OnPending/On`), run state, affinity; slice length |
 | **Timer** | per-CPU programmed deadline and the soft timer it fires next, named as the image names its holder (`nova::vcpu::g_slice[0]`, `nova::g_heartbeat[1]`, …); per-VM CNTVOFF |
 | **Context** | one vCPU slot at a time (picked from the run's own): the trap frame `x0–x30, sp, elr, spsr, esr, far` from the last EL2 entry, why it was taken as one line (`EC` and its name, `IL`, `ISS`, `FAR`, `ELR`), and the saved EL1 register bank |
-| **IVC** | both shared-memory rings at PA `0x6000_0000`: write/read indices and a 16-cell occupancy strip |
+| **IVC** | both shared-memory rings at PA `0x6000_0000`: write/read indices and a 16-cell occupancy strip, or `링 아님` where the guests keep something else there |
 | **PSCI·SMP** | per-VM lifecycle (claim phase, stop, on, epoch, pending core mask, restart budget, who asked for the last one) and per-core online/mailbox state |
 | **Devices** | vUART FIFO head/count/IMSC, the VM host input goes to, the DMA device (owner, state, generation, deadline), watchdog update sequences and the heartbeat deadline each VM owes |
 | **Sysreg** | H-layer ground truth captured by the pause button (see below) |
@@ -197,16 +197,18 @@ Reading values:
   lose exactness past 2^53).
 - An empty `std::optional` or a saturated 64-bit sentinel (`kNoDeadline`, …) renders as `—`.
 - Booleans render as `●` / `·`.
-- A counter value reads as the time it names: an instant as `±Δ` from the
-  reference — the newest reading held, or a mark picked on the strip — and a
-  length as a duration. The raw ticks stay in the tooltip. The board counts a
-  waiting vCPU's wait the same way (`대기 3.2s`).
+- A counter value reads as the time it names: an instant by how long ago it was
+  or how long until it comes (`4.0ms 전`, `441us 뒤`), a length as a duration.
+  The present is the newest reading held. With a mark picked on the strip an
+  instant is its distance from that mark instead, by sign (`+441us`). The raw
+  ticks stay in the tooltip. The board always places an instant against the
+  present.
 - A reading that shadows registers living in hardware carries, in its heading
   or in each row of a generic table, how long ago this slot's copy became true
   on the machine's own clock.
 - Each drawer's freshness line shows the source layer (`src S` / `src H`) and
-  where its newest reading sits against that reference (`최신 ±Δ`, or `선택
-  ±Δ` with a mark picked), falling back to the session timestamp of its newest
+  how old its newest reading is against that present (or `선택 ±Δ`, against a
+  picked mark), falling back to the session timestamp of its newest
   frame while the counter's rate is still unknown.
 
 ### Pause: H-layer inspection
@@ -580,7 +582,7 @@ Every frame is one envelope; a WebSocket message is a **batch** (JSON array)
 flushed every 50 ms:
 
 ```json
-{"v": 9, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
+{"v": 10, "seq": 412, "topic": "sched.cpu", "kind": "snapshot",
  "ts": 3417000000, "src": "S", "data": {"values": [...]}}
 ```
 
@@ -663,7 +665,7 @@ Want("ctx.trap",  "nova::vcpu::g_vcpus", ("ctx",))
 "sched.cpu": Policy(rate_hz=20, stamps=("since",))
 "ctx.trap":  Policy(rate_hz=2, hex=True, as_of="ctx.synced")
 Obs("ivc.page", pa=_BOARD["NOVA_BOARD_IVC_SHM_PA"],
-    layout="ivc_ring_page", hex=True)
+    layout="ivc_ring_page", shape=derive.ivc_rings)
 ```
 
 - `topic` — the wire topic the decoded value feeds, and, in its prefix, the
@@ -688,6 +690,8 @@ Obs("ivc.page", pa=_BOARD["NOVA_BOARD_IVC_SHM_PA"],
   and which a count of ticks. No ELF can say it — the DWARF reader folds a
   typedef into its underlying type — so it is declared here beside `hex`, and
   it is what lets a panel show a time instead of a number.
+- An enumerator travels as the image names it, without the `k` the source marks
+  a constant with; nothing after `elfsym.py` takes it off again.
 - What indexes an array is not declared: its type says it
   (`DomainArray<VmId, …>`), and `elfsym.py` reads it from there.
 - `pa` + `layout` — for state in **guest memory** (no DWARF): a fixed physical

@@ -279,7 +279,7 @@ describe("console input", () => {
 describe("console focus", () => {
   const TOPOLOGY = {
     guests: [{ slot: 0, name: "vm0", uart: "vuart" }, { slot: 1, name: "vm1", uart: "vuart" }, { slot: 2, name: "vm2", uart: "none" }],
-    taxonomy: { lifecycle_phase: { 0: "kIdle" } },
+    taxonomy: { lifecycle_phase: { 0: "Idle" } },
   };
   const ON = { phase: 0, on: true };
   const OFF = { phase: 0, on: false };

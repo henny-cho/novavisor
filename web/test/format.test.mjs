@@ -10,8 +10,11 @@ import {
   blend,
   budgetWords,
   describeStep,
+  bytes,
   enumName,
   elapsed,
+  placed,
+  signed,
   micros,
   sealedFields,
   wear,
@@ -105,9 +108,23 @@ describe("elapsed", () => {
   });
 });
 
+describe("placed and signed", () => {
+  it("say an instant is gone or to come, and against a picked one only how far", () => {
+    assert.deepEqual([-1400, 0, 812].map(placed), ["1.4ms 전", "0us 전", "812us 뒤"]);
+    assert.deepEqual([-1400, 812].map(signed), ["-1.4ms", "+812us"]);
+  });
+});
+
+describe("bytes", () => {
+  it("takes the largest unit that loses nothing, from a number or the bridge's hex", () => {
+    assert.deepEqual([0, 512, 0x800000, "0x800000", 0x1ff000, 3 * 2 ** 29].map(bytes),
+      ["0 B", "512 B", "8 MiB", "8 MiB", "2044 KiB", "1536 MiB"]);
+  });
+});
+
 describe("enumName", () => {
-  it("reads a firmware identifier without its k", () => {
-    assert.equal(enumName({ esr_ec: { 22: "kHvcAa64" } }, "esr_ec", 22), "HvcAa64");
+  it("reads a value as the image names it", () => {
+    assert.equal(enumName({ esr_ec: { 22: "HvcAa64" } }, "esr_ec", 22), "HvcAa64");
   });
 
   it("names nothing for a class the build did not describe", () => {
@@ -126,7 +143,7 @@ const STOPS = [
   { code: 20, id: "vm.lifecycle" },
   { code: 23, id: "vcpu.wait" },
 ];
-const TAXONOMY = { esr_ec: { 22: "kHvcAa64" } };
+const TAXONOMY = { esr_ec: { 22: "HvcAa64" } };
 const TIMERS = { "0x1": "nova::vm_power::g_quiesce_timer[0]" };
 const SEALED = {
   run_id: 2,

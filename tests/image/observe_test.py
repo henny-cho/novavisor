@@ -21,7 +21,7 @@ from tests.support import image as shared_image
 ELF = shared_image.ELF
 
 _U64 = elfsym.TypeInfo("uint", 8, name="unsigned long")
-_STATE = elfsym.TypeInfo("enum", 4, name="State", enumerators=((0, "kOff"), (2, "kOn")))
+_STATE = elfsym.TypeInfo("enum", 4, name="State", enumerators=((0, "Off"), (2, "On")))
 _SLOT = elfsym.TypeInfo(
     "struct",
     16,
@@ -56,7 +56,7 @@ def _view() -> observe.View:
         elfsym.SymbolTable({"_ZN4nova4vcpu7g_schedE": (0x4008_1000, 8)}),
         {"nova::(anonymous)::g_vttbr": elfsym.ResolvedSymbol("g_vttbr", 0x4008_2000, 8, _U64)},
         {"nova::vcpu::g_sched": 0x4008_1000},
-        {observe.EC_ENUM: {0x16: "kHvcAa64", 0x24: "kDataAbortLower"}},
+        {observe.EC_ENUM: {0x16: "HvcAa64", 0x24: "DataAbortLower"}},
         timers={0x4008_4000: "nova::vcpu::g_slice[0]", 0x4008_4040: "nova::vcpu::g_slice[1]"},
     )
 
@@ -223,9 +223,9 @@ class AgainstTheImageTest(unittest.TestCase):
         # Two the board leans on: the guest gate and the MMIO trap path.
         labels = view.enums[observe.EC_ENUM]
         self.assertGreater(len(labels), 10)
-        self.assertEqual(labels[0x16], "kHvcAa64")
-        self.assertEqual(labels[0x24], "kDataAbortLower")
+        self.assertEqual(labels[0x16], "HvcAa64")
+        self.assertEqual(labels[0x24], "DataAbortLower")
         # The lifecycle claim's phases, which the PSCI·SMP drawer names.
         self.assertEqual(
-            view.enums[observe.PHASE_ENUM], {0: "kIdle", 1: "kReserved", 2: "kQuiescing", 3: "kBooting", 4: "kIsolated"}
+            view.enums[observe.PHASE_ENUM], {0: "Idle", 1: "Reserved", 2: "Quiescing", 3: "Booting", 4: "Isolated"}
         )

@@ -3,7 +3,7 @@
    changed it, console volume and the last line that guest printed. No
    state is inferred here. */
 
-import { clear, el, elapsed, vmAccent, vmState } from "./format.mjs";
+import { clear, el, placed, vmAccent, vmState } from "./format.mjs";
 
 const ACTIVE_MS = 700;
 const IDLE_TEXT = "출력 없음";
@@ -57,7 +57,7 @@ export function createCards({ root, world, readings }) {
     if (!deadline || now === null) return "";
     const us = readings.micros(deadline - now);
     if (us === null) return "";
-    return us < 0 ? "워치독 마감 지남" : `워치독 ${elapsed(us)} 뒤`;
+    return us > 0 ? `워치독 ${placed(us)}` : "워치독 마감 지남";
   }
 
   function drawStates() {

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { createBoard } from "../workbench/js/board.mjs";
-import { element, findAll, installDom } from "./dom.mjs";
+import { element, findAll, installDom, walk } from "./dom.mjs";
 import { fed } from "./fed.mjs";
 
 const BOARD = {
@@ -105,24 +105,34 @@ describe("board readings", () => {
       const { bands } = shown({ "vgic.resident": [0, 1], "smp.online": [true, true], "sched.run": run });
       return findAll(bands, "route-state").map((node) => node.textContent);
     };
-    assert.deepEqual(states([{ state: "kBlocked", blocked_at: 1000 }, { state: "kRunning" }]), ["대기", "RUN"]);
+    assert.deepEqual(states([{ state: "Blocked", blocked_at: 1000 }, { state: "Running" }]), ["Blocked", "Running"]);
+  });
+
+  it("says when a core's timer fires as a time, with the ticks behind it", () => {
+    const kit = harness({ "timer.programmed": { rate: 10, stamps: [""] } });
+    kit.clock(1e6);
+    kit.says({ kind: "snapshot", topic: "timer.programmed", ts: 1, src: "S", data: { ts: 5000, values: [5441, null] } });
+    kit.board.settle();
+    const cores = walk(kit.bands).filter((node) => node.textContent.startsWith("online · CNTHP"));
+    assert.deepEqual(cores.map((node) => node.textContent), ["online · CNTHP 441us 뒤", "online · CNTHP —"]);
+    assert.deepEqual(cores.map((node) => node.title), ["5441틱", ""]);
   });
 
   it("lets a wait grow while nothing about it is said", () => {
-    const kit = shown({ "vgic.resident": [0, null], "sched.run": [{ state: "kBlocked", blocked_at: 1000 }, { state: "kReady", blocked_at: 9 }] });
+    const kit = shown({ "vgic.resident": [0, null], "sched.run": [{ state: "Blocked", blocked_at: 1000 }, { state: "Ready", blocked_at: 9 }] });
     const at = (ts) => {
       kit.says({ kind: "snapshot", topic: "timer.queue", ts: 2, src: "S", data: { ts, values: [] } });
       kit.settles();
-      return [findAll(kit.bands, "route-state")[0].textContent, /Blocked ([^@]+)@/u.exec(kit.bands.textContent)?.[1]];
+      return kit.bands.textContent.match(/Blocked [\d.]+m?s/gu); /* on the core it keeps, and on its own row */
     };
-    assert.deepEqual(at(5400), ["대기 4.4ms", "4.4ms"]);
-    assert.deepEqual(at(3_201_000), ["대기 3.2s", "3.2s"]);
+    assert.deepEqual(at(5400), ["Blocked 4.4ms", "Blocked 4.4ms"]);
+    assert.deepEqual(at(3_201_000), ["Blocked 3.2s", "Blocked 3.2s"]);
     assert.doesNotMatch(kit.bands.textContent, /Ready \d/u);
 
     /* The instants are floors: one that has only just stopped can lie ahead of them. */
-    kit.says({ kind: "snapshot", topic: "sched.run", ts: 3, src: "S", data: { ts: 3_201_500, values: [{ state: "kBlocked", blocked_at: 3_201_600 }] } });
+    kit.says({ kind: "snapshot", topic: "sched.run", ts: 3, src: "S", data: { ts: 3_201_500, values: [{ state: "Blocked", blocked_at: 3_201_600 }] } });
     kit.settles();
-    assert.equal(findAll(kit.bands, "route-state")[0].textContent, "대기 0us");
+    assert.equal(findAll(kit.bands, "route-state")[0].textContent, "Blocked 0us");
   });
 
   it("names the core a vCPU is pinned to, core 0 like any other, and none for a slot without one", () => {

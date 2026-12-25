@@ -52,7 +52,7 @@ describe("readout", () => {
   });
 
   it("says what the picked record holds once the bridge has decoded it", () => {
-    shapes({ taxonomy: { esr_ec: { 36: "kDataAbortLowerEl" } } });
+    shapes({ taxonomy: { esr_ec: { 36: "DataAbortLowerEl" } } });
     const records = [
       { event: "trap", cpu: 1, ts: 10, ec: 1 },
       { event: "late", cpu: 0, ts: 10, ticks: 5, timer: "g_slice[1]" },

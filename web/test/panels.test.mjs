@@ -185,7 +185,7 @@ describe("drawers from the manifest", () => {
        that is not a second row. It still reaches the drawer, which is
        what the age and the placement are computed from. */
     assert.deepEqual(titles(host, "psec-h"), ["novel.thing"]);
-    assert.match(find(host, "pfresh").textContent, /최신 \+0us/);
+    assert.match(find(host, "pfresh").textContent, / 0us 전/);
   });
 
   it("says of each row how old it is where the topic shadows something else", () => {
@@ -353,6 +353,26 @@ describe("drawers from the manifest", () => {
     assert.deepEqual(rowsOf(findAll(host, "ptable")[0]).map((row) => row[7]), ["watchdog", "—"]);
   });
 
+  it("draws a ring's slots as held from the one read next, round the end", () => {
+    const { panels, host, says, world } = harness(["ivc"]);
+    world(TOPO({ "ivc.page": {} }));
+    const ring = { widx: "0x9", ridx: "0x6", used: 3, tail: 2, slots: ["0x0", "0x0", "0x0", "0x0"] };
+    says(snapshot("ivc.page", { ring0: ring, ring1: { ...ring, used: 0 } }));
+    panels.settle();
+    const held = findAll(host, "pcell").map((cell) => cell.classes.has("on"));
+    assert.deepEqual(held, [true, false, true, true, false, false, false, false]);
+    assert.equal(titles(host, "psec-h")[0], "ring0 — 3/4 · widx 0x9 ridx 0x6");
+  });
+
+  it("holds nothing where the indices are no ring's, and still says them", () => {
+    const { panels, host, says, world } = harness(["ivc"]);
+    world(TOPO({ "ivc.page": {} }));
+    says(snapshot("ivc.page", { ring0: { widx: "0x2b1", ridx: "0x0", used: null, tail: 0, slots: ["0x0", "0x0"] } }));
+    panels.settle();
+    assert.equal(titles(host, "psec-h")[0], "ring0 — 링 아님 · widx 0x2b1 ridx 0x0");
+    assert.equal(findAll(host, "pcell").filter((cell) => cell.classes.has("on")).length, 0);
+  });
+
   it("flattens a list per core into one table", () => {
     const { panels, tabs, host, says, world } = harness();
     world(TOPO({ "novel.lr": {} }));
@@ -452,7 +472,7 @@ describe("a counter value as the time it names", () => {
     panels.settle();
 
     const cell = findAll(host, "ptable")[0].children[1].children[1];
-    assert.equal(cell.textContent, "+14.2ms");
+    assert.equal(cell.textContent, "14.2ms 뒤");
     assert.equal(cell.title, "5014200틱");
   });
 
@@ -490,7 +510,7 @@ describe("a counter value as the time it names", () => {
     /* "" is the value itself: one core's programmed deadline is a
        stamp, and the slice is the length it lasts. */
     const timers = findAll(host, "ptable").find((table) => table.children[0].textContent.includes("programmed"));
-    assert.equal(timers.children[1].children[1].textContent, "-2.0ms");
+    assert.equal(timers.children[1].children[1].textContent, "2.0ms 전");
     const slice = findAll(host, "pnote").find((line) => line.textContent.startsWith("slice"));
     assert.equal(slice.textContent, "slice: 10.0ms");
     assert.equal(slice.title, "10000틱");
@@ -507,14 +527,14 @@ describe("a counter value as the time it names", () => {
     /* No renderer claims this topic, and the generic table it falls to
        still says what its numbers mean — the point of declaring them at
        the manifest rather than at each table. */
-    assert.deepEqual(rowsOf(findAll(host, "ptable").at(-1)), [["0", "+1.0ms"]]);
+    assert.deepEqual(rowsOf(findAll(host, "ptable").at(-1)), [["0", "1.0ms 뒤"]]);
   });
 
   it("names the class of the trap the picked slot took", () => {
     const { panels, host, says, world } = harness(["ctx"]);
     world({
       observations: { "ctx.trap": {}, "ctx.syndrome": { rate: 10 } },
-      taxonomy: { esr_ec: { 22: "kHvcAa64" } },
+      taxonomy: { esr_ec: { 22: "HvcAa64" } },
     });
     says(snapshot("ctx.trap", [null, null]));
     says(
@@ -600,7 +620,7 @@ describe("readings on the machine's clock", () => {
     says(stamped("sched.cpu", 5_000_000));
     panels.settle();
     // The only reading held is the newest, so it sits on the reference.
-    assert.match(header(host), /최신 \+0us/);
+    assert.match(header(host), / 0us 전/);
   });
 
   it("places it against the mark a reader selected", () => {
@@ -619,7 +639,7 @@ describe("readings on the machine's clock", () => {
     clock(1e6);
     says(SCHED); // a provider with no publisher behind it
     panels.settle();
-    assert.doesNotMatch(header(host), /최신|선택/);
+    assert.doesNotMatch(header(host), / [전뒤]$|선택/u);
   });
 
   it("says nothing about a clock it has not been told", () => {
@@ -628,6 +648,6 @@ describe("readings on the machine's clock", () => {
     panels.settle();
     // A difference between two counter values is not a duration until
     // the rate arrives with the trace summary.
-    assert.doesNotMatch(header(host), /최신|선택/);
+    assert.doesNotMatch(header(host), / [전뒤]$|선택/u);
   });
 })

@@ -16,8 +16,7 @@ from .taxonomy import Layer
 
 DEFAULT_BOARD = BOARD  # the board a run boots is the one drawn first
 
-# Region kinds. The UI styles and captions by these, so a new kind needs
-# a UI edit; a new *region* of a known kind does not.
+# Region kinds, by which the UI styles a region and finds its place. What a region is called is its name.
 KIND_EL2 = "el2"
 KIND_GUEST = "guest"
 KIND_SHARED = "shared"
@@ -30,6 +29,8 @@ KIND_PRISTINE = "pristine"
 KIND_HOLE = "hole"
 KIND_TRAP = "trap"
 KIND_ASSIGNED = "assigned"
+
+_TRAPS = "미매핑 → 트랩"  # how a guest reaches a frame that is emulated for it
 
 
 def platform(board: str = DEFAULT_BOARD) -> dict[str, int]:
@@ -58,16 +59,16 @@ def _region(base: int, size: int, kind: str, name: str) -> dict:
 
 
 def _with_holes(base: int, size: int, placed: list[dict]) -> list[dict]:
-    """Sort the placed regions and fill every gap, and the tail, with an "unused" hole region."""
+    """Sort the placed regions and fill every gap, and the tail, with a hole region."""
     regions: list[dict] = []
     cursor = base
     for region in sorted(placed, key=lambda item: item["base"]):
         if region["base"] > cursor:
-            regions.append(_region(cursor, region["base"] - cursor, KIND_HOLE, "unused"))
+            regions.append(_region(cursor, region["base"] - cursor, KIND_HOLE, "미사용"))
         regions.append(region)
         cursor = max(cursor, region["base"] + region["size"])
     if cursor < base + size:
-        regions.append(_region(cursor, base + size - cursor, KIND_HOLE, "unused"))
+        regions.append(_region(cursor, base + size - cursor, KIND_HOLE, "미사용"))
     return regions
 
 
@@ -75,17 +76,17 @@ def _physical_regions(values: dict) -> list[dict]:
     """The PA map: what the hypervisor placed in the board's RAM."""
     placed = [
         _region(values["NOVA_BOARD_RAM_BASE"], values["NOVA_BOARD_RAM_SIZE"],
-                KIND_EL2, "EL2 image"),
+                KIND_EL2, "EL2 이미지"),
         _region(values["NOVA_BOARD_GUEST_PA_BASE"], values["NOVA_BOARD_GUEST_PA_SIZE"],
-                KIND_GUEST, "guest windows"),
+                KIND_GUEST, "게스트 창"),
         _region(values["NOVA_BOARD_IVC_SHM_PA"], values["NOVA_IVC_SHM_SIZE"],
-                KIND_SHARED, "IVC page"),
+                KIND_SHARED, "IVC 공유 페이지"),
         # Every reservation is drawn: a map showing the trace ring as unused would
         # misstate what is at those addresses.
         _region(values["NOVA_BOARD_TRACE_PA"], values["NOVA_BOARD_TRACE_SIZE"],
                 KIND_TRACE, "트레이스 링"),
         _region(values["NOVA_BOARD_PRISTINE_PA"], values["NOVA_BOARD_PRISTINE_SIZE"],
-                KIND_PRISTINE, "pristine copies"),
+                KIND_PRISTINE, "초기 사본"),
     ]
     return _with_holes(
         values["NOVA_BOARD_PHYS_RAM_BASE"], values["NOVA_BOARD_PHYS_RAM_SIZE"], placed
@@ -102,18 +103,18 @@ def _intermediate_regions(values: dict) -> list[dict]:
     return sorted(
         [
             _region(values["NOVA_GICD_IPA_BASE"], values["NOVA_GICD_FRAME_SIZE"],
-                    KIND_TRAP, "GICD"),
+                    KIND_TRAP, f"GICD · {_TRAPS}"),
             _region(values["NOVA_GICR_IPA_BASE"],
                     values["NOVA_GICR_FRAME_SIZE"] * values["NOVA_BOARD_SMP_CPUS"],
-                    KIND_TRAP, "GICR"),
+                    KIND_TRAP, f"GICR · {_TRAPS}"),
             _region(values["NOVA_VUART_IPA_BASE"], values["NOVA_VUART_IPA_SIZE"],
-                    KIND_TRAP, "vUART"),
+                    KIND_TRAP, f"vUART · {_TRAPS}"),
             _region(values["NOVA_EDU_BAR0_IPA"], values["NOVA_EDU_BAR0_SIZE"],
-                    KIND_ASSIGNED, "EDU BAR0"),
+                    KIND_ASSIGNED, "EDU BAR0 · 직접 할당"),
             _region(values["NOVA_GUEST_IPA_BASE"], values["NOVA_GUEST_IPA_SIZE"],
-                    KIND_GUEST, "guest window"),
+                    KIND_GUEST, "게스트 창"),
             _region(values["NOVA_IVC_SHM_IPA"], values["NOVA_IVC_SHM_SIZE"],
-                    KIND_SHARED, "IVC page"),
+                    KIND_SHARED, "IVC 공유 페이지"),
         ],
         key=lambda region: region["base"],
     )

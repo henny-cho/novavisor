@@ -20,7 +20,7 @@ const TOPOLOGY = {
   observations: { "smp.claim": {}, "vm.generation": {}, "smp.budget": {}, "dev.heartbeat": { stamps: [""] } },
   guests: GUESTS,
   limits: { restarts: 3 },
-  taxonomy: { lifecycle_phase: { 0: "kIdle", 1: "kReserved", 2: "kQuiescing", 3: "kBooting", 4: "kIsolated" } },
+  taxonomy: { lifecycle_phase: { 0: "Idle", 1: "Reserved", 2: "Quiescing", 3: "Booting", 4: "Isolated" } },
 };
 
 function harness({ slots = 4 } = {}) {

@@ -124,7 +124,7 @@ POLICY: dict[str, Policy] = {
 
 # IVC panel — the shared page is guest memory, not an EL2 global.
 PAGES: tuple[Obs, ...] = (
-    Obs("ivc.page", pa=_BOARD["NOVA_BOARD_IVC_SHM_PA"], layout="ivc_ring_page", hex=True),
+    Obs("ivc.page", pa=_BOARD["NOVA_BOARD_IVC_SHM_PA"], layout="ivc_ring_page", shape=derive.ivc_rings),
 )
 
 

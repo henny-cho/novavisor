@@ -2,7 +2,7 @@
    tables the run built. Rows arrive decoded and folded by the bridge, so
    nothing here knows a descriptor's encoding. */
 
-import { clear, el, elapsed, streamWords } from "./format.mjs";
+import { bytes, clear, el, elapsed, streamWords } from "./format.mjs";
 
 /* S-layer topics this view reads, held to the manifest by a test that
    reads this table and by the asking below. The stream table is polled
@@ -16,7 +16,7 @@ const onPath = (row, steps) =>
       step.level === row.level && step.index >= row.index && step.index < row.index + row.count,
   );
 
-const range = (row) => `${row.base} +${row.size}`;
+const range = (row) => `${row.base} +${bytes(row.size)}`;
 
 /* Write and execute, the two that differ across this machine's maps and
    the two W^X is about. Read is left out: Stage 2 can withhold it and
@@ -142,7 +142,7 @@ export function createMemory({ pick, form, input, note, body, world, readings, r
       if (!spans.length) continue;
       const line = el("div", className);
       line.append(el("span", "mside-h", caption));
-      for (const [base, size] of spans) line.append(el("span", "mspan", `${base} +${size}`));
+      for (const [base, size] of spans) line.append(el("span", "mspan", `${base} +${bytes(size)}`));
       into.append(line);
     }
   }

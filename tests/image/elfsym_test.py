@@ -33,7 +33,7 @@ STATE = TypeInfo(
     "enum",
     1,
     name="State",
-    enumerators=((0, "kOff"), (1, "kReady"), (2, "kRunning"), (3, "kBlocked")),
+    enumerators=((0, "Off"), (1, "Ready"), (2, "Running"), (3, "Blocked")),
 )
 SLOT = TypeInfo(
     "struct",
@@ -54,7 +54,7 @@ class DecodeTest(unittest.TestCase):
         self.assertIs(elfsym.decode(BOOL, b"\x01"), True)
 
     def test_enum_labels_and_torn_reads(self):
-        self.assertEqual(elfsym.decode(STATE, b"\x02"), "kRunning")
+        self.assertEqual(elfsym.decode(STATE, b"\x02"), "Running")
         with self.assertRaises(elfsym.TornRead):
             elfsym.decode(STATE, b"\x77")
 

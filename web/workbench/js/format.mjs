@@ -53,16 +53,22 @@ export function elapsed(us) {
   return size >= 1000 ? `${(size / 1000).toFixed(1)}ms` : `${size}us`;
 }
 
-/* A duration with the direction it points, for a value placed against
-   a reference instant: what a reader wants of a deadline is which side
-   of now it falls on. */
+/* An instant against the present: gone by, or still to come. */
+export const placed = (us) => `${elapsed(us)} ${us > 0 ? "뒤" : "전"}`;
+
+/* An instant against one a reader picked, which is no present: its distance, by sign. */
 export const signed = (us) => `${us >= 0 ? "+" : "-"}${elapsed(us)}`;
 
-/* Firmware identifiers with the k trimmed: kHvcAa64 reads as HvcAa64.
-   Trimming a prefix is a rule; a table of prettier names would be a
-   second vocabulary to keep in step with the first. */
-export function enumName(taxonomy, family, value) {
-  return String(taxonomy?.[family]?.[value] || "").replace(/^k/, "");
+/* What the image calls a value of one of its enums, "" where it does not name it. */
+export const enumName = (taxonomy, family, value) => taxonomy?.[family]?.[value] ?? "";
+
+/* A size in the largest unit that holds it whole, so what is read is what is there. */
+export function bytes(value) {
+  const units = ["B", "KiB", "MiB", "GiB"];
+  let size = Number(value);
+  let at = 0;
+  for (; size && size % 1024 === 0 && at < units.length - 1; at += 1) size /= 1024;
+  return `${size} ${units[at]}`;
 }
 
 /* A VM's power state as its claim word says it: on or off while no lifecycle owns it, else how far that one is. */
@@ -196,6 +202,9 @@ export function clear(node) {
    and derived from it nowhere else. */
 const VM_SLOTS = 4;
 export const vmAccent = (slot) => `v${slot % VM_SLOTS}`;
+
+/* How full a shared ring is, or that its indices are no ring's. */
+export const ringFill = ({ used, slots }) => (used === null ? "링 아님" : `${used}/${slots.length}`);
 
 /* Dress a node in one guest's accent, or in none: what it shows can move from guest to guest. */
 export function wear(node, slot) {

@@ -264,6 +264,26 @@ def guest_table(value: object, info: elfsym.TypeInfo) -> object:
     ]
 
 
+def ivc_rings(value: object, info: elfsym.TypeInfo) -> object:
+    """Each ring's indices as they run, how many slots lie between them, and the slot read next.
+
+    The indices are guest memory and wrap at 32 bits. Further apart than the ring has slots, they are no ring's: the
+    guests keep something else in the page, or broke it. Nothing is said to be held then.
+    """
+    del info
+    rings = {}
+    for name, ring in value.items():
+        apart = (ring["widx"] - ring["ridx"]) & 0xFFFF_FFFF
+        rings[name] = {
+            "widx": f"{ring['widx']:#x}",
+            "ridx": f"{ring['ridx']:#x}",
+            "used": apart if apart <= len(ring["slots"]) else None,
+            "tail": ring["ridx"] % len(ring["slots"]),
+            "slots": [f"{word:#x}" for word in ring["slots"]],
+        }
+    return rings
+
+
 def timer_heads(value: object, info: elfsym.TypeInfo) -> object:
     """Each core's queue as the timer it will fire next, by address, or None when nothing is armed.
 

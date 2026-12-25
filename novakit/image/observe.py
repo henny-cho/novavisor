@@ -231,9 +231,9 @@ def _prove(want: Want, entry: elfsym.ResolvedSymbol) -> None:
 # The written form
 # ---------------------------------------------------------------------------
 
-# What the reader below speaks. Bumped when the document's shape changes;
-# an older reader refuses rather than interpreting a shape it predates.
-FORMAT = 5
+# What the reader below speaks. Bumped when the document's shape or its words
+# change; a reader refuses one it does not speak rather than misreading it.
+FORMAT = 6
 
 
 class Stale(Exception):

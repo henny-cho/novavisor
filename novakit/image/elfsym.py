@@ -6,6 +6,7 @@ enum values, matched to variables by address. Decoding an out-of-range enum rais
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -274,14 +275,7 @@ class ElfIndex:
                     name = _name_of(child)
                     if not name:
                         continue  # an unnamed enum has no name to ask for
-                    enums.setdefault(
-                        f"{scope}{name}",
-                        tuple(
-                            (member.attributes["DW_AT_const_value"].value, _name_of(member))
-                            for member in child.iter_children()
-                            if member.tag == "DW_TAG_enumerator"
-                        ),
-                    )
+                    enums.setdefault(f"{scope}{name}", _enumerators_of(child))
                 elif tag in ("DW_TAG_namespace", "DW_TAG_structure_type", "DW_TAG_class_type"):
                     name = _name_of(child)
                     if name and tag != "DW_TAG_namespace" and "DW_AT_declaration" not in child.attributes:
@@ -329,12 +323,7 @@ class ElfIndex:
             return TypeInfo(kind, size, name=_name_of(die))
         if tag == "DW_TAG_enumeration_type":
             size = die.attributes["DW_AT_byte_size"].value
-            enumerators = tuple(
-                (child.attributes["DW_AT_const_value"].value, _name_of(child))
-                for child in die.iter_children()
-                if child.tag == "DW_TAG_enumerator"
-            )
-            return TypeInfo("enum", size, name=_name_of(die), enumerators=enumerators)
+            return TypeInfo("enum", size, name=_name_of(die), enumerators=_enumerators_of(die))
         if tag == "DW_TAG_array_type":
             element = self._resolve_type(die.get_DIE_from_attribute("DW_AT_type"))
             count = 0
@@ -456,6 +445,15 @@ def _qualified_name(die) -> str:
 def _name_of(die) -> str:
     attribute = die.attributes.get("DW_AT_name")
     return attribute.value.decode() if attribute is not None else ""
+
+
+def _enumerators_of(die) -> tuple[tuple[int, str], ...]:
+    """An enum's values and names, without the `k` the source marks a constant with: it says nothing of the value."""
+    return tuple(
+        (child.attributes["DW_AT_const_value"].value, re.sub(r"^k(?=[A-Z])", "", _name_of(child)))
+        for child in die.iter_children()
+        if child.tag == "DW_TAG_enumerator"
+    )
 
 
 def _member_offset(die) -> int:

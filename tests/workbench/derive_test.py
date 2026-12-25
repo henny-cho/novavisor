@@ -45,6 +45,30 @@ class NoneIfUnsetTest(unittest.TestCase):
             self.assertNotIn(topic, wearing)
 
 
+class IvcRingsTest(unittest.TestCase):
+    """How full a ring is, counted once for every place that says it."""
+
+    def ring(self, widx: int, ridx: int) -> dict:
+        page = {"ring0": {"widx": widx, "ridx": ridx, "slots": [0, 0xAB, 0, 0]}}
+        return derive.ivc_rings(page, elfsym.TypeInfo("struct", 0))["ring0"]
+
+    def test_the_indices_keep_running_and_what_lies_between_them_is_what_is_held(self):
+        self.assertEqual(self.ring(6, 6)["used"], 0)
+        self.assertEqual(self.ring(7, 3)["used"], 4)
+        self.assertEqual(
+            self.ring(7, 5), {"widx": "0x7", "ridx": "0x5", "used": 2, "tail": 1, "slots": ["0x0", "0xab", "0x0", "0x0"]}
+        )
+
+    def test_a_write_index_that_wrapped_is_still_ahead(self):
+        self.assertEqual(self.ring(1, 0xFFFF_FFFF)["used"], 2)
+
+    def test_a_pair_no_ring_can_hold_holds_nothing_and_keeps_its_indices(self):
+        """A guest writes them: a mailbox in the same page, say, whose round count sits where a write index would."""
+        self.assertEqual(self.ring(5, 1)["used"], 4, "a full ring is still one")
+        self.assertIsNone(self.ring(6, 1)["used"])
+        self.assertEqual(self.ring(689, 0)["widx"], "0x2b1")
+
+
 class TimerHeadsTest(unittest.TestCase):
     """Each core's queue as the timer it fires next."""
 
@@ -302,7 +326,7 @@ class GuestTableTest(unittest.TestCase):
     def test_where_a_guest_is_placed_reads_in_hex(self):
         entry = {
             "vmid": 2, "ipa_base": 0x5000_0000, "load_pa": 0x5080_0000, "ipa_size": 0x800_0000, "vcpus": 1,
-            "cpu": [1, 0], "uart": "kVuart", "auto_start": True, "entry_pc": 0x5000_0000,
+            "cpu": [1, 0], "uart": "Vuart", "auto_start": True, "entry_pc": 0x5000_0000,
         }
         (guest,) = derive.guest_table([entry], None)
         self.assertEqual((guest["ipa"], guest["pa"], guest["size"]), ("0x50000000", "0x50800000", "0x8000000"))

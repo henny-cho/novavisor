@@ -180,45 +180,21 @@ class BoardAnchorTest(unittest.TestCase):
         # The bridge names endpoints; the board has to have them. An id
         # nothing registered resolves to no box and the path is dropped
         # without a word — the exact silence the table exists to break.
-        from novakit.services.workbench import paths
+        from novakit.services.workbench import hardware, paths
 
         source = (UI / "js" / "board.mjs").read_text()
         registered = set(re.findall(r'anchor\("([\w:]+)"', source))
         # Bands take their id from the layer's own title.
         registered |= {f"band:{title.lower()}" for title in re.findall(r'layer\("(\w+)"', source)}
         registered |= set(re.findall(r'chip\(band, "(\w+)"', source))
-        # Strip segments are `<strip label>:<region kind>`, and the kinds
-        # are exactly the ones the caption table knows — read from that
-        # table alone, so a caption for something else cannot stand in
-        # for a segment the board never actually anchors.
-        labels = [label.lower() for label in re.findall(r'strip\(column, "(\w+)"', source)]
-        table = re.search(r"const KIND_TEXT = \{(.*?)\n\};", source, re.S)
-        self.assertIsNotNone(table, "segment caption table not found")
-        kinds = re.findall(r"^  (\w+):", table.group(1), re.M)
+        # Strip segments are `<strip label>:<region kind>`, of the regions the board map holds.
+        regions = hardware.board_map()["regions"]
+        self.assertEqual([label.lower() for label in re.findall(r'strip\(column, "(\w+)"', source)], list(regions))
         self.assertRegex(source, r"anchor\(`\$\{label\.toLowerCase\(\)\}:\$\{region\.kind\}`")
-        registered |= {f"{label}:{kind}" for label in labels for kind in kinds}
+        registered |= {f"{space}:{region['kind']}" for space, held in regions.items() for region in held}
         for name in (*paths.BANDS, *paths.CHIPS, *paths.SEGMENTS):
             with self.subTest(anchor=name):
                 self.assertIn(name, registered)
-
-    def test_every_region_kind_the_bridge_publishes_has_a_caption(self):
-        """Same shape as the edge captions below: one vocabulary, two
-        consumers. A kind added to the bridge and not here draws its
-        internal id on the address strip, which is the UI leaking a wire
-        format at the exact place a reader goes to read an address."""
-        from novakit.services.workbench import hardware
-
-        source = (UI / "js" / "board.mjs").read_text()
-        table = re.search(r"const KIND_TEXT = \{(.*?)\n\};", source, re.S)
-        self.assertIsNotNone(table, "region caption table not found")
-        captioned = set(re.findall(r"^  (\w+):", table.group(1), re.M))
-        published = {
-            value
-            for name, value in vars(hardware).items()
-            if name.startswith("KIND_") and isinstance(value, str)
-        }
-        self.assertTrue(published)
-        self.assertEqual(published - captioned, set())
 
     def test_the_physical_map_draws_the_trace_reservation(self):
         """The trace reservation is drawn: sized by the stall it has to

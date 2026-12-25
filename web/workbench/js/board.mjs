@@ -3,7 +3,7 @@
    `topo.board`, and what is not observed says so rather than being guessed. */
 
 import { read } from "./cursor.mjs";
-import { clear, el, elapsed, enumName, stamp, streamWords, vmAccent, wear } from "./format.mjs";
+import { bytes, clear, el, elapsed, enumName, ringFill, stamp, streamWords, vmAccent, wear } from "./format.mjs";
 
 const NS = "http://www.w3.org/2000/svg";
 
@@ -19,33 +19,7 @@ const LR_GLYPH = {
    not restart a CSS animation, and each class names its own keyframes. */
 const PULSE = ["lit-a", "lit-b", "hit-a", "hit-b"];
 
-/* Address-map segment captions, keyed by the kind the bridge assigns.
-   The map states structure; the words for it belong to the UI. */
-const KIND_TEXT = {
-  el2: "EL2 이미지",
-  guest: "게스트 창",
-  shared: "공유 페이지",
-  trace: "트레이스 링",
-  pristine: "pristine 사본",
-  hole: "미사용",
-  trap: "미매핑 → 트랩",
-  assigned: "직접 할당",
-};
-
 const hex = (value) => `0x${Number(value).toString(16).toUpperCase().padStart(8, "0")}`;
-
-function bytes(value) {
-  const size = Number(value);
-  if (!Number.isFinite(size)) return "?";
-  const units = ["B", "KiB", "MiB", "GiB"];
-  let at = 0;
-  let scaled = size;
-  while (scaled >= 1024 && at < units.length - 1) {
-    scaled /= 1024;
-    at += 1;
-  }
-  return `${Number.isInteger(scaled) ? scaled : scaled.toFixed(1)} ${units[at]}`;
-}
 
 /* The bridge decodes the firmware's all-bits-set "none" to null, so
    there is one thing to test for and no width to know. */
@@ -85,7 +59,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     const badge = evidence(said?.rate ? `S ${said.rate}Hz` : "S");
     if (said?.asserted) {
       badge.classList.add("held");
-      badge.title = "a demo checks this reading";
+      badge.title = "데모가 이 값을 검사합니다";
     }
     return badge;
   };
@@ -817,7 +791,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
         const base = Number(guest.pa);
         const size = Number(guest.size) || 0;
         if (base > cursor) {
-          out.push({ base: cursor, size: base - cursor, kind: "hole", name: "" });
+          out.push({ base: cursor, size: base - cursor, kind: "hole", name: "게스트 창 여유" });
         }
         out.push({ base, size, kind: "guest", name: `vm${guest.slot} ${guest.name}`.trim(), slot: guest.slot });
         cursor = base + size;
@@ -848,10 +822,9 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
       if (region.slot !== undefined) {
         seg.classList.add("vm", vmAccent(region.slot));
       }
-      const caption = region.name || KIND_TEXT[region.kind] || region.kind;
       seg.append(el("span", "sa", hex(region.base)));
-      const name = el("span", "sn", caption);
-      name.title = `${caption} · ${hex(region.base)} +${bytes(region.size)}`;
+      const name = el("span", "sn", region.name);
+      name.title = `${region.name} · ${hex(region.base)} +${bytes(region.size)}`;
       seg.append(name, el("span", "ss", region.sizeText || bytes(region.size)));
       bar.append(seg);
     }
@@ -870,9 +843,6 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     band.append(column);
     anchor("mem", column);
     strip(column, "PA", physicalSegments());
-    /* The IPA regions already name themselves; what the reader cannot
-       see is how each is mapped, so only that is appended. */
-    const mapping = { trap: KIND_TEXT.trap, assigned: KIND_TEXT.assigned };
     /* The map states the ABI's minimum guest window. What each guest
        actually got is per run, so the sizes come from the run. */
     const windows = [...new Set(world.guests().map((guest) => Number(guest.size)).filter(Boolean))]
@@ -880,7 +850,6 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
       .map((size) => bytes(size));
     const ipa = world.board().regions.ipa.map((region) => ({
       ...region,
-      name: mapping[region.kind] ? `${region.name} · ${mapping[region.kind]}` : region.name,
       sizeText: region.kind === "guest" && windows.length ? windows.join(" / ") : undefined,
     }));
     strip(column, "IPA", ipa);
@@ -954,11 +923,12 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     }
   }
 
-  /* How long a waiting vCPU has waited. */
-  function waited(vcpu) {
-    if (vcpu?.state !== "kBlocked" || !vcpu.blocked_at) return "";
+  /* The scheduler's word for what a vCPU does, and how long a waiting one has waited. */
+  function runState(vcpu) {
+    const state = vcpu?.state ?? "—";
+    if (state !== "Blocked" || !vcpu.blocked_at) return state;
     const us = readings.since(vcpu.blocked_at);
-    return us === null ? "" : ` ${elapsed(us)}`;
+    return us === null ? state : `${state} ${elapsed(us)}`;
   }
 
   function renderRoutes(cpus = [], resident = [], online = [], run = []) {
@@ -970,8 +940,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
       put(entry.who, current === null ? "—" : world.slotName(current));
       /* A core holding no vCPU waits in its idle loop; nothing else empties it. A vCPU keeps its core while it
          waits, so holding one is not running it. */
-      const held = run[current]?.state === "kBlocked" ? `대기${waited(run[current])}` : "RUN";
-      put(entry.state, current !== null ? held : online[index] === false ? "offline" : "idle — 대기 중");
+      put(entry.state, current !== null ? runState(run[current]) : online[index] === false ? "offline" : "idle — 대기 중");
       const fp = cpu && present(cpu.fp) ? `FP s${cpu.fp}` : "FP —";
       put(entry.detail, `${fp}${cpu?.fp_trap ? " · trap" : ""}`);
     });
@@ -995,8 +964,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     for (const entry of live.guests || []) {
       for (const vcpu of entry.vcpus) {
         const cpu = where.get(vcpu.slot);
-        const state = run[vcpu.slot]?.state ?? "—";
-        put(vcpu.state, `${String(state).replace(/^k/, "")}${waited(run[vcpu.slot])}`);
+        put(vcpu.state, runState(run[vcpu.slot]));
         const home = affinity[vcpu.slot]; /* the core it is pinned to; core 0 is one */
         put(vcpu.affinity, cpu !== undefined ? `@pCPU${cpu}` : present(home) ? `core ${home}` : "");
         vcpu.row.classList.toggle("off", cpu === undefined);
@@ -1151,15 +1119,13 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
       put(live.chips.ivc, "IVC 관측 없음");
       return;
     }
-    const rings = Object.entries(page).map(([name, ring]) => {
-      const width = ring.slots?.length || 0;
-      const used = (parseInt(ring.widx, 16) - parseInt(ring.ridx, 16)) >>> 0;
-      return `${name} ${Math.min(used, width)}/${width}`;
-    });
-    put(live.chips.ivc, rings.join(" · "));
+    put(
+      live.chips.ivc,
+      Object.entries(page).map(([name, ring]) => `${name} ${ringFill(ring)}`).join(" · "),
+    );
   }
 
-  function renderCores(cpus = [], programmed = [], online = []) {
+  function renderCores(cpus = [], online = []) {
     (live.cores || []).forEach((entry, index) => {
       const cpu = cpus[index] || {};
       const resident = [...where.entries()].find(([, at]) => at === index);
@@ -1169,13 +1135,9 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
         entry.rest,
         ` · FP ${present(cpu.fp) ? `s${cpu.fp}` : "—"}`,
       );
-      const deadline = programmed[index];
-      put(
-        entry.row,
-        `${online[index] === false ? "offline" : "online"} · CNTHP ${
-          present(deadline) ? hex(deadline) : "—"
-        }`,
-      );
+      const deadline = readings.at("timer.programmed").get(index);
+      put(entry.row, `${online[index] === false ? "offline" : "online"} · CNTHP ${read(deadline)}`);
+      entry.row.title = deadline.title;
     });
   }
 
@@ -1189,7 +1151,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
       }
       put(
         device.body,
-        `owner vm${state.owner} · ${String(state.state).replace(/^k/, "")} · gen ${state.generation}`,
+        `owner vm${state.owner} · ${state.state} · gen ${state.generation}`,
       );
     }
   }
@@ -1208,7 +1170,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     timer: { render: renderTimer, topics: ["timer.queue"] },
     vuart: { render: renderVuart, topics: ["dev.uart"] },
     ivc: { render: renderIvc, topics: ["ivc.page"] },
-    cores: { render: renderCores, topics: ["sched.cpu", "timer.programmed", "smp.online", RESIDENCY] },
+    cores: { render: renderCores, topics: ["sched.cpu", "smp.online", "timer.programmed", RESIDENCY] },
     lrs: { render: renderLrs, topics: ["vgic.lr", "vgic.capacity", "vgic.resident"] },
     vgic: { render: renderVgic, topics: ["vgic.token", "vgic.capacity", "vgic.dist", "vgic.lr"] },
     streams: { render: renderStreams, topics: ["smmu.stream"] },

@@ -440,9 +440,9 @@ describe("workbench page", () => {
     const says = (topic, ts, values) => bridge.says(topic, { ts, values }, { kind: "snapshot", src: "S" });
     bridge.says("trace", { span: { n: 1, from: 1, to: 9, freq_hz: 1e6 } });
     says("sched.cpu", 5000, [{ current: 0, since: 1000 }]);
-    assert.match(ref("panels").textContent, /-4\.0ms/u);
+    assert.match(ref("panels").textContent, /4\.0ms 전/u);
     says("smp.online", 9000, [true]);
-    assert.match(ref("panels").textContent, /-8\.0ms/u);
+    assert.match(ref("panels").textContent, /8\.0ms 전/u);
   });
 
   /* A view draws as it is told, so one told before the values were let go would show the last run's. */

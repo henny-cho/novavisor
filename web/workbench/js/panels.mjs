@@ -3,7 +3,7 @@
    and drawers toggle independently; only visible ones a change feeds render. */
 
 import { Cell, plain, read } from "./cursor.mjs";
-import { clear, el, elapsed, enumName, signed, stamp } from "./format.mjs";
+import { clear, el, enumName, placed, ringFill, signed, stamp } from "./format.mjs";
 import { loadJson, save } from "./primitives/stored.mjs";
 import { BareCell, generic, note, section, table } from "./primitives/table.mjs";
 
@@ -186,11 +186,8 @@ export function createPanels({ tabs, host, world, readings }) {
           const ring = page.get(name);
           const slots = ring.get("slots");
           const width = slots.rows().length;
-          const widx = ring.get("widx").shown;
-          const ridx = ring.get("ridx").shown;
-          const used = (parseInt(widx, 16) - parseInt(ridx, 16)) >>> 0;
-          const tail = parseInt(ridx, 16) % width;
-          body.append(section(`${name} — ${used}/${width} 사용 · widx ${widx} ridx ${ridx}`));
+          const { used, tail, widx, ridx } = ring.shown;
+          body.append(section(`${name} — ${ringFill(ring.shown)} · widx ${widx} ridx ${ridx}`));
           /* Not a table: the point of the strip is occupancy at a
              glance, so a cell carries its own class rather than the
              shared `moved` one. Provenance still travels — a slot that
@@ -198,7 +195,7 @@ export function createPanels({ tabs, host, world, readings }) {
           const strip = el("div", "pcells");
           slots.rows().forEach((slot, index) => {
             const cell = el("div", "pcell");
-            if ((index - tail + width) % width < Math.min(used, width)) cell.classList.add("on");
+            if ((index - tail + width) % width < used) cell.classList.add("on");
             if (slot.moved) cell.classList.add("moved");
             cell.title = `slot ${index}: ${slot.shown}`;
             strip.append(cell);
@@ -419,7 +416,7 @@ export function createPanels({ tabs, host, world, readings }) {
     const taken = Array.isArray(stamps) ? Number(stamps[slot]?.synced_at ?? 0) : 0;
     if (!taken) return "관측된 적 없음";
     const us = readings.since(taken);
-    return us === null ? null : `${elapsed(us)} 전`;
+    return us === null ? null : placed(-us);
   }
 
   /* How far a drawer's newest reading sits from the reference. Null when
@@ -436,7 +433,7 @@ export function createPanels({ tabs, host, world, readings }) {
     if (mine === null || against === null) return null;
     const us = readings.micros(mine - against);
     if (us === null) return null;
-    return `${reference === null ? "최신" : "선택"} ${signed(us)}`;
+    return reference === null ? placed(us) : `선택 ${signed(us)}`;
   }
 
   function render(id) {

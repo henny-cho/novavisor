@@ -3,7 +3,7 @@
    drawing it changed; a view only reads. */
 
 import { Cursor } from "./cursor.mjs";
-import { elapsed, micros as lengthOf, signed } from "./format.mjs";
+import { elapsed, micros as lengthOf, placed, signed } from "./format.mjs";
 
 export function createReadings(world) {
   const values = new Map(); /* topic -> the value as decoded */
@@ -30,6 +30,7 @@ export function createReadings(world) {
     const { stamps = [], durations = [] } = world.observationOf(topic) ?? {};
     if (!stamps.length && !durations.length) return null;
     const from = stamps.length ? (against ?? now()) : null;
+    const instantly = against === null ? placed : signed;
     return (key, shown) => {
       const instant = stamps.includes(key);
       if (typeof shown !== "number" || !(instant || durations.includes(key))) return null;
@@ -38,7 +39,7 @@ export function createReadings(world) {
       if (instant && (!shown || from === null)) return null;
       const us = micros(instant ? shown - from : shown);
       if (us === null) return null;
-      return { text: instant ? signed(us) : elapsed(us), title: `${shown}틱` };
+      return { text: (instant ? instantly : elapsed)(us), title: `${shown}틱` };
     };
   }
 
