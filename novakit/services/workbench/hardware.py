@@ -80,7 +80,7 @@ def _physical_regions(values: dict) -> list[dict]:
         _region(values["NOVA_BOARD_GUEST_PA_BASE"], values["NOVA_BOARD_GUEST_PA_SIZE"],
                 KIND_GUEST, "게스트 창"),
         _region(values["NOVA_BOARD_IVC_SHM_PA"], values["NOVA_IVC_SHM_SIZE"],
-                KIND_SHARED, "IVC 공유 페이지"),
+                KIND_SHARED, "IVC 페이지"),
         # Every reservation is drawn: a map showing the trace ring as unused would
         # misstate what is at those addresses.
         _region(values["NOVA_BOARD_TRACE_PA"], values["NOVA_BOARD_TRACE_SIZE"],
@@ -114,7 +114,7 @@ def _intermediate_regions(values: dict) -> list[dict]:
             _region(values["NOVA_GUEST_IPA_BASE"], values["NOVA_GUEST_IPA_SIZE"],
                     KIND_GUEST, "게스트 창"),
             _region(values["NOVA_IVC_SHM_IPA"], values["NOVA_IVC_SHM_SIZE"],
-                    KIND_SHARED, "IVC 공유 페이지"),
+                    KIND_SHARED, "IVC 페이지"),
         ],
         key=lambda region: region["base"],
     )

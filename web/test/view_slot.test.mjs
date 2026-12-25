@@ -35,7 +35,7 @@ describe("the slot", () => {
 
   function harness({ need = 500 } = {}) {
     const column = element("div");
-    const parts = Object.fromEntries(["slot", "header", "strip", "split", "title"].map((name) => [name, element("div")]));
+    const parts = Object.fromEntries(["slot", "header", "strip", "split", "title", "tablist"].map((name) => [name, element("div")]));
     column.append(parts.slot);
     const tall = (node, height) => Object.assign(node.rect, { height });
     tall(column, 1200);
@@ -59,6 +59,14 @@ describe("the slot", () => {
     fire(kit.tabs[1], "click");
     assert.deepEqual([kit.inSight(), kit.height()], [["memory"], "650px"]);
     assert.deepEqual(kit.opened, ["board", "memory"]);
+  });
+
+  it("shows the view an arrow reaches, and leaves Tab one tab to land on", () => {
+    const kit = harness();
+    const stops = () => kit.tabs.map((tab) => tab.tabIndex);
+    assert.deepEqual(stops(), [0, -1]);
+    fire(kit.tablist, "keydown", { key: "ArrowRight", target: kit.tabs[0], preventDefault() {} });
+    assert.deepEqual([kit.inSight(), stops(), kit.tabs[1].focused], [["memory"], [-1, 0], true]);
   });
 
   it("shows nothing folded, and the view that was there or was asked for when it opens", () => {

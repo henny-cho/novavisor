@@ -16,9 +16,7 @@ const FALLBACK_BUCKETS = 4096;
    has accumulated" — which would start at nothing and grow without
    bound. */
 const LIVE_SECONDS = 5;
-/* Lane geometry. A lane thinner than this is a smudge; thicker than
-   that and four lanes fill the strip. */
-const LANE_MIN = 9;
+/* A lane thicker than this and four of them fill the strip. */
 const LANE_MAX = 20;
 const GUTTER = 96; /* lane captions */
 const MARK_W = 2;
@@ -33,6 +31,9 @@ export function createTimeline({
   strip, canvas, foldButton, followButton, playButton, prevButton, nextButton, world, readings, request, onSelect,
 }) {
   const context = canvas.getContext("2d");
+  /* A caption is the page's smallest text, and a lane no thinner than its caption. */
+  const captionPx = Number.parseFloat(getComputedStyle(canvas).getPropertyValue("--fs-meta"));
+  const laneMin = captionPx + 1;
   let byCode = new Map(); /* record code -> catalogue entry */
   let byId = new Map(); /* event id -> catalogue entry */
   let order = []; /* catalogue order, for stable lane placement */
@@ -109,7 +110,7 @@ export function createTimeline({
   function layLanes() {
     lanes.length = 0;
     for (const id of order) if (seen.has(id)) lanes.push(id);
-    canvas.style.minHeight = `${lanes.length * LANE_MIN}px`;
+    canvas.style.minHeight = `${lanes.length * laneMin}px`;
     laneOf = [];
     for (const entry of byCode.values()) {
       const lane = lanes.indexOf(entry.id);
@@ -224,7 +225,7 @@ export function createTimeline({
       height,
       gutter,
       plot: Math.max(1, width - gutter),
-      lane: Math.min(LANE_MAX * scale, Math.max(LANE_MIN * scale, height / rows)),
+      lane: Math.min(LANE_MAX * scale, Math.max(laneMin * scale, height / rows)),
       scale,
     };
   }
@@ -357,7 +358,7 @@ export function createTimeline({
     const window_ = bounds();
     if (!window_ || !lanes.length) return;
 
-    context.font = `${9.5 * ratio}px ${colours.font}`;
+    context.font = `${captionPx * ratio}px ${colours.font}`;
     context.textBaseline = "middle";
     for (let lane = 0; lane < lanes.length; lane += 1) {
       const middle = lane * laneHeight + laneHeight / 2;

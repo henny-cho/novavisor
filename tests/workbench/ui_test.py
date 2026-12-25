@@ -302,7 +302,7 @@ class PulseRestartTest(unittest.TestCase):
                 self.assertIn(f".edge.{klass}", block.group(1))
 
 
-TYPE_SCALE = ("--fs-title", "--fs-body", "--fs-meta", "--fs-label")
+TYPE_SCALE = ("--fs-title", "--fs-body", "--fs-meta")
 # `font-size: X` and the size slot of the `font:` shorthand.
 FONT_SIZE = re.compile(r"font-size:\s*([^;}]+)|font:\s*(?:[\w\s]*?\s)?((?:var\(--fs-[\w-]+\)|[\d.]+px))")
 # A wordmark is not text on the page; it is allowed its own size.
@@ -310,11 +310,10 @@ SCALE_EXEMPT = (".brand .nv",)
 
 
 class TypeScaleTest(unittest.TestCase):
-    """Four sizes, no fifth.
+    """Three sizes, no fourth, each a whole pixel from the next.
 
-    A dense screen reads as noise long before any single value is too
-    small, and the drift is invisible in review — the numbers differ by
-    half a pixel. Naming the four roles makes a fifth size fail here.
+    Drift is invisible in review: the numbers would differ by half a pixel, which no
+    reader tells apart either. Naming the three roles makes a fourth size fail here.
     """
 
     def test_the_scale_is_declared_once(self):
@@ -324,7 +323,9 @@ class TypeScaleTest(unittest.TestCase):
             with self.subTest(token=name):
                 self.assertIn(name, declared)
         values = [declared[name].strip() for name in TYPE_SCALE]
-        self.assertEqual(len(set(values)), len(values), f"duplicate steps: {values}")
+        self.assertTrue(all(re.fullmatch(r"\d+px", value) for value in values), values)
+        sizes = [int(value.removesuffix("px")) for value in values]
+        self.assertEqual(sizes, sorted(set(sizes), reverse=True), f"not three steps down: {values}")
 
     def test_every_rule_picks_a_step(self):
         css = (UI / "css" / "workbench.css").read_text()

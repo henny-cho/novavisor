@@ -12,13 +12,11 @@
   --lay:var(--ink2);    /* no layer's work in particular */
   --vmc:var(--act);     /* no guest in particular: a pick is just a pick */
 
-  /* Four sizes, no fifth. A dense screen with eight of them reads as
-     noise long before any single value is too small, so every element
-     below picks the role it plays rather than a number. */
-  --fs-title:12.5px;    /* name of a thing: demo, VM, block          */
-  --fs-body:11.5px;     /* live value, prose, console text           */
-  --fs-meta:10.5px;     /* address, qualifier, count                 */
-  --fs-label:9.5px;     /* caption, stamp, uppercase section header  */
+  /* Three sizes, a whole pixel apart, no fourth. Every element below picks
+     the role it plays rather than a number. */
+  --fs-title:13px;      /* name of a thing: demo, VM, block                  */
+  --fs-body:12px;       /* live value, prose, console text                   */
+  --fs-meta:11px;       /* address, count, caption, stamp, section header    */
 }
 
 *{box-sizing:border-box}
@@ -57,7 +55,7 @@ b{font-weight:700}
 .brand .nv{font-weight:750;letter-spacing:.14em;font-size:13.5px}
 .brand .nv i{color:var(--el2);font-style:normal}
 .brand .sub{
-  font-size:var(--fs-label);color:var(--ink3);letter-spacing:.12em;text-transform:uppercase;font-weight:650
+  font-size:var(--fs-meta);color:var(--ink3);letter-spacing:.12em;text-transform:uppercase;font-weight:650
 }
 
 .launch{display:flex;align-items:center;gap:7px;min-width:0}
@@ -70,7 +68,7 @@ b{font-weight:700}
 .stepper .pick.sm{width:8ch}
 .stepper .btn[aria-pressed="true"]{border-color:var(--act);color:var(--act);background:var(--act-dim)}
 .launch .lb{
-  font-size:var(--fs-label);letter-spacing:.09em;text-transform:uppercase;color:var(--ink3);font-weight:650
+  font-size:var(--fs-meta);letter-spacing:.09em;text-transform:uppercase;color:var(--ink3);font-weight:650
 }
 /* A label that is also the control: the box and its word stay one target. */
 .launch .chk{display:inline-flex;align-items:center;gap:4px;cursor:pointer}
@@ -100,7 +98,7 @@ b{font-weight:700}
   font-size:var(--fs-meta);color:var(--ink2);white-space:nowrap;background:var(--raised)
 }
 .badge .dot{width:7px;height:7px;border-radius:50%;background:var(--ink3);flex:none}
-.badge.sm{font-size:var(--fs-label);padding:2px 8px}
+.badge.sm{font-size:var(--fs-meta);padding:2px 8px}
 .badge[data-tone="live"]{--tone:var(--good)}
 .badge[data-tone="held"]{--tone:var(--act)} /* still, and waiting for the reader */
 .badge[data-tone="busy"]{--tone:var(--warn)}
@@ -128,7 +126,7 @@ b{font-weight:700}
 .pane-h{
   display:flex;align-items:center;gap:8px;flex:none;
   padding:7px var(--wb-pad) 6px;border-bottom:1px solid var(--line);
-  font-size:var(--fs-label);letter-spacing:.09em;text-transform:uppercase;
+  font-size:var(--fs-meta);letter-spacing:.09em;text-transform:uppercase;
   color:var(--ink3);font-weight:650;background:var(--panel);
   /* The controls beside it wrap; the pane name must not, or a short name
      breaks to one letter per line and no longer reads as a name. */
@@ -136,7 +134,7 @@ b{font-weight:700}
 }
 .pane-h .spacer{margin-left:auto}
 .mini{
-  font-size:var(--fs-label);letter-spacing:.04em;color:var(--ink3);
+  font-size:var(--fs-meta);letter-spacing:.04em;color:var(--ink3);
   border:1px solid var(--line2);border-radius:5px;padding:1px 6px
 }
 .mini:hover{border-color:var(--act);color:var(--act)}
@@ -173,7 +171,7 @@ b{font-weight:700}
 }
 .view-title{display:flex;flex-direction:column;gap:1px;min-width:80px}
 .view-title span{
-  font-size:var(--fs-label);letter-spacing:.12em;text-transform:uppercase;
+  font-size:var(--fs-meta);letter-spacing:.12em;text-transform:uppercase;
   color:var(--ink3);font-weight:700
 }
 .view-title strong{font-size:var(--fs-title);line-height:1.1}
@@ -188,11 +186,11 @@ b{font-weight:700}
 .legend{display:flex;flex:1 0 auto;justify-content:flex-end;align-items:center;gap:5px}
 .view-h .mini{margin-left:auto} /* at the right end on a line of its own too */
 .legend-label{
-  margin-right:3px;font-size:var(--fs-label);letter-spacing:.1em;color:var(--ink3);font-weight:700
+  margin-right:3px;font-size:var(--fs-meta);letter-spacing:.1em;color:var(--ink3);font-weight:700
 }
 .lg{
   display:inline-flex;align-items:center;gap:4px;padding:2px 6px;border:1px solid var(--line);
-  border-radius:5px;font-size:var(--fs-label);color:var(--ink3)
+  border-radius:5px;font-size:var(--fs-meta);color:var(--ink3)
 }
 .lg b{color:var(--ink2);font-family:var(--mono)}
 .lg i{width:12px;height:0;border-top:2px solid var(--ink2);display:inline-block}
@@ -219,27 +217,27 @@ b{font-weight:700}
   padding:2px var(--wb-pad);white-space:nowrap
 }
 .tl-title{
-  font-size:var(--fs-label);letter-spacing:.12em;text-transform:uppercase;
+  font-size:var(--fs-meta);letter-spacing:.12em;text-transform:uppercase;
   color:var(--ink3);font-weight:700
 }
 /* The strip's height is its lanes', so the two lines of words give way here
    rather than wrap; the tip of the first holds the whole of it. */
 .tl-note{
   min-width:0;overflow:hidden;text-overflow:ellipsis;
-  font-family:var(--mono);font-size:var(--fs-label);color:var(--ink3)
+  font-family:var(--mono);font-size:var(--fs-meta);color:var(--ink3)
 }
 /* The run has already gone longer without draining than the rings can
    cover. Not a warning about the future — a thing that happened. */
 .tl-note.over{color:var(--warn)}
 .tab .tmoved{
-  font-family:var(--mono);font-size:var(--fs-label);color:var(--act)
+  font-family:var(--mono);font-size:var(--fs-meta);color:var(--act)
 }
 .tab .tmoved:not(:empty){margin-left:5px}
 .tab.moved{border-color:var(--act)}
 
 .tl-sel{
   flex:1 1 auto;min-width:0;margin-left:8px;overflow:hidden;text-overflow:ellipsis;
-  font-family:var(--mono);font-size:var(--fs-label);color:var(--ink2);text-align:right
+  font-family:var(--mono);font-size:var(--fs-meta);color:var(--ink2);text-align:right
 }
 .tl[data-follow="on"] #tl-follow{border-color:var(--act);color:var(--act)}
 /* Sized by its box and painted at device resolution: the element is the
@@ -265,23 +263,20 @@ b{font-weight:700}
     radial-gradient(900px 420px at 50% -70px,var(--glow),transparent 65%),var(--bg);
   background-size:24px 24px,24px 24px,auto,auto
 }
-/* The gutter is wide enough for the longest layer caption: a clipped
-   "HYPERVISOR" is worse than the 28 px it costs the bands. */
 .bands{
-  display:grid;grid-template-columns:68px minmax(0,1fr);column-gap:8px;row-gap:5px;
-  /* The width the narrowest thing on the board needs — an eight-segment
-     address strip printing a full address. Below it the board scrolls
-     sideways rather than clipping hex digits. */
+  display:grid;grid-template-columns:max-content minmax(0,1fr);column-gap:8px;row-gap:5px;
+  /* Below this EL2's six chips have no room for their words, and the board
+     scrolls sideways. */
   position:relative;min-width:790px
 }
 .layer-label{
   display:flex;flex-direction:column;align-items:flex-end;justify-content:center;
   padding-right:8px;border-right:3px solid var(--lay);
-  font-family:var(--mono);font-size:var(--fs-label);font-weight:700;
+  font-family:var(--mono);font-size:var(--fs-meta);font-weight:700;
   letter-spacing:.05em;color:color-mix(in srgb,var(--lay) 80%,var(--ink))
 }
 .layer-label small{
-  font-family:var(--sans);font-size:var(--fs-label);font-weight:700;
+  font-family:var(--sans);font-size:var(--fs-meta);font-weight:700;
   letter-spacing:.06em;color:var(--ink3);margin-top:2px
 }
 /* Every band on the same 12 columns. Sized blocks (2, 3, 4, 6) never
@@ -303,6 +298,7 @@ b{font-weight:700}
 /* The overlay lets clicks through to the blocks. A path takes clicks through
    an invisible companion: its visible width says how well it is observed. */
 .edge-hit{stroke:transparent;stroke-width:11;fill:none;pointer-events:stroke;cursor:pointer}
+.edge-hit:focus-visible{outline:none;stroke:color-mix(in srgb,var(--act) 45%,transparent)}
 /* Paths through the machine. Thin and quiet next to the residency wires:
    a wire says where a vCPU lives right now, a path says what the machine
    can do, and the two must not read as the same kind of statement.
@@ -320,9 +316,10 @@ b{font-weight:700}
 /* Focus: everything not touching the chosen block steps back rather
    than disappearing, so the reader keeps the shape of the machine while
    reading one part of it. */
-.bands.focusing .blk,.bands.focusing .chip,.bands.focusing .seg{cursor:pointer}
-.bands .blk.dim,.bands .chip.dim,.bands .seg.dim{opacity:.28}
-.bands .blk.on,.bands .chip.on,.bands .seg.on{outline:2px solid var(--act);outline-offset:1px}
+.bands.focusing [data-anchor]:not(.band){cursor:pointer}
+.bands .dim{opacity:.28}
+.bands .dim .dim{opacity:1} /* dimmed once, by the block it lies in */
+.bands .on{outline:2px solid var(--act);outline-offset:1px}
 .edge.off{opacity:.05}
 .filters.narrowed{border-left:2px solid var(--act);padding-left:5px}
 /* A pulse: one shot added as a class, so nothing animates without arrivals;
@@ -355,7 +352,7 @@ b{font-weight:700}
 /* Not part of this run: outlined, not faded, since it still has to be read. */
 .band .blk.unused{border:1px dashed var(--line2);background:none;box-shadow:none}
 .blk.unused .bt,.blk.unused .bv{color:var(--ink3);font-weight:400}
-.bh{display:flex;align-items:baseline;gap:7px;min-width:0}
+.bh{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 7px;min-width:0}
 .bt{font-size:var(--fs-title);font-weight:700;white-space:nowrap}
 .bm{
   font-family:var(--mono);font-size:var(--fs-meta);color:var(--ink3);
@@ -367,14 +364,14 @@ b{font-weight:700}
 /* Where a block's value came from, and how precise it is. */
 .src{
   margin-left:auto;flex:none;padding:1px 6px;border:1px solid var(--line2);border-radius:4px;
-  font-family:var(--mono);font-size:var(--fs-label);font-weight:700;color:var(--ink2);background:var(--panel)
+  font-family:var(--mono);font-size:var(--fs-meta);font-weight:700;color:var(--ink2);background:var(--panel)
 }
 /* A reading a demo checks. Marked rather than its opposite: almost
    nothing is checked yet, so flagging the gap would flag everything. */
 .src.held{border-style:solid;border-width:2px;font-weight:800}
 .pending{
   border:1px dashed var(--line2);border-radius:5px;padding:0 5px;color:var(--ink3);
-  font-family:var(--mono);font-size:var(--fs-label)
+  font-family:var(--mono);font-size:var(--fs-meta)
 }
 
 /* A guest's things, wherever they are listed: its colour down the side and washed over the rest. */
@@ -398,13 +395,13 @@ b{font-weight:700}
 .run[data-run="Blocked"]::before{background:none;border:1.5px solid var(--ink3)}
 .vcpu .vaf{font-size:var(--fs-meta);color:var(--ink3);flex:none}
 .lrs{margin-left:auto;display:flex;align-items:center;gap:3px;flex:none}
-.lrs .ll{font-size:var(--fs-label);color:var(--ink3)}
+.lrs .ll{font-size:var(--fs-meta);color:var(--ink3)}
 /* A carried entry is marked by its glyph as well as its colour, so the
    row still reads printed, projected, or to a reader who cannot tell
    the two borders apart. */
 .lr{
-  min-width:11px;height:12px;border-radius:3px;border:1px dashed var(--line2);
-  font-size:var(--fs-label);line-height:10px;text-align:center;color:var(--ink3)
+  min-width:13px;height:14px;border-radius:3px;border:1px dashed var(--line2);
+  font-size:var(--fs-meta);line-height:12px;text-align:center;color:var(--ink3)
 }
 .lr.held{border-style:solid;border-color:var(--ic);color:var(--ic);background:color-mix(in srgb,var(--ic) var(--tint),var(--panel))}
 /* The shadow of a resident vCPU is whatever EL2 last wrote: the
@@ -417,7 +414,7 @@ b{font-weight:700}
 }
 .chip:hover{border-color:var(--line2)}
 .bc{
-  font-size:var(--fs-label);letter-spacing:.06em;text-transform:uppercase;
+  font-size:var(--fs-meta);letter-spacing:.06em;text-transform:uppercase;
   color:var(--lay);font-weight:700
 }
 /* A chip is a twelfth of the band, so its value has to be allowed to
@@ -440,12 +437,13 @@ b{font-weight:700}
 .striprow{display:flex;align-items:stretch;gap:7px}
 .striprow>.sl{
   flex:none;width:26px;display:flex;align-items:center;justify-content:flex-end;
-  font-family:var(--mono);font-size:var(--fs-label);font-weight:700;color:var(--ink3)
+  font-family:var(--mono);font-size:var(--fs-meta);font-weight:700;color:var(--ink3)
 }
-.strip{display:flex;flex:1;min-width:0;gap:3px}
+/* A segment is never narrower than its address: the strip takes a second row rather than clip a digit. */
+.strip{display:flex;flex-wrap:wrap;flex:1;min-width:0;gap:3px}
 .seg{
-  flex:1 1 0;min-width:0;border:1px solid var(--line);border-radius:5px;
-  background:var(--sunken);padding:3px 6px 4px;overflow:hidden
+  flex:1 1 0;min-width:min-content;border:1px solid var(--line);border-radius:5px;
+  background:var(--sunken);padding:3px 4px 4px
 }
 .seg.hole{background:transparent;border-style:dashed}
 .seg.hole *{color:var(--ink3);font-weight:400}
@@ -453,14 +451,15 @@ b{font-weight:700}
   border-left:2px solid var(--vmc);
   background:linear-gradient(90deg,color-mix(in srgb,var(--vmc) 11%,transparent),var(--sunken))
 }
-.seg .sa{font-family:var(--mono);font-size:var(--fs-label);color:var(--ink2);display:block}
+.seg .sa{font-family:var(--mono);font-size:var(--fs-meta);color:var(--ink2);display:block}
 .seg .sn{
   font-size:var(--fs-meta);font-weight:650;display:block;
+  width:0;min-width:100%; /* a name asks for no width of its own */
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis
 }
-.seg .ss{font-family:var(--mono);font-size:var(--fs-label);color:var(--ink2);display:block}
+.seg .ss{font-family:var(--mono);font-size:var(--fs-meta);color:var(--ink2);display:block}
 .striph{
-  display:flex;align-items:baseline;gap:8px;font-size:var(--fs-label);letter-spacing:.05em;
+  display:flex;align-items:baseline;gap:8px;font-size:var(--fs-meta);letter-spacing:.05em;
   text-transform:uppercase;color:var(--ink3);font-weight:700
 }
 .striph .note{text-transform:none;letter-spacing:0;font-weight:400}
@@ -519,7 +518,7 @@ b{font-weight:700}
 .log .chunk{contain-intrinsic-size:auto calc(var(--rows, 100) * 1lh)}
 .cline{display:flex;gap:8px;align-items:baseline;content-visibility:auto;contain-intrinsic-size:auto 1lh}
 .cline .cg{
-  flex:none;width:30px;text-align:right;font-size:var(--fs-label);color:var(--ink3);
+  flex:none;width:30px;text-align:right;font-size:var(--fs-meta);color:var(--ink3);
   user-select:none
 }
 .cline .ct{min-width:0;white-space:pre-wrap;word-break:break-all}
@@ -566,7 +565,7 @@ b{font-weight:700}
 }
 .card .cf{
   display:flex;align-items:center;gap:7px;padding:4px 10px 7px;
-  font-family:var(--mono);font-size:var(--fs-label);color:var(--ink3)
+  font-family:var(--mono);font-size:var(--fs-meta);color:var(--ink3)
 }
 .card .cops{display:flex;flex-wrap:wrap;gap:3px 10px;padding:0 10px 7px}
 .card .cops:empty{display:none}
@@ -579,7 +578,7 @@ b{font-weight:700}
   padding:7px var(--wb-pad);border-bottom:1px solid var(--line);background:var(--panel)
 }
 .fchip{
-  font-family:var(--mono);font-size:var(--fs-label);font-weight:700;letter-spacing:.04em;
+  font-family:var(--mono);font-size:var(--fs-meta);font-weight:700;letter-spacing:.04em;
   padding:1px 6px;border-radius:5px
 }
 .fchip,.erow .eb{
@@ -599,16 +598,16 @@ b{font-weight:700}
   content-visibility:auto;contain-intrinsic-size:auto calc(1lh + 2px) /* one line plus the padding */
 }
 .erow .et{
-  flex:none;min-width:52px;text-align:right;font-size:var(--fs-label);color:var(--ink3);
+  flex:none;min-width:52px;text-align:right;font-size:var(--fs-meta);color:var(--ink3);
   font-variant-numeric:tabular-nums
 }
 .erow .eb{
-  flex:none;min-width:40px;text-align:center;font-size:var(--fs-label);font-weight:700;letter-spacing:.04em;
+  flex:none;min-width:40px;text-align:center;font-size:var(--fs-meta);font-weight:700;letter-spacing:.04em;
   padding:0 5px;border-radius:4px
 }
 .erow .em{min-width:0;color:var(--ink2);word-break:break-all}
 .erow .ef{
-  display:inline-block;max-width:100%;margin-left:6px;font-size:var(--fs-label);color:var(--ink3);
+  display:inline-block;max-width:100%;margin-left:6px;font-size:var(--fs-meta);color:var(--ink3);
   padding:0 4px;border:1px solid var(--line);border-radius:4px;background:var(--panel)
 }
 /* A badge says how serious its row is before it says whose it is. */

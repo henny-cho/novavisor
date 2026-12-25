@@ -1,6 +1,7 @@
 /* The slot the page's views take turns in: which one is in it, how tall it is and whether it is folded.
    A view says what it needs and never what it gets. */
 
+import { createRoving } from "./primitives/roving.mjs";
 import { load, save } from "./primitives/stored.mjs";
 
 const SIZE_KEY = "nv-wb-view-h";
@@ -25,11 +26,14 @@ export function share({ chosen, need, chrome, room }) {
 
 /* `views` maps each tab's id to its {node, name, opened}. `needs()` is asked whichever of them is on screen, so
    that changing between them moves nothing. */
-export function createViewSlot({ slot, header, strip, split, foldButton, title, tabs, views, needs }) {
+export function createViewSlot({ slot, header, strip, split, foldButton, title, tablist, tabs, views, needs }) {
   let active = Object.keys(views)[0];
   let folded = Boolean(load(FOLD_KEY)) || window.innerHeight < SHORT_WINDOW;
   let chosen = Number(load(SIZE_KEY)) || null;
   let fitting = false;
+
+  /* A tab reached is a tab chosen: showing a view costs nothing worth a second key. */
+  const roving = createRoving(tablist, { items: () => [...tabs], onMove: (tab) => tab.click() });
 
   const heightOf = (node) => node.getBoundingClientRect().height;
 
@@ -61,7 +65,11 @@ export function createViewSlot({ slot, header, strip, split, foldButton, title, 
   function arrange() {
     const { name, opened } = views[active];
     for (const [id, { node }] of Object.entries(views)) node.hidden = folded || id !== active;
-    for (const tab of tabs) tab.setAttribute("aria-selected", String(tab.dataset.view === active));
+    for (const tab of tabs) {
+      const on = tab.dataset.view === active;
+      tab.setAttribute("aria-selected", String(on));
+      if (on) roving.hold(tab);
+    }
     title.textContent = name;
     slot.dataset.view = active;
     slot.classList.toggle("folded", folded);

@@ -106,9 +106,12 @@ client — the bridge and QEMU keep running for the next connection.
   bottom. A core names the vCPU that holds it and what that vCPU does: one
   that waits keeps its core until another is ready for it. The lamp is lit while
   a vCPU runs, hollow while it waits and plain otherwise, on the core as on the
-  vCPU's own row. Picking a
-  block dims what does not touch it and narrows the event log to it; `Escape`
-  or picking it again lets it go.
+  vCPU's own row. Picking a block dims what does not touch it and narrows the event
+  log to the badges of the paths that do, where it has any; `Escape` or picking
+  it again lets it go. By keyboard the map is one press of `Tab`:
+  the arrows, `Home` and `End` move among its blocks and paths, and `Enter` or
+  `Space` picks. The view and console tabs take the same keys, and a tab
+  reached is a tab shown.
 - **Console** — one tab per VM plus the hypervisor. The input line sends UART
   bytes to the focused guest (`Enter` to send; the `Ctrl-T` button, or the key
   itself, sends `0x14` to rotate console focus between VMs). It stands down
@@ -530,7 +533,8 @@ drawers), `view_slot.mjs` (which view is over the console, and how tall),
 an address means on this machine), `drive.mjs` (the command ring),
 `timeline.mjs` (the time axis), `cursor.mjs` (one reading as a view takes
 it), `format.mjs`, and `primitives/` — the
-table and stream-log widgets the views share.
+table and stream-log widgets the views share, the arrow keys within a set of
+controls, and what the browser keeps.
 
 ### The time axis
 

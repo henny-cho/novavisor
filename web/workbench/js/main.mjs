@@ -181,6 +181,7 @@ const slot = createViewSlot({
   split: ref("split"),
   foldButton: ref("fold"),
   title: ref("view-name"),
+  tablist: ref("view-tabs"),
   tabs: document.querySelectorAll(".vtab[data-view]"),
   views: {
     board: { node: ref("board"), name: "실행 보드", opened: () => board.opened() },

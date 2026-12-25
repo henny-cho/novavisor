@@ -122,6 +122,14 @@ describe("console multiplexer", () => {
     assert.equal(lines(vm1Pane).length, 1);
   });
 
+  it("shows the tab an arrow reaches", () => {
+    const { tabs, shapes } = harness();
+    shapes({ board: { max_guests: 4 }, guests: [{ slot: 0, name: "linux", vcpus: 1 }] });
+    const [first, second] = tabs.children;
+    fire(tabs, "keydown", { key: "ArrowRight", target: first, preventDefault() {} });
+    assert.deepEqual([first, second].map((tab) => [tab.getAttribute("aria-selected"), tab.tabIndex]), [["false", -1], ["true", 0]]);
+  });
+
   it("mints nothing for a slot the board cannot host", () => {
     const { consoleView, shapes, tabs, logs } = harness();
     /* The tag is a firmware field, but a line claiming a slot this

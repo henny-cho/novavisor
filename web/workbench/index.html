@@ -80,7 +80,7 @@
       <div class="view" id="view">
         <div class="view-h" id="view-h">
           <div class="view-title"><span>System map</span><strong id="view-name">실행 보드</strong></div>
-          <div class="vtabs" role="tablist" aria-label="뷰 전환">
+          <div class="vtabs" id="view-tabs" role="tablist" aria-label="뷰 전환">
             <button class="vtab" role="tab" aria-selected="true" type="button"
                     data-view="board">보드</button>
             <button class="vtab" role="tab" aria-selected="false" type="button"
@@ -102,7 +102,8 @@
           <button class="mini" id="fold" type="button" aria-expanded="true">접기</button>
         </div>
         <div class="board" id="board">
-          <div class="bands" id="bands"><svg class="wires" id="wires" aria-hidden="true"></svg></div>
+          <div class="bands" id="bands" role="group"
+               aria-label="실행 보드 — 화살표로 블록과 경로 사이를 옮기고 Enter로 고른다"><svg class="wires" id="wires"></svg></div>
         </div>
         <!-- The other half of the same slot: the board draws what the
              machine is, this draws what an address means on it. One at a

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { createBoard } from "../workbench/js/board.mjs";
-import { element, findAll, installDom, walk } from "./dom.mjs";
+import { element, findAll, fire, installDom, walk } from "./dom.mjs";
 import { fed } from "./fed.mjs";
 
 const BOARD = {
@@ -21,9 +21,11 @@ const BOARD = {
   regions: { pa: [], ipa: [] },
 };
 
-function harness(observations, edges = []) {
+function harness(observations, edges = [], regions = BOARD.regions) {
   installDom();
   const said = [];
+  const focus = [];
+  const tours = [];
   const bands = element("div");
   const spoke = console.error;
   console.error = (...parts) => said.push(parts.join(" "));
@@ -34,13 +36,13 @@ function harness(observations, edges = []) {
       board: element("div"),
       bands,
       wires: element("div"),
-      onFocus: () => {},
-      onTour: () => {},
+      onFocus: (badges) => focus.push(badges),
+      onTour: (edge) => tours.push(edge),
       onResize: () => {},
     }));
-    bridge.shapes({ board: { ...BOARD, edges }, observations, guests: [{ slot: 0, name: "linux", vcpus: 2 }] });
+    bridge.shapes({ board: { ...BOARD, edges, regions }, observations, guests: [{ slot: 0, name: "linux", vcpus: 2 }] });
     board.settle();
-    return { board, bands, said, ...bridge };
+    return { board, bands, said, focus, tours, ...bridge };
   } finally {
     console.error = spoke;
   }
@@ -85,6 +87,62 @@ describe("board vocabulary", () => {
       harness({}).said.map(nameOf).map((topic) => [topic, { rate: 20, asserted: false }]),
     );
     assert.deepEqual(harness(declared).said, []);
+  });
+});
+
+describe("board by key", () => {
+  it("picks the block an arrow reached as a click on it would, and lets it go the same way", () => {
+    const { bands, focus } = harness({}, [
+      { id: "trap", from: "vm0", to: "trap", layer: "el2", grade: "console", topic: "", badges: ["TRAP"] },
+    ]);
+    const blocks = walk(bands).filter((node) => node.dataset.anchor && !node.classes.has("band"));
+    const named = (id) => blocks.find((node) => node.dataset.anchor === id);
+    const press = (key, target) => fire(bands, "keydown", { key, target, preventDefault() {} });
+    const stop = () => blocks.filter((node) => node.tabIndex === 0).map((node) => node.dataset.anchor);
+    assert.equal(stop().length, 1, "the board is more than one press of Tab");
+
+    press("Home", blocks[0]);
+    while (stop()[0] !== "vm0") press("ArrowRight", named(stop()[0]));
+    assert.deepEqual(focus, [], "an arrow picked what it only passed");
+    press("Enter", named("vm0"));
+    assert.deepEqual(focus.at(-1), ["TRAP"]);
+    assert.ok(named("vm0").classes.has("on"));
+    press(" ", named("vm0"));
+    assert.equal(focus.at(-1), null);
+  });
+});
+
+describe("a path by key", () => {
+  it("is reached after the blocks, and Enter on it walks what went down it", () => {
+    const { bands, focus, tours } = harness({}, [
+      { id: "trap", from: "vm0", to: "trap", layer: "el2", grade: "console", topic: "", badges: ["TRAP"] },
+    ]);
+    const hit = walk(bands).find((node) => node.dataset.edge === "trap");
+    assert.equal(hit.tabIndex, -1, "a path no key had reached yet could not be landed on by a click");
+    const first = walk(bands).find((node) => node.tabIndex === 0);
+    fire(bands, "keydown", { key: "End", target: first, preventDefault() {} });
+    assert.equal(hit.tabIndex, 0);
+    fire(bands, "keydown", { key: "Enter", target: hit, preventDefault() {} });
+    assert.deepEqual([tours, focus.at(-1)], [["trap"], ["TRAP"]]);
+  });
+});
+
+describe("a picked block", () => {
+  it("keeps the block it lies in lit, and leaves the log whole where no path says what explains it", () => {
+    const { bands, focus } = harness({}, [
+      { id: "trap", from: "vm0", to: "trap", layer: "el2", grade: "console", topic: "", badges: ["TRAP"] },
+    ]);
+    const named = (id) => walk(bands).find((node) => node.dataset.anchor === id);
+    fire(bands, "click", { target: named("vcpu0") });
+    assert.deepEqual(["vcpu0", "vm0", "trap"].map((id) => named(id).classes.has("dim")), [false, false, true]);
+    assert.equal(focus.at(-1), null);
+  });
+
+  it("keeps lit what lies in it, however deep", () => {
+    const { bands } = harness({}, [], { pa: [{ base: 0, size: 4096, kind: "el2", name: "EL2" }], ipa: [] });
+    const named = (id) => walk(bands).find((node) => node.dataset.anchor === id);
+    fire(bands, "click", { target: named("mem") });
+    assert.deepEqual(["mem", "pa:el2", "trap"].map((id) => named(id).classes.has("dim")), [false, false, true]);
   });
 });
 

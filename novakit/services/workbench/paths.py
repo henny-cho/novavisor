@@ -68,7 +68,7 @@ EDGES: tuple[Edge, ...] = (
     Edge(EDGE_DMA, BAND_DEV, "smmu", Layer.DEV, GRADE_POLL, "dev.dma", (Badge.DMA,), label="장치 DMA → SMMU"),
     Edge(EDGE_WALK, "smmu", "mem", Layer.IC, GRADE_CONSOLE, badges=(Badge.SMMU,), label="SMMU 변환 → 메모리"),
     Edge("cross", "", "", Layer.PE, GRADE_POLL, "smp.mail", (Badge.SMP,), pair=PAIR_CORES, label="코어 간 크로스콜"),
-    Edge("ivc", "ivc", "pa:shared", Layer.EL2, GRADE_POLL, "ivc.page", label="IVC 도어벨 → 공유 페이지"),
+    Edge("ivc", "ivc", "pa:shared", Layer.EL2, GRADE_POLL, "ivc.page", label="도어벨 → IVC 페이지"),
     Edge("psci", "sched", BAND_PE, Layer.EL2, GRADE_CONSOLE, badges=(Badge.PSCI,), label="PSCI 기동 → PE"),
     Edge("uart", "vuart", "uart0", Layer.EL2, GRADE_POLL, "dev.uart", (Badge.VUART, Badge.MUX), label="vuart → 물리 UART"),
 )

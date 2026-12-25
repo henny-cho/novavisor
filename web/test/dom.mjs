@@ -221,6 +221,10 @@ class Element {
     this.focused = true;
   }
 
+  click() {
+    fire(this, "click", { target: this });
+  }
+
   getBoundingClientRect() {
     layoutReads.push(this);
     const { left, top, width, height } = this.rect;
@@ -361,7 +365,9 @@ export function installDom() {
   globalThis.localStorage = new Storage();
   globalThis.getComputedStyle = (node) => {
     layoutReads.push(node);
-    return Object.assign(new Style(), { paddingTop: "0px", paddingBottom: "0px" });
+    const style = Object.assign(new Style(), { paddingTop: "0px", paddingBottom: "0px" });
+    style.setProperty("--fs-meta", "11px");
+    return style;
   };
   globalThis.requestAnimationFrame = (frame) => {
     frame();

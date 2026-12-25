@@ -4,6 +4,7 @@
 
 import { read } from "./cursor.mjs";
 import { bytes, clear, el, elapsed, enumName, ringFill, stamp, streamWords, vmAccent, wear } from "./format.mjs";
+import { createRoving } from "./primitives/roving.mjs";
 
 const NS = "http://www.w3.org/2000/svg";
 
@@ -304,11 +305,15 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
          without changing what a reader reads from it. */
       const hit = document.createElementNS(NS, "path");
       hit.setAttribute("class", "edge-hit");
+      hit.setAttribute("role", "button");
+      hit.setAttribute("aria-label", spec.label || spec.id);
       hit.setAttribute("fill", "none");
+      hit.tabIndex = -1; /* until the arrows reach it: it is drawn after the board says where Tab lands */
       hit.dataset.edge = spec.id;
       wires.append(hit);
       const line = document.createElementNS(NS, "path");
       line.setAttribute("class", `edge ${spec.grade}`);
+      line.setAttribute("aria-hidden", "true"); /* its companion speaks for it */
       line.setAttribute("fill", "none");
       line.dataset.layer = spec.layer;
       const tip = document.createElementNS(NS, "title");
@@ -544,6 +549,12 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
 
   /* ---------------- focus ---------------- */
 
+  /* What can be picked, in the order the arrows take it: the blocks as they were built, then the paths drawn. */
+  function selectable() {
+    const blocks = (live.anchors || []).map(({ node }) => node).filter((node) => !node.classList.contains("band"));
+    return [...blocks, ...(live.edges || []).filter((edge) => edge.shown).map((edge) => edge.hit)];
+  }
+
   /* What a path joins, read off the published table. Focusing a block
      keeps its neighbours lit; naming a band keeps everything in that
      band lit, because a path to a layer is a path to all of it. */
@@ -565,18 +576,29 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
       if (edge.from !== id && edge.to !== id) continue;
       for (const badge of edge.badges || []) names.add(badge);
     }
-    return [...names];
+    /* None is not a narrowing to nothing: no path says which rows would explain this block. */
+    return names.size ? [...names] : null;
+  }
+
+  /* The anchors a node lies in, its band the last of them. */
+  function around(node) {
+    const ids = [];
+    for (let up = node.parentElement; up && up !== bands; up = up.parentElement) {
+      if (up.dataset.anchor) ids.push(up.dataset.anchor);
+    }
+    return ids;
   }
 
   function setFocus(id) {
     focused = id;
     bands.classList.toggle("focusing", Boolean(id));
     const near = id ? neighbours(id) : null;
+    /* Lit too is what a lit block lies in, or it would dim the block with itself, and what lies in one. */
+    const holding = new Set((live.anchors || []).filter((entry) => near?.has(entry.id)).flatMap(({ node }) => around(node)));
     for (const entry of live.anchors || []) {
       const node = entry.node;
       if (node.classList.contains("band")) continue;
-      const band = node.parentElement?.dataset?.anchor;
-      const lit = !near || near.has(entry.id) || (band && near.has(band));
+      const lit = !near || near.has(entry.id) || holding.has(entry.id) || around(node).some((outer) => near.has(outer));
       node.classList.toggle("dim", !lit);
       node.classList.toggle("on", Boolean(id) && entry.id === id);
     }
@@ -769,14 +791,14 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
         const base = Number(guest.pa);
         const size = Number(guest.size) || 0;
         if (base > cursor) {
-          out.push({ base: cursor, size: base - cursor, kind: "hole", name: "게스트 창 여유" });
+          out.push({ base: cursor, size: base - cursor, kind: "hole", name: "게스트 여유" });
         }
         out.push({ base, size, kind: "guest", name: `vm${guest.slot} ${guest.name}`.trim(), slot: guest.slot });
         cursor = base + size;
       }
       const end = region.base + region.size;
       if (cursor < end) {
-        out.push({ base: cursor, size: end - cursor, kind: "hole", name: "게스트 창 여유" });
+        out.push({ base: cursor, size: end - cursor, kind: "hole", name: "게스트 여유" });
       }
     }
     return out;
@@ -860,6 +882,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     buildWires();
     buildEdges();
     whereSig = null;
+    roving.hold(null);
     invalidate();
     watch.disconnect();
     watch.observe(bands);
@@ -1191,8 +1214,9 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
      down it, the background or Escape to put everything back. One listener
      on the skeleton: the wires lie inside it, and a second one would answer
      the same click again. */
+  const roving = createRoving(bands, { items: selectable });
   bands.tabIndex = -1; /* a click lands the keyboard here, which is where Escape is heard */
-  bands.addEventListener("click", ({ target }) => {
+  function choose(target) {
     const edge = byId.get(target.dataset?.edge);
     if (edge) {
       setFocus(edge.from);
@@ -1203,6 +1227,12 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     const hit = target.closest?.("[data-anchor]");
     const id = hit && !hit.classList.contains("band") ? hit.dataset.anchor : null;
     setFocus(id === focused ? null : id);
+  }
+  bands.addEventListener("click", ({ target }) => choose(target));
+  bands.addEventListener("keydown", (event) => {
+    if ((event.key !== "Enter" && event.key !== " ") || !selectable().includes(event.target)) return;
+    event.preventDefault(); /* Space would scroll the board */
+    choose(event.target);
   });
   view.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && focused) {

@@ -1,4 +1,5 @@
 import { clear, el, vmAccent, vmState } from "./format.mjs";
+import { createRoving } from "./primitives/roving.mjs";
 import { StreamLog } from "./primitives/stream_log.mjs";
 
 
@@ -37,6 +38,7 @@ export function createConsole({ tabs, logs, banner, form, input, sendButton, foc
     pane.hidden = true;
     const view = { tab, pane, name, stream: new StreamLog({ container: pane, lineCap: LINE_CAP }) };
     views.set(key, view);
+    tab.tabIndex = -1; /* until it is the one in use */
     tabs.append(tab);
     logs.append(pane);
     return view;
@@ -51,8 +53,14 @@ export function createConsole({ tabs, logs, banner, form, input, sendButton, foc
     return views.get(index) || makeView(index, `vm${index}`, "", vmAccent(index));
   }
 
+  const roving = createRoving(tabs, {
+    items: () => [...views.values()].map((view) => view.tab),
+    onMove: (tab) => tab.click(),
+  });
+
   function activate(key) {
     active = views.has(key) ? key : MERGED;
+    roving.hold(views.get(active).tab);
     for (const [id, view] of views) {
       const on = id === active;
       view.pane.hidden = !on;
