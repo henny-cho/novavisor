@@ -14,11 +14,11 @@ from typing import Protocol
 from ..core import config
 from ..image import abi
 
-_CORE_MMU = config.component_dir("core_mmu") / "include" / "core_mmu"
-STAGE2_DESCRIPTOR = _CORE_MMU / "stage2_descriptor.hpp"
-STAGE2_BUILDER = _CORE_MMU / "stage2_builder.hpp"
-STAGE1_TABLES = config.REPO / "src" / "nova" / "arch" / "vmsa" / "stage1_tables.hpp"
-STE_MODEL = config.component_dir("smmu") / "include" / "smmu" / "ste_model.hpp"
+_VMSA = config.REPO / "src" / "nova" / "arch" / "vmsa"
+STAGE2_DESCRIPTOR = _VMSA / "stage2_descriptor.hpp"
+STAGE2_BUILDER = _VMSA / "stage2_builder.hpp"
+STAGE1_TABLES = _VMSA / "stage1_tables.hpp"
+STE_MODEL = config.REPO / "src" / "nova" / "arch" / "smmuv3" / "ste.hpp"
 
 # The granule seeds the readers that spell kPageShift/kPageSize.
 _GRANULE = abi.read_constexprs(abi.GRANULE, abi.read_defines(abi.GRANULE_H, ["NOVA_PAGE_SHIFT"]))
@@ -140,8 +140,8 @@ STAGE2 = _declared(
     "stage2",
     (_S2["kL1Shift"], _S2["kL2Shift"], _S2["kL3Shift"]),
     _S2["kTableEntries"],
-    64 - _S2["kStage2T0sz"],
-    starts_at=_SL0_START_LEVEL[_S2["kStage2Sl0"]],
+    64 - _S2["kT0sz"],
+    starts_at=_SL0_START_LEVEL[_S2["kSl0"]],
 )
 
 # The EL2 builder names its levels by what one entry covers rather than

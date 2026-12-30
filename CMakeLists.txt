@@ -199,10 +199,11 @@ else()
     nova_add_test(guest_ring_test)      # the guests' SPSC ring (threads)
     target_include_directories(guest_ring_test PRIVATE ${CMAKE_SOURCE_DIR}/demo/common/include)
     nova_add_test(vuart_model_test)     # PL011 register model
-    nova_add_test(queue_model_test)     # CMDQ/EVTQ phase transitions
-    nova_add_test(fault_model_test)     # SID/address fault records
-    nova_add_test(runtime_model_test PEERS core_mmu) # runtime capabilities and layout
-    nova_add_test(hw_driver_test PEERS core_mmu) # register protocol vs. fake device
-    nova_add_test(dma_table_model_test PEERS core_mmu) # DMA-only Stage-2 mappings
+    nova_add_test(smmuv3_queue_test)    # CMDQ/EVTQ phase transitions
+    nova_add_test(smmuv3_event_test)    # event records: type, stream, addresses
+    nova_add_test(smmuv3_capabilities_test) # what the SMMU must offer
+    nova_add_test(smmuv3_protocol_test) # register protocol vs. fake device
+    nova_add_test(fault_model_test)     # which faults isolate a VM
+    nova_add_test(dma_table_model_test) # DMA-only Stage-2 mappings
 
 endif() # CMAKE_CROSSCOMPILING

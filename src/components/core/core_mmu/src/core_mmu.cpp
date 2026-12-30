@@ -3,8 +3,6 @@
 
 #include "core_mmu/core_mmu.hpp"
 
-#include "core_mmu/stage2_builder.hpp"
-#include "core_mmu/stage2_descriptor.hpp"
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/mem.hpp"
@@ -15,9 +13,9 @@
 #include "nova/abi/guest_layout.h"
 #include "nova/arch/cpu_contract.hpp"
 #include "nova/arch/el2_regs.hpp"
-#include "nova/arch/granule.hpp"
+#include "nova/arch/vmsa/stage2_builder.hpp"
+#include "nova/arch/vmsa/stage2_descriptor.hpp"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -29,12 +27,7 @@ namespace {
 inline constexpr std::size_t kL2PoolSize = 2;
 inline constexpr std::size_t kL3PoolSize = 3;
 
-struct alignas(arch::kPageSize) TableSet {
-  mmu::Table                          l1;
-  std::array<mmu::Table, kL2PoolSize> l2_pool;
-  std::array<mmu::Table, kL3PoolSize> l3_pool;
-};
-
+using TableSet = arch::stage2::TableSet<kL2PoolSize, kL3PoolSize>;
 DomainArray<VmId, TableSet> g_stage2_sets;
 
 // VTTBR_EL2 value per guest, made once for the switch path.
@@ -42,7 +35,7 @@ DomainArray<VmId, std::uint64_t> g_vttbr;
 
 // The Stage 2 geometry every core activates; HCR_EL2 and MDCR_EL2 take the guest values.
 inline constexpr std::uint64_t kVtcrEl2 =
-    arch::vtcr::encode(mmu::kStage2T0sz, mmu::kStage2Sl0, mmu::kStage2Granule4k, mmu::kStage2PaSize);
+    arch::vtcr::encode(arch::stage2::kT0sz, arch::stage2::kSl0, arch::stage2::kGranule4k, arch::stage2::kPaSize);
 
 [[noreturn]] void panic_stage2(VmId vm) noexcept {
   panic::fail("Stage 2 map failed for guest ", console::Dec{vm.raw()}, " (range/pool constraints)");
@@ -52,7 +45,7 @@ inline constexpr std::uint64_t kVtcrEl2 =
 // implement — a too-small PARange or a missing 4 KiB stage-2 granule
 // is CONSTRAINED UNPREDICTABLE, not a reportable fault.
 void enforce_cpu_contract() noexcept {
-  const arch::CpuContractError error = arch::validate_cpu_contract(cpu::id_aa64mmfr0(), mmu::kStage2PaSize);
+  const arch::CpuContractError error = arch::validate_cpu_contract(cpu::id_aa64mmfr0(), arch::stage2::kPaSize);
   if (error != arch::CpuContractError::kNone) {
     panic::fail("CPU contract: ", arch::to_string(error));
   }
@@ -61,29 +54,20 @@ void enforce_cpu_contract() noexcept {
 // Populate one guest's table set: its window (IPA → PA slot) plus, when the config places it on the IVC page,
 // that shared page (same IPA wherever mapped, RW non-executable).
 void build_guest_tables(VmId vm, const GuestDescriptor& guest) noexcept {
-  TableSet& set = g_stage2_sets[vm];
+  TableSet&                  set    = g_stage2_sets[vm];
+  arch::stage2::Stage2Tables tables = arch::stage2::tables_of(set);
+  arch::stage2::init_tables(tables);
 
-  std::array<std::uint64_t, kL2PoolSize> l2_pas{};
-  for (std::size_t i = 0; i < kL2PoolSize; ++i) {
-    l2_pas[i] = reinterpret_cast<std::uint64_t>(&set.l2_pool[i]);
-  }
-  std::array<std::uint64_t, kL3PoolSize> l3_pas{};
-  for (std::size_t i = 0; i < kL3PoolSize; ++i) {
-    l3_pas[i] = reinterpret_cast<std::uint64_t>(&set.l3_pool[i]);
-  }
-
-  mmu::Stage2Tables tables{
-      .l1 = &set.l1, .l2_pool = set.l2_pool, .l2_pool_pas = l2_pas, .l3_pool = set.l3_pool, .l3_pool_pas = l3_pas};
-  mmu::init_tables(tables);
-
-  if (!mmu::map_range(tables, guest.ipa_base, guest.load_pa, guest.ipa_size, mmu::desc::kAttrNormalRwx) ||
-      (guest.maps_ivc() &&
-       !mmu::map_range(tables, NOVA_IVC_SHM_IPA, memory::kIvcShmPa, NOVA_IVC_SHM_SIZE, mmu::desc::kAttrNormalRwData))) {
+  if (!arch::stage2::map_range(tables, guest.ipa_base, guest.load_pa, guest.ipa_size,
+                               arch::stage2::desc::kAttrNormalRwx) ||
+      (guest.maps_ivc() && !arch::stage2::map_range(tables, NOVA_IVC_SHM_IPA, memory::kIvcShmPa, NOVA_IVC_SHM_SIZE,
+                                                    arch::stage2::desc::kAttrNormalRwData))) {
     panic_stage2(vm);
   }
   for (const dma::DeviceRegion& region : dma::device_region_table()) {
     if (dma::owner_of(dma::assignment_table(), region.device_id) == vm &&
-        !mmu::map_range(tables, region.ipa_base, region.pa_base, region.size, mmu::desc::kAttrDeviceRw)) {
+        !arch::stage2::map_range(tables, region.ipa_base, region.pa_base, region.size,
+                                 arch::stage2::desc::kAttrDeviceRw)) {
       panic_stage2(vm);
     }
   }

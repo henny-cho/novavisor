@@ -55,14 +55,14 @@ inline constexpr std::uint64_t kTg0Shift       = 14U;
 inline constexpr std::uint64_t kPsShift        = 16U;
 inline constexpr std::uint64_t kRes1           = 1ULL << 31U;
 
-// VTCR_EL2 field encoding (the values are core_mmu's Stage 2 geometry):
-//   T0SZ  = 25    → 39-bit IPA (64 - 25)              bits 5:0     mmu::kStage2T0sz
-//   SL0   = 0b01  → start translation at L1            bits 7:6     mmu::kStage2Sl0
+// VTCR_EL2 field encoding (the values are the Stage 2 table geometry):
+//   T0SZ  = 25    → 39-bit IPA (64 - 25)              bits 5:0     arch::stage2::kT0sz
+//   SL0   = 0b01  → start translation at L1            bits 7:6     arch::stage2::kSl0
 //   IRGN0 = 0b11  → Normal WB RA WA (inner)            bits 9:8
 //   ORGN0 = 0b11  → Normal WB RA WA (outer)            bits 11:10
 //   SH0   = 0b11  → Inner Shareable                    bits 13:12
-//   TG0   = 0b00  → 4 KiB granule                      bits 15:14   mmu::kStage2Granule4k
-//   PS    = 0b010 → 40-bit physical address size       bits 18:16   mmu::kStage2PaSize
+//   TG0   = 0b00  → 4 KiB granule                      bits 15:14   arch::stage2::kGranule4k
+//   PS    = 0b010 → 40-bit physical address size       bits 18:16   arch::stage2::kPaSize
 //   VS    = 0     → 8-bit VMID                         bit 19
 //   RES1                                               bit 31
 [[nodiscard]] constexpr auto encode(std::uint64_t t0sz, std::uint64_t sl0, std::uint64_t tg0, std::uint64_t ps) noexcept

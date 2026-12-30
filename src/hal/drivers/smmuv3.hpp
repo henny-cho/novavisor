@@ -1,7 +1,6 @@
 #pragma once
 
-// SMMUv3 register-frame accessor on a board-supplied base; the command and event protocol lives in the smmu
-// component.
+// SMMUv3 register-frame accessor on a board-supplied base; smmuv3_protocol.hpp is the protocol run on it.
 
 #include "hal/timer.hpp"
 

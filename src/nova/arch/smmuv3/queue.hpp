@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-namespace nova::smmu {
+namespace nova::arch::smmuv3 {
 
 inline constexpr std::uint8_t  kMaxQueueLog2Entries = 19;
 inline constexpr std::uint32_t kEventQueueOverflow  = 1U << 31U;
@@ -72,4 +72,4 @@ constexpr void acknowledge_event_overflow(QueueState& queue) noexcept {
   queue.consumer = (queue.consumer & ~kEventQueueOverflow) | (queue.producer & kEventQueueOverflow);
 }
 
-} // namespace nova::smmu
+} // namespace nova::arch::smmuv3

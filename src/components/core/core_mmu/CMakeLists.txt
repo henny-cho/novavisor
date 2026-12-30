@@ -1,4 +1,2 @@
-# core_mmu — Stage 2 MMU component.
-# Headers are shared with host GTest (stage2_descriptor/stage2_builder);
-# the .cpp/.S pair is cross-compile only (references EL2 system registers).
+# core_mmu — each VM's Stage 2 tables, built once at boot and activated on every core.
 nova_add_component(core_mmu SOURCES src/core_mmu.cpp PUBLIC_DEPS contracts)

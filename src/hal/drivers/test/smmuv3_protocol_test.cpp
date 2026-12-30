@@ -1,4 +1,8 @@
-#include "smmu/hw_driver.hpp"
+#include "hal/drivers/smmuv3_protocol.hpp"
+#include "nova/arch/smmuv3/command.hpp"
+#include "nova/arch/smmuv3/event.hpp"
+#include "nova/arch/smmuv3/queue.hpp"
+#include "nova/arch/smmuv3/regs.hpp"
 
 #include <array>
 #include <cstddef>
@@ -10,19 +14,13 @@
 
 namespace {
 
-namespace regs = nova::arch::smmuv3;
-
-using nova::smmu::BringUpStep;
-using nova::smmu::CommandEntry;
-using nova::smmu::CommandRing;
-using nova::smmu::DrainStats;
-using nova::smmu::EventRecord;
-using nova::smmu::RuntimeLayout;
+using namespace nova::arch::smmuv3;
+using namespace nova::drivers::smmuv3;
 
 // The device writes records, it does not build them: word 0 carries the
 // event type and the stream that raised it.
-constexpr auto event_record(nova::smmu::EventType type, std::uint32_t stream_id) noexcept -> EventRecord {
-  return {static_cast<std::uint64_t>(type) | (std::uint64_t{stream_id} << nova::smmu::kEventSidShift), 0, 0, 0};
+constexpr auto event_record(EventType type, std::uint32_t stream_id) noexcept -> EventRecord {
+  return {static_cast<std::uint64_t>(type) | (std::uint64_t{stream_id} << kEventSidShift), 0, 0, 0};
 }
 
 // Poll budget that a register never satisfies, for the timeout paths.
@@ -154,13 +152,13 @@ struct FakeSmmu {
 private:
   static auto load(std::uint32_t offset) -> std::uint32_t {
     switch (offset) {
-    case regs::kCr0Ack:
+    case kCr0Ack:
       return cr0.read();
-    case regs::kIrqAck:
+    case kIrqAck:
       return irq.read();
-    case regs::kGbpa:
+    case kGbpa:
       return read_gbpa();
-    case regs::kCmdqCons:
+    case kCmdqCons:
       return read_cmdq_cons();
     default:
       return static_cast<std::uint32_t>(storage[offset]);
@@ -170,17 +168,17 @@ private:
   static void store(std::uint32_t offset, std::uint32_t value) {
     storage[offset] = value;
     switch (offset) {
-    case regs::kCr0:
+    case kCr0:
       cr0.write(value);
       break;
-    case regs::kIrqCtrl:
+    case kIrqCtrl:
       irq.write(value);
       break;
-    case regs::kGbpa:
+    case kGbpa:
       gbpa_written = true;
-      gbpa_value   = value & ~regs::kGbpaUpdate;
+      gbpa_value   = value & ~kGbpaUpdate;
       break;
-    case regs::kCmdqProd:
+    case kCmdqProd:
       ++prod_writes;
       consume_to(value);
       cmdq_target    = value;
@@ -189,7 +187,7 @@ private:
         cmdq_error = kConsumerError;
       }
       break;
-    case regs::kCmdqCons:
+    case kCmdqCons:
       cmdq_cons      = value;
       cmdq_target    = value;
       cmdq_remaining = 0;
@@ -203,16 +201,16 @@ private:
     if (!gbpa_written) {
       if (gbpa_busy > 0) {
         --gbpa_busy;
-        return gbpa_value | regs::kGbpaUpdate;
+        return gbpa_value | kGbpaUpdate;
       }
       return gbpa_value;
     }
     if (gbpa_updating == kNever) {
-      return gbpa_value | regs::kGbpaUpdate;
+      return gbpa_value | kGbpaUpdate;
     }
     if (gbpa_updating > 0) {
       --gbpa_updating;
-      return gbpa_value | regs::kGbpaUpdate;
+      return gbpa_value | kGbpaUpdate;
     }
     return gbpa_value;
   }
@@ -303,7 +301,7 @@ inline constexpr std::size_t kMissing = static_cast<std::size_t>(-1);
   return count;
 }
 
-class SmmuHwDriver : public ::testing::Test {
+class Smmuv3Protocol : public ::testing::Test {
 protected:
   static constexpr std::uint8_t  kLog2     = 3;
   static constexpr std::size_t   kEntries  = std::size_t{1} << kLog2;
@@ -339,83 +337,83 @@ protected:
 
 // --- write_synced ---------------------------------------------------------
 
-TEST_F(SmmuHwDriver, WriteSyncedReturnsOnImmediateAck) {
-  EXPECT_TRUE(nova::smmu::write_synced<FakeSmmu>(regs::kCr0, regs::kCr0Ack, 0x5));
-  EXPECT_EQ(write_index(regs::kCr0, 0x5), 0U);
-  EXPECT_EQ(read_count(regs::kCr0Ack), 1U);
+TEST_F(Smmuv3Protocol, WriteSyncedReturnsOnImmediateAck) {
+  EXPECT_TRUE(write_synced<FakeSmmu>(kCr0, kCr0Ack, 0x5));
+  EXPECT_EQ(write_index(kCr0, 0x5), 0U);
+  EXPECT_EQ(read_count(kCr0Ack), 1U);
 }
 
-TEST_F(SmmuHwDriver, WriteSyncedPollsUntilDelayedAck) {
+TEST_F(Smmuv3Protocol, WriteSyncedPollsUntilDelayedAck) {
   FakeSmmu::cr0.delay = 3;
-  EXPECT_TRUE(nova::smmu::write_synced<FakeSmmu>(regs::kCr0, regs::kCr0Ack, 0x5));
-  EXPECT_EQ(read_count(regs::kCr0Ack), 4U);
+  EXPECT_TRUE(write_synced<FakeSmmu>(kCr0, kCr0Ack, 0x5));
+  EXPECT_EQ(read_count(kCr0Ack), 4U);
 }
 
-TEST_F(SmmuHwDriver, WriteSyncedGivesUpOnceTheBudgetExpires) {
+TEST_F(Smmuv3Protocol, WriteSyncedGivesUpOnceTheBudgetExpires) {
   FakeSmmu::cr0.delay = kNever;
-  EXPECT_FALSE(nova::smmu::write_synced<FakeSmmu>(regs::kCr0, regs::kCr0Ack, 0x5));
-  EXPECT_EQ(read_count(regs::kCr0Ack), FakeSmmu::kPolls);
+  EXPECT_FALSE(write_synced<FakeSmmu>(kCr0, kCr0Ack, 0x5));
+  EXPECT_EQ(read_count(kCr0Ack), FakeSmmu::kPolls);
 }
 
 // --- block_bypass --------------------------------------------------------
 
-TEST_F(SmmuHwDriver, BlockBypassRequestsAbortWhileIdle) {
+TEST_F(Smmuv3Protocol, BlockBypassRequestsAbortWhileIdle) {
   FakeSmmu::gbpa_value = 0x2;
-  EXPECT_TRUE(nova::smmu::block_bypass<FakeSmmu>());
-  EXPECT_NE(write_index(regs::kGbpa, 0x2 | regs::kGbpaUpdate | regs::kGbpaAbort), kMissing);
-  EXPECT_EQ(write_count(regs::kGbpa), 1U);
+  EXPECT_TRUE(block_bypass<FakeSmmu>());
+  EXPECT_NE(write_index(kGbpa, 0x2 | kGbpaUpdate | kGbpaAbort), kMissing);
+  EXPECT_EQ(write_count(kGbpa), 1U);
 }
 
-TEST_F(SmmuHwDriver, BlockBypassWaitsForAnInFlightUpdate) {
+TEST_F(Smmuv3Protocol, BlockBypassWaitsForAnInFlightUpdate) {
   FakeSmmu::gbpa_busy = 3;
-  EXPECT_TRUE(nova::smmu::block_bypass<FakeSmmu>());
+  EXPECT_TRUE(block_bypass<FakeSmmu>());
   // Three busy polls, one idle poll, then the abort write.
-  EXPECT_EQ(write_index(regs::kGbpa), 4U);
+  EXPECT_EQ(write_index(kGbpa), 4U);
 }
 
-TEST_F(SmmuHwDriver, BlockBypassFailsWhenUpdateNeverCompletes) {
+TEST_F(Smmuv3Protocol, BlockBypassFailsWhenUpdateNeverCompletes) {
   FakeSmmu::gbpa_updating = kNever;
-  EXPECT_FALSE(nova::smmu::block_bypass<FakeSmmu>());
-  EXPECT_EQ(write_count(regs::kGbpa), 1U);
+  EXPECT_FALSE(block_bypass<FakeSmmu>());
+  EXPECT_EQ(write_count(kGbpa), 1U);
 }
 
 // --- CommandRing ---------------------------------------------------------
 
-TEST_F(SmmuHwDriver, SubmitAppendsCommandsThenSync) {
+TEST_F(Smmuv3Protocol, SubmitAppendsCommandsThenSync) {
   CommandRing<FakeSmmu> ring = make_ring();
 
-  const std::array commands{nova::smmu::make_cfgi_ste(1), nova::smmu::make_tlbi_s12_vmall(7)};
+  const std::array commands{make_cfgi_ste(1), make_tlbi_s12_vmall(7)};
   ASSERT_TRUE(ring.submit(commands));
 
   EXPECT_EQ(ring_memory[0], commands[0]);
   EXPECT_EQ(ring_memory[1], commands[1]);
-  EXPECT_EQ(ring_memory[2], nova::smmu::make_command_sync());
+  EXPECT_EQ(ring_memory[2], make_command_sync());
   EXPECT_EQ(ring.queue.producer, 3U);
-  EXPECT_NE(write_index(regs::kCmdqProd, 3U), kMissing);
+  EXPECT_NE(write_index(kCmdqProd, 3U), kMissing);
   // The ring contents must be visible before the producer pointer moves.
-  EXPECT_LT(barrier_index(Op::kPublish), write_index(regs::kCmdqProd, 3U));
+  EXPECT_LT(barrier_index(Op::kPublish), write_index(kCmdqProd, 3U));
 }
 
-TEST_F(SmmuHwDriver, SubmitWrapsAroundTheRingBoundary) {
+TEST_F(Smmuv3Protocol, SubmitWrapsAroundTheRingBoundary) {
   CommandRing<FakeSmmu> ring = make_ring();
 
   std::vector<CommandEntry> expected{};
   for (std::uint32_t round = 0; round < 3; ++round) {
-    const std::array commands{nova::smmu::make_cfgi_ste(round * 3U), nova::smmu::make_cfgi_ste((round * 3U) + 1U),
-                              nova::smmu::make_cfgi_ste((round * 3U) + 2U)};
+    const std::array commands{make_cfgi_ste(round * 3U), make_cfgi_ste((round * 3U) + 1U),
+                              make_cfgi_ste((round * 3U) + 2U)};
     ASSERT_TRUE(ring.submit(commands));
     expected.insert(expected.end(), commands.begin(), commands.end());
-    expected.push_back(nova::smmu::make_command_sync());
+    expected.push_back(make_command_sync());
   }
 
   // 12 slots through an 8-entry ring: the third round starts back at slot 0.
   EXPECT_EQ(ring.queue.producer, 12U);
   EXPECT_EQ(FakeSmmu::consumed, expected);
-  EXPECT_EQ(ring_memory[0], nova::smmu::make_cfgi_ste(6));
-  EXPECT_EQ(ring_memory[3], nova::smmu::make_command_sync());
+  EXPECT_EQ(ring_memory[0], make_cfgi_ste(6));
+  EXPECT_EQ(ring_memory[3], make_command_sync());
 }
 
-TEST_F(SmmuHwDriver, SubmitRejectsABatchThatCannotHoldItsSync) {
+TEST_F(Smmuv3Protocol, SubmitRejectsABatchThatCannotHoldItsSync) {
   CommandRing<FakeSmmu> ring = make_ring();
 
   const std::array<CommandEntry, kEntries> commands{};
@@ -423,219 +421,219 @@ TEST_F(SmmuHwDriver, SubmitRejectsABatchThatCannotHoldItsSync) {
   EXPECT_TRUE(FakeSmmu::log.empty());
 }
 
-TEST_F(SmmuHwDriver, SubmitFailsOnConsumerError) {
+TEST_F(Smmuv3Protocol, SubmitFailsOnConsumerError) {
   FakeSmmu::cmdq_error       = kConsumerError;
   CommandRing<FakeSmmu> ring = make_ring();
 
-  const std::array<CommandEntry, 1> commands{nova::smmu::make_tlbi_nsnh_all()};
+  const std::array<CommandEntry, 1> commands{make_tlbi_nsnh_all()};
   EXPECT_FALSE(ring.submit(commands));
-  EXPECT_EQ(write_count(regs::kCmdqProd), 0U);
+  EXPECT_EQ(write_count(kCmdqProd), 0U);
 }
 
-TEST_F(SmmuHwDriver, SubmitWaitsForALaggingConsumer) {
+TEST_F(Smmuv3Protocol, SubmitWaitsForALaggingConsumer) {
   FakeSmmu::cmdq_lag         = 3;
   CommandRing<FakeSmmu> ring = make_ring();
 
-  const std::array<CommandEntry, 1> commands{nova::smmu::make_tlbi_nsnh_all()};
+  const std::array<CommandEntry, 1> commands{make_tlbi_nsnh_all()};
   ASSERT_TRUE(ring.submit(commands));
   // Idle check, consumer snapshot, then four polls for the published batch.
-  EXPECT_EQ(read_count(regs::kCmdqCons), 6U);
+  EXPECT_EQ(read_count(kCmdqCons), 6U);
 }
 
-TEST_F(SmmuHwDriver, SubmitFailsWhenTheConsumerStalls) {
+TEST_F(Smmuv3Protocol, SubmitFailsWhenTheConsumerStalls) {
   FakeSmmu::cmdq_lag         = kNever;
   CommandRing<FakeSmmu> ring = make_ring();
 
-  const std::array<CommandEntry, 1> commands{nova::smmu::make_tlbi_nsnh_all()};
+  const std::array<CommandEntry, 1> commands{make_tlbi_nsnh_all()};
   EXPECT_FALSE(ring.submit(commands));
-  EXPECT_EQ(write_count(regs::kCmdqProd), 1U);
+  EXPECT_EQ(write_count(kCmdqProd), 1U);
 }
 
 // --- shut_down -----------------------------------------------------------
 
-TEST_F(SmmuHwDriver, ShutDownBlocksBypassThenDisables) {
+TEST_F(Smmuv3Protocol, ShutDownBlocksBypassThenDisables) {
   // A running device: both acks start non-zero, so the handshakes have to
   // observe a real transition to zero.
-  FakeSmmu::irq.value = nova::smmu::kFaultIrqs;
-  FakeSmmu::cr0.value = nova::smmu::kEnabledCr0;
+  FakeSmmu::irq.value = kFaultIrqs;
+  FakeSmmu::cr0.value = kEnabledCr0;
 
-  EXPECT_EQ(nova::smmu::shut_down<FakeSmmu>(), BringUpStep::kNone);
+  EXPECT_EQ(shut_down<FakeSmmu>(), BringUpStep::kNone);
 
-  const std::size_t gbpa = write_index(regs::kGbpa);
-  const std::size_t irq  = write_index(regs::kIrqCtrl, 0);
-  const std::size_t cr0  = write_index(regs::kCr0, 0);
+  const std::size_t gbpa = write_index(kGbpa);
+  const std::size_t irq  = write_index(kIrqCtrl, 0);
+  const std::size_t cr0  = write_index(kCr0, 0);
   ASSERT_NE(cr0, kMissing);
   EXPECT_LT(gbpa, irq);
   EXPECT_LT(irq, cr0);
 }
 
-TEST_F(SmmuHwDriver, ShutDownReportsGbpaFailure) {
+TEST_F(Smmuv3Protocol, ShutDownReportsGbpaFailure) {
   FakeSmmu::gbpa_updating = kNever;
-  EXPECT_EQ(nova::smmu::shut_down<FakeSmmu>(), BringUpStep::kGbpa);
-  EXPECT_EQ(write_count(regs::kIrqCtrl), 0U);
+  EXPECT_EQ(shut_down<FakeSmmu>(), BringUpStep::kGbpa);
+  EXPECT_EQ(write_count(kIrqCtrl), 0U);
 }
 
-TEST_F(SmmuHwDriver, ShutDownReportsIrqDisableFailure) {
-  FakeSmmu::irq.value = nova::smmu::kFaultIrqs;
+TEST_F(Smmuv3Protocol, ShutDownReportsIrqDisableFailure) {
+  FakeSmmu::irq.value = kFaultIrqs;
   FakeSmmu::irq.delay = kNever;
-  EXPECT_EQ(nova::smmu::shut_down<FakeSmmu>(), BringUpStep::kDisable);
-  EXPECT_EQ(write_count(regs::kCr0), 0U);
+  EXPECT_EQ(shut_down<FakeSmmu>(), BringUpStep::kDisable);
+  EXPECT_EQ(write_count(kCr0), 0U);
 }
 
-TEST_F(SmmuHwDriver, ShutDownReportsTranslationDisableFailure) {
-  FakeSmmu::cr0.value = nova::smmu::kEnabledCr0;
+TEST_F(Smmuv3Protocol, ShutDownReportsTranslationDisableFailure) {
+  FakeSmmu::cr0.value = kEnabledCr0;
   FakeSmmu::cr0.delay = kNever;
-  EXPECT_EQ(nova::smmu::shut_down<FakeSmmu>(), BringUpStep::kDisable);
-  EXPECT_EQ(write_count(regs::kCr0), 1U);
+  EXPECT_EQ(shut_down<FakeSmmu>(), BringUpStep::kDisable);
+  EXPECT_EQ(write_count(kCr0), 1U);
 }
 
 // --- bring_up_translation ------------------------------------------------
 
-TEST_F(SmmuHwDriver, BringUpProgramsStructuresBeforeEnablingThem) {
+TEST_F(Smmuv3Protocol, BringUpProgramsStructuresBeforeEnablingThem) {
   constexpr std::uint32_t kStreamCount = 8;
   constexpr std::uint32_t kStaleError  = 0x9;
-  FakeSmmu::storage[regs::kGerror]     = kStaleError;
+  FakeSmmu::storage[kGerror]           = kStaleError;
   CommandRing<FakeSmmu> ring           = make_ring();
 
-  ASSERT_EQ(nova::smmu::bring_up_translation(ring, layout(), kStreamCount), BringUpStep::kNone);
+  ASSERT_EQ(bring_up_translation(ring, layout(), kStreamCount), BringUpStep::kNone);
 
-  EXPECT_NE(write_index(regs::kCr1, nova::smmu::kCr1Cacheable), kMissing);
-  EXPECT_NE(write_index(regs::kCr2, nova::smmu::kCr2Protected), kMissing);
+  EXPECT_NE(write_index(kCr1, kCr1Cacheable), kMissing);
+  EXPECT_NE(write_index(kCr2, kCr2Protected), kMissing);
 
   // Structures are published before the engine is allowed to fetch them.
-  const std::size_t strtab     = write_index(regs::kStrtabBase, nova::smmu::stream_table_base(kStrtabPa));
-  const std::size_t strtab_cfg = write_index(regs::kStrtabBaseCfg, kLog2);
-  const std::size_t cmdq_base  = write_index(regs::kCmdqBase, nova::smmu::queue_base(kCmdqPa, kLog2));
-  const std::size_t cmdq_on    = write_index(regs::kCr0, regs::kCr0CmdqEnable);
+  const std::size_t strtab     = write_index(kStrtabBase, stream_table_base(kStrtabPa));
+  const std::size_t strtab_cfg = write_index(kStrtabBaseCfg, kLog2);
+  const std::size_t cmdq_base  = write_index(kCmdqBase, queue_base(kCmdqPa, kLog2));
+  const std::size_t cmdq_on    = write_index(kCr0, kCr0CmdqEnable);
   ASSERT_NE(cmdq_on, kMissing);
   EXPECT_LT(strtab, cmdq_on);
   EXPECT_LT(strtab_cfg, cmdq_on);
   EXPECT_LT(cmdq_base, cmdq_on);
-  EXPECT_LT(write_index(regs::kCmdqProd, 0), cmdq_on);
-  EXPECT_LT(write_index(regs::kCmdqCons, 0), cmdq_on);
+  EXPECT_LT(write_index(kCmdqProd, 0), cmdq_on);
+  EXPECT_LT(write_index(kCmdqCons, 0), cmdq_on);
 
   // Every stream got a configuration invalidation, batched behind syncs,
   // and the whole translation cache is flushed last.
   std::vector<CommandEntry> expected{};
   for (std::uint32_t sid = 0; sid < kStreamCount; ++sid) {
-    expected.push_back(nova::smmu::make_cfgi_ste(sid));
+    expected.push_back(make_cfgi_ste(sid));
     // Batch limit is capacity-1 == 7 commands plus the trailing sync.
     if (sid == 6 || sid == kStreamCount - 1) {
-      expected.push_back(nova::smmu::make_command_sync());
+      expected.push_back(make_command_sync());
     }
   }
-  expected.push_back(nova::smmu::make_tlbi_nsnh_all());
-  expected.push_back(nova::smmu::make_command_sync());
+  expected.push_back(make_tlbi_nsnh_all());
+  expected.push_back(make_command_sync());
   EXPECT_EQ(FakeSmmu::consumed, expected);
 
   // The event queue is programmed before its enable, and interrupts stay
   // masked until the caller routes them.
-  const std::size_t evtq_base = write_index(regs::kEvtqBase, nova::smmu::queue_base(kEvtqPa, kLog2));
-  const std::size_t evtq_on   = write_index(regs::kCr0, regs::kCr0CmdqEnable | regs::kCr0EvtqEnable);
+  const std::size_t evtq_base = write_index(kEvtqBase, queue_base(kEvtqPa, kLog2));
+  const std::size_t evtq_on   = write_index(kCr0, kCr0CmdqEnable | kCr0EvtqEnable);
   ASSERT_NE(evtq_on, kMissing);
   EXPECT_LT(cmdq_on, evtq_base);
   EXPECT_LT(evtq_base, evtq_on);
-  EXPECT_LT(write_index(regs::kEvtqProd, 0), evtq_on);
-  EXPECT_LT(write_index(regs::kEvtqCons, 0), evtq_on);
-  EXPECT_LT(evtq_on, write_index(regs::kIrqCtrl, 0));
+  EXPECT_LT(write_index(kEvtqProd, 0), evtq_on);
+  EXPECT_LT(write_index(kEvtqCons, 0), evtq_on);
+  EXPECT_LT(evtq_on, write_index(kIrqCtrl, 0));
 
   // Errors latched while unconfigured are acked last, before GIC routing.
-  const std::size_t gerror_ack = write_index(regs::kGerrorN, kStaleError);
+  const std::size_t gerror_ack = write_index(kGerrorN, kStaleError);
   ASSERT_NE(gerror_ack, kMissing);
   EXPECT_EQ(gerror_ack, FakeSmmu::log.size() - 1);
 }
 
-TEST_F(SmmuHwDriver, BringUpReportsCommandQueueTimeout) {
+TEST_F(Smmuv3Protocol, BringUpReportsCommandQueueTimeout) {
   FakeSmmu::cr0.delay        = kNever;
   CommandRing<FakeSmmu> ring = make_ring();
 
-  EXPECT_EQ(nova::smmu::bring_up_translation(ring, layout(), 8), BringUpStep::kCommandQueue);
-  EXPECT_EQ(write_count(regs::kCmdqProd), 1U); // only the reset to zero
+  EXPECT_EQ(bring_up_translation(ring, layout(), 8), BringUpStep::kCommandQueue);
+  EXPECT_EQ(write_count(kCmdqProd), 1U); // only the reset to zero
 }
 
-TEST_F(SmmuHwDriver, BringUpReportsStreamInvalidationFailure) {
+TEST_F(Smmuv3Protocol, BringUpReportsStreamInvalidationFailure) {
   FakeSmmu::cmdq_error       = kConsumerError;
   CommandRing<FakeSmmu> ring = make_ring();
 
-  EXPECT_EQ(nova::smmu::bring_up_translation(ring, layout(), 8), BringUpStep::kStreamInvalidation);
+  EXPECT_EQ(bring_up_translation(ring, layout(), 8), BringUpStep::kStreamInvalidation);
   EXPECT_TRUE(FakeSmmu::consumed.empty());
 }
 
-TEST_F(SmmuHwDriver, BringUpReportsTlbInvalidationFailure) {
+TEST_F(Smmuv3Protocol, BringUpReportsTlbInvalidationFailure) {
   // The producer reset plus two stream batches succeed; the error latches on
   // the fourth producer write, which publishes the translation flush.
   FakeSmmu::cmdq_error_after = 4;
   CommandRing<FakeSmmu> ring = make_ring();
 
-  EXPECT_EQ(nova::smmu::bring_up_translation(ring, layout(), 8), BringUpStep::kTlbInvalidation);
-  EXPECT_EQ(write_count(regs::kEvtqBase), 0U);
+  EXPECT_EQ(bring_up_translation(ring, layout(), 8), BringUpStep::kTlbInvalidation);
+  EXPECT_EQ(write_count(kEvtqBase), 0U);
 }
 
-TEST_F(SmmuHwDriver, BringUpReportsEventQueueEnableTimeout) {
+TEST_F(Smmuv3Protocol, BringUpReportsEventQueueEnableTimeout) {
   FakeSmmu::cr0.schedule     = {0, kNever};
   CommandRing<FakeSmmu> ring = make_ring();
 
-  EXPECT_EQ(nova::smmu::bring_up_translation(ring, layout(), 8), BringUpStep::kEventQueue);
-  EXPECT_EQ(write_count(regs::kGerrorN), 0U);
+  EXPECT_EQ(bring_up_translation(ring, layout(), 8), BringUpStep::kEventQueue);
+  EXPECT_EQ(write_count(kGerrorN), 0U);
 }
 
-TEST_F(SmmuHwDriver, BringUpReportsEventQueueIrqTimeout) {
-  FakeSmmu::irq.value        = nova::smmu::kFaultIrqs;
+TEST_F(Smmuv3Protocol, BringUpReportsEventQueueIrqTimeout) {
+  FakeSmmu::irq.value        = kFaultIrqs;
   FakeSmmu::irq.delay        = kNever;
   CommandRing<FakeSmmu> ring = make_ring();
 
-  EXPECT_EQ(nova::smmu::bring_up_translation(ring, layout(), 8), BringUpStep::kEventQueue);
-  EXPECT_EQ(write_count(regs::kGerrorN), 0U);
+  EXPECT_EQ(bring_up_translation(ring, layout(), 8), BringUpStep::kEventQueue);
+  EXPECT_EQ(write_count(kGerrorN), 0U);
 }
 
 // --- enable_faults -------------------------------------------------------
 
-TEST_F(SmmuHwDriver, EnableFaultsArmsInterruptsBeforeTranslation) {
-  EXPECT_EQ(nova::smmu::enable_faults<FakeSmmu>(), BringUpStep::kNone);
+TEST_F(Smmuv3Protocol, EnableFaultsArmsInterruptsBeforeTranslation) {
+  EXPECT_EQ(enable_faults<FakeSmmu>(), BringUpStep::kNone);
 
-  const std::size_t irq = write_index(regs::kIrqCtrl, nova::smmu::kFaultIrqs);
-  const std::size_t cr0 = write_index(regs::kCr0, nova::smmu::kEnabledCr0);
+  const std::size_t irq = write_index(kIrqCtrl, kFaultIrqs);
+  const std::size_t cr0 = write_index(kCr0, kEnabledCr0);
   ASSERT_NE(cr0, kMissing);
   EXPECT_LT(irq, cr0);
 }
 
-TEST_F(SmmuHwDriver, EnableFaultsReportsIrqFailure) {
+TEST_F(Smmuv3Protocol, EnableFaultsReportsIrqFailure) {
   FakeSmmu::irq.delay = kNever;
-  EXPECT_EQ(nova::smmu::enable_faults<FakeSmmu>(), BringUpStep::kIrqEnable);
-  EXPECT_EQ(write_count(regs::kCr0), 0U);
+  EXPECT_EQ(enable_faults<FakeSmmu>(), BringUpStep::kIrqEnable);
+  EXPECT_EQ(write_count(kCr0), 0U);
 }
 
-TEST_F(SmmuHwDriver, EnableFaultsReportsTranslationEnableFailure) {
+TEST_F(Smmuv3Protocol, EnableFaultsReportsTranslationEnableFailure) {
   FakeSmmu::cr0.delay = kNever;
-  EXPECT_EQ(nova::smmu::enable_faults<FakeSmmu>(), BringUpStep::kEnable);
-  EXPECT_NE(write_index(regs::kCr0, nova::smmu::kEnabledCr0), kMissing);
+  EXPECT_EQ(enable_faults<FakeSmmu>(), BringUpStep::kEnable);
+  EXPECT_NE(write_index(kCr0, kEnabledCr0), kMissing);
 }
 
 // --- drain_events --------------------------------------------------------
 
-TEST_F(SmmuHwDriver, DrainEventsDeliversRecordsInOrderAndReleasesSlots) {
+TEST_F(Smmuv3Protocol, DrainEventsDeliversRecordsInOrderAndReleasesSlots) {
   for (std::size_t i = 0; i < event_memory.size(); ++i) {
-    event_memory[i] = event_record(nova::smmu::EventType::kTranslationFault, static_cast<std::uint32_t>(i) + 1U);
+    event_memory[i] = event_record(EventType::kTranslationFault, static_cast<std::uint32_t>(i) + 1U);
   }
-  FakeSmmu::storage[regs::kEvtqProd] = 3;
+  FakeSmmu::storage[kEvtqProd] = 3;
 
   std::uint32_t            consumer = 0;
   std::vector<EventRecord> seen{};
   std::size_t              first_read_at = kMissing;
-  const DrainStats         stats         = nova::smmu::drain_events<FakeSmmu>(event_memory, kLog2, consumer,
-                                                                              [&seen, &first_read_at](const EventRecord& record) {
-                                                                if (first_read_at == kMissing) {
-                                                                  first_read_at = FakeSmmu::log.size();
-                                                                }
-                                                                seen.push_back(record);
-                                                              });
+  const DrainStats         stats =
+      drain_events<FakeSmmu>(event_memory, kLog2, consumer, [&seen, &first_read_at](const EventRecord& record) {
+        if (first_read_at == kMissing) {
+          first_read_at = FakeSmmu::log.size();
+        }
+        seen.push_back(record);
+      });
 
   EXPECT_FALSE(stats.corrupt);
   EXPECT_FALSE(stats.overflow);
   EXPECT_EQ(stats.processed, 3U);
   ASSERT_EQ(seen.size(), 3U);
   for (std::size_t i = 0; i < seen.size(); ++i) {
-    EXPECT_EQ(nova::smmu::event_stream_id(seen[i]), i + 1U);
+    EXPECT_EQ(event_stream_id(seen[i]), i + 1U);
   }
   EXPECT_EQ(consumer, 3U);
 
@@ -643,7 +641,7 @@ TEST_F(SmmuHwDriver, DrainEventsDeliversRecordsInOrderAndReleasesSlots) {
   // so only the recorded order shows it.
   const std::size_t acquire     = barrier_index(Op::kAcquire);
   const std::size_t release     = barrier_index(Op::kPublish);
-  const std::size_t consumed_at = write_index(regs::kEvtqCons, 3U);
+  const std::size_t consumed_at = write_index(kEvtqCons, 3U);
   ASSERT_NE(acquire, kMissing);
   ASSERT_NE(release, kMissing);
   ASSERT_NE(first_read_at, kMissing);
@@ -655,35 +653,35 @@ TEST_F(SmmuHwDriver, DrainEventsDeliversRecordsInOrderAndReleasesSlots) {
   EXPECT_LT(release, consumed_at);
 }
 
-TEST_F(SmmuHwDriver, DrainEventsRejectsCorruptPointersWithoutConsuming) {
+TEST_F(Smmuv3Protocol, DrainEventsRejectsCorruptPointersWithoutConsuming) {
   // used == 9 exceeds the 8-entry capacity: the pointers cannot be trusted.
-  FakeSmmu::storage[regs::kEvtqProd] = 9;
+  FakeSmmu::storage[kEvtqProd] = 9;
 
   std::uint32_t    consumer = 0;
   std::size_t      calls    = 0;
   const DrainStats stats =
-      nova::smmu::drain_events<FakeSmmu>(event_memory, kLog2, consumer, [&calls](const EventRecord&) { ++calls; });
+      drain_events<FakeSmmu>(event_memory, kLog2, consumer, [&calls](const EventRecord&) { ++calls; });
 
   EXPECT_TRUE(stats.corrupt);
   EXPECT_EQ(stats.processed, 0U);
   EXPECT_EQ(calls, 0U);
   EXPECT_EQ(consumer, 0U);
-  EXPECT_EQ(write_count(regs::kEvtqCons), 0U);
+  EXPECT_EQ(write_count(kEvtqCons), 0U);
 }
 
-TEST_F(SmmuHwDriver, DrainEventsAcknowledgesOverflow) {
-  FakeSmmu::storage[regs::kEvtqProd] = nova::smmu::kEventQueueOverflow | kEntries;
+TEST_F(Smmuv3Protocol, DrainEventsAcknowledgesOverflow) {
+  FakeSmmu::storage[kEvtqProd] = kEventQueueOverflow | kEntries;
 
   std::uint32_t    consumer = 0;
-  const DrainStats stats = nova::smmu::drain_events<FakeSmmu>(event_memory, kLog2, consumer, [](const EventRecord&) {});
+  const DrainStats stats    = drain_events<FakeSmmu>(event_memory, kLog2, consumer, [](const EventRecord&) {});
 
   EXPECT_TRUE(stats.overflow);
   EXPECT_FALSE(stats.corrupt);
   EXPECT_EQ(stats.processed, kEntries);
   // The overflow phase bit is mirrored back so the device can raise it again.
-  const std::uint32_t expected = nova::smmu::kEventQueueOverflow | kEntries;
+  const std::uint32_t expected = kEventQueueOverflow | kEntries;
   EXPECT_EQ(consumer, expected);
-  EXPECT_NE(write_index(regs::kEvtqCons, expected), kMissing);
+  EXPECT_NE(write_index(kEvtqCons, expected), kMissing);
 }
 
 } // namespace

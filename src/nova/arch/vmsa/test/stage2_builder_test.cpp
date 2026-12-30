@@ -1,23 +1,22 @@
 // The Stage 2 identity-map builder: map_range over one window, 2 MiB L2 blocks, multi-range composition, and
 // the failures (pool exhaustion, address overflow, overlap, bad alignment).
 
-#include "core_mmu/stage2_builder.hpp"
+#include "nova/arch/vmsa/stage2_builder.hpp"
 
 #include <array>
 #include <gtest/gtest.h>
 
-using namespace nova::mmu;
+using namespace nova::arch::stage2;
 using nova::arch::kPageSize;
 
 namespace {
 
 // Arbitrary distinct non-zero PAs. The hypervisor uses real link-time
 // addresses; the builder treats these as opaque frame identifiers.
-constexpr std::uint64_t                kFakeL2Pa = 0x0000'0000'0001'0000ULL;
-constexpr std::array<std::uint64_t, 2> kFakeL2Pas{kFakeL2Pa, 0x0000'0000'0006'0000ULL};
+constexpr std::uint64_t kFakeL2Pa = 0x1'0000ULL;
 
-constexpr std::size_t                          kPoolSize = 4;
-constexpr std::array<std::uint64_t, kPoolSize> kFakeL3Pas{0x2'0000ULL, 0x3'0000ULL, 0x4'0000ULL, 0x5'0000ULL};
+constexpr std::size_t   kPoolSize = 4;
+constexpr std::uint64_t kFakeL3Pa = 0x2'0000ULL;
 
 // Identity mapping is the shape most cases below exercise. The
 // hypervisor always states both addresses explicitly, so these
@@ -49,8 +48,7 @@ protected:
   std::array<Table, 2>         l2_pool{};
   Table&                       l2 = l2_pool[0];
   std::array<Table, kPoolSize> pool{};
-  Stage2Tables                 tables{
-                      .l1 = &l1, .l2_pool = l2_pool, .l2_pool_pas = kFakeL2Pas, .l3_pool = pool, .l3_pool_pas = kFakeL3Pas};
+  Stage2Tables tables{.l1 = &l1, .l2_pool = l2_pool, .l2_pool_pa = kFakeL2Pa, .l3_pool = pool, .l3_pool_pa = kFakeL3Pa};
 
   [[nodiscard]] bool build(std::uint64_t base = kIpaBase, std::uint64_t size = kIpaSize,
                            std::uint64_t attrs = desc::kAttrNormalRwx) {
@@ -83,7 +81,7 @@ TEST_F(IdentityMapFixture, L2HasOnlyOneValidTableEntry) {
 
   // 1 MiB < 2 MiB → pages via the first pool table, not a Block.
   EXPECT_EQ(descriptor_type(l2[128]), desc::kTypeTable);
-  EXPECT_EQ(output_addr(l2[128]), kFakeL3Pas[0]);
+  EXPECT_EQ(output_addr(l2[128]), kFakeL3Pa);
   EXPECT_EQ(tables.l3_used, 1U);
 
   for (std::size_t i = 0; i < kTableEntries; ++i) {
@@ -170,7 +168,7 @@ TEST_F(IdentityMapFixture, UnalignedTailFallsBackToPages) {
 
   EXPECT_EQ(descriptor_type(l2[128]), desc::kTypeBlock);
   EXPECT_EQ(descriptor_type(l2[129]), desc::kTypeTable);
-  EXPECT_EQ(output_addr(l2[129]), kFakeL3Pas[0]);
+  EXPECT_EQ(output_addr(l2[129]), kFakeL3Pa);
   EXPECT_EQ(tables.l3_used, 1U);
   EXPECT_EQ(output_addr(pool[0][0]), kIpaBase + k2MiB);
   EXPECT_EQ(output_addr(pool[0][255]), kIpaBase + k2MiB + (255U * kPageSize));
@@ -218,8 +216,9 @@ TEST_F(IdentityMapFixture, MapsDeviceBarInASeparateL1Region) {
   ASSERT_TRUE(map_identity_range(tables, 0x1000'0000ULL, kIpaSize, desc::kAttrDeviceRw));
 
   EXPECT_EQ(tables.l2_used, 2U);
-  const Table& device_l2  = l2_pool[1];
-  Table* const page_table = detail::find_l3(tables, output_addr(device_l2[l2_index(0x1000'0000ULL)]));
+  const Table& device_l2 = l2_pool[1];
+  Table* const page_table =
+      detail::find(tables.l3_pool, tables.l3_used, tables.l3_pool_pa, output_addr(device_l2[l2_index(0x1000'0000ULL)]));
   ASSERT_NE(page_table, nullptr);
   EXPECT_EQ(mem_attr((*page_table)[0]), desc::kMemAttrDeviceNGnRE);
   EXPECT_TRUE(execute_never((*page_table)[0]));
@@ -305,8 +304,8 @@ TEST_F(IdentityMapFixture, MapsRangeCrossing1GiBWithTwoL2Tables) {
   // 0x7FF0_0000 + 2 MiB crosses the 2 GiB line (L1 index 1 → 2).
   ASSERT_TRUE(build(0x7FF0'0000ULL, k2MiB));
   EXPECT_EQ(tables.l2_used, 2U);
-  EXPECT_EQ(output_addr(l1[1]), kFakeL2Pas[0]);
-  EXPECT_EQ(output_addr(l1[2]), kFakeL2Pas[1]);
+  EXPECT_EQ(output_addr(l1[1]), kFakeL2Pa);
+  EXPECT_EQ(output_addr(l1[2]), kFakeL2Pa + kPageSize);
 }
 
 TEST_F(IdentityMapFixture, RejectsL2PoolExhaustion) {
@@ -339,13 +338,12 @@ TEST_F(IdentityMapFixture, RejectsPageOverlapOnExistingPage) {
 
 TEST_F(IdentityMapFixture, RejectsAddressSpaceOverflow) {
   init_tables(tables);
-  EXPECT_FALSE(map_range(tables, kStage2IpaLimit - kPageSize, 0, 2 * kPageSize, desc::kAttrNormalRwx));
-  EXPECT_FALSE(map_range(tables, 0, kStage2PaLimit - kPageSize, 2 * kPageSize, desc::kAttrNormalRwx));
-  EXPECT_FALSE(map_range(tables, 0, kStage2PaLimit, kPageSize, desc::kAttrNormalRwx));
+  EXPECT_FALSE(map_range(tables, kIpaLimit - kPageSize, 0, 2 * kPageSize, desc::kAttrNormalRwx));
+  EXPECT_FALSE(map_range(tables, 0, kPaLimit - kPageSize, 2 * kPageSize, desc::kAttrNormalRwx));
+  EXPECT_FALSE(map_range(tables, 0, kPaLimit, kPageSize, desc::kAttrNormalRwx));
 }
 
 TEST_F(IdentityMapFixture, MapsTheLastPageBelowEachLimit) {
   init_tables(tables);
-  EXPECT_TRUE(
-      map_range(tables, kStage2IpaLimit - kPageSize, kStage2PaLimit - kPageSize, kPageSize, desc::kAttrNormalRwx));
+  EXPECT_TRUE(map_range(tables, kIpaLimit - kPageSize, kPaLimit - kPageSize, kPageSize, desc::kAttrNormalRwx));
 }

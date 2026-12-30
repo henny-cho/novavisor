@@ -23,7 +23,7 @@ endfunction()
 #
 # Resolve a component's directory from its name alone. Components are
 # grouped by dependency layer under src/components/<group>/, but names are
-# unique across groups, so manifests, DEPS and test PEERS name only the component.
+# unique across groups, so manifests and DEPS name only the component.
 function(nova_component_dir out_var name)
     file(GLOB matches "${CMAKE_SOURCE_DIR}/src/components/*/${name}/CMakeLists.txt")
     list(LENGTH matches count)
@@ -59,13 +59,11 @@ function(nova_add_component name)
     set_target_properties(${name} PROPERTIES LINK_LIBRARIES_ONLY_TARGETS ON NOVA_REQUIRES "${ARG_REQUIRES}")
 endfunction()
 
-# nova_add_test(<name> [PEERS <component>...])
+# nova_add_test(<name>)
 #
 # A GTest executable from src/**/test/<name>.cpp, found by name the way a component is. It includes the source
-# root and, when there is one, the include/ beside its test/ directory; cib targets exist only in the cross
-# build, so a model spanning two components names the other in PEERS.
+# root and, when there is one, the include/ beside its test/ directory.
 function(nova_add_test name)
-    cmake_parse_arguments(ARG "" "" "PEERS" ${ARGN})
     file(GLOB_RECURSE matches "${CMAKE_SOURCE_DIR}/src/${name}.cpp")
     list(LENGTH matches count)
     if(count EQUAL 0)
@@ -80,10 +78,6 @@ function(nova_add_test name)
     if(IS_DIRECTORY "${owner}/include")
         target_include_directories(${name} PRIVATE ${owner}/include)
     endif()
-    foreach(peer IN LISTS ARG_PEERS)
-        nova_component_dir(peer_dir "${peer}")
-        target_include_directories(${name} PRIVATE ${peer_dir}/include)
-    endforeach()
     target_link_libraries(${name} PRIVATE GTest::gtest_main nova_warnings)
     add_test(NAME ${name} COMMAND ${name})
 endfunction()

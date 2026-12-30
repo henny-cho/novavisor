@@ -1,10 +1,13 @@
-#include "smmu/runtime_model.hpp"
+#include "hal/drivers/smmuv3_protocol.hpp"
+#include "nova/arch/smmuv3/capabilities.hpp"
 
+#include <cstdint>
 #include <gtest/gtest.h>
 
 namespace {
 
-using namespace nova::smmu;
+using namespace nova::arch::smmuv3;
+using namespace nova::drivers::smmuv3;
 
 constexpr std::uint32_t kQemuIdr0 = 0x0D44'101B;
 constexpr std::uint32_t kQemuIdr1 = 0x0273'0010;
@@ -19,7 +22,7 @@ constexpr RuntimeLayout kLayout{
     .event_log2       = 4,
 };
 
-TEST(SmmuRuntime, DecodesQemuCapabilities) {
+TEST(Smmuv3Capabilities, DecodesQemuCapabilities) {
   constexpr Capabilities caps = decode_capabilities(kQemuIdr0, kQemuIdr1, kQemuIdr5);
 
   EXPECT_TRUE(caps.stage2);
@@ -35,7 +38,7 @@ TEST(SmmuRuntime, DecodesQemuCapabilities) {
   EXPECT_EQ(validate_capabilities(caps, kLayout), RuntimeError::kNone);
 }
 
-TEST(SmmuRuntime, RejectsMissingTranslationFeatures) {
+TEST(Smmuv3Capabilities, RejectsMissingTranslationFeatures) {
   constexpr Capabilities qemu = decode_capabilities(kQemuIdr0, kQemuIdr1, kQemuIdr5);
 
   auto caps   = qemu;
@@ -59,7 +62,7 @@ TEST(SmmuRuntime, RejectsMissingTranslationFeatures) {
   EXPECT_EQ(validate_capabilities(caps, kLayout), RuntimeError::kInsufficientOutputSize);
 }
 
-TEST(SmmuRuntime, RejectsUnsupportedSoftwareStructures) {
+TEST(Smmuv3Capabilities, RejectsUnsupportedSoftwareStructures) {
   constexpr Capabilities qemu = decode_capabilities(kQemuIdr0, kQemuIdr1, kQemuIdr5);
 
   auto caps          = qemu;

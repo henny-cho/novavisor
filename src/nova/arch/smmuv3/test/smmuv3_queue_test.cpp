@@ -1,10 +1,11 @@
-#include "smmu/queue_model.hpp"
+#include "nova/arch/smmuv3/queue.hpp"
 
+#include <cstdint>
 #include <gtest/gtest.h>
 
 namespace {
 
-using nova::smmu::QueueState;
+using nova::arch::smmuv3::QueueState;
 
 // The SMMU's side of the event queue: record one event, or flag overflow once when full.
 [[nodiscard]] constexpr auto record_event(QueueState& queue) noexcept -> bool {
@@ -12,8 +13,8 @@ using nova::smmu::QueueState;
     return false;
   }
   if (queue.full()) {
-    if (!nova::smmu::event_overflow_pending(queue)) {
-      queue.producer ^= nova::smmu::kEventQueueOverflow;
+    if (!nova::arch::smmuv3::event_overflow_pending(queue)) {
+      queue.producer ^= nova::arch::smmuv3::kEventQueueOverflow;
     }
     return false;
   }
@@ -93,7 +94,7 @@ TEST(SmmuQueue, EventOverflowTogglesOnceAndAcknowledgesProducer) {
   ASSERT_TRUE(queue.full());
 
   EXPECT_FALSE(record_event(queue));
-  EXPECT_TRUE(nova::smmu::event_overflow_pending(queue));
+  EXPECT_TRUE(nova::arch::smmuv3::event_overflow_pending(queue));
   const std::uint32_t overflowed = queue.producer;
 
   EXPECT_FALSE(record_event(queue));
@@ -105,8 +106,8 @@ TEST(SmmuQueue, EventOverflowTogglesOnceAndAcknowledgesProducer) {
   const std::uint32_t position = queue.consumer & queue.pointer_mask();
   EXPECT_EQ(position, 1U);
 
-  nova::smmu::acknowledge_event_overflow(queue);
-  EXPECT_FALSE(nova::smmu::event_overflow_pending(queue));
+  nova::arch::smmuv3::acknowledge_event_overflow(queue);
+  EXPECT_FALSE(nova::arch::smmuv3::event_overflow_pending(queue));
   EXPECT_EQ(queue.consumer & queue.pointer_mask(), position);
 }
 

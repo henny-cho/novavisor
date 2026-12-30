@@ -3,20 +3,98 @@
 // Register-level SMMUv3 protocol: handshakes, command submission, bring-up and event draining. Every access
 // goes through the `Hw` seam, so the whole sequence runs against a fake device on the host.
 
+#include "nova/arch/smmuv3/capabilities.hpp"
+#include "nova/arch/smmuv3/command.hpp"
+#include "nova/arch/smmuv3/event.hpp"
+#include "nova/arch/smmuv3/queue.hpp"
 #include "nova/arch/smmuv3/regs.hpp"
+#include "nova/arch/vmsa/stage2_descriptor.hpp"
 #include "nova/poll.hpp"
-#include "smmu/command_model.hpp"
-#include "smmu/fault_model.hpp"
-#include "smmu/queue_model.hpp"
-#include "smmu/runtime_model.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string_view>
 
-namespace nova::smmu {
+namespace nova::drivers::smmuv3 {
+
+namespace regs = arch::smmuv3;
+
+enum class RuntimeError : std::uint8_t {
+  kNone,
+  kMissingStage2,
+  kMissingAarch64,
+  kNonCoherent,
+  kPresetStructures,
+  kMissingGranule4k,
+  kInsufficientOutputSize,
+  kInsufficientSidBits,
+  kInsufficientQueues,
+};
+
+[[nodiscard]] constexpr auto runtime_error_name(RuntimeError error) noexcept -> std::string_view {
+  switch (error) {
+  case RuntimeError::kNone:
+    return "none";
+  case RuntimeError::kMissingStage2:
+    return "missing-stage2";
+  case RuntimeError::kMissingAarch64:
+    return "missing-aarch64";
+  case RuntimeError::kNonCoherent:
+    return "non-coherent";
+  case RuntimeError::kPresetStructures:
+    return "preset-structures";
+  case RuntimeError::kMissingGranule4k:
+    return "missing-4k-granule";
+  case RuntimeError::kInsufficientOutputSize:
+    return "insufficient-output-size";
+  case RuntimeError::kInsufficientSidBits:
+    return "insufficient-sid-bits";
+  case RuntimeError::kInsufficientQueues:
+    return "insufficient-queues";
+  }
+  return "unknown";
+}
+
+struct RuntimeLayout {
+  std::uint64_t stream_table_pa  = 0;
+  std::uint64_t command_queue_pa = 0;
+  std::uint64_t event_queue_pa   = 0;
+  std::uint8_t  sid_bits         = 0;
+  std::uint8_t  command_log2     = 0;
+  std::uint8_t  event_log2       = 0;
+};
+
+[[nodiscard]] constexpr auto validate_capabilities(const arch::smmuv3::Capabilities& caps,
+                                                   const RuntimeLayout&              layout) noexcept -> RuntimeError {
+  if (!caps.stage2) {
+    return RuntimeError::kMissingStage2;
+  }
+  if (!caps.aarch64_tables) {
+    return RuntimeError::kMissingAarch64;
+  }
+  if (!caps.coherent_access) {
+    return RuntimeError::kNonCoherent;
+  }
+  if (caps.queues_preset || caps.tables_preset) {
+    return RuntimeError::kPresetStructures;
+  }
+  if (!caps.granule4k) {
+    return RuntimeError::kMissingGranule4k;
+  }
+  if (caps.output_size < arch::stage2::kPaSize) {
+    return RuntimeError::kInsufficientOutputSize;
+  }
+  if (caps.sid_bits < layout.sid_bits) {
+    return RuntimeError::kInsufficientSidBits;
+  }
+  if (caps.cmdq_max_log2 < layout.command_log2 || caps.eventq_max_log2 < layout.event_log2) {
+    return RuntimeError::kInsufficientQueues;
+  }
+  return RuntimeError::kNone;
+}
 
 // Upper bound on the stack chunk used for the bring-up stream invalidation
 // batch; the effective batch is min(this, ring capacity - 1), so a queue
@@ -54,8 +132,8 @@ template <typename Hw>
 // mirrors CMDQ_PROD under the caller's lock; its consumer field is a per-submit CMDQ_CONS snapshot.
 template <typename Hw>
 struct CommandRing {
-  std::span<CommandEntry> entries;
-  QueueState              queue{};
+  std::span<arch::smmuv3::CommandEntry> entries;
+  arch::smmuv3::QueueState              queue{};
 
   // Wait for the device to consume everything published so far. A consumer
   // error latches the queue, so it is a failure rather than a retry.
@@ -76,20 +154,20 @@ struct CommandRing {
   // the caller may assume the effects are visible on return. The whole batch
   // is staged first, so a refused one leaves the mirror where the device
   // still sees it.
-  [[nodiscard]] auto submit(std::span<const CommandEntry> commands) noexcept -> bool {
+  [[nodiscard]] auto submit(std::span<const arch::smmuv3::CommandEntry> commands) noexcept -> bool {
     if (commands.size() + 1U > entries.size() || !wait_idle()) {
       return false;
     }
 
-    QueueState staged = queue;
-    staged.consumer   = Hw::read32(regs::kCmdqCons) & queue.pointer_mask();
-    for (const CommandEntry& command : commands) {
+    arch::smmuv3::QueueState staged = queue;
+    staged.consumer                 = Hw::read32(regs::kCmdqCons) & queue.pointer_mask();
+    for (const arch::smmuv3::CommandEntry& command : commands) {
       entries[staged.producer_index()] = command;
       if (!staged.try_produce()) {
         return false;
       }
     }
-    entries[staged.producer_index()] = make_command_sync();
+    entries[staged.producer_index()] = arch::smmuv3::make_command_sync();
     if (!staged.try_produce()) {
       return false;
     }
@@ -133,11 +211,11 @@ template <typename Hw>
 template <typename Hw>
 [[nodiscard]] auto bring_up_translation(CommandRing<Hw>& ring, const RuntimeLayout& layout,
                                         std::uint32_t stream_count) noexcept -> BringUpStep {
-  Hw::write32(regs::kCr1, kCr1Cacheable);
-  Hw::write32(regs::kCr2, kCr2Protected);
-  Hw::write64(regs::kStrtabBase, stream_table_base(layout.stream_table_pa));
-  Hw::write32(regs::kStrtabBaseCfg, stream_table_config(layout.sid_bits));
-  Hw::write64(regs::kCmdqBase, queue_base(layout.command_queue_pa, layout.command_log2));
+  Hw::write32(regs::kCr1, regs::kCr1Cacheable);
+  Hw::write32(regs::kCr2, regs::kCr2Protected);
+  Hw::write64(regs::kStrtabBase, regs::stream_table_base(layout.stream_table_pa));
+  Hw::write32(regs::kStrtabBaseCfg, regs::stream_table_config(layout.sid_bits));
+  Hw::write64(regs::kCmdqBase, regs::queue_base(layout.command_queue_pa, layout.command_log2));
   Hw::write32(regs::kCmdqProd, 0);
   Hw::write32(regs::kCmdqCons, 0);
 
@@ -148,23 +226,23 @@ template <typename Hw>
   // Batched invalidation: the queue holds capacity-1 commands plus the
   // trailing CMD_SYNC, so all streams take a few sync round-trips instead of
   // one per SID.
-  const std::size_t                          batch_limit = std::min(kMaxCommandBatch, ring.entries.size() - 1U);
-  std::array<CommandEntry, kMaxCommandBatch> invalidations{};
+  const std::size_t batch_limit = std::min(kMaxCommandBatch, ring.entries.size() - 1U);
+  std::array<arch::smmuv3::CommandEntry, kMaxCommandBatch> invalidations{};
   for (std::uint32_t sid = 0; sid < stream_count;) {
     std::size_t batch = 0;
     for (; batch < batch_limit && sid < stream_count; ++batch, ++sid) {
-      invalidations[batch] = make_cfgi_ste(sid);
+      invalidations[batch] = arch::smmuv3::make_cfgi_ste(sid);
     }
     if (!ring.submit(std::span{invalidations.data(), batch})) {
       return BringUpStep::kStreamInvalidation;
     }
   }
-  const std::array<CommandEntry, 1> initial_tlb_invalidation{make_tlbi_nsnh_all()};
+  const std::array<arch::smmuv3::CommandEntry, 1> initial_tlb_invalidation{arch::smmuv3::make_tlbi_nsnh_all()};
   if (!ring.submit(initial_tlb_invalidation)) {
     return BringUpStep::kTlbInvalidation;
   }
 
-  Hw::write64(regs::kEvtqBase, queue_base(layout.event_queue_pa, layout.event_log2));
+  Hw::write64(regs::kEvtqBase, regs::queue_base(layout.event_queue_pa, layout.event_log2));
   Hw::write32(regs::kEvtqProd, 0);
   Hw::write32(regs::kEvtqCons, 0);
   enables |= regs::kCr0EvtqEnable;
@@ -182,10 +260,10 @@ template <typename Hw>
 // Final step: arm the fault interrupts and turn translation on.
 template <typename Hw>
 [[nodiscard]] auto enable_faults() noexcept -> BringUpStep {
-  if (!write_synced<Hw>(regs::kIrqCtrl, regs::kIrqAck, kFaultIrqs)) {
+  if (!write_synced<Hw>(regs::kIrqCtrl, regs::kIrqAck, regs::kFaultIrqs)) {
     return BringUpStep::kIrqEnable;
   }
-  if (!write_synced<Hw>(regs::kCr0, regs::kCr0Ack, kEnabledCr0)) {
+  if (!write_synced<Hw>(regs::kCr0, regs::kCr0Ack, regs::kEnabledCr0)) {
     return BringUpStep::kEnable;
   }
   return BringUpStep::kNone;
@@ -201,10 +279,10 @@ struct DrainStats {
 // `on_event`, then release the consumed slots. `consumer` is the caller's
 // mirror of EVTQ_CONS and is only advanced once the walk finished.
 template <typename Hw, typename OnEvent>
-[[nodiscard]] auto drain_events(std::span<const EventRecord> queue_memory, std::uint8_t log2_entries,
+[[nodiscard]] auto drain_events(std::span<const arch::smmuv3::EventRecord> queue_memory, std::uint8_t log2_entries,
                                 std::uint32_t& consumer, OnEvent&& on_event) noexcept -> DrainStats {
-  DrainStats stats{};
-  QueueState queue{
+  DrainStats               stats{};
+  arch::smmuv3::QueueState queue{
       .log2_entries = log2_entries,
       .producer     = Hw::read32(regs::kEvtqProd),
       .consumer     = consumer,
@@ -223,9 +301,9 @@ template <typename Hw, typename OnEvent>
     }
   }
 
-  if (event_overflow_pending(queue)) {
+  if (arch::smmuv3::event_overflow_pending(queue)) {
     stats.overflow = true;
-    acknowledge_event_overflow(queue);
+    arch::smmuv3::acknowledge_event_overflow(queue);
   }
   consumer = queue.consumer;
   // Advancing EVTQ_CONS frees those slots for the SMMU to overwrite:
@@ -236,4 +314,4 @@ template <typename Hw, typename OnEvent>
   return stats;
 }
 
-} // namespace nova::smmu
+} // namespace nova::drivers::smmuv3

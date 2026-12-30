@@ -3,13 +3,13 @@
 // Stage-2-only stream table entry encoding for the initial DMA path.
 // Stage-1 context descriptors are intentionally outside this encoder.
 
-#include "core_mmu/stage2_descriptor.hpp"
+#include "nova/arch/vmsa/stage2_descriptor.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 
-namespace nova::smmu {
+namespace nova::arch::smmuv3 {
 
 // What a stream translates through.
 struct TranslationContext {
@@ -42,12 +42,12 @@ inline constexpr std::uint64_t kRecordFault        = 1ULL << 58U;
 inline constexpr std::uint64_t kS2ttbMask          = 0x000F'FFFF'FFFF'FFF0ULL;
 
 // Walk geometry from the shared Stage 2 definition: the SMMU walks the tables VTCR_EL2 describes.
-inline constexpr std::uint64_t kT0sz           = mmu::kStage2T0sz;
-inline constexpr std::uint64_t kSl0            = mmu::kStage2Sl0;
+inline constexpr std::uint64_t kT0sz           = arch::stage2::kT0sz;
+inline constexpr std::uint64_t kSl0            = arch::stage2::kSl0;
 inline constexpr std::uint64_t kWriteBack      = 0b11;
 inline constexpr std::uint64_t kInnerShareable = 0b11;
-inline constexpr std::uint64_t kGranule4k      = mmu::kStage2Granule4k;
-inline constexpr std::uint64_t kPhysicalSize   = mmu::kStage2PaSize;
+inline constexpr std::uint64_t kGranule4k      = arch::stage2::kGranule4k;
+inline constexpr std::uint64_t kPhysicalSize   = arch::stage2::kPaSize;
 
 } // namespace ste
 
@@ -99,4 +99,4 @@ static_assert(
 static_assert(make_abort_ste()[0] == ste::kValid, // valid with Config = 0: every transaction refused
               "the abort entry translates nothing");
 
-} // namespace nova::smmu
+} // namespace nova::arch::smmuv3

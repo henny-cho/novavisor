@@ -2,7 +2,6 @@
 
 #include "console_mux/console_mux.hpp"
 #include "contracts/dma_fault.hpp"
-#include "core_mmu/stage2_builder.hpp"
 #include "hal/console.hpp"
 #include "hal/gic.hpp"
 #include "hal/panic.hpp"
@@ -11,16 +10,17 @@
 #include "nova/abi/dma.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/guest_layout.h"
-#include "nova/arch/granule.hpp"
+#include "nova/arch/smmuv3/capabilities.hpp"
+#include "nova/arch/smmuv3/command.hpp"
+#include "nova/arch/smmuv3/event.hpp"
+#include "nova/arch/smmuv3/queue.hpp"
 #include "nova/arch/smmuv3/regs.hpp"
+#include "nova/arch/smmuv3/ste.hpp"
+#include "nova/arch/vmsa/stage2_builder.hpp"
 #include "nova/bounded_vec.hpp"
 #include "nova/sync.hpp"
-#include "smmu/command_model.hpp"
 #include "smmu/dma_table_model.hpp"
 #include "smmu/fault_model.hpp"
-#include "smmu/hw_driver.hpp"
-#include "smmu/runtime_model.hpp"
-#include "smmu/ste_model.hpp"
 
 #include <array>
 #include <cstddef>
@@ -33,6 +33,7 @@ namespace nova::smmu {
 namespace {
 
 using namespace std::literals;
+using namespace arch::smmuv3;
 
 inline constexpr std::uint8_t kCommandQueueLog2 = 4;
 inline constexpr std::uint8_t kEventQueueLog2   = 4;
@@ -51,12 +52,7 @@ inline constexpr std::size_t kStreamTableAlign  = kStreamCount * kStreamTableEnt
 inline constexpr std::size_t kCommandQueueAlign = kCommandCount * sizeof(CommandEntry);
 inline constexpr std::size_t kEventQueueAlign   = kEventCount * sizeof(EventRecord);
 
-struct alignas(arch::kPageSize) DmaTableSet {
-  mmu::Table                             l1;
-  std::array<mmu::Table, 1>              l2_pool;
-  std::array<mmu::Table, kDmaL3PoolSize> l3_pool;
-};
-static_assert(sizeof(DmaTableSet) % arch::kPageSize == 0);
+using DmaTableSet = arch::stage2::TableSet<1, kDmaL3PoolSize>;
 
 struct Charged {
   StreamFault  fault;
@@ -83,13 +79,14 @@ sync::SpinLock g_domain_lock;
 sync::SpinLock g_event_lock;
 std::uint32_t  g_event_cons = 0;
 
-CommandRing<hw::Frame> g_commands{
+hw::CommandRing<hw::Frame> g_commands{
     .entries = g_command_queue,
     .queue   = {.log2_entries = kCommandQueueLog2},
 };
 
-[[noreturn]] void fail_init(RuntimeError error, std::uint32_t idr0, std::uint32_t idr1, std::uint32_t idr5) noexcept {
-  panic::fail("smmu initialization failed: ", runtime_error_name(error), " idr0=0x", console::Hex{idr0}, " idr1=0x",
+[[noreturn]] void fail_init(hw::RuntimeError error, std::uint32_t idr0, std::uint32_t idr1,
+                            std::uint32_t idr5) noexcept {
+  panic::fail("smmu initialization failed: ", hw::runtime_error_name(error), " idr0=0x", console::Hex{idr0}, " idr1=0x",
               console::Hex{idr1}, " idr5=0x", console::Hex{idr5});
 }
 
@@ -102,24 +99,24 @@ CommandRing<hw::Frame> g_commands{
 }
 
 // Init diagnostics for every register step of the bring-up sequence.
-[[nodiscard]] constexpr auto bring_up_reason(BringUpStep step) noexcept -> std::string_view {
+[[nodiscard]] constexpr auto bring_up_reason(hw::BringUpStep step) noexcept -> std::string_view {
   switch (step) {
-  case BringUpStep::kNone:
+  case hw::BringUpStep::kNone:
     return "none"sv;
-  case BringUpStep::kGbpa:
+  case hw::BringUpStep::kGbpa:
     return "GBPA timeout"sv;
-  case BringUpStep::kDisable:
+  case hw::BringUpStep::kDisable:
     return "disable timeout"sv;
-  case BringUpStep::kCommandQueue:
+  case hw::BringUpStep::kCommandQueue:
     return "command queue timeout"sv;
-  case BringUpStep::kStreamInvalidation:
+  case hw::BringUpStep::kStreamInvalidation:
     return "stream cache invalidation"sv;
-  case BringUpStep::kTlbInvalidation:
+  case hw::BringUpStep::kTlbInvalidation:
     return "translation cache invalidation"sv;
-  case BringUpStep::kEventQueue:
+  case hw::BringUpStep::kEventQueue:
     return "event queue timeout"sv;
-  case BringUpStep::kIrqEnable:
-  case BringUpStep::kEnable:
+  case hw::BringUpStep::kIrqEnable:
+  case hw::BringUpStep::kEnable:
     return "enable timeout"sv;
   }
   return "unknown"sv;
@@ -128,22 +125,8 @@ CommandRing<hw::Frame> g_commands{
 // Every guest's DMA tables and context; every assigned stream starts out refused.
 [[nodiscard]] auto build_dma_contexts() noexcept -> bool {
   for (std::size_t i = 0; const auto vm = vm_id(i); ++i) {
-    DmaTableSet& set = g_dma_tables[*vm];
-
-    const std::array<std::uint64_t, 1> l2_pas{
-        reinterpret_cast<std::uint64_t>(&set.l2_pool[0]),
-    };
-    std::array<std::uint64_t, kDmaL3PoolSize> l3_pas{};
-    for (std::size_t page = 0; page < kDmaL3PoolSize; ++page) {
-      l3_pas[page] = reinterpret_cast<std::uint64_t>(&set.l3_pool[page]);
-    }
-    mmu::Stage2Tables tables{
-        .l1          = &set.l1,
-        .l2_pool     = set.l2_pool,
-        .l2_pool_pas = l2_pas,
-        .l3_pool     = set.l3_pool,
-        .l3_pool_pas = l3_pas,
-    };
+    DmaTableSet&               set    = g_dma_tables[*vm];
+    arch::stage2::Stage2Tables tables = arch::stage2::tables_of(set);
     if (!build_dma_table(tables, guest_of(*vm))) {
       return false;
     }
@@ -249,8 +232,8 @@ void log_fault(const DecodedEvent& event) noexcept {
 // Under g_event_lock, charges included: an attach polls first, so no fault of an earlier instance is still on its
 // way to be charged to the next one.
 [[nodiscard]] auto drain_event_queue() noexcept -> FaultBatch {
-  FaultBatch       batch{};
-  const DrainStats stats = drain_events<hw::Frame>(
+  FaultBatch           batch{};
+  const hw::DrainStats stats = hw::drain_events<hw::Frame>(
       g_event_queue, kEventQueueLog2, g_event_cons, [&batch](const EventRecord& record) noexcept {
         const DecodedEvent event = decode_event(record);
         log_fault(event);
@@ -288,18 +271,18 @@ void dispatch_faults(const FaultBatch& batch) noexcept {
 } // namespace
 
 void init() noexcept {
-  const std::uint32_t idr0 = hw::Frame::read32(regs::kIdr0);
-  const std::uint32_t idr1 = hw::Frame::read32(regs::kIdr1);
-  const std::uint32_t idr5 = hw::Frame::read32(regs::kIdr5);
+  const std::uint32_t idr0 = hw::Frame::read32(kIdr0);
+  const std::uint32_t idr1 = hw::Frame::read32(kIdr1);
+  const std::uint32_t idr5 = hw::Frame::read32(kIdr5);
   if (idr0 == 0U && idr1 == 0U && idr5 == 0U) {
     fail_init("device unavailable");
   }
 
-  if (const BringUpStep step = shut_down<hw::Frame>(); step != BringUpStep::kNone) {
+  if (const hw::BringUpStep step = hw::shut_down<hw::Frame>(); step != hw::BringUpStep::kNone) {
     fail_init(bring_up_reason(step));
   }
 
-  const RuntimeLayout layout{
+  const hw::RuntimeLayout layout{
       .stream_table_pa  = reinterpret_cast<std::uint64_t>(g_stream_table.data()),
       .command_queue_pa = reinterpret_cast<std::uint64_t>(g_command_queue.data()),
       .event_queue_pa   = reinterpret_cast<std::uint64_t>(g_event_queue.data()),
@@ -307,9 +290,9 @@ void init() noexcept {
       .command_log2     = kCommandQueueLog2,
       .event_log2       = kEventQueueLog2,
   };
-  const Capabilities caps  = decode_capabilities(idr0, idr1, idr5);
-  const RuntimeError error = validate_capabilities(caps, layout);
-  if (error != RuntimeError::kNone) {
+  const Capabilities     caps  = decode_capabilities(idr0, idr1, idr5);
+  const hw::RuntimeError error = hw::validate_capabilities(caps, layout);
+  if (error != hw::RuntimeError::kNone) {
     fail_init(error, idr0, idr1, idr5);
   }
 
@@ -323,8 +306,9 @@ void init() noexcept {
   }
   hw::Frame::publish_memory();
 
-  if (const BringUpStep step = bring_up_translation(g_commands, layout, static_cast<std::uint32_t>(kStreamCount));
-      step != BringUpStep::kNone) {
+  if (const hw::BringUpStep step =
+          hw::bring_up_translation(g_commands, layout, static_cast<std::uint32_t>(kStreamCount));
+      step != hw::BringUpStep::kNone) {
     fail_init(bring_up_reason(step));
   }
 
@@ -333,7 +317,7 @@ void init() noexcept {
     fail_init("interrupt routing");
   }
 
-  if (const BringUpStep step = enable_faults<hw::Frame>(); step != BringUpStep::kNone) {
+  if (const hw::BringUpStep step = hw::enable_faults<hw::Frame>(); step != hw::BringUpStep::kNone) {
     fail_init(bring_up_reason(step));
   }
 
@@ -379,9 +363,9 @@ void on_event(const IrqCall& /*call*/) noexcept {
 }
 
 void on_global_error(const IrqCall& /*call*/) noexcept {
-  const std::uint32_t error  = hw::Frame::read32(regs::kGerror);
-  const std::uint32_t active = error ^ hw::Frame::read32(regs::kGerrorN);
-  hw::Frame::write32(regs::kGerrorN, error);
+  const std::uint32_t error  = hw::Frame::read32(kGerror);
+  const std::uint32_t active = error ^ hw::Frame::read32(kGerrorN);
+  hw::Frame::write32(kGerrorN, error);
 
   console::line("[smmu] global error=0x", console::Hex{active}, "\n");
 }

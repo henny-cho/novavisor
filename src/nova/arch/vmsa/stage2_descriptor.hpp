@@ -21,20 +21,20 @@
 
 #include <cstdint>
 
-namespace nova::mmu {
+namespace nova::arch::stage2 {
 
 // --- Stage 2 walk geometry (single source) -----------------------------------
 // VTCR_EL2 and the SMMU's Stage-2 STE encode this one geometry: both walk the tables map_range builds.
 // T0SZ is 25, not 24: a 40-bit IPA from L1 needs a concatenated 8 KiB L1, and each set has one 4 KiB L1.
 
-inline constexpr std::uint64_t kStage2T0sz      = 25; // 39-bit IPA
-inline constexpr std::uint64_t kStage2IpaLimit  = 1ULL << (64U - kStage2T0sz);
-inline constexpr std::uint64_t kStage2Sl0       = 0b01; // walk starts at L1
-inline constexpr std::uint64_t kStage2Granule4k = 0b00;
-inline constexpr std::uint64_t kStage2PaBits    = 40;
-inline constexpr std::uint64_t kStage2PaLimit   = 1ULL << kStage2PaBits;
-inline constexpr std::uint64_t kStage2PaSize    = 0b010; // the PS code for kStage2PaBits
-static_assert(arch::pa_range_bits(kStage2PaSize) == kStage2PaBits);
+inline constexpr std::uint64_t kT0sz      = 25; // 39-bit IPA
+inline constexpr std::uint64_t kIpaLimit  = 1ULL << (64U - kT0sz);
+inline constexpr std::uint64_t kSl0       = 0b01; // walk starts at L1
+inline constexpr std::uint64_t kGranule4k = 0b00;
+inline constexpr std::uint64_t kPaBits    = 40;
+inline constexpr std::uint64_t kPaLimit   = 1ULL << kPaBits;
+inline constexpr std::uint64_t kPaSize    = 0b010; // the PS code for kPaBits
+static_assert(pa_range_bits(kPaSize) == kPaBits);
 
 namespace desc {
 
@@ -169,7 +169,7 @@ static_assert(desc::kTypeInvalid == 0b00ULL && desc::kTypeBlock == 0b01ULL && de
 
 // The frame address is bits 47:12 exactly: the page offset below it
 // belongs to the access, the upper attributes above it to the descriptor.
-static_assert(desc::kOutputAddrMask == 0x0000'FFFF'FFFF'F000ULL && (desc::kOutputAddrMask & arch::kPageMask) == 0U &&
+static_assert(desc::kOutputAddrMask == 0x0000'FFFF'FFFF'F000ULL && (desc::kOutputAddrMask & kPageMask) == 0U &&
                   (desc::kOutputAddrMask & 0xFFFF'0000'0000'0000ULL) == 0U,
               "the output address field covers the 4 KiB frame bits and nothing around them");
 
@@ -206,16 +206,15 @@ static_assert(
       const std::uint64_t frame = 0x0000'0000'5000'0000ULL;
       const std::uint64_t next  = 0x0000'0000'0100'0000ULL;
       const std::uint64_t block = make_block(frame | 0xABCULL, desc::kAttrNormalRwx);
-      const std::uint64_t page  = make_page(frame + arch::kPageSize, desc::kAttrNormalRwData);
+      const std::uint64_t page  = make_page(frame + kPageSize, desc::kAttrNormalRwData);
       const std::uint64_t table = make_table(next);
       return descriptor_type(block) == desc::kTypeBlock && is_valid(block) && output_addr(block) == frame &&
              mem_attr(block) == desc::kMemAttrNormalWB && s2ap(block) == desc::kS2apReadWrite &&
-             descriptor_type(page) == desc::kTypePage && is_valid(page) &&
-             output_addr(page) == frame + arch::kPageSize && execute_never(page) &&
-             descriptor_type(table) == desc::kTypeTable && output_addr(table) == next && mem_attr(table) == 0U &&
-             s2ap(table) == 0U && !access_flag(table) && // a table carries no attributes
+             descriptor_type(page) == desc::kTypePage && is_valid(page) && output_addr(page) == frame + kPageSize &&
+             execute_never(page) && descriptor_type(table) == desc::kTypeTable && output_addr(table) == next &&
+             mem_attr(table) == 0U && s2ap(table) == 0U && !access_flag(table) && // a table carries no attributes
              kInvalid == 0U && !is_valid(kInvalid) && descriptor_type(kInvalid) == desc::kTypeInvalid;
     }(),
     "each builder encodes the frame, the attributes and the type its level requires");
 
-} // namespace nova::mmu
+} // namespace nova::arch::stage2

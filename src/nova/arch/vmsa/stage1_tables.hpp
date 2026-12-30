@@ -5,7 +5,7 @@
 // small L2/L3 pool covers the map.
 //
 // Descriptor bit layout (Stage 1, MAIR-indexed — distinct from the
-// Stage 2 encoding in core_mmu/stage2_descriptor.hpp):
+// Stage 2 encoding in nova/arch/vmsa/stage2_descriptor.hpp):
 //   [1:0]   type       00=Invalid, 01=Block (L1/L2), 11=Table (L1/L2) or Page (L3)
 //   [4:2]   AttrIndx   index into MAIR_EL2
 //   [7:6]   AP         AP[1] is RES1 in single-EL regimes; AP[2]=1 read-only

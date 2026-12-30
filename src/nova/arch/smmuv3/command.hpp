@@ -5,7 +5,7 @@
 #include <array>
 #include <cstdint>
 
-namespace nova::smmu {
+namespace nova::arch::smmuv3 {
 
 using CommandEntry = std::array<std::uint64_t, 2>;
 
@@ -51,4 +51,4 @@ static_assert(
     }(),
     "each command carries its opcode in the low byte and its operand in the field the SMMU reads");
 
-} // namespace nova::smmu
+} // namespace nova::arch::smmuv3
