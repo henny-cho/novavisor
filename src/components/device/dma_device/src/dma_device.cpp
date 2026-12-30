@@ -13,7 +13,6 @@
 #include "smmu/smmu.hpp"
 
 #include <cstdint>
-#include <optional>
 #include <string_view>
 
 namespace nova::dma_device {
@@ -37,53 +36,38 @@ Device         g_device;
   return !device::dma_running();
 }
 
-// The device's interrupt as this run assigned it; null when no VM owns the device.
-[[nodiscard]] auto interrupt() noexcept -> const dma::DeviceInterrupt* {
-  for (const dma::DeviceInterrupt& candidate : dma::device_interrupt_table()) {
-    if (candidate.device_id == device::kDmaDeviceId) {
-      return &candidate;
-    }
-  }
-  return nullptr;
+// The device as this image assigned it; null when no VM owns it.
+[[nodiscard]] auto assigned() noexcept -> const dma::AssignedDevice* {
+  return dma::find_device(dma::device_table(), device::kDmaDeviceId);
 }
 
 // Masked, and cleared at the device and the distributor. False when the mask or the clear did not take.
-[[nodiscard]] auto reset_interrupt() noexcept -> bool {
-  const dma::DeviceInterrupt* const irq = interrupt();
-  if (irq == nullptr) {
-    return true;
-  }
-  const bool masked = gic::mask_spi(irq->physical_intid);
+[[nodiscard]] auto reset_interrupt(const dma::AssignedDevice& mine) noexcept -> bool {
+  const bool masked = gic::mask_spi(mine.physical_intid);
   device::clear_interrupts();
-  return gic::clear_pending_spi(irq->physical_intid) && masked;
+  return gic::clear_pending_spi(mine.physical_intid) && masked;
 }
 
 // Cleared, masked and routed to the owner's boot core.
-[[nodiscard]] auto prepare_interrupt(VmId vm) noexcept -> bool {
-  const dma::DeviceInterrupt* const irq = interrupt();
-  return irq == nullptr ||
-         (reset_interrupt() && gic::configure_spi(irq->physical_intid, vcpu::owner(boot_slot(vm)), irq->trigger));
+[[nodiscard]] auto prepare_interrupt(const dma::AssignedDevice& mine) noexcept -> bool {
+  return reset_interrupt(mine) &&
+         gic::configure_spi(mine.physical_intid, vcpu::owner(boot_slot(mine.owner)), mine.trigger);
 }
 
-[[nodiscard]] auto unmask_interrupt() noexcept -> bool {
-  const dma::DeviceInterrupt* const irq = interrupt();
-  return irq == nullptr || gic::unmask_spi(irq->physical_intid);
-}
-
-void fail_vm(VmId vm, std::string_view reason) noexcept {
+void fail_owner(const dma::AssignedDevice& mine, std::string_view reason) noexcept {
   {
     sync::Guard guard{g_lock};
     g_device.fail();
   }
   // Best effort: the VM is isolated either way.
-  static_cast<void>(reset_interrupt());
+  static_cast<void>(reset_interrupt(mine));
   static_cast<void>(device::disable_bus_master());
-  smmu::block_vm(vm);
-  console::line("[dma] VM ", vm, " isolated: ", reason, "\n");
+  smmu::block_vm(mine.owner);
+  console::line("[dma] VM ", mine.owner, " isolated: ", reason, "\n");
 }
 
 // Probes and configures the device behind its blocked streams.
-[[nodiscard]] auto bring_up(VmId owner) noexcept -> State {
+[[nodiscard]] auto bring_up(const dma::AssignedDevice& mine) noexcept -> State {
   if (!device::present()) {
     return State::kUnavailable;
   }
@@ -91,7 +75,7 @@ void fail_vm(VmId vm, std::string_view reason) noexcept {
     console::line("[dma] device configuration failed\n");
     return State::kFailed;
   }
-  if (!prepare_interrupt(owner)) {
+  if (!prepare_interrupt(mine)) {
     console::line("[dma] interrupt configuration failed\n");
     return State::kFailed;
   }
@@ -101,15 +85,16 @@ void fail_vm(VmId vm, std::string_view reason) noexcept {
 } // namespace
 
 void init() noexcept {
-  if (const std::optional<VmId> owner = dma::owner_of(dma::assignment_table(), device::kDmaDeviceId)) {
-    const State state = bring_up(*owner);
+  if (const dma::AssignedDevice* const mine = assigned()) {
+    const State state = bring_up(*mine);
     sync::Guard guard{g_lock};
-    g_device = {.owner = owner, .state = state};
+    g_device = {.owner = mine->owner, .state = state};
   }
 }
 
 auto quiesce(VmId vm) noexcept -> QuiesceResult {
-  if (snapshot().owner != vm) {
+  const dma::AssignedDevice* const mine = assigned();
+  if (mine == nullptr || mine->owner != vm) {
     return QuiesceResult::kComplete;
   }
   bool started = false;
@@ -118,12 +103,12 @@ auto quiesce(VmId vm) noexcept -> QuiesceResult {
     started = g_device.drain(hyp_timer::deadline_after_ms(kTimeoutMs));
   }
   if (started) {
-    if (!reset_interrupt()) {
-      fail_vm(vm, "interrupt reset");
+    if (!reset_interrupt(*mine)) {
+      fail_owner(*mine, "interrupt reset");
       return QuiesceResult::kFailed;
     }
     if (!device::disable_bus_master()) {
-      fail_vm(vm, "bus-master disable");
+      fail_owner(*mine, "bus-master disable");
       return QuiesceResult::kFailed;
     }
   }
@@ -136,7 +121,7 @@ auto quiesce(VmId vm) noexcept -> QuiesceResult {
     if (hyp_timer::now() < now.deadline) {
       return QuiesceResult::kPending;
     }
-    fail_vm(vm, "device drain timeout");
+    fail_owner(*mine, "device drain timeout");
     return QuiesceResult::kFailed;
   }
   smmu::block_vm(vm);
@@ -152,8 +137,9 @@ auto quiesce(VmId vm) noexcept -> QuiesceResult {
 }
 
 auto resume_vm(VmId vm, std::uint64_t instance) noexcept -> bool {
-  const Device now = snapshot();
-  if (now.owner != vm || now.state == State::kUnavailable) {
+  const dma::AssignedDevice* const mine = assigned();
+  const Device                     now  = snapshot();
+  if (mine == nullptr || mine->owner != vm || now.state == State::kUnavailable) {
     return true;
   }
   if (now.state != State::kQuiesced) {
@@ -162,12 +148,12 @@ auto resume_vm(VmId vm, std::uint64_t instance) noexcept -> bool {
 
   static_cast<void>(smmu::poll_events());
   smmu::attach_vm(vm, instance);
-  if (!prepare_interrupt(vm)) {
-    fail_vm(vm, "interrupt prepare");
+  if (!prepare_interrupt(*mine)) {
+    fail_owner(*mine, "interrupt prepare");
     return false;
   }
   if (!device::enable_bus_master()) {
-    fail_vm(vm, "bus-master enable");
+    fail_owner(*mine, "bus-master enable");
     return false;
   }
   bool active = false;
@@ -175,8 +161,8 @@ auto resume_vm(VmId vm, std::uint64_t instance) noexcept -> bool {
     sync::Guard guard{g_lock};
     active = g_device.activate();
   }
-  if (!active || !unmask_interrupt()) {
-    fail_vm(vm, "activation");
+  if (!active || !gic::unmask_spi(mine->physical_intid)) {
+    fail_owner(*mine, "activation");
     return false;
   }
   if (instance == kProbeInstance) {
@@ -209,48 +195,46 @@ void dma_device_component::telemetry(TelemetryCall* call) noexcept {
 }
 
 void dma_device_component::irq_routes(RouteCall<IrqRoutes>* call) noexcept {
-  if (const dma::DeviceInterrupt* const irq = dma_device::interrupt()) {
-    call->declare(irq->physical_intid, &dma_device_component::handle_irq);
+  if (const dma::AssignedDevice* const mine = dma_device::assigned()) {
+    call->declare(mine->physical_intid, &dma_device_component::handle_irq);
   }
 }
 
 void dma_device_component::handle_irq(const IrqCall& call) noexcept {
-  const bool                        masked = gic::mask_spi(call.intid);
-  const dma::DeviceInterrupt* const irq    = dma_device::interrupt();
-  const dma_device::Device          now    = dma_device::snapshot();
-  if (irq == nullptr || !now.owner || now.state == dma_device::State::kUnavailable ||
-      now.state == dma_device::State::kFailed) {
+  const bool                       masked = gic::mask_spi(call.intid);
+  const dma::AssignedDevice* const mine   = dma_device::assigned();
+  const dma_device::Device         now    = dma_device::snapshot();
+  if (mine == nullptr || now.state == dma_device::State::kUnavailable || now.state == dma_device::State::kFailed) {
     return;
   }
   if (!masked) { // a level left open would arrive again without end
-    dma_device::fail_vm(*now.owner, "interrupt mask");
+    dma_device::fail_owner(*mine, "interrupt mask");
     return;
   }
   if (now.state != dma_device::State::kActive) {
     return;
   }
-  switch (vgic::post_spi_tracked(*now.owner, irq->virtual_intid, irq->physical_intid)) {
+  switch (vgic::post_spi_tracked(mine->owner, mine->virtual_intid, mine->physical_intid)) {
   case vgic::PostResult::kPosted:
   case vgic::PostResult::kTargetOff: // an SPI is VM-global: never reported for one
     return;
   case vgic::PostResult::kConflict:
-    dma_device::fail_vm(*now.owner, "virtual interrupt held by another source");
+    dma_device::fail_owner(*mine, "virtual interrupt held by another source");
     return;
   case vgic::PostResult::kInvalid:
-    dma_device::fail_vm(*now.owner, "virtual interrupt binding invalid");
+    dma_device::fail_owner(*mine, "virtual interrupt binding invalid");
     return;
   }
 }
 
 void dma_device_component::handle_virtual_eoi(const VirtualEoiCall* call) noexcept {
-  const VmId                        vm  = vm_of(call->slot);
-  const dma::DeviceInterrupt* const irq = dma_device::interrupt();
-  if (irq == nullptr || irq->physical_intid != call->eoi.physical_intid ||
-      irq->virtual_intid != call->eoi.virtual_intid || !dma_device::snapshot().serves(vm)) {
+  const dma::AssignedDevice* const mine = dma_device::assigned();
+  if (mine == nullptr || mine->physical_intid != call->eoi.physical_intid ||
+      mine->virtual_intid != call->eoi.virtual_intid || !dma_device::snapshot().serves(vm_of(call->slot))) {
     return;
   }
-  if (!gic::clear_pending_spi(irq->physical_intid) || !dma_device::unmask_interrupt()) {
-    dma_device::fail_vm(vm, "interrupt rearm");
+  if (!gic::clear_pending_spi(mine->physical_intid) || !gic::unmask_spi(mine->physical_intid)) {
+    dma_device::fail_owner(*mine, "interrupt rearm");
   }
 }
 

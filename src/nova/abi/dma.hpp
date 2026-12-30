@@ -1,6 +1,6 @@
 #pragma once
 
-// Static DMA ownership shared by board policy and the SMMU component.
+// The devices this image assigns to VMs, and the streams they master with.
 
 #include "nova/abi/guest.hpp"
 #include "nova/arch/gicv3/spi.hpp"
@@ -19,51 +19,46 @@ using DeviceId = Index<struct DeviceTag, 0xFFFF>;
 // inventory stream outside it, so a board cannot assign one EL2 has no entry for.
 inline constexpr std::uint8_t kStreamIdBits = 5;
 
-struct Assignment {
-  DeviceId      device_id;
-  std::uint32_t stream_id = 0;
-  VmId          vm;
-};
-
-struct DeviceRegion {
-  DeviceId      device_id;
-  std::uint64_t ipa_base = 0;
-  std::uint64_t pa_base  = 0;
-  std::uint64_t size     = 0;
-};
-
-struct DeviceInterrupt {
-  DeviceId                device_id;
+// A device this image gives to a VM: where its registers are for each side, and which interrupt becomes which.
+struct AssignedDevice {
+  DeviceId                id;
+  VmId                    owner;
+  std::uint64_t           ipa_base       = 0;
+  std::uint64_t           pa_base        = 0;
+  std::uint64_t           size           = 0;
   std::uint32_t           physical_intid = 0;
   std::uint32_t           virtual_intid  = 0;
   arch::gicv3::SpiTrigger trigger        = arch::gicv3::SpiTrigger::kLevel;
 };
 
-// Defined by the active project. An empty table keeps every stream
-// blocked while still initializing guest-owned translation contexts.
-auto assignment_table() noexcept -> std::span<const Assignment>;
+// A stream of an assigned device, as the SMMU sees it: a device may master with several.
+struct Stream {
+  std::uint32_t id = 0;
+  VmId          owner;
+};
 
-// Defined by the active project for the devices it assigns.
-auto device_region_table() noexcept -> std::span<const DeviceRegion>;
-auto device_interrupt_table() noexcept -> std::span<const DeviceInterrupt>;
+// Defined by the composition root. Both are empty when the image assigns nothing: every stream then stays
+// blocked while the guests' translation contexts are still built.
+auto device_table() noexcept -> std::span<const AssignedDevice>;
+auto stream_table() noexcept -> std::span<const Stream>;
 
-// The generator gives a device one owner, so its first assignment names it.
-[[nodiscard]] constexpr auto owner_of(std::span<const Assignment> assignments, DeviceId device_id) noexcept
-    -> std::optional<VmId> {
-  for (const Assignment& assignment : assignments) {
-    if (assignment.device_id == device_id) {
-      return assignment.vm;
+// Null when this image gives the device to no VM.
+[[nodiscard]] constexpr auto find_device(std::span<const AssignedDevice> devices, DeviceId id) noexcept
+    -> const AssignedDevice* {
+  for (const AssignedDevice& device : devices) {
+    if (device.id == id) {
+      return &device;
     }
   }
-  return std::nullopt;
+  return nullptr;
 }
 
 // The VM whose device a stream belongs to; nothing for a stream no device was given.
-[[nodiscard]] constexpr auto stream_owner(std::span<const Assignment> assignments, std::uint32_t stream_id) noexcept
+[[nodiscard]] constexpr auto stream_owner(std::span<const Stream> streams, std::uint32_t id) noexcept
     -> std::optional<VmId> {
-  for (const Assignment& assignment : assignments) {
-    if (assignment.stream_id == stream_id) {
-      return assignment.vm;
+  for (const Stream& stream : streams) {
+    if (stream.id == id) {
+      return stream.owner;
     }
   }
   return std::nullopt;

@@ -64,10 +64,9 @@ void build_guest_tables(VmId vm, const GuestDescriptor& guest) noexcept {
                                                     arch::stage2::desc::kAttrNormalRwData))) {
     panic_stage2(vm);
   }
-  for (const dma::DeviceRegion& region : dma::device_region_table()) {
-    if (dma::owner_of(dma::assignment_table(), region.device_id) == vm &&
-        !arch::stage2::map_range(tables, region.ipa_base, region.pa_base, region.size,
-                                 arch::stage2::desc::kAttrDeviceRw)) {
+  for (const dma::AssignedDevice& device : dma::device_table()) {
+    if (device.owner == vm && !arch::stage2::map_range(tables, device.ipa_base, device.pa_base, device.size,
+                                                       arch::stage2::desc::kAttrDeviceRw)) {
       panic_stage2(vm);
     }
   }

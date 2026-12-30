@@ -15,16 +15,12 @@ auto guest_table() noexcept -> std::span<const GuestDescriptor> {
   return generated::kGuests;
 }
 
-auto dma::assignment_table() noexcept -> std::span<const dma::Assignment> {
-  return generated::kDmaAssignments;
+auto dma::device_table() noexcept -> std::span<const dma::AssignedDevice> {
+  return generated::kDevices;
 }
 
-auto dma::device_region_table() noexcept -> std::span<const dma::DeviceRegion> {
-  return generated::kDeviceRegions;
-}
-
-auto dma::device_interrupt_table() noexcept -> std::span<const dma::DeviceInterrupt> {
-  return generated::kDeviceInterrupts;
+auto dma::stream_table() noexcept -> std::span<const dma::Stream> {
+  return generated::kStreams;
 }
 
 } // namespace nova

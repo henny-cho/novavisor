@@ -27,15 +27,6 @@ inline constexpr std::uint64_t kSentinelMask  = 0xA5A5'5A5A'3C3C'C3C3ULL;
 
 namespace device = dma_device::hw::device;
 
-[[nodiscard]] auto assignment() noexcept -> const dma::Assignment* {
-  for (const dma::Assignment& candidate : dma::assignment_table()) {
-    if (candidate.device_id == device::kDmaDeviceId) {
-      return &candidate;
-    }
-  }
-  return nullptr;
-}
-
 [[nodiscard]] auto wait_idle() noexcept -> bool {
   if (!poll_until(timer::Budget{kTimeoutUs}, [] { return !device::dma_running(); })) {
     return false;
@@ -87,11 +78,11 @@ void run() noexcept {
     return;
   }
 
-  const dma::Assignment* device_assignment = assignment();
-  if (device_assignment == nullptr) {
+  const dma::AssignedDevice* const assigned = dma::find_device(dma::device_table(), device::kDmaDeviceId);
+  if (assigned == nullptr) {
     return;
   }
-  const VmId             vm = device_assignment->vm;
+  const VmId             vm = assigned->owner;
   ProbeResources         resources{.owner_vm = vm};
   const GuestDescriptor& guest       = guest_of(vm);
   const std::uint64_t    source_ipa  = guest.ipa_base;

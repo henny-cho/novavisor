@@ -7,7 +7,7 @@ the platform layout and selected board inventory, and emits:
   <outdir>/guest<N>.dtb   one FDT (v17) per guest, the blob the guest receives in x0
   <outdir>/guest_dtbs.S   .incbin wrapper embedding each guest's DTB and binary
   <outdir>/guest_tables.hpp
-                          the guest table, DMA ownership and device tables
+                          the guest, device and stream tables
 
 This is the only validation those tables get: EL2 uses them as emitted.
 
@@ -645,25 +645,17 @@ def _guest(index: int, guest: dict, blob: bytes, payload: dict | None, layout: d
 
 def emit_tables(guests: list[dict], blobs: list[bytes], payloads: list[dict | None], assigned: list[dict],
                 layout: dict[str, int]) -> str:
-    assignments = [
-        ("nova::dma::Assignment{.device_id = nova::dma::DeviceId::at<%d>(), "
-         ".stream_id = 0x%XU, .vm = nova::VmId::at<%d>()}"
-         % (device["device_id"], stream, device["owner"]))
+    devices = [
+        ("nova::dma::AssignedDevice{.id = nova::dma::DeviceId::at<%d>(), .owner = nova::VmId::at<%d>(), "
+         ".ipa_base = 0x%XULL, .pa_base = 0x%XULL, .size = 0x%XULL, .physical_intid = %d, .virtual_intid = %d, "
+         ".trigger = nova::arch::gicv3::SpiTrigger::k%s}"
+         % (device["device_id"], device["owner"], device["guest_ipa"], device["mmio_base"], device["mmio_size"],
+            device["physical_intid"], device["virtual_intid"], device["trigger"].capitalize()))
+        for device in assigned
+    ]
+    streams = [
+        f"nova::dma::Stream{{.id = 0x{stream:X}U, .owner = nova::VmId::at<{device['owner']}>()}}"
         for device in assigned for stream in device["streams"]
-    ]
-    regions = [
-        ("nova::dma::DeviceRegion{.device_id = nova::dma::DeviceId::at<%d>(), .ipa_base = 0x%XULL, "
-         ".pa_base = 0x%XULL, .size = 0x%XULL}"
-         % (device["device_id"], device["guest_ipa"], device["mmio_base"],
-            device["mmio_size"]))
-        for device in assigned
-    ]
-    interrupts = [
-        ("nova::dma::DeviceInterrupt{.device_id = nova::dma::DeviceId::at<%d>(), .physical_intid = %d, "
-         ".virtual_intid = %d, .trigger = nova::arch::gicv3::SpiTrigger::k%s}"
-         % (device["device_id"], device["physical_intid"],
-            device["virtual_intid"], device["trigger"].capitalize()))
-        for device in assigned
     ]
     symbols = [f"guest_dtb_{i}" for i in range(len(guests))]
     symbols += [f"guest_image_{i}" for i, payload in enumerate(payloads) if payload is not None]
@@ -687,9 +679,8 @@ def emit_tables(guests: list[dict], blobs: list[bytes], payloads: list[dict | No
     ]
     lines += emit_array("nova::GuestDescriptor", "kGuests",
                         [_guest(i, *row, layout) for i, row in enumerate(zip(guests, blobs, payloads, strict=True))])
-    lines += emit_array("nova::dma::Assignment", "kDmaAssignments", assignments)
-    lines += emit_array("nova::dma::DeviceRegion", "kDeviceRegions", regions)
-    lines += emit_array("nova::dma::DeviceInterrupt", "kDeviceInterrupts", interrupts)
+    lines += emit_array("nova::dma::AssignedDevice", "kDevices", devices)
+    lines += emit_array("nova::dma::Stream", "kStreams", streams)
     lines += ["} // namespace nova::generated", ""]
     return "\n".join(lines)
 

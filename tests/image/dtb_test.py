@@ -61,7 +61,8 @@ class DevicePolicyTest(unittest.TestCase):
         self.assertIn(b"nova,dma-window\0", owner_blob)
 
         policy = tables(guests, assigned, self.layout)
-        self.assertIn(".stream_id = 0x10U, .vm = nova::VmId::at<1>()", policy)
+        self.assertIn("AssignedDevice{.id = nova::dma::DeviceId::at<0>(), .owner = nova::VmId::at<1>()", policy)
+        self.assertIn("Stream{.id = 0x10U, .owner = nova::VmId::at<1>()}", policy)
         self.assertIn(".ipa_base = 0x10000000ULL", policy)
         self.assertIn(".virtual_intid = 48", policy)
 

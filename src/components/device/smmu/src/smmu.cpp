@@ -133,8 +133,8 @@ hw::CommandRing<hw::Frame> g_commands{
     g_contexts[*vm] = {.vmid = guest_of(*vm).vmid, .root_pa = reinterpret_cast<std::uint64_t>(&set.l1)};
   }
 
-  for (const dma::Assignment& assignment : dma::assignment_table()) {
-    g_stream_table[assignment.stream_id] = make_abort_ste();
+  for (const dma::Stream& stream : dma::stream_table()) {
+    g_stream_table[stream.id] = make_abort_ste();
   }
   hw::Frame::publish_memory();
   return true;
@@ -182,8 +182,8 @@ hw::CommandRing<hw::Frame> g_commands{
 // Under g_domain_lock: every stream of the VM aborts. The instance they served, none when they already did.
 auto block_locked(VmId vm) noexcept -> std::optional<std::uint64_t> {
   const std::optional<std::uint64_t> served = std::exchange(g_served[vm], std::nullopt);
-  for (const dma::Assignment& assignment : dma::assignment_table()) {
-    if (served && assignment.vm == vm && !abort_stream(assignment.stream_id, g_contexts[vm].vmid)) {
+  for (const dma::Stream& stream : dma::stream_table()) {
+    if (served && stream.owner == vm && !abort_stream(stream.id, g_contexts[vm].vmid)) {
       fail_runtime("block");
     }
   }
@@ -192,7 +192,7 @@ auto block_locked(VmId vm) noexcept -> std::optional<std::uint64_t> {
 
 // A fault is charged once: it blocks the VM it belongs to, and a blocked or unowned stream has no one to answer.
 [[nodiscard]] auto charge(std::uint32_t stream_id) noexcept -> std::optional<DmaFaultCall> {
-  const std::optional<VmId> vm = dma::stream_owner(dma::assignment_table(), stream_id);
+  const std::optional<VmId> vm = dma::stream_owner(dma::stream_table(), stream_id);
   if (!vm) {
     return std::nullopt;
   }
@@ -207,7 +207,7 @@ auto block_locked(VmId vm) noexcept -> std::optional<std::uint64_t> {
 void log_fault(const DecodedEvent& event) noexcept {
   const auto                type   = console::Hex{static_cast<std::uint8_t>(event.type)};
   const auto                sid    = console::Dec{event.stream_id};
-  const std::optional<VmId> vm     = dma::stream_owner(dma::assignment_table(), event.stream_id);
+  const std::optional<VmId> vm     = dma::stream_owner(dma::stream_table(), event.stream_id);
   const auto                report = [&](auto... where) noexcept {
     if (vm) {
       console_mux::guest_diag(*vm, "smmu", "fault type=0x", type, " sid=", sid, where...);
@@ -326,8 +326,8 @@ void init() noexcept {
 
 void attach_vm(VmId vm, std::uint64_t instance) noexcept {
   sync::Guard guard{g_domain_lock};
-  for (const dma::Assignment& assignment : dma::assignment_table()) {
-    if (assignment.vm == vm && !install_stream(assignment.stream_id, g_contexts[vm])) {
+  for (const dma::Stream& stream : dma::stream_table()) {
+    if (stream.owner == vm && !install_stream(stream.id, g_contexts[vm])) {
       fail_runtime("attach");
     }
   }
