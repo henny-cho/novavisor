@@ -43,7 +43,7 @@ void guest_console_component::handle_putc(const HvcCall& call) noexcept {
 // then stops the whole VM.
 void guest_console_component::handle_exit(const HvcCall& call) noexcept {
   console_mux::flush(call.self);
-  console::line(NOVA_HVC_EXIT_LOG, console::Dec{call.ctx->x[1]}, "\n");
+  console::line(kExitLog, console::Dec{call.ctx->x[1]}, "\n");
   vm_power::stop_current(call.self);
 }
 

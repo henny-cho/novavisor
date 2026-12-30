@@ -5,7 +5,7 @@
 #   memory_size   MiB multiple, >= 1 MiB (linker window)
 #   vcpus         1..2
 #   uart          none | vuart
-#   manages       VM indices this guest may start (HVC_VM_START); omitted = none
+#   manages       VM indices this guest may start (NOVA_HVC_FN_VM_START); omitted = none
 #   ivc_peers     other VM indices it may ring; mutual, and both on ivc_page; omitted = none
 # Top-level ivc_page lists the VMs that map the one IVC page; omitted = none.
 ivc_page: [0, 1, 2]

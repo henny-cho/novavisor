@@ -2,7 +2,7 @@
 
 // Guest timers. Every core programs CNTVOFF_EL2 = 0 and CNTHCTL_EL2 and enables the CNTV PPI for itself.
 // A guest's own CNTV fires a physical PPI that EL2 masks and reflects as vINTID 27 to the resident
-// vCPU, the only one whose CNTV is live; HVC_TIMER_SET arms the calling vCPU's own one-shot, delivered
+// vCPU, the only one whose CNTV is live; NOVA_HVC_FN_TIMER_SET arms the calling vCPU's own one-shot, delivered
 // as the same vINTID.
 
 #include "contracts/phase.hpp"
@@ -26,7 +26,7 @@ namespace nova {
 inline constexpr std::uint32_t kGuestTimerVintid = NOVA_TIMER_VINTID;
 
 struct core_timer_component {
-  // HVC_TIMER_SET: x1 = delay in counter ticks, the calling vCPU's own one-shot.
+  // NOVA_HVC_FN_TIMER_SET: x1 = delay in counter ticks, the calling vCPU's own one-shot.
   static void handle_hvc(const HvcCall& call) noexcept;
   static void hvc_routes(RouteCall<HvcRoutes>* call) noexcept;
   // The EL1 physical timer bank is RAZ/WI: guests keep time through CNTV only, but OS init commonly parks

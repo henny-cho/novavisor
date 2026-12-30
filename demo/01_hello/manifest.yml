@@ -1,5 +1,5 @@
 name: "01_hello"
-description: "First EL1 guest — prints via HVC_PUTS and exits cleanly."
+description: "First EL1 guest — prints via NOVA_HVC_FN_PUTS and exits cleanly."
 phase: 5
 enabled: true
 timeout_seconds: 10

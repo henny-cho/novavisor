@@ -20,7 +20,7 @@ namespace nova {
 struct dma_probe_component {
   constexpr static auto INIT = flow::action<"dma_probe">([]() noexcept { dma_probe::run(); });
 
-  // HVC_DMA_FAULT_INJECT: the caller's own VM.
+  // NOVA_HVC_FN_DMA_FAULT_INJECT: the caller's own VM.
   static void handle_hvc(const HvcCall& call) noexcept;
   static void hvc_routes(RouteCall<HvcRoutes>* call) noexcept;
 

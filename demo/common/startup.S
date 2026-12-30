@@ -1,7 +1,7 @@
 // NovaVisor demo EL1 guest startup.
 //
 // Entered at EL1 with PC = _start, SP undefined, BSS uninitialized.
-// We set up the stack, zero BSS, call main(), then issue HVC_EXIT with
+// We set up the stack, zero BSS, call main(), then issue NOVA_HVC_FN_EXIT with
 // main()'s return value.
 
 #include "nova/abi/hvc_abi.h"

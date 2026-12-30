@@ -88,22 +88,6 @@
 #define NOVA_GICR_ICFGR1     (NOVA_GICR_SGI_FRAME + 0x0C04)
 #define NOVA_GICR_IGRPMODR0  (NOVA_GICR_SGI_FRAME + 0x0D00)
 
-/* Virtual CPU interface list registers: ICH_LR<n>_EL2 (IHI 0069 §9.4.6). The state field is the contract
- * between the delivery logic, the entry path that loads LRs and the bridge that decodes their shadow.
- * Bare hex: no ULL suffix survives the assembler, so bit positions stay in the comments. */
-#define NOVA_ICH_LR_STATE_MASK     0xC000000000000000 /* bits 63:62; 00 = inactive */
-#define NOVA_ICH_LR_STATE_PENDING  0x4000000000000000
-#define NOVA_ICH_LR_STATE_ACTIVE   0x8000000000000000 /* acknowledged, not deactivated */
-#define NOVA_ICH_LR_GROUP1         0x1000000000000000 /* bit 60 */
-#define NOVA_ICH_LR_EOI            0x0000020000000000 /* bit 41: maintenance on EOI */
-#define NOVA_ICH_LR_PRIORITY_SHIFT 48
-#define NOVA_ICH_LR_VINTID_MASK    0xFFFFFFFF
-
-/* ICH_VMCR_EL2: the guest's own ICC_PMR_EL1 and ICC_IGRPEN1_EL1, as the hardware keeps them (IHI 0069). */
-#define NOVA_ICH_VMCR_VENG1      0x2 /* bit 1: Group 1 interrupts are signalled */
-#define NOVA_ICH_VMCR_VPMR_SHIFT 24  /* only an interrupt of a lower priority value is signalled */
-#define NOVA_ICH_VMCR_VPMR_MASK  0xFF
-
 /* ICC_SGI1R_EL1 fields (IHI 0069), shared by the EL2 encoder and decoder and the guests' encoder:
  * TargetList[15:0], Aff1[23:16], INTID[27:24], Aff2[39:32], IRM[40], RS[47:44], Aff3[55:48]. */
 #define NOVA_ICC_SGI1R_TARGETS_MASK 0xFFFF

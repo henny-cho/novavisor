@@ -1,7 +1,7 @@
 #pragma once
 
-// Per-VM heartbeat watchdog. HVC_HEARTBEAT (x1 = window in ms, 0 disarms) from any vCPU moves the VM's one deadline;
-// its boot vCPU's core judges it. A missed window warm-resets the VM, and the rebooted guest opts in again.
+// Per-VM heartbeat watchdog. NOVA_HVC_FN_HEARTBEAT (x1 = window in ms, 0 disarms) from any vCPU moves the VM's one
+// deadline; its boot vCPU's core judges it. A missed window warm-resets the VM, and the rebooted guest opts in again.
 
 #include "contracts/telemetry.hpp"
 #include "contracts/vm_reset.hpp"
@@ -12,7 +12,7 @@
 namespace nova {
 
 struct watchdog_component {
-  // HVC_HEARTBEAT: x1 = window in ms, 0 disarms.
+  // NOVA_HVC_FN_HEARTBEAT: x1 = window in ms, 0 disarms.
   static void handle_hvc(const HvcCall& call) noexcept;
   static void hvc_routes(RouteCall<HvcRoutes>* call) noexcept;
 

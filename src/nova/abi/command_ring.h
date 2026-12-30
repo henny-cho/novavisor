@@ -68,7 +68,7 @@
 #define NOVA_CMD_OP_SPI   2 /* a: VM index, b: virtual INTID */
 #define NOVA_CMD_OP_SLICE 3 /* a: scheduler slice, in microseconds */
 /* VM power. Each runs the path its guest-facing twin already runs —
- * PSCI SYSTEM_OFF, SYSTEM_RESET, HVC_VM_START — so a reset the host
+ * PSCI SYSTEM_OFF, SYSTEM_RESET, NOVA_HVC_FN_VM_START — so a reset the host
  * asks for and one a guest asks for are the same reset. */
 #define NOVA_CMD_OP_STOP  4 /* a: VM index */
 #define NOVA_CMD_OP_RESET 5 /* a: VM index */

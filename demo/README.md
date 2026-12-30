@@ -157,7 +157,7 @@ Not a step: a band watched for the whole run, including the drain after
 the last step. The firmware's own failure report and any nonzero guest
 exit are watched everywhere without being listed — those two strings are
 read from the headers that define them
-(`hal/panic.hpp`, `nova/abi/hvc_abi.h`), so a demo never spells them.
+(`hal/panic.hpp`, `guest_console/guest_console.hpp`), so a demo never spells them.
 
 ### Which kind to reach for
 
@@ -188,7 +188,7 @@ The headers in `common/include/` are the contracts a guest speaks:
 | `fdt_el1.h` | reading the DTB the hypervisor passes in x0 |
 | `ivc_shm.h` | the mailbox protocol on the IVC shared page |
 | `guest_ring.h` | the lock-free SPSC rings in that page (`nova/abi/ivc_ring.h`) |
-| `boot_count.h` | counting a VM's boots across warm resets, in that page's scratch tail |
+| `boot_count.h` | counting a VM's boots across warm resets, in that page's last words |
 | `el1_mmu.h` | building a guest's own Stage 1 tables |
 | `edu_el1.h` | the EDU test device's registers |
 

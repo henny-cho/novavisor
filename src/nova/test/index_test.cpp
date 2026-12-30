@@ -19,7 +19,7 @@ auto guest_table() noexcept -> std::span<const GuestDescriptor> {
 }
 
 // The window bound, in every shape a caller reaches it by. This is the
-// check that stops a guest from pointing an HVC_PUTS buffer at
+// check that stops a guest from pointing a NOVA_HVC_FN_PUTS buffer at
 // hypervisor memory and reading EL2 out through the UART.
 TEST(GuestDescriptor, TheWindowAdmitsExactlyTheBuffersInsideIt) {
   constexpr GuestDescriptor window{.ipa_base = 0x4000'0000, .ipa_size = 0x0010'0000};

@@ -12,8 +12,8 @@
 #include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/guest_layout.h"
+#include "nova/arch/gicv3/ich.hpp"
 #include "nova/arch/gicv3/sgi.hpp"
-#include "nova/arch/gicv3/vtr.hpp"
 #include "nova/arch/sysreg_trap.hpp"
 #include "nova/sync.hpp"
 #include "vgic/vgic_delivery.hpp"
@@ -250,9 +250,9 @@ auto emulate_pmr(SysregCall& call) noexcept -> Emulation {
   const std::uint64_t vmcr = gic_virt::read_vmcr();
   if (call.sysreg.write) {
     gic_virt::write_vmcr((vmcr & ~arch::gicv3::kVmcrVpmrAll) |
-                         ((call.value & NOVA_ICH_VMCR_VPMR_MASK) << NOVA_ICH_VMCR_VPMR_SHIFT));
+                         ((call.value & arch::gicv3::kVmcrVpmrMask) << arch::gicv3::kVmcrVpmrShift));
   } else {
-    call.value = (vmcr >> NOVA_ICH_VMCR_VPMR_SHIFT) & NOVA_ICH_VMCR_VPMR_MASK;
+    call.value = (vmcr >> arch::gicv3::kVmcrVpmrShift) & arch::gicv3::kVmcrVpmrMask;
   }
   return Emulation::kDone;
 }

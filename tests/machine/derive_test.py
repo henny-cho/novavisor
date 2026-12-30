@@ -111,16 +111,16 @@ class ClaimWordsTest(unittest.TestCase):
 class VgicInflightTest(unittest.TestCase):
     """A list register decoded as the interrupt it is carrying."""
 
-    # Built the way the firmware builds one (make_lr, vgic_delivery.hpp),
+    # Built the way the firmware builds one (make_lr, ich.hpp),
     # from the same header, so the test states meaning and not bits.
     @staticmethod
     def lr(vintid, state, priority=0xA0, group1=True, eoi=False):
         raw = state << derive._STATE_SHIFT | vintid
-        raw |= priority << derive._LR["NOVA_ICH_LR_PRIORITY_SHIFT"]
+        raw |= priority << derive._ICH["kLrPriorityShift"]
         if group1:
-            raw |= derive._LR["NOVA_ICH_LR_GROUP1"]
+            raw |= derive._ICH["kLrGroup1"]
         if eoi:
-            raw |= derive._LR["NOVA_ICH_LR_EOI"]
+            raw |= derive._ICH["kLrEoi"]
         return raw
 
     def shadow(self, *rows, sources=None):
@@ -267,7 +267,7 @@ class VgicDistTest(unittest.TestCase):
 
     def test_a_vcpu_s_mask_is_two_facts_of_one_register(self):
         # Built from the header's fields, as the firmware's own reset value is.
-        shift, veng1 = derive._VMCR["NOVA_ICH_VMCR_VPMR_SHIFT"], derive._VMCR["NOVA_ICH_VMCR_VENG1"]
+        shift, veng1 = derive._ICH["kVmcrVpmrShift"], derive._ICH["kVmcrVeng1"]
         words = [{"vmcr": 0xF0 << shift | veng1}, {"vmcr": 0xFF << shift | 1 << 18}]
         self.assertEqual(
             derive.vgic_mask(words, None),

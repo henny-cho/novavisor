@@ -8,24 +8,11 @@
 #include <gtest/gtest.h>
 #include <optional>
 
+using namespace nova::arch::gicv3;
 using namespace nova::vgic;
 
 namespace {
 constexpr std::size_t kLrs = 4; // QEMU-like list register count
-
-// The LR a refill writes, read back through its accessors. Group 1 is unconditional, and EOI maintenance is
-// armed only on request: an unrequested one re-enters EL2 on every guest deactivate.
-TEST(VgicDelivery, AnInjectedListRegisterReadsBackWhatItWasBuiltFrom) {
-  constexpr std::uint64_t injected = make_lr(27, 0x80);
-  static_assert((injected & kLrStateMask) == kLrStatePending);
-  static_assert(lr_in_flight(injected));
-  static_assert((injected & kLrGroup1) != 0U);
-  static_assert(((injected >> kLrPriorityShift) & 0xFFU) == 0x80U);
-  static_assert(lr_vintid(injected) == 27U);
-  static_assert((injected & kLrEoi) == 0U);
-  static_assert((make_lr(27, 0x80, true) & kLrEoi) != 0U);
-  static_assert(!lr_in_flight(0U)); // a zero slot is free
-}
 
 // A VM of one vCPU with no SPI pending: only the private bank delivers.
 auto refill(CpuState& c, std::size_t lrs) -> Refill {

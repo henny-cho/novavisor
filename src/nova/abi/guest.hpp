@@ -42,7 +42,7 @@ static_assert(kMaxVcpus <= 32, "a vCPU set is one bit per slot, or per vCPU of a
 
 // Cross-VM authority, one bit per guest_table index; empty grants nothing.
 struct GuestAuthority {
-  std::uint32_t manages   = 0;     // VMs this one may start (HVC_VM_START)
+  std::uint32_t manages   = 0;     // VMs this one may start (NOVA_HVC_FN_VM_START)
   std::uint32_t ivc_peers = 0;     // other VMs it may ring, mutual; every peer is on the IVC page too
   bool          ivc_page  = false; // maps the one IVC page, which every VM on it can read and write
 };
@@ -65,7 +65,7 @@ struct GuestDescriptor {
 
   UartKind uart = UartKind::kNone; // vuart claims the PL011 frame only when set
 
-  // Start at machine boot, without a guest-issued HVC_VM_START.
+  // Start at machine boot, without a guest-issued NOVA_HVC_FN_VM_START.
   bool auto_start = false;
 
   // Configuration blob (FDT) embedded in the hypervisor image: at dtb_ipa in every fresh window and handed to

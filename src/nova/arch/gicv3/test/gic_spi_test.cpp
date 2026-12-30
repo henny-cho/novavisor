@@ -1,8 +1,9 @@
-// GICv3 encodings: SPI banks and the INTIDs a distributor accepts, SGI targets, and what ICH_VTR_EL2 implements.
+// GICv3 encodings: SPI banks and the INTIDs a distributor accepts, SGI targets, list registers and what ICH_VTR_EL2
+// implements.
 
+#include "nova/arch/gicv3/ich.hpp"
 #include "nova/arch/gicv3/sgi.hpp"
 #include "nova/arch/gicv3/spi.hpp"
-#include "nova/arch/gicv3/vtr.hpp"
 
 #include <cstdint>
 #include <gtest/gtest.h>
@@ -86,6 +87,20 @@ TEST(GicSpi, AnIntidSelectsOneBitOfOneBankWordInEveryArray) {
   static_assert(next.config_offset == first.config_offset + 2U * kBankStride);
   static_assert(next.edge_bit == first.edge_bit); // and its own bit 0
   static_assert(next.route_offset == first.route_offset + kIntidsPerBank * kRouteStride);
+}
+
+// The LR a refill writes, read back through its accessors. Group 1 is unconditional, and EOI maintenance is
+// armed only on request: an unrequested one re-enters EL2 on every guest deactivate.
+TEST(GicLr, AnInjectedListRegisterReadsBackWhatItWasBuiltFrom) {
+  constexpr std::uint64_t injected = make_lr(27, 0x80);
+  static_assert((injected & kLrStateMask) == kLrStatePending);
+  static_assert(lr_in_flight(injected));
+  static_assert((injected & kLrGroup1) != 0U);
+  static_assert(((injected >> kLrPriorityShift) & 0xFFU) == 0x80U);
+  static_assert(lr_vintid(injected) == 27U);
+  static_assert((injected & kLrEoi) == 0U);
+  static_assert((make_lr(27, 0x80, true) & kLrEoi) != 0U);
+  static_assert(!lr_in_flight(0U)); // a zero slot is free
 }
 
 // Both derived views, against the interfaces the supported parts report. `vtr` lays out ICH_VTR_EL2:

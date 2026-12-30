@@ -3,6 +3,7 @@
 // Pure vGICv3 delivery: multiplexes each vCPU's pending bitmap (vgic_model.hpp) onto a shadow of the ICH list
 // registers; refill() moves deliverable INTIDs into free LRs in priority order (Arm IHI 0069).
 
+#include "nova/arch/gicv3/ich.hpp"
 #include "nova/bounded_vec.hpp"
 #include "vgic/vgic_model.hpp"
 
@@ -14,36 +15,15 @@
 
 namespace nova::vgic {
 
+using arch::gicv3::kLrEoi;
+using arch::gicv3::kLrStatePending;
+using arch::gicv3::lr_in_flight;
+using arch::gicv3::lr_vintid;
+using arch::gicv3::make_lr;
+
 // Architectural maxima.
 inline constexpr std::size_t kMaxLrs        = 16;
 inline constexpr std::size_t kMaxActiveRegs = 4;
-
-// --- ICH_LR<n>_EL2 field encoding --------------------------------------------
-// Field positions come from the shared GICv3 register header, which the workbench bridge decodes too.
-
-inline constexpr std::uint64_t kLrStateMask     = NOVA_ICH_LR_STATE_MASK;
-inline constexpr std::uint64_t kLrStatePending  = NOVA_ICH_LR_STATE_PENDING;
-inline constexpr std::uint64_t kLrStateActive   = NOVA_ICH_LR_STATE_ACTIVE;
-inline constexpr std::uint64_t kLrGroup1        = NOVA_ICH_LR_GROUP1;
-inline constexpr std::uint64_t kLrPriorityShift = NOVA_ICH_LR_PRIORITY_SHIFT;
-inline constexpr std::uint64_t kLrEoi           = NOVA_ICH_LR_EOI;
-inline constexpr std::uint64_t kLrVintidMask    = NOVA_ICH_LR_VINTID_MASK;
-
-[[nodiscard]] constexpr auto make_lr(std::uint32_t vintid, std::uint8_t priority, bool maintenance_eoi = false) noexcept
-    -> std::uint64_t {
-  return kLrStatePending | kLrGroup1 | (static_cast<std::uint64_t>(priority) << kLrPriorityShift) |
-         (maintenance_eoi ? kLrEoi : 0U) | vintid;
-}
-
-// True while the entry is pending or active — the guest has not
-// finished consuming it.
-[[nodiscard]] constexpr auto lr_in_flight(std::uint64_t lr) noexcept -> bool {
-  return (lr & kLrStateMask) != 0U;
-}
-
-[[nodiscard]] constexpr auto lr_vintid(std::uint64_t lr) noexcept -> std::uint32_t {
-  return static_cast<std::uint32_t>(lr & kLrVintidMask);
-}
 
 // --- Per-VCPU state ----------------------------------------------------------
 

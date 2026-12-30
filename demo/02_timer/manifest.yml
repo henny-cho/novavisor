@@ -1,5 +1,5 @@
 name: "02_timer"
-description: "Virtual timer interrupt — HVC_TIMER_SET arms CNTHP; guest takes injected vINTID 27."
+description: "Virtual timer interrupt — NOVA_HVC_FN_TIMER_SET arms CNTHP; guest takes injected vINTID 27."
 phase: 6
 enabled: true
 timeout_seconds: 15

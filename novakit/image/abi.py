@@ -24,6 +24,7 @@ COMMAND_RING = REPO / "src" / "nova" / "abi" / "command_ring.h"
 TELEMETRY = REPO / "src" / "nova" / "abi" / "telemetry.h"
 HVC_ABI = REPO / "src" / "nova" / "abi" / "hvc_abi.h"
 HAL_PANIC = REPO / "src" / "hal" / "panic.hpp"
+GUEST_CONSOLE = component_dir("guest_console") / "include" / "guest_console" / "guest_console.hpp"
 TELEMETRY_COMPONENT = component_dir("telemetry") / "include" / "telemetry" / "telemetry.hpp"
 DMA = REPO / "src" / "nova" / "abi" / "dma.hpp"
 GRANULE_H = REPO / "src" / "nova" / "arch" / "granule.h"
@@ -256,7 +257,7 @@ SPECIAL_INTID_BASE = _SPI["kSpecialIntidBase"]
 # Read here so a verifier, a console classifier and the firmware cannot
 # hold three spellings of one string.
 PANIC_PREFIX = read_string_define(HAL_PANIC, "kPrefix")
-DEMO_EXIT_LOG = read_string_define(HVC_ABI, "NOVA_HVC_EXIT_LOG")
+DEMO_EXIT_LOG = read_string_define(GUEST_CONSOLE, "kExitLog")
 
 
 def validate_guest(where: str, spec: dict) -> int:

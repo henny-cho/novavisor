@@ -1,4 +1,4 @@
-// Core-1 peer: the same vuart flow, started by vm0's HVC_VM_START.
+// Core-1 peer: the same vuart flow, started by vm0's NOVA_HVC_FN_VM_START.
 
 #include "console_demo.h"
 

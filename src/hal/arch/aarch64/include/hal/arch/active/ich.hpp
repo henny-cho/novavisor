@@ -1,9 +1,9 @@
 #pragma once
 
 // GICv3 EL2 virtual CPU interface (ICH_* system registers): the hardware half of virtual interrupt
-// injection. LR encoding and injection policy live in the vgic component's pure model.
+// injection. nova/arch/gicv3/ich.hpp encodes them; injection policy lives in the vgic component's pure model.
 
-#include "nova/arch/gicv3/vtr.hpp"
+#include "nova/arch/gicv3/ich.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -19,7 +19,7 @@ inline constexpr std::uint64_t kIchHcrUie  = 1ULL << 1;  // underflow maintenanc
 inline constexpr std::uint64_t kIchHcrTc   = 1ULL << 10; // trap ICC_SGI*R/DIR (common regs)
 inline constexpr std::uint64_t kIchHcrBase = kIchHcrEn | kIchHcrTc;
 
-// Raw ICH_VTR_EL2; nova/arch/gicv3/vtr.hpp decodes it.
+// Raw ICH_VTR_EL2; nova/arch/gicv3/ich.hpp decodes it.
 inline auto vtr() noexcept -> std::uint64_t {
   std::uint64_t v = 0;
   __asm__ volatile("mrs %0, S3_4_C12_C11_1" : "=r"(v)); // ICH_VTR_EL2

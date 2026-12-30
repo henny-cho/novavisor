@@ -1,4 +1,4 @@
-// HVC_TIMER_SET arms the calling vCPU's own soft-timer one-shot; its expiry becomes that vCPU's virtual
+// NOVA_HVC_FN_TIMER_SET arms the calling vCPU's own soft-timer one-shot; its expiry becomes that vCPU's virtual
 // timer interrupt (vINTID 27). No vCPU can hold another's timer.
 
 #include "core_timer/core_timer.hpp"

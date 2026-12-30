@@ -13,24 +13,14 @@ from . import translation
 
 Shape = Callable[[object, elfsym.TypeInfo], object]
 
-# ICH_LR<n>_EL2 and ICH_VMCR_EL2 field positions, from the GICv3 register
-# header the firmware's delivery logic compiles against. One definition, so
-# there is nothing for a test to keep equal — a rename fails here on import.
-_GICV3 = config.REPO / "src" / "nova" / "arch" / "gicv3" / "regs.h"
-_VMCR = abi.read_defines(
-    _GICV3, ["NOVA_ICH_VMCR_VENG1", "NOVA_ICH_VMCR_VPMR_SHIFT", "NOVA_ICH_VMCR_VPMR_MASK"]
+# ICH_LR<n>_EL2 and ICH_VMCR_EL2 encodings, from the header the firmware's delivery logic compiles against: a
+# rename fails here on import.
+_ICH = abi.read_constexprs(
+    config.REPO / "src" / "nova" / "arch" / "gicv3" / "ich.hpp",
+    wanted={"kVmcrVeng1", "kVmcrVpmrShift", "kVmcrVpmrMask",
+            "kLrStateMask", "kLrGroup1", "kLrEoi", "kLrPriorityShift", "kLrVintidMask"},
 )
-_LR = abi.read_defines(
-    _GICV3,
-    [
-        "NOVA_ICH_LR_STATE_MASK",
-        "NOVA_ICH_LR_GROUP1",
-        "NOVA_ICH_LR_EOI",
-        "NOVA_ICH_LR_PRIORITY_SHIFT",
-        "NOVA_ICH_LR_VINTID_MASK",
-    ],
-)
-_STATE_SHIFT = (_LR["NOVA_ICH_LR_STATE_MASK"] & -_LR["NOVA_ICH_LR_STATE_MASK"]).bit_length() - 1
+_STATE_SHIFT = (_ICH["kLrStateMask"] & -_ICH["kLrStateMask"]).bit_length() - 1
 _STATE = {0: None, 1: "pending", 2: "active", 3: "pending+active"}
 
 # ESR_EL2 field positions, from the header esr.hpp derives its own
@@ -65,17 +55,17 @@ def vgic_inflight(value: object, info: elfsym.TypeInfo) -> object:
     for cpu in value:
         live = []
         for slot, raw in enumerate(cpu["lr"]):
-            state = _STATE[(raw & _LR["NOVA_ICH_LR_STATE_MASK"]) >> _STATE_SHIFT]
+            state = _STATE[(raw & _ICH["kLrStateMask"]) >> _STATE_SHIFT]
             if state is None:  # 00: the entry holds nothing
                 continue
             live.append(
                 {
                     "slot": slot,
-                    "vintid": raw & _LR["NOVA_ICH_LR_VINTID_MASK"],
+                    "vintid": raw & _ICH["kLrVintidMask"],
                     "state": state,
-                    "group1": bool(raw & _LR["NOVA_ICH_LR_GROUP1"]),
-                    "prio": (raw >> _LR["NOVA_ICH_LR_PRIORITY_SHIFT"]) & 0xFF,
-                    "eoi": bool(raw & _LR["NOVA_ICH_LR_EOI"]),
+                    "group1": bool(raw & _ICH["kLrGroup1"]),
+                    "prio": (raw >> _ICH["kLrPriorityShift"]) & 0xFF,
+                    "eoi": bool(raw & _ICH["kLrEoi"]),
                     "pintid": cpu["lr_source"][slot] or None,
                 }
             )
@@ -156,8 +146,8 @@ def vgic_mask(value: object, info: elfsym.TypeInfo) -> object:
     del info
     return [
         {
-            "mask": cpu["vmcr"] >> _VMCR["NOVA_ICH_VMCR_VPMR_SHIFT"] & _VMCR["NOVA_ICH_VMCR_VPMR_MASK"],
-            "group1": bool(cpu["vmcr"] & _VMCR["NOVA_ICH_VMCR_VENG1"]),
+            "mask": cpu["vmcr"] >> _ICH["kVmcrVpmrShift"] & _ICH["kVmcrVpmrMask"],
+            "group1": bool(cpu["vmcr"] & _ICH["kVmcrVeng1"]),
         }
         for cpu in value
     ]

@@ -105,7 +105,7 @@ namespace nova {
 // Owns both lower-EL guest entries: each syncs the resident's shadow, routes, then
 // commits the switch the handlers asked for.
 struct core_vcpu_component {
-  // HVC_YIELD: give the core to the next ready vCPU at the exit.
+  // NOVA_HVC_FN_YIELD: give the core to the next ready vCPU at the exit.
   static void handle_yield(const HvcCall& call) noexcept;
   static void hvc_routes(RouteCall<HvcRoutes>* call) noexcept;
 

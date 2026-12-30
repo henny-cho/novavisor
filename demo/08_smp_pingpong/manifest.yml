@@ -4,7 +4,7 @@ phase: 12
 enabled: true
 timeout_seconds: 30
 
-# The default config runs vm2 on core 1, so pong is started across cores by ping's HVC_VM_START.
+# The default config runs vm2 on core 1, so pong is started across cores by ping's NOVA_HVC_FN_VM_START.
 guests:
   vm0: "smp_ping.bin"
   vm2: "smp_pong.bin"

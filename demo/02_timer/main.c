@@ -1,4 +1,4 @@
-// Arms a ~100 ms one-shot through HVC_TIMER_SET and waits in wfi for the injected vINTID 27.
+// Arms a ~100 ms one-shot through NOVA_HVC_FN_TIMER_SET and waits in wfi for the injected vINTID 27.
 // The vGIC is the delivery authority, so PPI 27 must be enabled at the emulated GICR before arming.
 
 #include "demo_hvc.h"
@@ -20,7 +20,7 @@ int main(void) {
   __asm__ volatile("msr vbar_el1, %0" ::"r"(_demo_vectors));
 
   gicr_wake();
-  gicr_enable(NOVA_TIMER_VINTID); // vINTID injected by HVC_TIMER_SET
+  gicr_enable(NOVA_TIMER_VINTID); // vINTID injected by NOVA_HVC_FN_TIMER_SET
 
   __asm__ volatile("msr daifclr, #2"); // unmask IRQ (vIRQ under HCR_EL2.IMO)
 

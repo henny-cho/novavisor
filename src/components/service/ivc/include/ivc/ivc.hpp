@@ -1,7 +1,7 @@
 #pragma once
 
 // Inter-VM doorbell. core_mmu maps one shared page RW into every VM on the config's ivc_page, and this
-// component turns HVC_IVC_DOORBELL into a doorbell vIRQ (SGI 0) on the target's boot vCPU. The message
+// component turns NOVA_HVC_FN_IVC_DOORBELL into a doorbell vIRQ (SGI 0) on the target's boot vCPU. The message
 // protocol inside the page is the guests' own.
 
 #include "trap_handler/hvc.hpp"
@@ -11,7 +11,7 @@
 namespace nova {
 
 struct ivc_component {
-  // HVC_IVC_DOORBELL: x1 = target guest_table index; returns 0 in x0, or SMCCC NOT_SUPPORTED when the
+  // NOVA_HVC_FN_IVC_DOORBELL: x1 = target guest_table index; returns 0 in x0, or SMCCC NOT_SUPPORTED when the
   // target is invalid, off, or not a peer.
   static void handle_hvc(const HvcCall& call) noexcept;
 

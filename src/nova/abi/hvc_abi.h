@@ -12,9 +12,6 @@
 #define NOVA_HVC_FN_EXIT  0x1002 /* guest_console */
 #define NOVA_HVC_FN_YIELD 0x1003 /* core_vcpu */
 
-/* What EXIT prints ahead of the decimal code; the host verifier reads the same string. */
-#define NOVA_HVC_EXIT_LOG "demo_exit code="
-
 /* HEARTBEAT: x1 = window in ms; re-arms the caller's watchdog to now + window, 0 disarms.
  * A missed window warm-resets the VM. Returns 0. */
 #define NOVA_HVC_FN_HEARTBEAT 0x1004 /* watchdog */

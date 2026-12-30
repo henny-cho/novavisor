@@ -47,7 +47,7 @@ void autostart() noexcept;
 namespace nova {
 
 struct vm_power_component {
-  // HVC_VM_START: x1 = a VM the caller's `manages` names.
+  // NOVA_HVC_FN_VM_START: x1 = a VM the caller's `manages` names.
   static void handle_hvc(const HvcCall& call) noexcept;
   static void hvc_routes(RouteCall<HvcRoutes>* call) noexcept;
   // Warm-resets the VM a faulting vCPU belongs to; core_vcpu retires that vCPU after this returns.

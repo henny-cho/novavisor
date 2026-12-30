@@ -1,17 +1,43 @@
 #pragma once
 
-// ICH_VTR_EL2-derived interface facts and the views that track them (IHI 0069 §9.4.19): the ICC_CTLR_EL1 value
-// guests read and the ICH_VMCR_EL2 reset, whose binary points stay at or above the implemented minimum.
-
-#include "nova/arch/gicv3/regs.h"
+// The virtual CPU interface as EL2 programs it (IHI 0069 §9.4): ICH_LR<n>_EL2 and ICH_VMCR_EL2 encodings, the
+// ICH_VTR_EL2 facts, and the views that track them: the ICC_CTLR_EL1 value guests read and the VMCR reset.
 
 #include <cstddef>
 #include <cstdint>
 
 namespace nova::arch::gicv3 {
 
-inline constexpr std::uint64_t kVmcrVeng1   = NOVA_ICH_VMCR_VENG1;
-inline constexpr std::uint64_t kVmcrVpmrAll = std::uint64_t{NOVA_ICH_VMCR_VPMR_MASK} << NOVA_ICH_VMCR_VPMR_SHIFT;
+// ICH_VMCR_EL2: the guest's own ICC_PMR_EL1 and ICC_IGRPEN1_EL1, as the hardware keeps them.
+inline constexpr std::uint64_t kVmcrVeng1     = 1ULL << 1U; // Group 1 interrupts are signalled
+inline constexpr std::uint64_t kVmcrVpmrShift = 24;         // only an interrupt of a lower priority value is signalled
+inline constexpr std::uint64_t kVmcrVpmrMask  = 0xFF;
+inline constexpr std::uint64_t kVmcrVpmrAll   = kVmcrVpmrMask << kVmcrVpmrShift;
+
+// ICH_LR<n>_EL2.
+inline constexpr std::uint64_t kLrStateMask     = 3ULL << 62U; // 00 = inactive
+inline constexpr std::uint64_t kLrStatePending  = 1ULL << 62U;
+inline constexpr std::uint64_t kLrStateActive   = 1ULL << 63U; // acknowledged, not deactivated
+inline constexpr std::uint64_t kLrGroup1        = 1ULL << 60U;
+inline constexpr std::uint64_t kLrPriorityShift = 48;
+inline constexpr std::uint64_t kLrEoi           = 1ULL << 41U; // maintenance on EOI
+inline constexpr std::uint64_t kLrVintidMask    = 0xFFFFFFFF;
+
+[[nodiscard]] constexpr auto make_lr(std::uint32_t vintid, std::uint8_t priority, bool maintenance_eoi = false) noexcept
+    -> std::uint64_t {
+  return kLrStatePending | kLrGroup1 | (static_cast<std::uint64_t>(priority) << kLrPriorityShift) |
+         (maintenance_eoi ? kLrEoi : 0U) | vintid;
+}
+
+// True while the entry is pending or active — the guest has not
+// finished consuming it.
+[[nodiscard]] constexpr auto lr_in_flight(std::uint64_t lr) noexcept -> bool {
+  return (lr & kLrStateMask) != 0U;
+}
+
+[[nodiscard]] constexpr auto lr_vintid(std::uint64_t lr) noexcept -> std::uint32_t {
+  return static_cast<std::uint32_t>(lr & kLrVintidMask);
+}
 
 // ICH_VTR_EL2 fields. PRIbits and PREbits are minus-one encoded, the
 // same encoding their ICC_CTLR_EL1 counterparts use.
