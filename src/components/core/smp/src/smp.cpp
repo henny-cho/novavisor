@@ -33,14 +33,14 @@ void start_secondaries() noexcept {
     // context id stays the dense index, which boot.S publishes into TPIDR_EL2 for cpu::id().
     const std::uint64_t ret = cpu::smc_call(PSCI_FN_CPU_ON | PSCI_FN_SMC64, cpu::affinity_of(*core), entry, i);
     if (ret != PSCI_SUCCESS) {
-      console::line("[smp] core ", console::Dec{i}, " CPU_ON failed — continuing without it\n");
+      console::line("[smp] core ", *core, " CPU_ON failed — continuing without it\n");
       continue;
     }
 
     if (poll_until(timer::Budget{kOnlineWaitUs}, [core] { return online(*core); })) {
-      console::line("[smp] core ", console::Dec{i}, " online\n");
+      console::line("[smp] core ", *core, " online\n");
     } else {
-      console::line("[smp] core ", console::Dec{i}, " did not come online\n");
+      console::line("[smp] core ", *core, " did not come online\n");
     }
   }
 }

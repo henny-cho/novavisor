@@ -79,7 +79,7 @@ void fail_vm(VmId vm, std::string_view reason) noexcept {
   static_cast<void>(reset_interrupt());
   static_cast<void>(device::disable_bus_master());
   smmu::block_vm(vm);
-  console::line("[dma] VM ", console::Dec{vm.raw()}, " isolated: ", reason, "\n");
+  console::line("[dma] VM ", vm, " isolated: ", reason, "\n");
 }
 
 // Probes and configures the device behind its blocked streams.
@@ -147,7 +147,7 @@ auto quiesce(VmId vm) noexcept -> QuiesceResult {
       return QuiesceResult::kFailed;
     }
   }
-  console::line("[dma] VM ", console::Dec{vm.raw()}, " quiesced\n");
+  console::line("[dma] VM ", vm, " quiesced\n");
   return QuiesceResult::kComplete;
 }
 
@@ -180,9 +180,9 @@ auto resume_vm(VmId vm, std::uint64_t instance) noexcept -> bool {
     return false;
   }
   if (instance == kProbeInstance) {
-    console::line("[dma] VM ", console::Dec{vm.raw()}, " resumed for the boot check\n");
+    console::line("[dma] VM ", vm, " resumed for the boot check\n");
   } else {
-    console::line("[dma] VM ", console::Dec{vm.raw()}, " resumed generation ", console::Dec{instance}, "\n");
+    console::line("[dma] VM ", vm, " resumed generation ", console::Dec{instance}, "\n");
   }
   return true;
 }
@@ -205,7 +205,7 @@ namespace nova {
 
 // Which VM owns the device and where it is in its lifecycle.
 void dma_device_component::telemetry(TelemetryCall* call) noexcept {
-  call->declare(&dma_device::g_device, sizeof dma_device::g_device);
+  call->declare(dma_device::g_device);
 }
 
 void dma_device_component::irq_routes(RouteCall<IrqRoutes>* call) noexcept {

@@ -57,15 +57,14 @@ void core_vcpu_component::commands(CommandCall* call) noexcept {
 // Who runs where, what they are allowed to run for, and the trap frame
 // each one last came out of.
 void core_vcpu_component::telemetry(TelemetryCall* call) noexcept {
-  call->declare(&vcpu::g_sched, sizeof vcpu::g_sched);
-  call->declare(&vcpu::g_vcpus, sizeof vcpu::g_vcpus);
-  call->declare(&vcpu::g_slice_ticks, sizeof vcpu::g_slice_ticks);
-  call->declare(&vcpu::g_published_state, sizeof vcpu::g_published_state);
-  call->declare(&vcpu::g_core, sizeof vcpu::g_core);
-  call->declare(&vcpu::g_cntvoff, sizeof vcpu::g_cntvoff);
+  call->declare(vcpu::g_sched);
+  call->declare(vcpu::g_vcpus);
+  call->declare(vcpu::g_slice_ticks);
+  call->declare(vcpu::g_published_state);
+  call->declare(vcpu::g_core);
+  call->declare(vcpu::g_cntvoff);
   // What this image was built to run; the manifest a run names is only what was asked for.
-  const auto guests = guest_table();
-  call->declare(guests.data(), guests.size_bytes());
+  call->declare(guest_table());
 }
 
 namespace vcpu {

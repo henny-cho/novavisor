@@ -41,11 +41,10 @@ template <typename... Parts>
 void guest_diag(VmId vm, std::string_view source, Parts... parts) noexcept {
   const DiagVerdict verdict = admit_diag(vm);
   if (verdict.dropped != 0) { // the budget is the VM's, across sources, so its owner reports it
-    console::line("[mux] VM ", console::Dec{vm.raw()}, " ", console::Dec{verdict.dropped},
-                  " guest diagnostics suppressed\n");
+    console::line("[mux] VM ", vm, " ", console::Dec{verdict.dropped}, " guest diagnostics suppressed\n");
   }
   if (verdict.print) {
-    console::line("[", source, "] VM ", console::Dec{vm.raw()}, " ", parts..., "\n");
+    console::line("[", source, "] VM ", vm, " ", parts..., "\n");
   }
 }
 

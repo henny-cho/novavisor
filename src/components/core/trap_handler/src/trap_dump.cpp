@@ -53,8 +53,8 @@ void dump_trap_context(const TrapContext* ctx) noexcept {
   const auto           ec    = esr::get_ec(ctx->esr);
 
   console::line("--- EL2 TRAP DUMP ---\n");
-  console::line("CPU     : ", console::Dec{cpu::id().raw()}, "  EC : 0x", console::Hex{static_cast<std::uint64_t>(ec)},
-                " (", ec_name(ec), ")\n");
+  console::line("CPU     : ", cpu::id(), "  EC : 0x", console::Hex{static_cast<std::uint64_t>(ec)}, " (", ec_name(ec),
+                ")\n");
   console::line("ESR_EL2 : 0x", console::Hex{ctx->esr}, "  FAR_EL2 : 0x", console::Hex{ctx->far}, "\n");
   console::line("HPFAR   : 0x", console::Hex{state.hpfar}, "  (IPA 0x", console::Hex{esr::fault_ipa(state.hpfar, 0)},
                 ")\n");

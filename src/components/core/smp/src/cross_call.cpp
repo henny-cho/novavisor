@@ -1,7 +1,6 @@
 // The cross-core mailbox and the remote half of the vIRQ reevaluate fan-out.
 
 #include "core_vcpu/core_vcpu.hpp"
-#include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/gic.hpp"
 #include "hal/panic.hpp"
@@ -30,7 +29,7 @@ auto online(cpu::CpuId core) noexcept -> bool {
 
 void submit(cpu::CpuId core, const Request& request) noexcept {
   if (!online(core)) {
-    panic::fail("[smp] cross-call to offline core ", console::Dec{core.raw()});
+    panic::fail("[smp] cross-call to offline core ", core);
   }
   Mailbox& box    = g_mail[core];
   bool     queued = false;
@@ -39,7 +38,7 @@ void submit(cpu::CpuId core, const Request& request) noexcept {
     queued = box.req.push(request);
   }
   if (!queued) {
-    panic::fail("[smp] core ", console::Dec{core.raw()}, " stopped draining its mailbox");
+    panic::fail("[smp] core ", core, " stopped draining its mailbox");
   }
   // Only a crossing is recorded: the edge this lights is drawn between two cores.
   trace_emit(NOVA_TRACE_EV_CROSS_CALL, static_cast<std::uint32_t>(cpu::id().raw()), core.raw());
@@ -52,8 +51,8 @@ namespace nova {
 
 // Which cores are up and what work is queued for them.
 void smp_component::telemetry(TelemetryCall* call) noexcept {
-  call->declare(&smp::g_online, sizeof smp::g_online);
-  call->declare(&smp::g_mail, sizeof smp::g_mail);
+  call->declare(smp::g_online);
+  call->declare(smp::g_mail);
 }
 
 void smp_component::handle_virq_reevaluate(VirqReevaluateCall* call) noexcept {

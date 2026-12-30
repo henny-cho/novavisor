@@ -17,7 +17,7 @@ namespace nova {
 namespace {
 
 void log_power_event(VmId vm, const char* what) noexcept {
-  console::line("[psci] VM ", console::Dec{vm.raw()}, what);
+  console::line("[psci] VM ", vm, what);
 }
 
 // CPU_ON's answer for each start outcome.

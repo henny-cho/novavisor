@@ -451,10 +451,10 @@ void vgic_component::on_vm_reset(VmResetCall* call) noexcept {
 // Injection state is the only route to it: the gdb stub's register set
 // carries no ICH_*, so the EL2 shadow is all there is.
 void vgic_component::telemetry(TelemetryCall* call) noexcept {
-  call->declare(&vgic::g_cpu, sizeof vgic::g_cpu);
-  call->declare(&vgic::g_dist, sizeof vgic::g_dist);
-  call->declare(&vgic::g_resident, sizeof vgic::g_resident);
-  call->declare(&vgic::g_lr_count, sizeof vgic::g_lr_count);
+  call->declare(vgic::g_cpu);
+  call->declare(vgic::g_dist);
+  call->declare(vgic::g_resident);
+  call->declare(vgic::g_lr_count);
 }
 
 void vgic_component::mmio_routes(RouteCall<MmioRoutes>* call) noexcept {

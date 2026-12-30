@@ -5,6 +5,7 @@
 #include "hal/board/active/uart.hpp"
 #include "hal/cpu.hpp"
 #include "nova/fmt.hpp"
+#include "nova/index.hpp"
 #include "nova/sync.hpp"
 
 #include <array>
@@ -65,6 +66,10 @@ struct Part {
 [[nodiscard]] constexpr auto to_part(Hex h) noexcept -> Part {
   return {.kind = Part::Kind::kHex, .value = h.v};
 }
+template <typename Tag, std::size_t Bound>
+[[nodiscard]] constexpr auto to_part(Index<Tag, Bound> id) noexcept -> Part {
+  return to_part(Dec{id.raw()});
+}
 
 inline void put(const Part& part) noexcept {
   switch (part.kind) {
@@ -103,7 +108,7 @@ inline void put(const Part& part) noexcept {
 }
 } // namespace detail
 
-// One logical line from string_view/const char*/Dec/Hex parts under one lock; there is no fragment API.
+// One logical line from string_view/const char*/Dec/Hex/Index parts under one lock; there is no fragment API.
 template <typename... Parts>
 inline void line(Parts... parts) noexcept {
   const std::array<detail::Part, sizeof...(Parts)> fragments{detail::to_part(parts)...};

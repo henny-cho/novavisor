@@ -34,7 +34,7 @@ void follow(VmId vm) noexcept {
       continue;
     }
     if (vm_power::reset(vm, lifecycle::Origin::kWatchdog) == vm_power::LifecycleResult::kAccepted) {
-      console::line("[watchdog] VM ", console::Dec{vm.raw()}, " missed its heartbeat window — resetting\n");
+      console::line("[watchdog] VM ", vm, " missed its heartbeat window — resetting\n");
     }
     return;
   }
@@ -61,7 +61,7 @@ void watchdog_component::on_vm_reset(VmResetCall* call) noexcept {
 
 // The deadline each guest's next heartbeat has to come by.
 void watchdog_component::telemetry(TelemetryCall* call) noexcept {
-  call->declare(&g_due, sizeof g_due);
+  call->declare(g_due);
 }
 
 void watchdog_component::hvc_routes(RouteCall<HvcRoutes>* call) noexcept {

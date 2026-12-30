@@ -6,9 +6,10 @@
 
 #include "nova/telemetry.hpp"
 
-#include <cstddef>
 #include <cstdint>
 #include <nexus/callback.hpp>
+#include <span>
+#include <type_traits>
 
 namespace nova {
 
@@ -16,10 +17,16 @@ struct TelemetryCall {
   telemetry::Publisher* publisher = nullptr;
   std::uint32_t         refused   = 0;
 
-  void declare(const void* source, std::size_t bytes) noexcept {
-    if (!publisher->declare(source, bytes)) {
-      ++refused;
-    }
+  // One object that outlives the call; a pointer would publish the address, not what it points at.
+  template <typename T>
+    requires(!std::is_pointer_v<T>)
+  void declare(T& object) noexcept {
+    refused += publisher->declare(&object, sizeof object) ? 0U : 1U;
+  }
+  // The objects a view covers, not the view.
+  template <typename T>
+  void declare(std::span<T> objects) noexcept {
+    refused += publisher->declare(objects.data(), objects.size_bytes()) ? 0U : 1U;
   }
 };
 

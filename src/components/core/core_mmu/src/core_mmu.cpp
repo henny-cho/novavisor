@@ -38,7 +38,7 @@ inline constexpr std::uint64_t kVtcrEl2 =
     arch::vtcr::encode(arch::stage2::kT0sz, arch::stage2::kSl0, arch::stage2::kGranule4k, arch::stage2::kPaSize);
 
 [[noreturn]] void panic_stage2(VmId vm) noexcept {
-  panic::fail("Stage 2 map failed for guest ", console::Dec{vm.raw()}, " (range/pool constraints)");
+  panic::fail("Stage 2 map failed for guest ", vm, " (range/pool constraints)");
 }
 
 // Refuse to program VTCR_EL2 with parameters the silicon does not

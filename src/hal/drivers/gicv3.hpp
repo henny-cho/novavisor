@@ -1,17 +1,17 @@
 #pragma once
 
-// GICv3 distributor and redistributor driver, parameterized on the frame bases and affinity table a
-// board supplies. Boards bind it in their active/gicv3.hpp facade.
+// GICv3 distributor and redistributor driver, parameterized on the frame bases a board supplies. Boards bind
+// it in their active/gicv3.hpp facade.
 
 #include "hal/arch/active/cpu.hpp"
+#include "hal/cpu.hpp"
+#include "hal/per_cpu.hpp"
 #include "hal/timer.hpp"
 #include "nova/arch/gicv3/regs.h"
 #include "nova/arch/gicv3/spi.hpp"
 #include "nova/poll.hpp"
 #include "nova/sync.hpp"
 
-#include <array>
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -71,9 +71,9 @@ struct Gicv3 {
   // core during bring-up) from the cache. Frame 0 is never a valid
   // redistributor base, so zero marks "unresolved".
   static auto redistributor_frame() noexcept -> std::uintptr_t {
-    static std::array<std::uintptr_t, Config::kCpuAffinity.size()> frames{};
+    static constinit PerCpu<std::uintptr_t> frames;
 
-    std::uintptr_t& cached = frames[arch::core_index()];
+    std::uintptr_t& cached = frames.local();
     if (cached == 0U) {
       cached = find_redistributor_frame(); // stays 0 when this PE has none
     }
@@ -172,9 +172,9 @@ struct Gicv3 {
     return lock;
   }
 
-  static auto configure_spi(std::uint32_t intid, std::uint32_t core, arch::gicv3::SpiTrigger trigger) noexcept -> bool {
+  static auto configure_spi(std::uint32_t intid, cpu::CpuId core, arch::gicv3::SpiTrigger trigger) noexcept -> bool {
     const std::optional<arch::gicv3::SpiRegisters> registers = resolve_spi(intid);
-    if (!registers || core >= Config::kCpuAffinity.size()) {
+    if (!registers) {
       return false;
     }
     sync::Guard guard{config_lock()};
@@ -205,7 +205,7 @@ struct Gicv3 {
     *config                    = (*config & ~registers->edge_bit) | edge;
 
     *reinterpret_cast<volatile std::uint64_t*>(Config::kDistributorBase + registers->route_offset) =
-        Config::kCpuAffinity[core];
+        cpu::affinity_of(core);
     __asm__ volatile("dsb sy" ::: "memory");
     return true;
   }
@@ -264,7 +264,7 @@ struct Gicv3 {
     return true;
   }
 
-  static auto enable_spi(std::uint32_t intid, std::uint32_t core, arch::gicv3::SpiTrigger trigger) noexcept -> bool {
+  static auto enable_spi(std::uint32_t intid, cpu::CpuId core, arch::gicv3::SpiTrigger trigger) noexcept -> bool {
     return configure_spi(intid, core, trigger) && unmask_spi(intid);
   }
 };

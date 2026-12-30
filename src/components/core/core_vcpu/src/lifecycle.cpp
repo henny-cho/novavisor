@@ -92,7 +92,7 @@ void init() noexcept {
     for (std::size_t v = 0; const auto slot = vcpu_slot(*vm, v); ++v) {
       g_core[*slot] = cpu::CpuId::from(guests[i].cpu[v]);
       if (!g_core[*slot]) {
-        panic::fail("[core_vcpu] VM ", console::Dec{i}, " vCPU ", console::Dec{v}, " is pinned to core ",
+        panic::fail("[core_vcpu] VM ", *vm, " vCPU ", console::Dec{v}, " is pinned to core ",
                     console::Dec{guests[i].cpu[v]}, ", past the board's ", console::Dec{cpu::kMaxCpus});
       }
     }
@@ -119,7 +119,7 @@ void cancel_start(VcpuSlot slot) noexcept {
 void seed_boot(VmId vm) noexcept {
   const VcpuSlot slot = boot_slot(vm);
   if (owner(slot) != cpu::id() || vm_on(vm)) {
-    panic::fail("[core_vcpu] VM ", console::Dec{vm.raw()}, " boots over a vCPU still on");
+    panic::fail("[core_vcpu] VM ", vm, " boots over a vCPU still on");
   }
   publish_cntvoff(vm, hyp_timer::now());
   // x0 = the guest's DTB IPA, the Linux boot protocol, and the stack grows down from below that blob; a CPU_ON
@@ -180,8 +180,7 @@ void handle_guest_fault(const TrapContext& frame, VcpuSlot self) noexcept {
   trace_emit(NOVA_TRACE_EV_GUEST_FAULT,
              trace::pair_a(static_cast<std::uint16_t>(self.raw()), static_cast<std::uint16_t>(esr::get_ec(frame.esr))),
              frame.elr, frame.far);
-  console::line("[core_vcpu] guest fault in VM ", console::Dec{vm_of(self).raw()}, " vCPU ",
-                console::Dec{vcpu_of(self)}, "\n");
+  console::line("[core_vcpu] guest fault in VM ", vm_of(self), " vCPU ", console::Dec{vcpu_of(self)}, "\n");
   VmFaultCall fault{.vm = vm_of(self)};
   cib::service<VmFaultService>(&fault);
   if (vgic::resident() == self) {

@@ -88,7 +88,7 @@ auto input_route(char c) noexcept -> std::optional<VmId> {
   }
   cycle_focus();
   if (g_focus) {
-    console::line("[mux] focus vm", console::Dec{g_focus->raw()}, "\n");
+    console::line("[mux] focus vm", *g_focus, "\n");
   } else {
     console::line("[mux] no VM takes input\n");
   }
@@ -106,7 +106,7 @@ void console_mux_component::on_vm_reset(VmResetCall* call) noexcept {
 }
 
 void console_mux_component::telemetry(TelemetryCall* call) noexcept {
-  call->declare(&console_mux::g_focus, sizeof console_mux::g_focus);
+  call->declare(console_mux::g_focus);
 }
 
 } // namespace nova

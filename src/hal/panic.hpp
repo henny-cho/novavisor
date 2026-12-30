@@ -68,7 +68,7 @@ template <typename... Parts>
   if (me == cpu::kBootCpu) {
     fail(parts...);
   }
-  console::line("[boot] core ", console::Dec{me.raw()}, " ", parts..., " — parking\n");
+  console::line("[boot] core ", me, " ", parts..., " — parking\n");
   cpu::halt();
 }
 

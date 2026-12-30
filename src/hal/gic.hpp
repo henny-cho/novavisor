@@ -58,12 +58,12 @@ inline void enable_ppi(std::uint32_t intid) noexcept {
 // serialized.
 [[nodiscard]] inline auto enable_spi(std::uint32_t intid, cpu::CpuId target,
                                      SpiTrigger trigger = SpiTrigger::kLevel) noexcept -> bool {
-  return board::active::Gicv3::enable_spi(intid, static_cast<std::uint32_t>(target.raw()), trigger);
+  return board::active::Gicv3::enable_spi(intid, target, trigger);
 }
 
 [[nodiscard]] inline auto configure_spi(std::uint32_t intid, cpu::CpuId target,
                                         SpiTrigger trigger = SpiTrigger::kLevel) noexcept -> bool {
-  return board::active::Gicv3::configure_spi(intid, static_cast<std::uint32_t>(target.raw()), trigger);
+  return board::active::Gicv3::configure_spi(intid, target, trigger);
 }
 
 // False when the distributor did not take it: the interrupt may still arrive.

@@ -147,7 +147,7 @@ void enter(VmId vm, lifecycle::Phase phase) noexcept {
   if (!restored) {
     return arch::deadline_after(turn, 1); // behind a VM that was waiting for this turn
   }
-  console::line("[vm_power] VM ", console::Dec{vm.raw()}, " restored ", console::Dec{restored->written_bytes}, "/",
+  console::line("[vm_power] VM ", vm, " restored ", console::Dec{restored->written_bytes}, "/",
                 console::Dec{restored->examined_bytes}, " bytes\n");
   return std::nullopt;
 }
@@ -167,7 +167,7 @@ void enter(VmId vm, lifecycle::Phase phase) noexcept {
 
 // The VM's device cannot be trusted with it again, so nothing claims the VM from here.
 void isolate(VmId vm) noexcept {
-  console::line("[vm_power] VM ", console::Dec{vm.raw()}, " isolated: its DMA device cannot serve it\n");
+  console::line("[vm_power] VM ", vm, " isolated: its DMA device cannot serve it\n");
   enter(vm, lifecycle::Phase::kIsolated);
   record_lifecycle_end(vm, LifecycleOutcome::kDmaFailed, claim_word(vm)); // latched: no claim moves it
 }
@@ -191,8 +191,7 @@ void boot(VmId vm) noexcept {
   const std::uint64_t ended = release(vm, /*on=*/true);
   if constexpr (Cause == Lifecycle::kReset) {
     const std::uint64_t outage = hyp_timer::now_relaxed() - g_lifecycle_since[vm];
-    console::line("[vm_power] VM ", console::Dec{vm.raw()}, " restarted after ",
-                  console::Dec{outage * 1000U / hyp_timer::freq()}, " ms\n");
+    console::line("[vm_power] VM ", vm, " restarted after ", console::Dec{outage * 1000U / hyp_timer::freq()}, " ms\n");
     record_lifecycle_end(vm, LifecycleOutcome::kRestarted, ended);
   } else {
     record_lifecycle_end(vm, LifecycleOutcome::kStarted, ended);
@@ -220,15 +219,15 @@ void finish(VmId vm) noexcept {
   case lifecycle::FinishAction::kStop: {
     const std::uint64_t ended = release(vm, /*on=*/false);
     if (stop) {
-      console::line("[vm_power] VM ", console::Dec{vm.raw()}, " stopped\n");
+      console::line("[vm_power] VM ", vm, " stopped\n");
     } else {
-      console::line("[vm_power] VM ", console::Dec{vm.raw()}, " restart budget exhausted — stopping\n");
+      console::line("[vm_power] VM ", vm, " restart budget exhausted — stopping\n");
     }
     record_lifecycle_end(vm, stop ? LifecycleOutcome::kStopped : LifecycleOutcome::kLeftStopped, ended);
     return;
   }
   case lifecycle::FinishAction::kRestore:
-    console::line("[vm_power] VM ", console::Dec{vm.raw()}, " quiesced — restoring\n");
+    console::line("[vm_power] VM ", vm, " quiesced — restoring\n");
     g_budget[vm].spend();
     enter(vm, lifecycle::Phase::kBooting);
     boot<Lifecycle::kReset>(vm);
@@ -289,8 +288,8 @@ void quiesce(const Quiesce& request) noexcept {
 // VM stays claimed and its memory untouched until the last ACK, however late, finishes the lifecycle.
 void on_quiesce_overdue(VmId vm) noexcept {
   if (!g_lifecycle[vm].ready()) {
-    console::line("[vm_power] VM ", console::Dec{vm.raw()}, " still waiting for vCPU mask 0x",
-                  console::Hex{g_lifecycle[vm].pending_mask()}, " after ", console::Dec{kQuiesceOverdueMs}, " ms\n");
+    console::line("[vm_power] VM ", vm, " still waiting for vCPU mask 0x", console::Hex{g_lifecycle[vm].pending_mask()},
+                  " after ", console::Dec{kQuiesceOverdueMs}, " ms\n");
   }
 }
 
@@ -299,7 +298,7 @@ void on_quiesce_overdue(VmId vm) noexcept {
 // guest exit.
 void begin(VmId vm) noexcept {
   if (lifecycle::phase_of(claim_word(vm)) != lifecycle::Phase::kReserved) {
-    panic::fail("[vm_power] VM ", console::Dec{vm.raw()}, " lifecycle begun without its claim");
+    panic::fail("[vm_power] VM ", vm, " lifecycle begun without its claim");
   }
 
   std::uint32_t live_mask = 0;
@@ -314,9 +313,8 @@ void begin(VmId vm) noexcept {
   const std::uint64_t claimed = claim_word(vm);
   const std::uint64_t epoch   = lifecycle::epoch_of(claimed); // every quiesce carries it
   g_lifecycle_since[vm]       = hyp_timer::now_relaxed();
-  console::line("[vm_power] VM ", console::Dec{vm.raw()},
-                lifecycle::stop_of(claimed) ? " stop epoch " : " reset epoch ", console::Dec{epoch}, " pending mask 0x",
-                console::Hex{live_mask}, "\n");
+  console::line("[vm_power] VM ", vm, lifecycle::stop_of(claimed) ? " stop epoch " : " reset epoch ",
+                console::Dec{epoch}, " pending mask 0x", console::Hex{live_mask}, "\n");
 
   drain_dma(vm);
   soft_timer::arm<&on_quiesce_overdue>(g_quiesce_timer[vm], hyp_timer::deadline_after_ms(kQuiesceOverdueMs), vm);
@@ -364,7 +362,7 @@ void report_fault_recovery(VmId vm, LifecycleResult result) noexcept {
   case LifecycleResult::kMoot:
     return;
   case LifecycleResult::kBusy:
-    console::line("[vm_power] VM ", console::Dec{vm.raw()}, " fault recovery covered by the lifecycle in flight\n");
+    console::line("[vm_power] VM ", vm, " fault recovery covered by the lifecycle in flight\n");
     return;
   }
 }
@@ -376,7 +374,7 @@ void recover_dma_fault(VmId vm, std::uint64_t stream_id, std::uint64_t instance)
   if (claimed != LifecycleResult::kAccepted) {
     return; // that instance is already leaving or gone
   }
-  console::line("[vm_power] DMA fault in VM ", console::Dec{vm.raw()}, " sid ", console::Dec{stream_id}, " generation ",
+  console::line("[vm_power] DMA fault in VM ", vm, " sid ", console::Dec{stream_id}, " generation ",
                 console::Dec{instance}, " — resetting\n");
   begin_claimed(vm);
   static_cast<void>(leave(vm, claimed));
@@ -488,7 +486,7 @@ void cpu_off(VcpuSlot self) noexcept {
 void autostart() noexcept {
   for (std::size_t i = 0; const auto vm = vm_id(i); ++i) {
     if (guest_of(*vm).auto_start && !start(*vm, Origin::kBoot)) {
-      console::line("[vm_power] VM ", console::Dec{i}, " autostart failed\n");
+      console::line("[vm_power] VM ", *vm, " autostart failed\n");
     }
   }
 }
@@ -529,9 +527,9 @@ void vm_power_component::commands(CommandCall* call) noexcept {
 
 // Where each VM is in a power transition and how many warm restarts it has spent.
 void vm_power_component::telemetry(TelemetryCall* call) noexcept {
-  call->declare(&vm_power::g_lifecycle, sizeof vm_power::g_lifecycle);
-  call->declare(&vm_power::g_claim, sizeof vm_power::g_claim);
-  call->declare(&vm_power::g_budget, sizeof vm_power::g_budget);
+  call->declare(vm_power::g_lifecycle);
+  call->declare(vm_power::g_claim);
+  call->declare(vm_power::g_budget);
 }
 
 // Every VM at rest in one consistent view: a VM on another core going off or on between the two passes took a

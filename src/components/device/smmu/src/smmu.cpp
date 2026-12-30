@@ -373,7 +373,7 @@ namespace nova {
 // once with the tables it points at: a fault blocks a stream, and
 // this entry is the one that changes.
 void smmu_component::telemetry(TelemetryCall* call) noexcept {
-  call->declare(&smmu::g_stream_table, sizeof smmu::g_stream_table);
+  call->declare(smmu::g_stream_table);
 }
 
 void smmu_component::irq_routes(RouteCall<IrqRoutes>* call) noexcept {

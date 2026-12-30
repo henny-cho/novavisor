@@ -77,8 +77,8 @@ namespace nova {
 
 // Sized from the objects themselves, so a board that gains a core travels whole.
 void soft_timer_component::telemetry(TelemetryCall* call) noexcept {
-  call->declare(&soft_timer::g_queue, sizeof soft_timer::g_queue);
-  call->declare(&soft_timer::g_programmed, sizeof soft_timer::g_programmed);
+  call->declare(soft_timer::g_queue);
+  call->declare(soft_timer::g_programmed);
 }
 
 void soft_timer_component::irq_routes(RouteCall<IrqRoutes>* call) noexcept {
