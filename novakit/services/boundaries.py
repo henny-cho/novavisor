@@ -41,15 +41,13 @@ LAYER_DEPTH = {"core": 0, "image": 0, "machine": 1, "services": 2, "commands": 3
 # A fact about the tree that one module derives and the rest are handed.
 # Spelling it twice is how the second copy goes stale unnoticed.
 SINGLE_OWNER = {
-    # Parsing an image is build-time work: a walk of the whole debug
-    # section whose answer cannot change while the image does not. The
-    # generator does it once and writes the answers down; a reader at
-    # run time is a second, slower answer to the same question.
+    # A walk of the debug section takes seconds, so one module asks every
+    # question in it and hands the answers on.
     "ElfIndex(": "image/observe.py",
     "parents[1]": "core/config.py",
     "GITHUB_": "core/actions.py",
     "-machine": "core/board.py",
-    "__main__": "image/dtb.py, image/layout.py, image/observe.py",
+    "__main__": "image/dtb.py, image/layout.py",
 }
 # Naming a marker is not using it: the table above spells every one.
 RULE_SOURCE = "services/boundaries.py"

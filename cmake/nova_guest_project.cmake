@@ -90,6 +90,13 @@ function(nova_add_guest_project)
     add_dependencies(novavisor.elf nova_arch_linker_script)
     set_target_properties(novavisor.elf PROPERTIES
         LINK_DEPENDS ${NOVA_LINKER_SCRIPT})
+    # The CPU pairing, in a section nothing loads ("R" keeps it from --gc-sections): an image says what it was built for.
+    set(cpu_pairing ${CMAKE_BINARY_DIR}/generated/cpu_pairing.S)
+    file(CONFIGURE OUTPUT ${cpu_pairing} CONTENT
+".section .nova_cpu,\"R\",%progbits
+.ascii \"${NOVA_CPU_BUILD_PROFILE} ${NOVA_CPU_RUNTIME_PROFILE}\"
+")
+    target_sources(novavisor.elf PRIVATE ${cpu_pairing})
 
     add_custom_command(TARGET novavisor.elf POST_BUILD
         COMMAND ${CMAKE_SOURCE_DIR}/novakit/image/fp_free.sh ${CMAKE_OBJDUMP}
@@ -116,23 +123,4 @@ function(nova_add_guest_project)
         BYPRODUCTS ${CMAKE_BINARY_DIR}/novavisor.bin
         COMMENT "Generating flat binary novavisor.bin"
     )
-
-    # The observation view: the manifest resolved against this image, so an observer reads an answer instead of
-    # walking the debug section. An OUTPUT rule rather than POST_BUILD, because the manifest is a second input
-    # that changes without a relink.
-    nova_python_module(nova_observe_command image.observe)
-    set(observe_view ${CMAKE_BINARY_DIR}/novavisor.observe.json)
-    add_custom_command(
-        OUTPUT ${observe_view}
-        COMMAND ${nova_observe_command}
-                --elf $<TARGET_FILE:novavisor.elf>
-                --out ${observe_view}
-                --build-cpu ${NOVA_CPU_BUILD_PROFILE}
-                --runtime-cpu ${NOVA_CPU_RUNTIME_PROFILE}
-                --depfile ${observe_view}.d
-        DEPENDS novavisor.elf
-        DEPFILE ${observe_view}.d
-        COMMENT "Resolving the observation view"
-    )
-    add_custom_target(nova_observe ALL DEPENDS ${observe_view})
 endfunction()

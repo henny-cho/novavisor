@@ -92,11 +92,8 @@ def build_qemu_cmd(
 
 
 def runtime_cpu(elf: Path) -> str:
-    """The QEMU CPU model this image was configured to run on, read from its own view.
-
-    A missing or stale view fails by name rather than falling back to the baseline core.
-    """
-    return cpu_profiles.runtime_profile(observe.view_of(elf).runtime_cpu).qemu
+    """The QEMU CPU model this image was configured to run on."""
+    return cpu_profiles.runtime_profile(observe.cpu_pairing(elf).runtime).qemu
 
 
 def scenario_for(

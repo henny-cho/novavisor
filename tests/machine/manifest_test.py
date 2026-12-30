@@ -22,7 +22,7 @@ ELF = shared_image.ELF
 
 
 class ManifestJoinTest(unittest.TestCase):
-    """The build's question and the bridge's policy meet at the topic.
+    """The image's answer and the bridge's policy meet at the topic.
 
     Each half is valid alone, so half a manifest raises nothing: the panel is blank, or the value
     arrives at a rate nobody chose. Only the join sees both halves.
@@ -91,7 +91,7 @@ class AdvertisedTopicTest(unittest.TestCase):
     def image(self, *lacking: str) -> observe.View:
         # What resolved is the whole question; `absent` is no complement
         # of it, carrying table symbols and enum names as well.
-        return observe.View(resolved=dict.fromkeys(self.TOPICS - set(lacking)), symbols=None)
+        return observe.View(resolved=dict.fromkeys(self.TOPICS - set(lacking)), symbols=None, runtime_cpu="")
 
     def test_a_full_image_advertises_the_whole_manifest(self):
         self.assertEqual(set(observations.observation_rates(self.image(), set())), self.TOPICS)

@@ -1,4 +1,4 @@
-"""What the build asks the image, and the program that asks it.
+"""What an observer asks an image.
 
 Only what a DWARF walk must be aimed at: named globals with their layouts, page-table storage
 and the enums the UI speaks. Symbol-table questions stay with their consumers.
@@ -6,26 +6,23 @@ and the enums the UI speaks. Symbol-table questions stay with their consumers.
 
 from __future__ import annotations
 
-import argparse  # noqa: TID251 — the build graph runs this as a program
-import functools
 import hashlib
-import json
-import shutil
-import sys
+import multiprocessing
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
-from ..core import cpu_profiles
-from . import elfsym, inputs
+from . import elfsym
 
 
 @dataclass(frozen=True)
 class Want:
     """One firmware global to resolve, and the topic it feeds.
 
-    `fields` narrows a struct to the members that travel, and the build
-    proves each one exists — a renamed member otherwise resolves fine
+    `fields` narrows a struct to the members that travel, each
+    proven to exist — a renamed member otherwise resolves fine
     and reaches the bridge as a selector matching nothing.
     """
 
@@ -134,6 +131,7 @@ class View:
 
     resolved: dict[str, elfsym.ResolvedSymbol]
     symbols: elfsym.SymbolTable
+    runtime_cpu: str
     walk: dict[str, elfsym.ResolvedSymbol] = field(default_factory=dict)
     # Where each observed global lives, for matching against what the
     # firmware says it publishes. Keyed by symbol because that is what a
@@ -141,11 +139,6 @@ class View:
     addresses: dict[str, int] = field(default_factory=dict)
     # Enumerator names by the enum's qualified name, then by value.
     enums: dict[str, dict[int, str]] = field(default_factory=dict)
-    # Which CPU pairing configure settled on. It rides the view because
-    # the view is already bound to the image by content hash; a sidecar
-    # of its own could end up describing a different build.
-    build_cpu: str = ""
-    runtime_cpu: str = ""
     # Every soft timer in the image, by address, as the variable that holds it.
     timers: dict[int, str] = field(default_factory=dict)
 
@@ -161,16 +154,6 @@ class View:
             *(symbol for symbol in WALK if symbol not in self.walk),
             *(name for name in ENUMS if name not in self.enums),
         )
-
-
-@functools.lru_cache(maxsize=1)
-def _index(elf: Path, stamp: tuple[int, int]) -> elfsym.ElfIndex:
-    """The image's debug information, walked once per image; a relinked ELF changes `stamp`.
-
-    The cache owns the open stream, so the index is never closed here.
-    """
-    del stamp  # part of the key, not of the walk
-    return elfsym.ElfIndex(elf)
 
 
 def _carried(names, answer: Callable[..., object]) -> dict:
@@ -192,21 +175,45 @@ def resolve(elf: Path) -> View:
     """Answer every question above against one image, as plain data.
 
     A name the image does not carry is left out and listed by `View.absent`; one it carries is
-    proven whole.
+    proven whole. In a process of its own: the walk leaves half a million objects that refer to each
+    other, and collecting them would stall whatever else the caller serves.
     """
-    stat = elf.stat()
-    index = _index(elf, (stat.st_mtime_ns, stat.st_size))
-    answered = _carried(OBSERVED, lambda want: index.resolve(want.symbol))
-    for want, entry in answered.items():
-        _prove(want, entry)
-    return View(
-        {want.topic: entry for want, entry in answered.items()},
-        index.symbols,
-        _carried(WALK, index.resolve),
-        {want.symbol: entry.address for want, entry in answered.items()},
-        _carried(ENUMS, index.enum_labels),
-        timers=index.instances(TIMER),
-    )
+    with ProcessPoolExecutor(1, multiprocessing.get_context("forkserver")) as pool:
+        return pool.submit(_resolve, elf, OBSERVED).result()
+
+
+def _resolve(elf: Path, observed: tuple[Want, ...]) -> View:
+    with elfsym.opened(elf) as image:
+        cpu = _pairing_of(image)
+        index = elfsym.ElfIndex(image)
+        answered = _carried(observed, lambda want: index.resolve(want.symbol))
+        for want, entry in answered.items():
+            _prove(want, entry)
+        return View(
+            {want.topic: entry for want, entry in answered.items()},
+            index.symbols,
+            cpu.runtime,
+            _carried(WALK, index.resolve),
+            {want.symbol: entry.address for want, entry in answered.items()},
+            _carried(ENUMS, index.enum_labels),
+            timers=index.instances(TIMER),
+        )
+
+
+class CpuPairing(NamedTuple):
+    """The CPU profiles an image was built for and is run on, by name."""
+
+    build: str
+    runtime: str
+
+
+def _pairing_of(image) -> CpuPairing:
+    return CpuPairing(*elfsym.section(image, ".nova_cpu").data().decode().split())
+
+
+def cpu_pairing(elf: Path) -> CpuPairing:
+    with elfsym.opened(elf) as image:
+        return _pairing_of(image)
 
 
 def _prove(want: Want, entry: elfsym.ResolvedSymbol) -> None:
@@ -226,260 +233,6 @@ def _prove(want: Want, entry: elfsym.ResolvedSymbol) -> None:
     elfsym.decode(entry.type, bytes(entry.size), fields=want.fields)
 
 
-# ---------------------------------------------------------------------------
-# The written form
-# ---------------------------------------------------------------------------
-
-# What the reader below speaks. Bumped when the document's shape or its words
-# change; a reader refuses one it does not speak rather than misreading it.
-FORMAT = 6
-
-
-class Stale(Exception):
-    """The artifact does not answer this question about this image."""
-
-
-def artifact_of(elf: Path) -> Path:
-    """Where the view for an image is written: beside it."""
-    return Path(elf).with_suffix(".observe.json")
-
-
-def copy_image(source: Path, destination: Path) -> tuple[Path, ...]:
-    """Copy an image and the observation view beside it into a directory that is there; return every path written.
-
-    A source without a view copies the ELF alone, so `view_of` later reports the absence.
-    """
-    shutil.copy2(source, destination)
-    copied = [destination]
-    view = artifact_of(source)
-    if view.is_file():
-        beside = artifact_of(destination)
-        shutil.copy2(view, beside)
-        copied.append(beside)
-    return tuple(copied)
-
-
-def request_id() -> str:
-    """A name for the question this module asks.
-
-    Carried in the artifact so a reader can tell whether the answer it
-    found answers *its* question. Without it, adding a topic leaves an
-    artifact that is valid, current for its image, and short a panel.
-    """
-    return _digest(
-        {
-            "observed": [[want.topic, want.symbol, list(want.fields)] for want in OBSERVED],
-            "walk": list(WALK),
-            "enums": list(ENUMS),
-            "instances": TIMER,
-        }
-    )
-
-
 def image_id(elf: Path) -> str:
-    """A name for the image the answer came from.
-
-    By content: a rebuild writes the same path and a copied tree carries
-    the same times.
-    """
+    """A name for an image, by content: a rebuild writes the same path and a copied tree carries the same times."""
     return hashlib.sha256(Path(elf).read_bytes()).hexdigest()
-
-
-def dumps(view: View, elf: Path) -> str:
-    return json.dumps(
-        {
-            "format": FORMAT,
-            "image": image_id(elf),
-            "request": request_id(),
-            "resolved": {topic: _symbol_json(entry) for topic, entry in view.resolved.items()},
-            "walk": {name: _symbol_json(entry) for name, entry in view.walk.items()},
-            "addresses": view.addresses,
-            "enums": {
-                name: {str(value): label for value, label in labels.items()}
-                for name, labels in view.enums.items()
-            },
-            "symbols": {name: list(extent) for name, extent in view.symbols.entries.items()},
-            "build_cpu": view.build_cpu,
-            "runtime_cpu": view.runtime_cpu,
-            "timers": {str(address): label for address, label in view.timers.items()},
-        },
-        separators=(",", ":"),
-    )
-
-
-def view_of(elf: Path) -> View:
-    """The view beside an image, or why there is none to believe.
-
-    The three readers of a view differ only in how they say a view is
-    missing — once, to stderr, or as a failed run — so finding and
-    checking it is one function and saying so is each caller's own.
-    """
-    artifact = artifact_of(elf)
-    if not artifact.is_file():
-        raise Stale(f"{Path(elf).name} has no observation view beside it: rebuild")
-    return load(artifact, elf)
-
-
-def load(path: Path, elf: Path) -> View:
-    """Read a view back, or say why it cannot be believed.
-
-    Three questions: does this reader speak the document, did it come
-    from this image, does it answer this question. All three are cheap
-    next to the walk they replace and any one failing means rebuild.
-    """
-    try:
-        document = json.loads(Path(path).read_text())
-    except ValueError as error:
-        raise Stale(f"{path.name} is not a document this reads ({error}): rebuild") from None
-    if document.get("format") != FORMAT:
-        raise Stale(
-            f"{path.name} is format {document.get('format')}, this reads {FORMAT}: rebuild"
-        )
-    if document.get("image") != image_id(elf):
-        raise Stale(f"{path.name} was resolved against a different {Path(elf).name}: rebuild")
-    if document.get("request") != request_id():
-        raise Stale(f"{path.name} answers an older observation manifest: rebuild")
-    try:
-        return _view_of(document)
-    except (KeyError, TypeError) as error:
-        # It carries the three names, so it claims to be this document.
-        # Refusing beats decoding a fragment into panels.
-        raise Stale(f"{path.name} is missing {error}: rebuild") from None
-
-
-def _view_of(document: dict) -> View:
-    return View(
-        {topic: _symbol_of(entry) for topic, entry in document["resolved"].items()},
-        elfsym.SymbolTable(
-            {name: tuple(extent) for name, extent in document["symbols"].items()}
-        ),
-        {name: _symbol_of(entry) for name, entry in document["walk"].items()},
-        document["addresses"],
-        {
-            name: {int(value): label for value, label in labels.items()}
-            for name, labels in document["enums"].items()
-        },
-        document["build_cpu"],
-        document["runtime_cpu"],
-        {int(address): label for address, label in document["timers"].items()},
-    )
-
-
-def _digest(payload: object) -> str:
-    return hashlib.sha256(
-        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
-    ).hexdigest()
-
-
-def _symbol_json(entry: elfsym.ResolvedSymbol) -> dict:
-    return {
-        "name": entry.name,
-        "address": entry.address,
-        "size": entry.size,
-        "type": _type_json(entry.type),
-    }
-
-
-def _symbol_of(data: dict) -> elfsym.ResolvedSymbol:
-    return elfsym.ResolvedSymbol(
-        data["name"], data["address"], data["size"], _type_of(data["type"])
-    )
-
-
-def _type_json(info: elfsym.TypeInfo) -> dict:
-    # Only what this type has: a scalar carries two keys.
-    out: dict = {"kind": info.kind, "size": info.size}
-    if info.name:
-        out["name"] = info.name
-    if info.fields:
-        out["fields"] = [
-            {"name": member.name, "offset": member.offset, "type": _type_json(member.type)}
-            for member in info.fields
-        ]
-    if info.element is not None:
-        out["element"] = _type_json(info.element)
-    if info.count:
-        out["count"] = info.count
-    if info.stride:
-        out["stride"] = info.stride
-    if info.enumerators:
-        out["enumerators"] = [[value, label] for value, label in info.enumerators]
-    if info.index:
-        out["index"] = info.index
-    return out
-
-
-def _type_of(data: dict) -> elfsym.TypeInfo:
-    element = data.get("element")
-    return elfsym.TypeInfo(
-        data["kind"],
-        data["size"],
-        name=data.get("name", ""),
-        fields=tuple(
-            elfsym.Field(member["name"], member["offset"], _type_of(member["type"]))
-            for member in data.get("fields", ())
-        ),
-        element=None if element is None else _type_of(element),
-        count=data.get("count", 0),
-        stride=data.get("stride", 0),
-        enumerators=tuple((value, label) for value, label in data.get("enumerators", ())),
-        index=data.get("index", ""),
-    )
-
-
-# ---------------------------------------------------------------------------
-# The build step
-# ---------------------------------------------------------------------------
-
-
-def main(argv: list[str] | None = None) -> int:
-    """Resolve the manifest against a freshly linked image and write it.
-
-    A name this image does not carry stops the build here — earlier than
-    a test lane, and at the change that caused it.
-    """
-    parser = argparse.ArgumentParser(description="Resolve the observation manifest against an image")
-    parser.add_argument("--elf", required=True, type=Path, help="the linked image to resolve against")
-    parser.add_argument("--out", required=True, type=Path, help="where to write the view")
-    parser.add_argument("--depfile", type=Path, help="where to write what this read")
-    # The pairing configure settled on, so the view is the one place a
-    # consumer asks what an image was built for and what runs it.
-    parser.add_argument("--build-cpu", required=True, help="build CPU profile name")
-    parser.add_argument("--runtime-cpu", required=True, help="runtime CPU profile name")
-    args = parser.parse_args(argv)
-
-    try:
-        cpu_profiles.require_compatible(
-            cpu_profiles.build_profile(args.build_cpu),
-            cpu_profiles.runtime_profile(args.runtime_cpu),
-        )
-    except (cpu_profiles.UnknownProfile, cpu_profiles.Incompatible) as refusal:
-        print(f"[observe] {refusal.args[0]}", file=sys.stderr)
-        return 1
-
-    try:
-        view = resolve(args.elf)
-    except ValueError as error:
-        # A name this image lacks is an absence and never reaches here.
-        # This is a name it carries whose shape the manifest cannot read.
-        print(
-            f"[observe] {args.elf.name}: {error.args[0]}\n"
-            f"[observe] a name this image carries is not the shape the manifest reads",
-            file=sys.stderr,
-        )
-        return 1
-
-    view = replace(view, build_cpu=args.build_cpu, runtime_cpu=args.runtime_cpu)
-    args.out.write_text(dumps(view, args.elf))
-    if args.depfile is not None:
-        args.depfile.write_text(inputs.depfile(args.out))
-    absent = f", {len(view.absent)} absent" if view.absent else ""
-    print(
-        f"[observe] {len(view.resolved)} topics, {len(view.walk)} tables, "
-        f"{len(view.enums)} vocabularies, {len(view.timers)} timers, {len(view.symbols.entries)} symbols{absent}"
-    )
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

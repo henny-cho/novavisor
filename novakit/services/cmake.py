@@ -12,7 +12,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..core import config, proc
-from ..image import observe
 
 PRESETS = config.REPO / "CMakePresets.json"
 
@@ -138,7 +137,7 @@ def build(spec: BuildSpec, into: Path | None = None) -> Path:
         elf = _build(spec)
         if into is None:
             return elf
-        observe.copy_image(elf, into)
+        shutil.copy2(elf, into)
         return into
 
 

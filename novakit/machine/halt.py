@@ -275,7 +275,7 @@ class HaltInspector:
     def addresses(self) -> dict[str, int]:
         """Where each catalogued event sits in *this* build.
 
-        From the symbol table the build wrote down — a breakpoint needs
+        From the image's symbol table — a breakpoint needs
         an entry address, not a layout, and a table that is small and
         complete answers questions it was never aimed at.
         """

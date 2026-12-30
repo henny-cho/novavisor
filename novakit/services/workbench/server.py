@@ -647,11 +647,15 @@ def _recorder(record: Path, target: Target | None) -> recording.Recorder:
 
 
 @contextlib.asynccontextmanager
-async def _opened(bridge: Bridge) -> AsyncIterator[Bridge]:
-    """A bridge that knows this build before a client can ask, and is closed however its holder ends."""
+async def _opened(bridge: Bridge, recorded: recording.Recording | None = None) -> AsyncIterator[Bridge]:
+    """A bridge that knows its world, the recorded one or else this build's, before a client can ask. It is closed
+    however its holder ends."""
     _cancel_on_signals(asyncio.current_task())
     try:
-        bridge.store.adopt_topology(initial_topology())
+        if recorded is None or not recorded.topology:
+            bridge.store.adopt_topology(initial_topology())
+        if recorded is not None:
+            bridge.load_replay(recorded)
         yield bridge
     finally:
         await bridge.close()
@@ -666,12 +670,9 @@ def _live(
     ))
 
 
-@contextlib.asynccontextmanager
-async def _replaying(loaded: recording.Recording) -> AsyncIterator[Bridge]:
+def _replaying(loaded: recording.Recording) -> contextlib.AbstractAsyncContextManager[Bridge]:
     """A bridge on a recorded run. No surfaces: a replay that needed QEMU would not be a thing you could send somebody."""
-    async with _opened(Bridge(ui_root=config.WORKBENCH_UI_DIR)) as bridge:
-        bridge.load_replay(loaded)
-        yield bridge
+    return _opened(Bridge(ui_root=config.WORKBENCH_UI_DIR), loaded)
 
 
 async def _serve_forever(

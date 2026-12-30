@@ -6,25 +6,15 @@ enum values, matched to variables by address. Decoding an out-of-range enum rais
 
 from __future__ import annotations
 
+import contextlib
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 _DW_OP_ADDR = 0x03
 _ENCODING_BOOL = 0x02
 _SIGNED_ENCODINGS = (0x05, 0x06, 0x0D)
-
-
-def _require_elftools():
-    try:
-        from elftools.elf.elffile import ELFFile  # noqa: TID251
-
-        return ELFFile
-    except ImportError as error:
-        raise SystemExit(
-            "symbol inspection requires the pinned pyelftools package; "
-            "run novakit/python-env"
-        ) from error
 
 
 def mangle(qualified: str) -> str:
@@ -50,15 +40,37 @@ class TornRead(ValueError):
     """An enum field held a value outside its enumeration."""
 
 
-def _symtab_of(elffile, path: Path) -> dict[str, tuple[int, int]]:
-    section = elffile.get_section_by_name(".symtab")
-    if section is None:
-        raise SystemExit(f"{path}: no .symtab")
-    return {
+@contextlib.contextmanager
+def opened(path: Path) -> Iterator:
+    """The parsed image while its file is open. One that is not whole, as while a link writes it, is a `ValueError`."""
+    try:
+        from elftools.common.exceptions import DWARFError, ELFError  # noqa: TID251
+        from elftools.elf.elffile import ELFFile  # noqa: TID251
+    except ImportError as error:
+        raise SystemExit(
+            "symbol inspection requires the pinned pyelftools package; "
+            "run novakit/python-env"
+        ) from error
+    with path.open("rb") as stream:
+        try:
+            yield ELFFile(stream)
+        except (ELFError, DWARFError) as error:
+            raise ValueError(f"{path}: not a whole image ({error}); rebuild it") from error
+
+
+def section(image, name: str):
+    found = image.get_section_by_name(name)
+    if found is None:
+        raise ValueError(f"{image.stream.name}: no {name} section; rebuild it")
+    return found
+
+
+def symbols_of(image) -> SymbolTable:
+    return SymbolTable({
         symbol.name: (symbol["st_value"], symbol["st_size"])
-        for symbol in section.iter_symbols()
+        for symbol in section(image, ".symtab").iter_symbols()
         if symbol.name
-    }
+    })
 
 
 class SymbolTable:
@@ -182,20 +194,14 @@ def decode(info: TypeInfo, view: bytes | memoryview, *, fields: tuple[str, ...] 
 class ElfIndex:
     """One parsed image: symtab addresses plus DWARF layouts, cached."""
 
-    def __init__(self, path: Path):
-        self.path = Path(path)
-        elffile_type = _require_elftools()
-        self._stream = self.path.open("rb")
-        self._elf = elffile_type(self._stream)
-        self.symbols = SymbolTable(_symtab_of(self._elf, self.path))
+    def __init__(self, image):
+        self._elf = image
+        self.symbols = symbols_of(image)
         self._symbols = self.symbols.entries
         self._variable_dies: dict[int, object] | None = None
         self._enum_dies: dict[str, tuple[tuple[int, str], ...]] | None = None
         self._struct_dies: dict[str, list[object]] | None = None
         self._types: dict[int, TypeInfo] = {}
-
-    def close(self) -> None:
-        self._stream.close()
 
     def resolve(self, qualified: str) -> ResolvedSymbol:
         mangled = mangle(qualified)
@@ -255,7 +261,8 @@ class ElfIndex:
         return self._struct_dies
 
     def _walk(self) -> None:
-        """Fill the variable, enum and struct tables in one pass, skipping subprogram bodies."""
+        """Fill the variable, enum and struct tables in one pass, skipping subprogram bodies and other projects'
+        namespaces: every unit repeats the library's, and a type of theirs is reached by reference."""
         variables: dict[int, object] = {}
         enums: dict[str, tuple[tuple[int, str], ...]] = {}
         structs: dict[str, list[object]] = {}
@@ -278,6 +285,8 @@ class ElfIndex:
                     enums.setdefault(f"{scope}{name}", _enumerators_of(child))
                 elif tag in ("DW_TAG_namespace", "DW_TAG_structure_type", "DW_TAG_class_type"):
                     name = _name_of(child)
+                    if not scope and tag == "DW_TAG_namespace" and name not in ("", "nova"):
+                        continue
                     if name and tag != "DW_TAG_namespace" and "DW_AT_declaration" not in child.attributes:
                         structs.setdefault(f"{scope}{name}", []).append(child)
                     walk(child, f"{scope}{name}::" if name else scope)

@@ -7,13 +7,14 @@ place.
 from __future__ import annotations
 
 import contextlib
+import shutil
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
 
 from ..core import board
-from ..image import abi, observe
+from ..image import abi
 from ..machine import hardware, trace
 from ..machine.regions import LayoutMismatch, NotYet
 from . import expect, report, spawn, steps, surfaces
@@ -73,7 +74,7 @@ def _launchable(
         with contextlib.closing(steps.Machine(opened)) as machine:
             launched = attached(scenario, opened)
             _fill_ivc_page(opened.shm_path, board.aperture_bytes(launched.command))
-            yield launched, steps.handlers_for(machine)
+            yield launched, steps.handlers_for(machine, scenario.steps)
     finally:
         opened.reset()
 
@@ -110,7 +111,7 @@ def run_scenario(
                 trace.report(opened.shm_path, hardware.platform(), _KEPT_RECORDS, into=kept.trace)
         if kept.image is not None:
             with _evidence(scope):
-                observe.copy_image(opened.image_path, kept.image)
+                shutil.copy2(opened.image_path, kept.image)
 
     with _launchable(scenario, opened) as (launched, handlers):
         try:

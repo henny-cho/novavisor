@@ -6,8 +6,10 @@ lazily, so a step reaching a region before EL2 has published it waits rather tha
 
 from __future__ import annotations
 
-from ..image import observe
-from ..machine import commands, hardware, regimes, trace
+import functools
+
+from ..image import elfsym, observe
+from ..machine import commands, events, hardware, regimes, trace
 from ..machine.observations import COMMAND_PAGE, OBSERVATIONS
 from ..machine.regions import NOT_YET, LayoutMismatch, Refused
 from ..machine.snapshot import open_provider
@@ -23,10 +25,10 @@ class Machine:
     A reader reopened per step would restart its cursor and re-report the whole ring.
     """
 
-    def __init__(self, run: surfaces.Surfaces):
+    def __init__(self, run: surfaces.Surfaces, view: observe.View | None = None):
         self._elf = run.image_path
         self._shm = run.shm_path
-        self._view: observe.View | None = None
+        self._view = view
         self._provider = None
         self._capture: regimes.Capture | None = None
         self._tracer: trace.TraceReader | None = None
@@ -40,8 +42,16 @@ class Machine:
 
     def view(self) -> observe.View:
         if self._view is None:
-            self._view = observe.view_of(self._elf)
+            self._view = observe.resolve(self._elf)
         return self._view
+
+    @functools.cached_property
+    def symbols(self) -> elfsym.SymbolTable:
+        """The image's names, which take no walk to read."""
+        if self._view is not None:
+            return self._view.symbols
+        with elfsym.opened(self._elf) as image:
+            return elfsym.symbols_of(image)
 
     def provider(self):
         if self._provider is None:
@@ -93,7 +103,7 @@ class Machine:
     def after_anchor(self):
         """Yield `(index, decoded record)` for every record past the scenario's anchor."""
         # Only the timers: a scenario states an exception class by its number.
-        names = {"timers": self.view().timers}
+        names = {} if self._view is None else {"timers": self._view.timers}
         for index in range(self._anchor, len(self.records())):
             yield index, trace.decode(self._records[index], names)
 
@@ -106,10 +116,9 @@ class Machine:
 
     def writer(self) -> commands.Writer:
         if self._writer is None:
-            symbols = self.view().symbols
-            if not symbols.has(COMMAND_PAGE):
+            if not self.symbols.has(COMMAND_PAGE):
                 raise LayoutMismatch("this image publishes no command page")
-            page, size = symbols.extent_of(COMMAND_PAGE)
+            page, size = self.symbols.extent_of(COMMAND_PAGE)
             self._writer = commands.Writer(
                 self._shm, self.board["NOVA_BOARD_PHYS_RAM_BASE"], page, size
             )
@@ -355,7 +364,17 @@ def _awaiting(handler: expect.StepHandler) -> expect.StepHandler:
     return prepare
 
 
-def handlers_for(machine: Machine) -> dict[str, expect.StepHandler]:
+def _asks_the_image(step: dict) -> bool:
+    """Whether a step needs a layout, or names a timer by the variable that holds it."""
+    named = events.BY_ID[step["event"]].image if "event" in step else {}
+    return "observe" in step or "walk" in step or any(named.get(name) == "timers" for name in step.get("where", {}))
+
+
+def handlers_for(machine: Machine, scenario: tuple[dict, ...]) -> dict[str, expect.StepHandler]:
+    """What carries out each kind of step. An image `scenario` asks is read here, ahead of its machine: that takes
+    seconds a running guest would not wait for."""
+    if any(map(_asks_the_image, scenario)):
+        machine.view()
     return {
         "observe": _awaiting(observe_handler(machine)),
         "event": _awaiting(event_handler(machine)),

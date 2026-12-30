@@ -101,13 +101,13 @@ def _cpu_profiles() -> int:
     """
     for preset, expected in CPU_PAIRINGS:
         elf = cmake.preset_dir(preset) / "novavisor.elf"
-        view = observe.view_of(elf)
-        built = cpu_profiles.build_profile(view.build_cpu)
+        cpu = observe.cpu_pairing(elf)
+        built = cpu_profiles.build_profile(cpu.build)
         if built.mcpu != expected:
             raise SystemExit(
                 f"[ci] {preset} was built for {built.mcpu}, expected {expected}")
-        cpu_profiles.require_compatible(built, cpu_profiles.runtime_profile(view.runtime_cpu))
-        print(f"[ci] {preset}: -mcpu={built.mcpu} on {view.runtime_cpu}")
+        cpu_profiles.require_compatible(built, cpu_profiles.runtime_profile(cpu.runtime))
+        print(f"[ci] {preset}: -mcpu={built.mcpu} on {cpu.runtime}")
 
     # N1 codegen on a baseline core: refused at configure, so QEMU is
     # never handed a machine that would fault on an unknown instruction.

@@ -1,9 +1,4 @@
-"""What an image has to carry when it is copied, and what waiting cannot fix.
-
-`observe` and `walk` steps read an image through the view beside it, so a copy must carry it.
-A run's own image and both evidence bundles copy through `observe.copy_image`: the rule is
-checked once, then each caller is checked to reach it.
-"""
+"""What an evidence bundle keeps, what a run boots, and what waiting cannot fix."""
 
 from __future__ import annotations
 
@@ -17,47 +12,9 @@ from pathlib import Path
 from unittest import mock
 
 from novakit.core import config
-from novakit.image import elfsym, observe
+from novakit.image import elfsym
 from novakit.machine import regions
 from novakit.services import artifacts, cmake, expect, report, steps
-
-
-class CopyImageTest(unittest.TestCase):
-    """The one rule every copy site shares."""
-
-    def setUp(self):
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="nova-img-")))
-        (self.root / "kept").mkdir()
-        self.elf = self.root / "novavisor.elf"
-        self.elf.write_bytes(b"an image")
-
-    def test_the_view_travels_with_the_elf(self):
-        observe.artifact_of(self.elf).write_text("{}")
-        into = self.root / "kept" / "novavisor.elf"
-        copied = observe.copy_image(self.elf, into)
-        self.assertEqual(copied, (into, observe.artifact_of(into)))
-        self.assertTrue(all(path.is_file() for path in copied))
-
-    def test_a_rename_carries_the_view_to_the_matching_name(self):
-        """Only observe.artifact_of names a view, at both ends."""
-        observe.artifact_of(self.elf).write_text("{}")
-        into = self.root / "kept" / "variant-1-novavisor.elf"
-        copied = observe.copy_image(self.elf, into)
-        self.assertEqual(copied[1].name, "variant-1-novavisor.observe.json")
-
-    def test_a_source_without_a_view_copies_the_elf_alone(self):
-        """No invented view: the reader reports the real absence by name."""
-        into = self.root / "kept" / "novavisor.elf"
-        self.assertEqual(observe.copy_image(self.elf, into), (into,))
-        self.assertFalse(observe.artifact_of(into).exists())
-        with self.assertRaises(observe.Stale):
-            observe.view_of(into)
-
-    def test_a_directory_that_went_away_is_not_made_again(self):
-        """A build that outlived its run would leave an image nobody removes."""
-        with self.assertRaises(FileNotFoundError):
-            observe.copy_image(self.elf, self.root / "gone" / "novavisor.elf")
-        self.assertFalse((self.root / "gone").exists())
 
 
 class EvidenceTest(unittest.TestCase):
@@ -71,22 +28,20 @@ class EvidenceTest(unittest.TestCase):
     def image(self, at: Path) -> Path:
         at.parent.mkdir(parents=True, exist_ok=True)
         at.write_bytes(b"an image")
-        observe.artifact_of(at).write_text("{}")
         return at
 
-    def test_a_kept_image_checksums_both_files(self):
+    def test_a_kept_image_is_checksummed(self):
         """Or the bundle's sha256sums would not cover what it copied."""
         evidence = report.Evidence(self.paths)
-        evidence.keep_image(self.image(self.root / "src" / "novavisor.elf"), "variant-1-novavisor.elf")
+        evidence.keep(self.image(self.root / "src" / "novavisor.elf"), "variant-1-novavisor.elf")
         evidence.finish()
         sums = (evidence.root / "sha256sums.txt").read_text()
         self.assertIn("variant-1-novavisor.elf\n", sums)
-        self.assertIn("variant-1-novavisor.observe.json\n", sums)
 
     def test_a_second_collector_keeps_the_first_ones_checksums(self):
         """A failed soak inside a lane collects twice into one directory."""
         first = report.Evidence(self.paths)
-        first.keep_image(self.image(self.root / "src" / "novavisor.elf"), "variant-1-novavisor.elf")
+        first.keep(self.image(self.root / "src" / "novavisor.elf"), "variant-1-novavisor.elf")
         first.finish()
         second = report.Evidence(self.paths)
         second.keep(self.image(self.root / "other" / "guest.bin"))
@@ -103,7 +58,7 @@ class EvidenceTest(unittest.TestCase):
 
     def test_an_image_that_is_not_there_is_skipped_not_raised(self):
         evidence = report.Evidence(self.paths)
-        evidence.keep_image(self.root / "absent.elf")
+        evidence.keep(self.root / "absent.elf")
         self.assertEqual(list(evidence.root.iterdir()), [])
 
     def test_a_new_run_clears_only_the_names_it_makes(self):
@@ -115,7 +70,7 @@ class EvidenceTest(unittest.TestCase):
                 path.touch()
             self.image(run.image)
         self.paths.initialize()
-        self.assertEqual(sorted(self.root.iterdir()), sorted((built, observe.artifact_of(built))))
+        self.assertEqual(sorted(self.root.iterdir()), [built])
 
     def test_attempts_of_one_variant_keep_one_image(self):
         first, second, other = (self.paths.repeat_run(*run) for run in ((1, 1), (2, 1), (2, 2)))
@@ -123,12 +78,12 @@ class EvidenceTest(unittest.TestCase):
         self.assertNotIn(other.image, (first.image, second.image))
         self.assertEqual(len({first.trace, second.trace, other.trace}), 3)
 
-    def test_a_kept_preset_carries_the_view_too(self):
+    def test_a_kept_preset_carries_its_image(self):
         with mock.patch.object(report.config, "BUILD_ROOT", self.root / "build"):
             self.image(self.root / "build" / "p" / "novavisor.elf")
             evidence = report.Evidence(self.paths)
             evidence.keep_preset("p")
-        self.assertTrue((evidence.root / "p-novavisor.observe.json").is_file())
+        self.assertTrue((evidence.root / "p-novavisor.elf").is_file())
 
 
 class OwnImageTest(unittest.TestCase):
@@ -154,14 +109,12 @@ class OwnImageTest(unittest.TestCase):
     def test_the_next_build_leaves_an_earlier_runs_image_alone(self):
         def build(spec) -> Path:
             self.built.write_text(spec)
-            observe.artifact_of(self.built).write_text(f"{spec}'s view")
             return self.built
 
         with mock.patch.object(cmake, "_build", side_effect=build):
             self.assertEqual(cmake.build("one", self.own), self.own)
             self.assertEqual(cmake.build("two"), self.built)
         self.assertEqual((self.own.read_text(), self.built.read_text()), ("one", "two"))
-        self.assertEqual(observe.artifact_of(self.own).read_text(), "one's view")
 
 
 class SoleBuilderTest(unittest.TestCase):
@@ -224,8 +177,24 @@ class WaitingTest(unittest.TestCase):
         found = {}
         for name, (step, asked) in self.STEPS.items():
             machine = mock.Mock(**{f"{asked}.side_effect": error})
-            found[name] = steps.handlers_for(machine)[name](step)()
+            found[name] = steps.handlers_for(machine, ())[name](step)()
         return found
+
+    def test_only_what_the_image_answers_is_read_ahead_of_the_machine(self):
+        timer = {"timer": "nova::g_timer_set[0]"}
+        for step, reads in (
+            ({"pattern": "ready"}, False),
+            ({"command": "stop 0"}, False),
+            ({"event": "timer.late"}, False),
+            ({"event": "vgic.private", "where": {"vintid": 27}}, False),
+            ({"event": "timer.late", "where": timer}, True),
+            ({"observe": "sched.cpu"}, True),
+            ({"walk": "el2.s1", "address": "0x0"}, True),
+        ):
+            with self.subTest(step=step):
+                machine = mock.Mock()
+                steps.handlers_for(machine, (step,))
+                self.assertEqual(machine.view.called, reads)
 
     def test_a_machine_not_there_yet_is_waited_for(self):
         for error in (regions.NotYet("no ring"), elfsym.TornRead("mid-copy")):
@@ -235,10 +204,6 @@ class WaitingTest(unittest.TestCase):
     def test_a_layout_no_wait_would_change_fails_at_once(self):
         said = self.outcomes(regions.LayoutMismatch("version 9"))
         self.assertEqual(said, dict.fromkeys(self.STEPS, expect.step_failed("version 9")))
-
-    def test_a_stale_view_is_not_something_to_wait_for(self):
-        """Every Stale says "rebuild", so no amount of polling makes it true."""
-        self.assertFalse(issubclass(observe.Stale, regions.NOT_YET))
 
 
 if __name__ == "__main__":

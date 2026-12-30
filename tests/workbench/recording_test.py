@@ -166,6 +166,7 @@ class RoundTripTest(Recorded):
         recorder = self.recorder({})
         said = []
         recorder.on_failure = said.append
+        self.addCleanup(recorder._records.close)
         frame = {"seq": 1, "topic": "life", "kind": "event", "ts": 0, "src": "bridge", "data": {}}
         with mock.patch.object(recorder, "_records") as full:
             full.write.side_effect = OSError("No space left on device")

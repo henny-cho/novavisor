@@ -103,6 +103,7 @@ class FakeLive:
         self.sock.sendall(data)
 
     def poll_exit(self) -> int | None:
+        self.sock.close()  # asked once the reader has seen the end
         return self.exit_code
 
     def terminate(self) -> bool:
@@ -701,9 +702,11 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(self.entry("02")["variants"], [])
 
 
-# initial_topology resolves observation symbols, so it needs the parser.
-@unittest.skipUnless(importlib.util.find_spec("elftools"), "pyelftools is not installed")
 class InitialTopologyTest(unittest.TestCase):
+    def setUp(self):
+        # None of it is the image's to answer, and reading one takes seconds.
+        self.enterContext(mock.patch.object(session_module, "image_answers", return_value=None))
+
     def test_lists_the_pickable_world(self):
         from novakit.services.workbench.session import initial_topology
 
@@ -823,7 +826,7 @@ class _Symbols:
 
 
 def _image(*names: str) -> observe.View:
-    return observe.View(resolved={}, symbols=_Symbols(names))
+    return observe.View(resolved={}, symbols=_Symbols(names), runtime_cpu="a57")
 
 
 STOPPABLE = tuple(event.symbol for event in events.EVENTS if event.edge)
@@ -1226,6 +1229,7 @@ class BackgroundLossTest(unittest.IsolatedAsyncioTestCase):
     async def test_a_recording_that_fails_leaves_the_wire_running(self):
         with tempfile.TemporaryDirectory() as directory:
             recorder = recording.Recorder(Path(directory), {})
+            self.addCleanup(recorder._wire.close)
             bridge = Bridge(ui_root=support.NOWHERE, recorder=recorder)
             with (
                 mock.patch.object(recorder, "_wire") as full,
@@ -1815,6 +1819,7 @@ class ListeningTest(unittest.IsolatedAsyncioTestCase):
                 self.subTest(host=host),
                 mock.patch.object(Bridge, "open", new=mock.AsyncMock()) as opened,
                 mock.patch.object(Bridge, "port", 8790),
+                mock.patch.object(server, "initial_topology", return_value={}),
                 contextlib.redirect_stdout(io.StringIO()),
                 contextlib.redirect_stderr(io.StringIO()) as err,
             ):

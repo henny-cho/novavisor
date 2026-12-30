@@ -208,7 +208,7 @@ def claim_words(value: object, info: elfsym.TypeInfo) -> object:
 
 
 def enum_vocabulary(view: observe.View | None) -> dict[str, dict[int, str]]:
-    """Return names for the coded fields the board shows (`esr_ec`, `lifecycle_phase`) from the build's view.
+    """Return names for the coded fields the board shows (`esr_ec`, `lifecycle_phase`) from the image.
 
     No image, or an enum optimized out of the DWARF, yields no names rather than failing.
     """

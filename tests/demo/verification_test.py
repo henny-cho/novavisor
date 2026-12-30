@@ -944,7 +944,6 @@ class VariantsTest(unittest.TestCase):
     @staticmethod
     def scenario_for(_name, _manifest, variant, *, into, **_built):
         into.write_text(variant["name"])
-        observe.artifact_of(into).write_text("{}")
         return replace(RunSurfacesTest.SCENARIO, label=variant["name"], elf=into)
 
     def observe(self, scenario, **_kwargs):
@@ -966,7 +965,7 @@ class VariantsTest(unittest.TestCase):
         self.fails = "two"
         self.assertEqual(demo.soak("d", 2, artifact_dir=self.kept), 1)
         self.assertEqual(self.left(), {
-            "variant-02.elf": "two", "variant-02.observe.json": "",
+            "variant-02.elf": "two",
             **{f"attempt-{attempt}-variant-02.{kind}": "" for attempt in ("01", "02")
                for kind in ("qemu-tail.log", "diagnostics.json")},
         })
@@ -977,7 +976,7 @@ class VariantsTest(unittest.TestCase):
         self.assertEqual(demo.verify_one("d", self.kept), 1)
         self.assertEqual([label for label, *_ in self.ran], ["one"])
         self.assertEqual(self.left(), {
-            "d-variant-01.elf": "one", "d-variant-01.observe.json": "",
+            "d-variant-01.elf": "one",
             "d-variant-01.qemu-tail.log": "", "d-variant-01.diagnostics.json": "",
         })
 
@@ -1090,7 +1089,7 @@ class ObservationStepTest(unittest.TestCase):
                     raise elfsym.TornRead("publisher is inside the window")
                 return {"state": "translate"}
 
-        poll = steps.handlers_for(Machine())["observe"](
+        poll = steps.handlers_for(Machine(), ())["observe"](
             {"observe": "smmu.stream", "equals": {"state": "translate"}}
         )
 
@@ -1191,10 +1190,9 @@ class TerminalCommandTest(unittest.TestCase):
         """Its symbols name no command page, so no wait would bring one."""
         from novakit.services import steps
 
-        machine = steps.Machine(surfaces.Surfaces(Path("run")))
+        machine = steps.Machine(surfaces.Surfaces(Path("run")), observe.View({}, elfsym.SymbolTable({}), "a57"))
         slept = []
-        with mock.patch.object(machine, "view", return_value=observe.View({}, elfsym.SymbolTable({}))):
-            answer, said = steps.carry_out(machine, "stop 0", 1.0, slept.append)
+        answer, said = steps.carry_out(machine, "stop 0", 1.0, slept.append)
 
         self.assertEqual((answer, said), ("", "this image publishes no command page"))
         self.assertFalse(slept)

@@ -1,6 +1,6 @@
 """How each observation is sampled and drawn: a rate, a shape and a spelling per topic.
 
-Which global feeds a topic is the build's answer, and the two halves must name the same topics or the
+Which global feeds a topic is the image's answer, and the two halves must name the same topics or the
 import exits. A guest-memory page has no DWARF, so its address and layout are declared here.
 """
 

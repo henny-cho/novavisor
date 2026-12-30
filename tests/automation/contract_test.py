@@ -132,7 +132,7 @@ class GeneratedInputContractTest(unittest.TestCase):
             for block in self.GUEST_PROJECT.split("add_custom_command(")[1:]
             if "OUTPUT" in block.split(")")[0] or "OUTPUT " in block[:40]
         ]
-        self.assertGreaterEqual(len(generated), 2, "expected the guest bundle and the view")
+        self.assertTrue(generated, "expected the guest bundle")
         for block in generated:
             body = block[: block.index("COMMENT")]
             with self.subTest(output=body.split("\n")[0].strip()):

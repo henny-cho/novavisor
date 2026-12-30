@@ -7,7 +7,6 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ...image import observe
 from ...machine import commands, observations, regimes, snapshot
 from ...machine.regions import LayoutMismatch, NotYet
 from .protocol import Kind, LifeEvent, Phase, Src
@@ -103,10 +102,10 @@ class ObservationPoller:
         return self.writer
 
     def _build_provider(self, elf_path: Path, shm_path: Path):
-        """This run's S reader: RAM mapped here, the image already answered by the build."""
+        """This run's S reader: RAM mapped here, the image already read."""
         view = self.session.view
         if view is None:
-            raise observe.Stale(f"no observation view for {elf_path.name}")
+            raise ValueError(f"{elf_path.name} answers nothing")
         return snapshot.open_provider(
             elf_path, shm_path, self._board_numbers()["NOVA_BOARD_PHYS_RAM_BASE"], view
         )

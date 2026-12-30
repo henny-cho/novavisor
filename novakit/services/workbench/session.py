@@ -47,7 +47,7 @@ class Target:
 class Prepared:
     scenario: expect.Scenario
     topology: dict
-    # What the build resolved about the image, or None for a run without one.
+    # What the image answers, or None for a run without one.
     view: observe.View | None = None
 
 
@@ -70,16 +70,13 @@ def _catalog() -> list[dict]:
 
 
 def image_answers(elf: Path | None = None) -> observe.View | None:
-    """Return the build's view of an image, read fresh each time, or None.
-
-    No image yet is silent; a built image whose view is missing or stale is reported once.
-    """
+    """What an image answers, or None: silent where there is no image yet, said once where it cannot be read."""
     path = cmake.default_image() if elf is None else Path(elf)
     if not path.is_file():
         return None
     try:
-        return observe.view_of(path)
-    except (observe.Stale, OSError) as error:
+        return observe.resolve(path)
+    except (ValueError, OSError) as error:
         _say_once(str(error))
         return None
 
@@ -102,11 +99,7 @@ def _world(view: observe.View | None, elf: Path | None) -> dict:
     """Return what every topology says whatever the target: board, catalogue, stops, vocabulary, timers,
     observations, limits and image identity.
     """
-    identity = (
-        cpu_profiles.runtime_profile(view.runtime_cpu).presented_identity
-        if view is not None and view.runtime_cpu
-        else ""
-    )
+    identity = "" if view is None else cpu_profiles.runtime_profile(view.runtime_cpu).presented_identity
     return {
         "board": hardware.board_map(
             direct=image_capability(view), cpu_compatible=identity),
@@ -249,7 +242,7 @@ class Session:
         self.scenario: expect.Scenario | None = None
         self.surfaces = surfaces
         self.elf_path: Path | None = None
-        # What the build resolved about this run's image.
+        # What this run's image answers.
         self.view: observe.View | None = None
         # The newest request about the machine. A select or a stop acts on what it finds after a wait only while it
         # is still this one.
@@ -420,11 +413,13 @@ class Session:
             # stop() reach in and end the run early.
             loop.call_soon_threadsafe(setattr, self, "_verify_child", child)
 
-        machine = None if self.surfaces is None else steps.Machine(self.surfaces)
+        machine = None if self.surfaces is None else steps.Machine(self.surfaces, self.view)
         try:
             run = await loop.run_in_executor(
-                None, self._deps.run_verify, scenario, writer, on_step, on_spawn,
-                None if machine is None else steps.handlers_for(machine),
+                None, lambda: self._deps.run_verify(
+                    scenario, writer, on_step, on_spawn,
+                    None if machine is None else steps.handlers_for(machine, scenario.steps),
+                )
             )
         except (Exception, SystemExit) as error:
             self._verify_child = None

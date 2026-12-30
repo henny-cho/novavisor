@@ -15,7 +15,6 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from ..core import actions, board, config, proc
-from ..image import observe
 from .expect import FailureKind, RepeatAttempt, VerificationResult
 
 
@@ -46,7 +45,7 @@ class ArtifactPaths:
         # The bundle checksums whatever its directory holds, so a previous run's must not be there.
         shutil.rmtree(self.root / "evidence", ignore_errors=True)
         left = self._run("*variant-??", "*variant-??")
-        for pattern in (left.tail, left.diagnostics, left.trace, left.image, observe.artifact_of(left.image)):
+        for pattern in (left.tail, left.diagnostics, left.trace, left.image):
             for stale in self.root.glob(pattern.name):
                 if stale.is_file():
                     stale.unlink()
@@ -193,20 +192,10 @@ class Evidence:
         if src.is_file():
             shutil.copy2(src, self.root / (rename or src.name))
 
-    def keep_image(self, elf: Path, rename: str | None = None) -> None:
-        """An image, meaning the ELF and whatever answers for it.
-
-        What that includes is `observe.copy_image`'s to decide. Restating
-        the policy here is how a run's own copy and an evidence bundle come
-        to hold different ideas of what an image is.
-        """
-        if elf.is_file():
-            observe.copy_image(elf, self.root / (rename or elf.name))
-
     def keep_preset(self, preset: str) -> None:
         """The inputs and output of one build preset, tagged with its name."""
         preset_dir = config.BUILD_ROOT / preset
-        self.keep_image(preset_dir / "novavisor.elf", f"{preset}-novavisor.elf")
+        self.keep(preset_dir / "novavisor.elf", f"{preset}-novavisor.elf")
         for name in ("active_config.yml", "active_payloads.yml"):
             self.keep(preset_dir / name, f"{preset}-{name}")
         for dtb in sorted((preset_dir / "guest_dtb").glob("*.dtb")):

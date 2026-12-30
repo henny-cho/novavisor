@@ -1,4 +1,4 @@
-"""Check what the observation manifest claims beyond what the build already proved.
+"""Check what the observation manifest claims of an image.
 
 On the full profile: no observed global absent, every page layout known, every stop a distinct
 function, every event lighting a known path.
@@ -35,14 +35,14 @@ def _shape(info: elfsym.TypeInfo) -> str:
 
 
 def _read(what: str, elf: Path | None) -> observe.View | None:
-    """The build's answers for an image, or the reason there are none."""
+    """What an image answers, or the reason it answers nothing."""
     path = Path(elf) if elf is not None else config.BUILD_ROOT / config.HV_PRESET / "novavisor.elf"
     if not path.is_file():
         print(f"[workbench] {what}: missing ELF {path}", file=sys.stderr)
         return None
     try:
-        return observe.view_of(path)
-    except observe.Stale as error:
+        return observe.resolve(path)
+    except ValueError as error:
         print(f"[workbench] {what}: {error}", file=sys.stderr)
         return None
 
@@ -79,7 +79,7 @@ def describe_symbols(elf: Path | None = None) -> int:
 
 
 def verify_manifest(elf: Path | None = None) -> int:
-    """Hold the bridge's own claims to the image the build answered."""
+    """Hold the bridge's own claims to an image."""
     view = _read("manifest check", elf)
     if view is None:
         return 1

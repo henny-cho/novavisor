@@ -231,12 +231,15 @@ class RunBoundaryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ended, [(run, True)])
 
     async def test_stopping_a_session_that_never_ran_reports_nothing(self):
-        session, ended = self.session_with(FakeLive())
+        live = FakeLive()
+        self.addCleanup(live.terminate)
+        session, ended = self.session_with(live)
         self.assertTrue(await session.stop(), "no writer to outlive the reader")
         self.assertEqual(ended, [])
 
     async def test_a_child_that_survives_termination_is_not_confirmed_dead(self):
         live = FakeLive()
+        self.addCleanup(live.terminate)
         live.terminate = lambda: False  # SIGKILL did not take
         session, ended = await self.running(live)
         self.assertFalse(await session.stop())

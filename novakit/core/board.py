@@ -91,7 +91,7 @@ def command(
     bios: Path | None = None,
     secure: bool = False,
 ) -> list[str]:
-    """One QEMU command line. `cpu_model` comes from the image's own view, the devices from its guest config.
+    """One QEMU command line. `cpu_model` comes from the image, the devices from its guest config.
 
     Required rather than defaulted: a default is what let a build tuned
     for one core be executed on another with nothing to notice.
