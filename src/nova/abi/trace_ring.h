@@ -79,7 +79,7 @@
 /* A core changed hands. `a` is the incoming vCPU and `c` the outgoing
  * one; `b` is when that outgoing vCPU came in, so the record is a span
  * of its residency. An outgoing NOVA_TRACE_NO_VCPU means the core stood
- * empty from the moment its last guest retired. */
+ * empty since its last guest retired, or since it came up. */
 #define NOVA_TRACE_EV_SCHED_SWITCH 7
 #define NOVA_TRACE_NO_VCPU         0xFFFFFFFFFFFFFFFFULL
 

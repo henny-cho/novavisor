@@ -9,7 +9,6 @@ add_library(nova_arch OBJECT
     exception/vec.S
     vmsa/mmu.S
     vmsa/el2_mmu.cpp
-    guest/vcpu_enter.S
     guest/fp.S
     lib/string.cpp
     lib/restore.cpp

@@ -40,11 +40,11 @@ inline constexpr std::uint64_t kSliceMaxUs = kSliceUs * kSliceSpan;
 // Per-core scheduler state: the ownership of this core's FP register file, and a mirror of the last
 // CPTR_EL2.TFP value written so the switch path can skip the common no-change case.
 struct CpuSched {
-  // When the resident last changed, on the trace ring's clock, so a switch record can say how long the
-  // outgoing vCPU stayed.
+  // When the resident last changed, or this core came up, on the trace ring's clock, so a switch record can say how
+  // long the outgoing vCPU stayed.
   std::uint64_t since = 0;
   fp::Ownership fp;
-  bool          fp_trap = false; // meaningless until seed_fp_trap runs on this core
+  bool          fp_trap = false; // set by init_cpu, before anything runs here
 };
 
 extern DomainArray<VcpuSlot, Vcpu> g_vcpus;

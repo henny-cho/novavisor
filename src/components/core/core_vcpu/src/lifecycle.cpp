@@ -101,6 +101,10 @@ void init() noexcept {
     }
   }
   g_slice_ticks.store(hyp_timer::ms_to_ticks(kSliceMs), std::memory_order_relaxed);
+}
+
+void init_cpu() noexcept {
+  g_sched.local().since = hyp_timer::now_relaxed();
   seed_fp_trap(true); // no owner yet — first FP use claims the file
 }
 

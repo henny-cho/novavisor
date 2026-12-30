@@ -137,7 +137,7 @@ _vector_table:
 .type _handle_lower_sync, @function
 _handle_lower_sync:
     TRAP_SAVE_CONTEXT               // x0 = TrapContext*
-    bl el2_trap_lower_sync          // C++ handler (may advance ELR for HVC)
+    bl el2_trap_lower_sync          // C++ guest entry (the core_vcpu component)
     b  _trap_restore_and_eret
 .size _handle_lower_sync, . - _handle_lower_sync
 
@@ -183,6 +183,14 @@ _handle_fatal_\index:
     TRAP_FATAL_BODY 13
     TRAP_FATAL_BODY 14
     TRAP_FATAL_BODY 15
+
+// nova_guest_enter(x0 = frame): a core's first entry, with no trap to return from.
+.global nova_guest_enter
+.type nova_guest_enter, @function
+nova_guest_enter:
+    mov sp, x0
+    // falls through into the trap-frame restore
+.size nova_guest_enter, . - nova_guest_enter
 
 // ---------------------------------------------------------------------------
 // _trap_restore_and_eret — restore all guest registers and return to guest

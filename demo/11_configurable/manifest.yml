@@ -26,7 +26,7 @@ variants:
       # Version and discovery before configuration: what a guest asks
       # the firmware before it trusts anything to it. Contracts, not
       # readings, so both variants pin the same line.
-      - pattern: "\\[vm0\\] smccc: version 1.1 psci_features ok arch_features ok"
+      - pattern: "\\[vm0\\] smccc: version 1.1 psci_features ok arch_features ok smc ok"
         within_seconds: 15
       - pattern: "\\[vm0\\] cfg: memory 2 MiB, cpus 1"
         within_seconds: 15
@@ -37,7 +37,7 @@ variants:
   - name: "large"
     config: "configs/large.yml"
     steps:
-      - pattern: "\\[vm0\\] smccc: version 1.1 psci_features ok arch_features ok"
+      - pattern: "\\[vm0\\] smccc: version 1.1 psci_features ok arch_features ok smc ok"
         within_seconds: 15
       - pattern: "\\[vm0\\] cfg: memory 8 MiB, cpus 2"
         within_seconds: 15

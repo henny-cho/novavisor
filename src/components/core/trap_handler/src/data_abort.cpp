@@ -1,5 +1,5 @@
 // Stage 2 Data Abort dispatch, the MMIO emulation path: the pure syndrome decode wired to the MMIO route
-// table, or a guest-fault outcome for the guest entry.
+// table, or a guest fault for the guest entry.
 
 #include "nova/arch/data_abort.hpp"
 
@@ -17,7 +17,7 @@ namespace nova::trap {
 // Anything without a full syndrome (ISV=0: load/store pair, writeback,
 // ...) or that is not a plain translation fault is not emulatable and
 // faults the VM.
-auto dispatch_data_abort(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome {
+auto dispatch_data_abort(TrapContext* ctx, VcpuSlot self) noexcept -> TrapExit {
   const auto da = esr::parse_data_abort(ctx->esr);
   if (!da.isv || da.s1ptw || !esr::is_translation_fault(da.dfsc)) {
     console::line("[trap_handler] unemulatable guest data abort\n");

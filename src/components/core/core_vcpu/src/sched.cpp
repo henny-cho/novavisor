@@ -98,10 +98,8 @@ DomainArray<VcpuSlot, soft_timer::Timer> g_cntv_wake;
 
 std::atomic<bool> g_halt_announced{false};
 
-// Every FP-trap write funnels through these so the per-core mirror
-// stays truthful. seed writes unconditionally (boot and idle entry —
-// hardware may hold anything); the switch path skips a matching value
-// and lets the ERET synchronize the change.
+// Every FP-trap write funnels through these so the per-core mirror stays truthful. seed writes unconditionally (a
+// core's init and an FP claim); the switch path skips a matching value and lets the ERET synchronize the change.
 void seed_fp_trap(bool trap) noexcept {
   fpu::set_trap(trap);
   g_sched.local().fp_trap = trap;
@@ -319,20 +317,11 @@ void reschedule_slice() noexcept {
 [[noreturn]] void enter_cpu() noexcept {
   // Not a guest entry, so nothing commits here: a cross-call start marks kReady and the pick below
   // performs the first entry.
+  TrapContext frame{};
   for (;;) {
     if (const std::optional<VcpuSlot> next = pick_next()) {
-      CpuSched& cs = g_sched.local();
-      Vcpu&     v  = g_vcpus[*next];
-      mmu::switch_vm(vm_of(*next));
-      cpu::write_vmpidr(vcpu_of(*next));
-      hyp_timer::write_cntvoff(cntvoff(vm_of(*next)));
-      el1::write_bank(v.el1);
-      vgic::load(*next);
-      seed_fp_trap(cs.fp.trap_needed(*next)); // unconditional: a secondary's CPTR is untouched until here
-      v.state  = sched::State::kRunning;
-      cs.since = hyp_timer::now_relaxed();
-      reschedule_slice();
-      el1::enter(v.ctx.elr, v.ctx.sp, v.ctx.spsr, v.ctx.x[0]);
+      switch_to(&frame, *next);
+      el1::enter(&frame);
     }
     // No VM may have come up at all. Only the boot core can tell: a secondary gets here before the VMs are started.
     if (cpu::id() == cpu::kBootCpu) {

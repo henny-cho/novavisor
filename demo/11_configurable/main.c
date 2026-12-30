@@ -11,6 +11,20 @@
 extern char _secondary_start[]; // common/secondary.S
 extern char __stack_top[];      // linker script (boot vCPU's stack)
 
+// Whether the SMC conduit gives the same version. EL2 steps over a trapped SMC itself, so the instruction after it must
+// run, and run once.
+static int smc_answers(uint64_t expected) {
+  register uint64_t x0 __asm__("x0") = SMCCC_FN_VERSION;
+  register uint64_t x1 __asm__("x1") = 0;
+  register uint64_t x2 __asm__("x2") = 0;
+  register uint64_t x3 __asm__("x3") = 0;
+  uint64_t          ran              = 0;
+  __asm__ volatile("smc #0\n"
+                   "add %[ran], %[ran], #1"
+                   : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3), [ran] "+r"(ran)::"memory");
+  return x0 == expected && ran == 1;
+}
+
 // The firmware interface a guest discovers before it trusts anything to
 // it. Version and the two discovery answers are contracts, not readings
 // of this silicon, so the harness pins them: guest Linux gates all of
@@ -27,6 +41,8 @@ static void report_firmware(void) {
   hvc_puts(psci_features(SMCCC_FN_VERSION) == SMCCC_SUCCESS ? "ok" : "no", 2);
   hvc_puts_lit(" arch_features ");
   hvc_puts(smccc_call(SMCCC_FN_ARCH_FEATURES, SMCCC_FN_VERSION, 0, 0) == SMCCC_SUCCESS ? "ok" : "no", 2);
+  hvc_puts_lit(" smc ");
+  hvc_puts(smc_answers(version) ? "ok" : "no", 2);
   hvc_putc('\n');
   // What these answer is the part's business, so nothing pins it. Asked
   // anyway: an unclaimed ID reaches the console as an unknown HVC, and

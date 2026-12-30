@@ -1,6 +1,7 @@
 // The lower-EL EC router, the route tables it dispatches through, and the EL2 fatal-exception entry vec.S
 // calls. Data aborts dispatch in data_abort.cpp, the register dump is trap_dump.cpp.
 
+#include "console_mux/console_mux.hpp"
 #include "dispatch.hpp"
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
@@ -9,7 +10,6 @@
 #include "nova/arch/esr.hpp"
 #include "nova/arch/sysreg_trap.hpp"
 #include "nova/arch/trap_context.hpp"
-#include "trap_handler/elr_policy.hpp"
 #include "trap_handler/sysreg.hpp"
 #include "trap_handler/trap_handler.hpp"
 
@@ -43,11 +43,8 @@ void collect(Table& table, const char* kind) noexcept {
   }
 }
 
-auto dispatch_hvc(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome {
-  // SMCCC: the function ID is x0[31:0], not the instruction's immediate. Shared with the SMC conduit, which
-  // the router has already stepped over; an HVC needs no advance at all.
-  static_assert(trap::elr_policy(esr::ExceptionClass::kHvcAa64) == trap::ElrAdvance::kNone &&
-                trap::elr_policy(esr::ExceptionClass::kSmcAa64) == trap::ElrAdvance::kBeforeDispatch);
+auto dispatch_hvc(TrapContext* ctx, VcpuSlot self) noexcept -> TrapExit {
+  // SMCCC: the function ID is x0[31:0], not the instruction's immediate.
   const HvcCall call{.ctx = ctx, .func_id = static_cast<std::uint32_t>(ctx->x[0]), .self = self};
   if (const HvcHandler handler = g_hvc_routes.find(call.func_id); handler != nullptr) {
     handler(call);
@@ -59,11 +56,13 @@ auto dispatch_hvc(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome {
   ctx->x[1] = 0;
   ctx->x[2] = 0;
   ctx->x[3] = 0;
-  return UnclaimedHvc{.func_id = call.func_id};
+  console_mux::guest_diag(vm_of(self), "trap_handler", "unknown HVC func_id=0x", console::Hex{call.func_id},
+                          " — SMCCC NOT_SUPPORTED");
+  return TrapExit::kDone;
 }
 
 // The one place a trapped MRS/MSR touches the frame: xzr reads as zero and discards writes.
-auto dispatch_sysreg(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome {
+auto dispatch_sysreg(TrapContext* ctx, VcpuSlot self) noexcept -> TrapExit {
   const esr::SysregTrap s       = esr::parse_sysreg_trap(ctx->esr);
   const bool            has_x   = s.rt != esr::kSrtZeroReg;
   SysregCall            call    = {.sysreg = s, .value = s.write && has_x ? ctx->x[s.rt] : 0U, .self = self};
@@ -78,7 +77,6 @@ auto dispatch_sysreg(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome {
   }
   // ELR points AT the trapped MSR/MRS. Advance only after successful
   // emulation so fault diagnostics retain the offending instruction.
-  static_assert(trap::elr_policy(esr::ExceptionClass::kMsrMrs) == trap::ElrAdvance::kOnClaim);
   ctx->elr += 4;
   return TrapExit::kDone;
 }
@@ -91,40 +89,29 @@ void trap::collect_routes() noexcept {
   collect<MmioRouteService>(trap::g_mmio_routes, "MMIO");
 }
 
-// Each supported class forwards to its dispatch; WFx, FP/SIMD, unclaimed HVCs and unhandled guest exceptions
-// go back to the guest entry.
-auto trap::route_lower_sync(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOutcome {
+// Each supported class forwards to its dispatch; WFx, FP/SIMD and unhandled guest exceptions go back to the guest
+// entry.
+auto trap::route_lower_sync(TrapContext* ctx, VcpuSlot self) noexcept -> TrapExit {
   const auto ec = esr::get_ec(ctx->esr);
-  // Before the ELR policy moves anything: the syndrome and fault address
+  // Before a case below moves the ELR: the syndrome and fault address
   // as the exception arrived, not as the handler left them.
   trace_emit(NOVA_TRACE_EV_TRAP, trace::pair_a(static_cast<std::uint16_t>(ec), static_cast<std::uint16_t>(self.raw())),
              ctx->esr, ctx->far);
 
-  // Only the conduits that trap with ELR at the instruction (SMC, WFx) are stepped over before dispatch; an
-  // HVC or a data abort stepped here would skip the next instruction or the access being emulated.
-  static_assert(trap::elr_policy(esr::ExceptionClass::kSmcAa64) == trap::ElrAdvance::kBeforeDispatch &&
-                trap::elr_policy(esr::ExceptionClass::kWfx) == trap::ElrAdvance::kBeforeDispatch &&
-                trap::elr_policy(esr::ExceptionClass::kHvcAa64) != trap::ElrAdvance::kBeforeDispatch &&
-                trap::elr_policy(esr::ExceptionClass::kFpSimd) != trap::ElrAdvance::kBeforeDispatch &&
-                trap::elr_policy(esr::ExceptionClass::kMsrMrs) != trap::ElrAdvance::kBeforeDispatch &&
-                trap::elr_policy(esr::ExceptionClass::kDataAbortLower) == trap::ElrAdvance::kPerHandler);
-  if (trap::elr_policy(ec) == trap::ElrAdvance::kBeforeDispatch) {
-    ctx->elr += 4;
-  }
-
   switch (ec) {
-  case esr::ExceptionClass::kHvcAa64:
   case esr::ExceptionClass::kSmcAa64:
-    // Both SMCCC conduits dispatch through the same HVC routes — HCR_EL2.TSC
-    // traps the guest's SMC so it never reaches firmware at EL3.
+    // The second SMCCC conduit, kept from EL3 by HCR_EL2.TSC. Its ELR is at the instruction; an HVC's is past it.
+    ctx->elr += 4;
+    [[fallthrough]];
+  case esr::ExceptionClass::kHvcAa64:
     return dispatch_hvc(ctx, self);
 
   case esr::ExceptionClass::kWfx:
+    ctx->elr += 4; // trapped with ELR at the instruction; the guest resumes after it, parked first or not
     return (ctx->esr & esr::kWfxTiWfe) != 0 ? TrapExit::kWfe : TrapExit::kWfi;
 
   case esr::ExceptionClass::kFpSimd:
-    static_assert(trap::elr_policy(esr::ExceptionClass::kFpSimd) == trap::ElrAdvance::kNever);
-    return TrapExit::kFpSimd;
+    return TrapExit::kFpSimd; // ELR stays: the guest runs the instruction again, now with the FP bank
 
   case esr::ExceptionClass::kMsrMrs:
     return dispatch_sysreg(ctx, self);
@@ -136,15 +123,7 @@ auto trap::route_lower_sync(TrapContext* ctx, VcpuSlot self) noexcept -> TrapOut
     break;
   }
 
-  // Nothing below is routed, so nothing below resumes the instruction: guest classes go back as a guest
-  // fault and EL2-origin ones panic. Either way the resume rule is kFault.
-  static_assert(trap::elr_policy(esr::ExceptionClass::kInstAbortLower) == trap::ElrAdvance::kFault &&
-                trap::elr_policy(esr::ExceptionClass::kSvcAa64) == trap::ElrAdvance::kFault &&
-                trap::elr_policy(esr::ExceptionClass::kSve) == trap::ElrAdvance::kFault &&
-                trap::elr_policy(esr::ExceptionClass::kBrk) == trap::ElrAdvance::kFault &&
-                trap::elr_policy(esr::ExceptionClass::kUnknown) == trap::ElrAdvance::kFault &&
-                trap::elr_policy(esr::ExceptionClass::kDataAbortCurrent) == trap::ElrAdvance::kFault &&
-                trap::elr_policy(esr::ExceptionClass::kSerror) == trap::ElrAdvance::kFault);
+  // Not routed, so the instruction never resumes: a guest class goes back as a fault, an EL2 one panics.
   if (esr::is_lower_sync_guest_fault(ec)) {
     console::line("[trap_handler] unhandled guest synchronous exception\n");
     dump_trap_context(ctx);

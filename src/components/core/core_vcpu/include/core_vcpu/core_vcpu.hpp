@@ -6,6 +6,7 @@
 // atomic power-state and counter-offset snapshots.
 
 #include "contracts/command.hpp"
+#include "contracts/phase.hpp"
 #include "contracts/telemetry.hpp"
 #include "contracts/vm_liveness.hpp"
 #include "core_vcpu/fp_model.hpp"
@@ -119,6 +120,8 @@ void reevaluate_virq(VcpuSlot slot) noexcept;
 
 // Type every configured vCPU's core (boot core, once); every vCPU stays off until its VM is started.
 void init() noexcept;
+// Each core's FP trap and the start of its empty time, before anything runs on it.
+void init_cpu() noexcept;
 
 // Enter this core's scheduler: run the first local kReady vCPU (ERET: only a hardware trap comes back), or
 // idle in wfi + IRQ drain until one becomes ready here.
@@ -144,8 +147,9 @@ struct core_vcpu_component {
 
   static void answer_liveness(VmLivenessCall* call) noexcept { call->live = vcpu::vm_on(call->vm); }
 
-  constexpr static auto INIT  = flow::action<"core_vcpu_init">([]() noexcept { vcpu::init(); });
-  constexpr static auto ENTER = flow::action<"core_vcpu_enter">([]() noexcept { vcpu::enter_cpu(); });
+  constexpr static auto INIT    = flow::action<"core_vcpu_init">([]() noexcept { vcpu::init(); });
+  constexpr static auto PER_CPU = flow::action<"core_vcpu_per_cpu">([]() noexcept { vcpu::init_cpu(); });
+  constexpr static auto ENTER   = flow::action<"core_vcpu_enter">([]() noexcept { vcpu::enter_cpu(); });
 
   // What this component offers the S layer.
   static void telemetry(TelemetryCall* call) noexcept;
@@ -156,7 +160,8 @@ struct core_vcpu_component {
   // vGIC cannot ask for it without depending back on us.
   static void commands(CommandCall* call) noexcept;
 
-  constexpr static auto config = cib::config(cib::extend<cib::RuntimeInit>(*INIT), cib::extend<cib::MainLoop>(*ENTER),
+  constexpr static auto config = cib::config(cib::extend<cib::RuntimeInit>(*INIT), cib::extend<PerCpuInit>(*PER_CPU),
+                                             cib::extend<cib::MainLoop>(*ENTER),
                                              cib::extend<VmLivenessService>(&core_vcpu_component::answer_liveness),
                                              cib::extend<HvcRouteService>(&core_vcpu_component::hvc_routes),
                                              cib::extend<SysregRouteService>(&core_vcpu_component::sysreg_routes),

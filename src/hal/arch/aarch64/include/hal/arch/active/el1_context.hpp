@@ -4,11 +4,12 @@
 // CNTV by its absolute CVAL, the Stage 1 regime, CPACR/TPIDR*, faults in flight, CSSELR). Debug state is
 // not banked: MDCR_EL2 traps it. The writes land and synchronize at the ERET.
 
+#include "nova/arch/trap_context.hpp"
+
 #include <cstdint>
 
-// guest/vcpu_enter.S. x0 carries the guest's boot argument; every other GP register is zeroed.
-extern "C" [[noreturn]] void nova_vcpu_enter(std::uint64_t pc, std::uint64_t sp_el1, std::uint64_t spsr_el2,
-                                             std::uint64_t x0) noexcept;
+// exception/vec.S: every way into a guest is its trap-frame restore.
+extern "C" [[noreturn]] void nova_guest_enter(const nova::TrapContext* frame) noexcept;
 
 namespace nova::arch::el1 {
 
@@ -104,9 +105,8 @@ inline void write_bank(const Bank& b) noexcept {
 }
 
 // The one-way ERET into a guest; control comes back to EL2 only through a trap.
-[[noreturn]] inline void enter(std::uint64_t pc, std::uint64_t sp_el1, std::uint64_t spsr_el2,
-                               std::uint64_t x0) noexcept {
-  nova_vcpu_enter(pc, sp_el1, spsr_el2, x0);
+[[noreturn]] inline void enter(const TrapContext* frame) noexcept {
+  nova_guest_enter(frame);
 }
 
 } // namespace nova::arch::el1

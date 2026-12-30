@@ -184,8 +184,8 @@ EVENTS: tuple[Event, ...] = (
           "게스트 MMIO 접근 트랩", code=_CODES["NOVA_TRACE_EV_MMIO"],
           fields=("access|slot", "ipa", "value"), hex=("ipa", "value")),
     # The record is the outgoing vCPU's residency, so a run reads as a
-    # gantt of who held which core. The first residency on a core has a
-    # start like every other: enter_cpu stamps it on the first entry.
+    # gantt of who held which core. A core's first entry is a switch like
+    # every other, closing the time it stood empty since it came up.
     Event("sched.switch", "nova::vcpu::(anonymous)::switch_to", "", ("", "next"),
           "vCPU 전환", layer=Layer.EL2, code=_CODES["NOVA_TRACE_EV_SCHED_SWITCH"],
           fields=("next", "since", "prev"), span="ts", empty={"prev": _NO_VCPU}),
