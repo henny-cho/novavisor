@@ -267,7 +267,8 @@ builds them into `external/cache/guests/<demo>/` and is idempotent;
 1. `demo/NN_name/` with `main.c`, a `CMakeLists.txt` calling
    `add_demo_guest(NAME <sources...>)`, and a `manifest.yml` with
    `enabled: false`.
-2. `add_subdirectory(NN_name)` in `demo/CMakeLists.txt`.
+2. `add_subdirectory(NN_name)` in `demo/CMakeLists.txt`. A guest sees only the
+   hypervisor headers listed there; one it newly needs is added to that list.
 3. Implement the hypervisor features it exercises.
 4. When `./nova demo verify NN_name` passes, flip `enabled: true`. That
    commit marks the phase complete.

@@ -29,15 +29,29 @@ add_compile_options(
 add_link_options(-nostdlib -static -Wl,--build-id=none)
 
 set(DEMO_COMMON_DIR ${CMAKE_CURRENT_SOURCE_DIR}/common)
-# Hypervisor source root, for the ABI headers shared with the
-# hypervisor (nova/abi/hvc_abi.h, nova/abi/guest_layout.h).
-set(NOVA_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+# The hypervisor headers a guest may include: the ABI it calls and the registers of the devices it drives.
+# Guests get this root instead of src/, so no other hypervisor header resolves.
+set(GUEST_ABI_ROOT ${CMAKE_CURRENT_BINARY_DIR}/guest_abi)
+file(REMOVE_RECURSE ${GUEST_ABI_ROOT})
+foreach(header IN ITEMS
+        nova/abi/edu.h
+        nova/abi/guest_layout.h
+        nova/abi/hvc_abi.h
+        nova/abi/ivc_ring.h
+        nova/abi/psci.h
+        nova/abi/smccc.h
+        nova/arch/gicv3/regs.h
+        nova/arch/pl011/regs.h)
+    cmake_path(GET header PARENT_PATH header_dir)
+    file(MAKE_DIRECTORY ${GUEST_ABI_ROOT}/${header_dir})
+    file(CREATE_LINK ${CMAKE_CURRENT_SOURCE_DIR}/../src/${header} ${GUEST_ABI_ROOT}/${header} SYMBOLIC)
+endforeach()
 
-# Shared startup + linker fragments. Every demo links against these.
+# Shared startup and include roots. Every demo links against this.
 add_library(demo_common OBJECT
     ${DEMO_COMMON_DIR}/startup.S
 )
-target_include_directories(demo_common PUBLIC ${DEMO_COMMON_DIR}/include ${NOVA_ROOT})
+target_include_directories(demo_common PUBLIC ${DEMO_COMMON_DIR}/include ${GUEST_ABI_ROOT})
 
 # The guest linker script is preprocessed from a template so its memory
 # window comes from nova/abi/guest_layout.h — the same single source the
@@ -46,7 +60,7 @@ target_include_directories(demo_common PUBLIC ${DEMO_COMMON_DIR}/include ${NOVA_
 set(DEMO_LINKER_SCRIPT ${CMAKE_CURRENT_BINARY_DIR}/linker.ld)
 add_custom_command(
     OUTPUT ${DEMO_LINKER_SCRIPT}
-    COMMAND ${CMAKE_C_COMPILER} -E -P -x c -I${NOVA_ROOT}
+    COMMAND ${CMAKE_C_COMPILER} -E -P -x c -I${GUEST_ABI_ROOT}
             -MD -MF ${DEMO_LINKER_SCRIPT}.d -MT ${DEMO_LINKER_SCRIPT}
             ${DEMO_COMMON_DIR}/linker.ld.S -o ${DEMO_LINKER_SCRIPT}
     DEPENDS ${DEMO_COMMON_DIR}/linker.ld.S
@@ -60,11 +74,11 @@ add_custom_target(demo_linker_script DEPENDS ${DEMO_LINKER_SCRIPT})
 #   FPSIMD is given, so a demo's FP use is deliberate rather than -O2 vectorization.
 function(add_demo_guest name)
     cmake_parse_arguments(ARG "FPSIMD" "" "" ${ARGN})
-    add_executable(${name} ${ARG_UNPARSED_ARGUMENTS} $<TARGET_OBJECTS:demo_common>)
+    add_executable(${name} ${ARG_UNPARSED_ARGUMENTS})
+    target_link_libraries(${name} PRIVATE demo_common)
     if(NOT ARG_FPSIMD)
         target_compile_options(${name} PRIVATE -mgeneral-regs-only)
     endif()
-    target_include_directories(${name} PRIVATE ${DEMO_COMMON_DIR}/include ${NOVA_ROOT})
     add_dependencies(${name} demo_linker_script)
     target_link_options(${name} PRIVATE
         -T ${DEMO_LINKER_SCRIPT}
