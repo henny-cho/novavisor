@@ -58,20 +58,12 @@ def none_if_unset(value: object, info: elfsym.TypeInfo) -> object:
     return value
 
 
-def _binding(token: object) -> dict:
-    """Return the physical interrupt an EoI token holds open: null where there is none, and EL2 made the interrupt up."""
-    if not isinstance(token, dict) or not token.get("generation"):
-        return {"pintid": None, "generation": None}
-    return {"pintid": token["physical_intid"], "generation": token["generation"]}
-
-
 def vgic_inflight(value: object, info: elfsym.TypeInfo) -> object:
-    """Return, per vCPU, the list registers carrying an interrupt, each joined with its EoI token's binding."""
+    """Return, per vCPU, the list registers carrying an interrupt, each with the physical interrupt behind it."""
     del info  # the shape is fixed by the register, not by the type
     per_vcpu = []
     for cpu in value:
         live = []
-        tokens = cpu.get("lr_token") or []
         for slot, raw in enumerate(cpu["lr"]):
             state = _STATE[(raw & _LR["NOVA_ICH_LR_STATE_MASK"]) >> _STATE_SHIFT]
             if state is None:  # 00: the entry holds nothing
@@ -84,29 +76,24 @@ def vgic_inflight(value: object, info: elfsym.TypeInfo) -> object:
                     "group1": bool(raw & _LR["NOVA_ICH_LR_GROUP1"]),
                     "prio": (raw >> _LR["NOVA_ICH_LR_PRIORITY_SHIFT"]) & 0xFF,
                     "eoi": bool(raw & _LR["NOVA_ICH_LR_EOI"]),
+                    "pintid": cpu["lr_source"][slot] or None,
                 }
-                | _binding(tokens[slot] if slot < len(tokens) else None)
             )
         per_vcpu.append(live)
     return per_vcpu
 
 
 def vgic_posted(value: object, info: elfsym.TypeInfo) -> object:
-    """Return, per VM, the SPI tokens bound but not yet moved into a list register.
+    """Return, per VM, the SPIs a physical interrupt stands behind that are not yet in a list register.
 
-    `refill()` moves a token into `lr_token` and clears it here, so a valid token is in exactly one place.
+    `refill()` moves the source into `lr_source` and clears it here, so a source is in exactly one place.
     """
     del info
     return [
         [
-            {
-                "spi": index,
-                "vintid": token["virtual_intid"],
-                "pintid": token["physical_intid"],
-                "generation": token["generation"],
-            }
-            for index, token in enumerate(vm)
-            if token.get("generation")
+            {"spi": index, "vintid": _SPI_BASE + index, "pintid": source}
+            for index, source in enumerate(vm["spi_source"])
+            if source
         ]
         for vm in value
     ]

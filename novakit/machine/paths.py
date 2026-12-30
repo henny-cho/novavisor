@@ -62,7 +62,7 @@ class Edge:
 EDGES: tuple[Edge, ...] = (
     Edge(EDGE_TRAP, BAND_EL1, "trap", Layer.EL2, GRADE_POLL, "ctx.syndrome", (Badge.TRAP,), label="게스트 트랩 → EL2"),
     Edge("phys", "gicd", BAND_PE, Layer.IC, GRADE_CONSOLE, badges=(Badge.IRQ, Badge.GIC), label="물리 IRQ → PE"),
-    Edge(EDGE_POST, "gicd", "vgic", Layer.IC, GRADE_POLL, "vgic.token", label="장치 SPI → 분배기"),
+    Edge(EDGE_POST, "gicd", "vgic", Layer.IC, GRADE_POLL, "vgic.posted", label="장치 SPI → 분배기"),
     Edge(EDGE_INJECT, "vgic", BAND_EL1, Layer.EL2, GRADE_POLL, "vgic.lr", label="vIRQ 주입 → 게스트"),
     Edge(EDGE_MMIO, BAND_EL1, "vgic", Layer.EL2, GRADE_CONSOLE, badges=(Badge.VGIC,), label="MMIO 트랩 → 에뮬레이션"),
     Edge(EDGE_DMA, BAND_DEV, "smmu", Layer.DEV, GRADE_POLL, "dev.dma", (Badge.DMA,), label="장치 DMA → SMMU"),

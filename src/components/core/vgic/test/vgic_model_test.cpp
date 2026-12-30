@@ -221,16 +221,18 @@ TEST(VgicRedist, DeliveryEffectOnlyForEnableAndPending) {
   EXPECT_FALSE(redist_write(r, kGicrIcfgr1, 4, ~0U).delivery);
 }
 
-TEST(VgicDist, IcpendrClearKeepsTokenProtectedSpis) {
+TEST(VgicDist, IcpendrClearKeepsSourcedSpis) {
   DistState d{};
   ASSERT_TRUE(dist_write(d, kGicdIspendr1, 4, 0b0111U));
 
-  // Bits 0 and 2 carry live EoI tokens (not yet in any LR): a full
-  // clear may drop only the unprotected bit 1.
-  EXPECT_TRUE(dist_write(d, kGicdIcpendr1, 4, ~0U, /*keep_pending=*/0b0101U));
+  // A physical interrupt waits for an EOI behind bits 0 and 2: a full clear may drop only bit 1.
+  d.spi_source[0] = 100;
+  d.spi_source[2] = 102;
+  EXPECT_TRUE(dist_write(d, kGicdIcpendr1, 4, ~0U));
   EXPECT_EQ(d.spi_pending, 0b0101U);
 
-  // Without protection the clear behaves architecturally.
+  // Without a source the clear behaves architecturally.
+  d.spi_source[0] = 0;
   EXPECT_TRUE(dist_write(d, kGicdIcpendr1, 4, 0b0001U));
   EXPECT_EQ(d.spi_pending, 0b0100U);
 }

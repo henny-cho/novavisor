@@ -34,12 +34,15 @@ void cpu_reset(VcpuSlot index) noexcept;
 [[nodiscard]] auto resident() noexcept -> std::optional<VcpuSlot>;
 // Load `slot`'s banked state into this core's parked interface and make it resident.
 void load(VcpuSlot slot) noexcept;
-// Bank the resident's state and park the interface (ICH_HCR_EL2 = 0, LRs zeroed): an idle core
+// Bank the resident's state and park the interface (ICH_HCR_EL2 = 0, the rest zeroed): an idle core
 // raises no maintenance interrupt. No-op when nothing is loaded.
 void unload() noexcept;
+// The vCPU is off: leave the interface if it is resident, and hand the SPIs it holds, acknowledged or not, back to the
+// VM.
+void retire(VcpuSlot slot) noexcept;
 
 // Outcome of a virtual interrupt post. kTargetOff: the vCPU a private INTID names is powered off;
-// kConflict: the SPI is bound to another device source or generation.
+// kConflict: the SPI is bound to another physical source.
 enum class PostResult : std::uint8_t { kPosted, kTargetOff, kInvalid, kConflict };
 
 // Pend a private INTID (SGI/PPI) on `slot` from any core; the slot's owner refills and wakes it through
@@ -61,11 +64,9 @@ struct SpiBand {
 
 [[nodiscard]] auto spi_band() noexcept -> SpiBand;
 
-// post_spi for a hardware-backed SPI: binds an EoI token (physical INTID + device generation) so the
-// guest's EOI reaches the right device incarnation. A live token makes a re-post by the same source
-// kPosted (idempotent) and one by another source kConflict.
-[[nodiscard]] auto post_spi_tracked(VmId vm, std::uint32_t vintid, std::uint32_t physical_intid,
-                                    std::uint64_t generation) noexcept -> PostResult;
+// post_spi for a hardware-backed SPI: the guest's EOI comes back through VirtualEoiService with the physical
+// INTID behind it. While it still waits for a list register, another source's post is kConflict.
+[[nodiscard]] auto post_spi_tracked(VmId vm, std::uint32_t vintid, std::uint32_t physical_intid) noexcept -> PostResult;
 
 // Refill one owner-local target after a register-state change and report whether it now has a vIRQ the
 // hardware would signal: the wfi wake predicate, so a pending but disabled INTID keeps it asleep.
@@ -76,9 +77,8 @@ struct SpiBand {
 namespace nova {
 
 struct VirtualEoiCall {
-  VcpuSlot       slot;
-  std::uint32_t  virtual_intid = 0;
-  vgic::EoiToken token{};
+  VcpuSlot  slot;
+  vgic::Eoi eoi{};
 };
 
 struct VirtualEoiService : public callback::service<const VirtualEoiCall*> {};

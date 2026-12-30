@@ -58,9 +58,8 @@ namespace device = dma_device::hw::device;
   }
 }
 
-[[nodiscard]] auto transfer(VmId vm, std::uint64_t generation, std::uint64_t source, std::uint64_t destination,
-                            bool to_ram) noexcept -> bool {
-  return dma_device::start_dma(vm, generation, source, destination, kTransferBytes, to_ram) && wait_idle();
+[[nodiscard]] auto transfer(VmId vm, std::uint64_t source, std::uint64_t destination, bool to_ram) noexcept -> bool {
+  return dma_device::start_dma(vm, source, destination, kTransferBytes, to_ram) && wait_idle();
 }
 
 struct ProbeResources {
@@ -124,8 +123,8 @@ void run() noexcept {
   *scratch = sentinel;
   device::publish_memory();
 
-  if (!transfer(vm, generation, source_ipa, device::kInternalBuffer, false) ||
-      !transfer(vm, generation, device::kInternalBuffer, scratch_ipa, true)) {
+  if (!transfer(vm, source_ipa, device::kInternalBuffer, false) ||
+      !transfer(vm, device::kInternalBuffer, scratch_ipa, true)) {
     fail("round-trip timeout", resources);
   }
   if (*scratch != expected) {
@@ -135,14 +134,14 @@ void run() noexcept {
 
   *scratch = sentinel;
   device::publish_memory();
-  if (!transfer(vm, generation, device::kInternalBuffer, guest.ipa_base + guest.ipa_size, true)) {
+  if (!transfer(vm, device::kInternalBuffer, guest.ipa_base + guest.ipa_size, true)) {
     fail("fault request timeout", resources);
   }
   if (!wait_for_fault()) {
     fail("missing SMMU fault", resources);
   }
 
-  if (!transfer(vm, generation, device::kInternalBuffer, scratch_ipa, true)) {
+  if (!transfer(vm, device::kInternalBuffer, scratch_ipa, true)) {
     fail("quarantine retry timeout", resources);
   }
   device::acquire_memory();
@@ -157,13 +156,12 @@ void run() noexcept {
   console::line("[dma] EDU isolation probe passed\n");
 }
 
-auto inject_runtime_fault(VmId vm, std::uint64_t generation) noexcept -> bool {
+auto inject_runtime_fault(VmId vm) noexcept -> bool {
   if (!device::present()) {
     return false;
   }
   const GuestDescriptor& guest = guest_of(vm);
-  if (!dma_device::start_dma(vm, generation, device::kInternalBuffer, guest.ipa_base + guest.ipa_size, kTransferBytes,
-                             true)) {
+  if (!dma_device::start_dma(vm, device::kInternalBuffer, guest.ipa_base + guest.ipa_size, kTransferBytes, true)) {
     return false;
   }
   console::line("[dma] runtime fault requested\n");
@@ -180,7 +178,7 @@ void dma_probe_component::hvc_routes(RouteCall<HvcRoutes>* call) noexcept {
 
 void dma_probe_component::handle_hvc(const HvcCall& call) noexcept {
   const VmId vm  = vm_of(call.self);
-  call.ctx->x[0] = dma_probe::inject_runtime_fault(vm, vcpu::generation(vm)) ? 0 : kSmcccNotSupported;
+  call.ctx->x[0] = dma_probe::inject_runtime_fault(vm) ? 0 : kSmcccNotSupported;
 }
 
 } // namespace nova

@@ -13,6 +13,12 @@ using namespace nova::vgic;
 
 namespace {
 constexpr std::size_t kLrs = 4; // QEMU-like list register count
+
+// A VM of one vCPU with no SPI pending: only the private bank delivers.
+auto refill(CpuState& c, std::size_t lrs) -> Refill {
+  DistState quiet{};
+  return nova::vgic::refill(c, quiet, lrs, 0, 1);
+}
 } // namespace
 
 TEST(VgicRefill, DeliversEnabledPendingIntid) {
@@ -118,7 +124,7 @@ TEST(VgicRefill, ReassertedTimerSurvivesAnActiveInFlightCopy) {
   // Deactivate → EISR bit 0 → harvest frees the slot → the copy lands.
   c.lr[0] &= ~kLrStateMask;
   const EoiHarvest harvest = harvest_eois(c, 1U, kLrs);
-  EXPECT_EQ(harvest.count, 0U); // private INTID: no device EoI to settle
+  EXPECT_EQ(harvest.sourced.size(), 0U); // private INTID: no device EoI to settle
   EXPECT_FALSE(refill(c, kLrs).overflow);
   EXPECT_EQ(lr_vintid(c.lr[0]), kTimer);
   EXPECT_EQ(c.redist.pending, 0U);
@@ -180,7 +186,7 @@ TEST(VgicSpiRefill, DeliversRoutedEnabledSpi) {
   d.spi_pending = 1U << 1U;
   d.spi_prio[1] = 0x40;
 
-  EXPECT_FALSE(refill(c, kLrs, &d, /*vcpu=*/0, /*vcpus=*/2).overflow);
+  EXPECT_FALSE(refill(c, d, kLrs, 0, 2).overflow);
   EXPECT_EQ(d.spi_pending, 0U);
   EXPECT_EQ(lr_vintid(c.lr[0]), 33U);
   EXPECT_EQ((c.lr[0] >> kLrPriorityShift) & 0xFFU, 0x40U);
@@ -194,11 +200,11 @@ TEST(VgicSpiRefill, RouteGatesTheTakingVcpu) {
   d.spi_route[1] = 1; // IROUTER(33) → vCPU 1
 
   // vCPU 0 must not take it — and must not spin maintenance on it.
-  EXPECT_FALSE(refill(c, kLrs, &d, 0, 2).overflow);
+  EXPECT_FALSE(refill(c, d, kLrs, 0, 2).overflow);
   EXPECT_EQ(d.spi_pending, 1U << 1U);
   EXPECT_FALSE(lr_in_flight(c.lr[0]));
 
-  EXPECT_FALSE(refill(c, kLrs, &d, 1, 2).overflow);
+  EXPECT_FALSE(refill(c, d, kLrs, 1, 2).overflow);
   EXPECT_EQ(lr_vintid(c.lr[0]), 33U);
 }
 
@@ -214,7 +220,7 @@ TEST(VgicSpiRefill, ReroutingPendingSpiChangesItsDeliverableTarget) {
   dist.spi_route[8] = 1;
   EXPECT_EQ(spi_deliverable(dist, 0, 2), 0U);
   EXPECT_NE(spi_deliverable(dist, 1, 2), 0U);
-  EXPECT_FALSE(refill(target, kLrs, &dist, 1, 2).overflow);
+  EXPECT_FALSE(refill(target, dist, kLrs, 1, 2).overflow);
   EXPECT_EQ(lr_vintid(target.lr[0]), 40U);
 }
 
@@ -223,7 +229,7 @@ TEST(VgicSpiRefill, DisabledSpiStaysPending) {
   DistState d{};
   d.spi_pending = 1U << 1U;
 
-  EXPECT_FALSE(refill(c, kLrs, &d, 0, 1).overflow);
+  EXPECT_FALSE(refill(c, d, kLrs, 0, 1).overflow);
   EXPECT_EQ(d.spi_pending, 1U << 1U);
   EXPECT_FALSE(lr_in_flight(c.lr[0]));
 }
@@ -233,12 +239,12 @@ TEST(VgicSpiRefill, InFlightDuplicateArmsEoiMaintenance) {
   DistState d{};
   d.spi_enabled = 1U << 1U; // INTID 33
   d.spi_pending = 1U << 1U;
-  ASSERT_FALSE(refill(c, kLrs, &d, 0, 1).overflow);
+  ASSERT_FALSE(refill(c, d, kLrs, 0, 1).overflow);
   ASSERT_EQ(lr_vintid(c.lr[0]), 33U);
-  EXPECT_EQ(c.lr[0] & kLrEoi, 0U); // untracked SPI: no device token
+  EXPECT_EQ(c.lr[0] & kLrEoi, 0U); // untracked SPI: nothing to re-arm
 
   d.spi_pending = 1U << 1U; // re-asserted before the guest retired it
-  EXPECT_FALSE(refill(c, kLrs, &d, 0, 1).overflow);
+  EXPECT_FALSE(refill(c, d, kLrs, 0, 1).overflow);
   EXPECT_EQ(d.spi_pending, 1U << 1U);
   EXPECT_NE(c.lr[0] & kLrEoi, 0U);
 }
@@ -253,32 +259,23 @@ TEST(VgicSpiRefill, PrioritiesInterleaveWithPrivate) {
   d.spi_pending       = 1U << 1U;
   d.spi_prio[1]       = 0x20; // SPI 33 outranks PPI 27
 
-  EXPECT_FALSE(refill(c, kLrs, &d, 0, 1).overflow);
+  EXPECT_FALSE(refill(c, d, kLrs, 0, 1).overflow);
   EXPECT_EQ(lr_vintid(c.lr[0]), 33U);
   EXPECT_EQ(lr_vintid(c.lr[1]), 27U);
 }
 
-TEST(VgicSpiRefill, MovesTrackedLevelTokenIntoEoiMaintenanceLr) {
-  CpuState                       c{};
-  DistState                      d{};
-  std::array<EoiToken, kNumSpis> tokens{};
-  d.spi_enabled = 1U << 5U;
-  d.spi_pending = 1U << 5U;
-  tokens[5]     = {.virtual_intid = 37, .physical_intid = 37, .generation = 4};
+TEST(VgicSpiRefill, MovesTheSourceIntoAnEoiMaintenanceLr) {
+  CpuState  c{};
+  DistState d{};
+  d.spi_enabled   = 1U << 5U;
+  d.spi_pending   = 1U << 5U;
+  d.spi_source[5] = 106;
 
-  EXPECT_FALSE(refill(c, kLrs, &d, 0, 1, &tokens).overflow);
+  EXPECT_FALSE(refill(c, d, kLrs, 0, 1).overflow);
   EXPECT_EQ(lr_vintid(c.lr[0]), 37U);
   EXPECT_NE(c.lr[0] & kLrEoi, 0U);
-  EXPECT_EQ(c.lr_token[0].virtual_intid, 37U);
-  EXPECT_EQ(c.lr_token[0].physical_intid, 37U);
-  EXPECT_EQ(c.lr_token[0].generation, 4U);
-  EXPECT_FALSE(tokens[5].valid());
-
-  const EoiToken completed = take_eoi_token(c, 0);
-  EXPECT_EQ(completed.virtual_intid, 37U);
-  EXPECT_EQ(completed.physical_intid, 37U);
-  EXPECT_EQ(completed.generation, 4U);
-  EXPECT_FALSE(take_eoi_token(c, 0).valid());
+  EXPECT_EQ(c.lr_source[0], 106U);
+  EXPECT_EQ(d.spi_source[5], 0U) << "the source moves with the interrupt";
 }
 
 // ---------------------------------------------------------------------------
@@ -287,13 +284,13 @@ TEST(VgicSpiRefill, MovesTrackedLevelTokenIntoEoiMaintenanceLr) {
 
 namespace {
 
-// A resident vCPU with `count` in-flight LRs, each carrying a token.
+// A resident vCPU with `count` in-flight LRs, each with a physical interrupt behind it.
 auto make_tracked_cpu(std::size_t count) -> CpuState {
   CpuState c{};
   for (std::size_t i = 0; i < count; ++i) {
     const auto intid = static_cast<std::uint32_t>(kNumPrivate + i);
     c.lr[i]          = make_lr(intid, 0x40, true);
-    c.lr_token[i]    = {.virtual_intid = intid, .physical_intid = intid, .generation = i + 1};
+    c.lr_source[i]   = 100U + intid;
   }
   return c;
 }
@@ -304,30 +301,30 @@ TEST(VgicHarvestEois, HarvestsOnlyTheEisrMarkedSlots) {
   CpuState   c       = make_tracked_cpu(kLrs);
   const auto harvest = harvest_eois(c, 0b0101U, kLrs);
 
-  ASSERT_EQ(harvest.count, 2);
-  EXPECT_EQ(harvest.tokens[0].virtual_intid, kNumPrivate);
-  EXPECT_EQ(harvest.tokens[1].virtual_intid, kNumPrivate + 2);
+  ASSERT_EQ(harvest.sourced.size(), 2);
+  EXPECT_EQ(harvest.sourced.span()[0].virtual_intid, kNumPrivate);
+  EXPECT_EQ(harvest.sourced.span()[1].virtual_intid, kNumPrivate + 2);
   EXPECT_EQ(harvest.cleared, 0b0101U);
 
-  // Marked slots are emptied in the shadow and their tokens consumed;
+  // Marked slots are emptied in the shadow and their sources consumed;
   // the untouched slots keep both.
   EXPECT_EQ(c.lr[0], 0U);
   EXPECT_EQ(c.lr[2], 0U);
-  EXPECT_FALSE(c.lr_token[0].valid());
-  EXPECT_FALSE(c.lr_token[2].valid());
+  EXPECT_EQ(c.lr_source[0], 0U);
+  EXPECT_EQ(c.lr_source[2], 0U);
   EXPECT_TRUE(lr_in_flight(c.lr[1]));
-  EXPECT_TRUE(c.lr_token[1].valid());
+  EXPECT_NE(c.lr_source[1], 0U);
   EXPECT_TRUE(lr_in_flight(c.lr[3]));
-  EXPECT_TRUE(c.lr_token[3].valid());
+  EXPECT_NE(c.lr_source[3], 0U);
 }
 
-TEST(VgicHarvestEois, UntrackedSlotIsClearedWithoutAToken) {
-  CpuState c    = make_tracked_cpu(2);
-  c.lr_token[1] = {}; // an untracked (guest-only) interrupt
+TEST(VgicHarvestEois, UntrackedSlotIsClearedWithoutASource) {
+  CpuState c     = make_tracked_cpu(2);
+  c.lr_source[1] = 0; // an untracked (guest-only) interrupt
 
   const auto harvest = harvest_eois(c, 0b11U, kLrs);
-  ASSERT_EQ(harvest.count, 1);
-  EXPECT_EQ(harvest.tokens[0].virtual_intid, kNumPrivate);
+  ASSERT_EQ(harvest.sourced.size(), 1);
+  EXPECT_EQ(harvest.sourced.span()[0].virtual_intid, kNumPrivate);
   EXPECT_EQ(harvest.cleared, 0b11U); // both slots freed regardless
   EXPECT_EQ(c.lr[1], 0U);
 }
@@ -337,10 +334,10 @@ TEST(VgicHarvestEois, IdleEisrLeavesTheShadowUntouched) {
   const auto before  = c;
   const auto harvest = harvest_eois(c, 0U, kLrs);
 
-  EXPECT_EQ(harvest.count, 0);
+  EXPECT_EQ(harvest.sourced.size(), 0);
   EXPECT_EQ(harvest.cleared, 0U);
   EXPECT_EQ(c.lr, before.lr);
-  EXPECT_TRUE(c.lr_token[0].valid());
+  EXPECT_NE(c.lr_source[0], 0U);
 }
 
 TEST(VgicHarvestEois, IgnoresBitsBeyondTheImplementedLrCount) {
@@ -349,39 +346,38 @@ TEST(VgicHarvestEois, IgnoresBitsBeyondTheImplementedLrCount) {
   // consume the shadow entries sitting at those indices.
   const auto harvest = harvest_eois(c, ~0ULL, kLrs);
 
-  EXPECT_EQ(harvest.count, kLrs);
+  EXPECT_EQ(harvest.sourced.size(), kLrs);
   EXPECT_EQ(harvest.cleared, (1ULL << kLrs) - 1U);
   EXPECT_TRUE(lr_in_flight(c.lr[kLrs]));
-  EXPECT_TRUE(c.lr_token[kLrs].valid());
+  EXPECT_NE(c.lr_source[kLrs], 0U);
 }
 
 TEST(VgicHarvestEois, LrCountIsClampedToTheShadowSize) {
   CpuState   c       = make_tracked_cpu(kMaxLrs);
   const auto harvest = harvest_eois(c, ~0ULL, kMaxLrs + 8);
 
-  EXPECT_EQ(harvest.count, kMaxLrs);
+  EXPECT_EQ(harvest.sourced.size(), kMaxLrs);
   EXPECT_EQ(harvest.cleared, (1ULL << kMaxLrs) - 1U);
 }
 
 TEST(VgicHarvestEois, HarvestedSlotIsReusableByTheNextRefill) {
-  CpuState                       c{};
-  DistState                      d{};
-  std::array<EoiToken, kNumSpis> tokens{};
-  d.spi_enabled = 1U << 5U;
-  d.spi_pending = 1U << 5U;
-  tokens[5]     = {.virtual_intid = 37, .physical_intid = 37, .generation = 4};
-  ASSERT_FALSE(refill(c, kLrs, &d, 0, 1, &tokens).overflow);
+  CpuState  c{};
+  DistState d{};
+  d.spi_enabled   = 1U << 5U;
+  d.spi_pending   = 1U << 5U;
+  d.spi_source[5] = 106;
+  ASSERT_FALSE(refill(c, d, kLrs, 0, 1).overflow);
   ASSERT_EQ(lr_vintid(c.lr[0]), 37U);
 
   const auto harvest = harvest_eois(c, 0b1U, kLrs);
-  ASSERT_EQ(harvest.count, 1);
-  EXPECT_EQ(harvest.tokens[0].generation, 4U);
+  ASSERT_EQ(harvest.sourced.size(), 1);
+  EXPECT_EQ(harvest.sourced.span()[0].physical_intid, 106U);
 
   // The freed slot takes the next candidate.
   d.spi_pending = 1U << 5U;
-  EXPECT_FALSE(refill(c, kLrs, &d, 0, 1, &tokens).overflow);
+  EXPECT_FALSE(refill(c, d, kLrs, 0, 1).overflow);
   EXPECT_EQ(lr_vintid(c.lr[0]), 37U);
-  EXPECT_FALSE(c.lr_token[0].valid()); // token already consumed by the harvest
+  EXPECT_EQ(c.lr_source[0], 0U); // already consumed by the harvest
 }
 
 TEST(VgicPend, RepeatedPrivatePostsDeliverOnce) {
@@ -410,4 +406,61 @@ TEST(VgicPend, SpiPendResolvesTheCurrentRoute) {
   EXPECT_EQ(pend_spi(d, kNumPrivate + 1, 2), std::optional<std::uint32_t>{1});
   EXPECT_EQ(pend_spi(d, kNumPrivate + 2, 2), std::optional<std::uint32_t>{0});
   EXPECT_EQ(d.spi_pending, 0b110U);
+}
+
+// ---------------------------------------------------------------------------
+// A vCPU going off
+// ---------------------------------------------------------------------------
+
+TEST(VgicReturnSpis, AnUntakenSpiGoesBackWithItsSource) {
+  CpuState  c{};
+  DistState d{};
+  d.spi_enabled   = 1U << 5U;
+  d.spi_pending   = 1U << 5U;
+  d.spi_source[5] = 106;
+  ASSERT_FALSE(refill(c, d, kLrs, 0, 2).overflow);
+  ASSERT_EQ(d.spi_pending, 0U);
+
+  EXPECT_TRUE(return_spis(c, d));
+  EXPECT_EQ(d.spi_pending, 1U << 5U);
+  EXPECT_EQ(d.spi_source[5], 106U);
+  EXPECT_FALSE(lr_in_flight(c.lr[0]));
+
+  d.spi_route[5] = 1;
+  CpuState sibling{};
+  EXPECT_FALSE(refill(sibling, d, kLrs, 1, 2).overflow);
+  EXPECT_EQ(lr_vintid(sibling.lr[0]), 37U);
+  EXPECT_EQ(sibling.lr_source[0], 106U);
+}
+
+// Taken but never ended, and taken with the next one already pending: only an EOI reopens the source behind either.
+TEST(VgicReturnSpis, AnAcknowledgedOneIsHandedBackToo) {
+  for (const std::uint64_t state : {kLrStateActive, kLrStateActive | kLrStatePending}) {
+    CpuState  c{};
+    DistState d{};
+    c.lr[0]        = (make_lr(37, 0) & ~kLrStateMask) | state;
+    c.lr_source[0] = 106;
+    EXPECT_TRUE(return_spis(c, d));
+    EXPECT_EQ(d.spi_pending, 1U << 5U);
+    EXPECT_EQ(d.spi_source[5], 106U);
+    EXPECT_FALSE(lr_in_flight(c.lr[0]));
+  }
+}
+
+TEST(VgicReturnSpis, AnUnsourcedCopyKeepsTheSourcePostedBehindIt) {
+  CpuState  c{};
+  DistState d{};
+  c.lr[0]         = make_lr(37, 0); // EL2 made this one up; the device then posted the same INTID
+  d.spi_pending   = 1U << 5U;
+  d.spi_source[5] = 106;
+  EXPECT_TRUE(return_spis(c, d));
+  EXPECT_EQ(d.spi_source[5], 106U);
+}
+
+TEST(VgicReturnSpis, PrivateInterruptsStayWithTheVcpu) {
+  CpuState  c{};
+  DistState d{};
+  c.lr[0] = make_lr(27, 0);
+  EXPECT_FALSE(return_spis(c, d));
+  EXPECT_EQ(d.spi_pending, 0U);
 }

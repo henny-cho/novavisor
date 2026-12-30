@@ -123,21 +123,14 @@ class VgicInflightTest(unittest.TestCase):
             raw |= derive._LR["NOVA_ICH_LR_EOI"]
         return raw
 
-    @staticmethod
-    def token(vintid, pintid, generation=1):
-        return {"virtual_intid": vintid, "physical_intid": pintid, "generation": generation}
-
-    #: An untracked slot: what post_private and post_spi leave behind.
-    BARE = {"virtual_intid": 0, "physical_intid": 0, "generation": 0}
-
-    def shadow(self, *rows, tokens=None):
+    def shadow(self, *rows, sources=None):
         array = elfsym.TypeInfo("array", 8 * 16, element=U64, count=16)
         cpus = []
         for at, row in enumerate(rows):
-            held = (tokens or {}).get(at, {})
+            held = (sources or {}).get(at, {})
             cpus.append({
                 "lr": list(row) + [0] * (16 - len(row)),
-                "lr_token": [held.get(slot, self.BARE) for slot in range(16)],
+                "lr_source": [held.get(slot, 0) for slot in range(16)],
             })
         return derive.vgic_inflight(cpus, array)
 
@@ -167,7 +160,6 @@ class VgicInflightTest(unittest.TestCase):
                 "prio": 0x80,
                 "eoi": True,
                 "pintid": None,
-                "generation": None,
             },
         )
 
@@ -179,35 +171,24 @@ class VgicInflightTest(unittest.TestCase):
     def test_a_tracked_interrupt_carries_the_silicon_it_came_from(self):
         # The whole point of the passthrough demos: which physical SPI is
         # behind the number the guest sees.
-        (live,) = self.shadow([self.lr(37, 1)], tokens={0: {0: self.token(37, 106, 4)}})
+        (live,) = self.shadow([self.lr(37, 1)], sources={0: {0: 106}})
         self.assertEqual(live[0]["vintid"], 37)
         self.assertEqual(live[0]["pintid"], 106)
-        self.assertEqual(live[0]["generation"], 4)
 
     def test_an_untracked_interrupt_says_it_has_no_silicon_behind_it(self):
-        # post_private and post_spi bind no token: the hypervisor made these.
+        # post_private and post_spi name no source: the hypervisor made these.
         (live,) = self.shadow([self.lr(27, 1)])
         self.assertIsNone(live[0]["pintid"])
-        self.assertIsNone(live[0]["generation"])
 
-    def test_the_token_is_read_from_the_slot_it_belongs_to(self):
-        # Tokens are indexed by list register, not by position in the
+    def test_the_source_is_read_from_the_slot_it_belongs_to(self):
+        # Sources are indexed by list register, not by position in the
         # in-flight list. Reading them in order would attach the wrong
         # physical interrupt to the wrong virtual one.
         (live,) = self.shadow(
             [0, self.lr(37, 1), 0, self.lr(38, 2)],
-            tokens={0: {1: self.token(37, 106), 3: self.token(38, 108)}},
+            sources={0: {1: 106, 3: 108}},
         )
         self.assertEqual([(e["vintid"], e["pintid"]) for e in live], [(37, 106), (38, 108)])
-
-    def test_a_shadow_with_no_token_array_still_decodes(self):
-        # The manifest asks for both fields, but a decode that hard-fails
-        # on a missing one turns a firmware rename into a blank panel
-        # instead of a caught error.
-        array = elfsym.TypeInfo("array", 8 * 16, element=U64, count=16)
-        (live,) = derive.vgic_inflight([{"lr": [self.lr(27, 1)]}], array)
-        self.assertEqual(live[0]["vintid"], 27)
-        self.assertIsNone(live[0]["pintid"])
 
 
 class VgicPostedTest(unittest.TestCase):
@@ -217,17 +198,13 @@ class VgicPostedTest(unittest.TestCase):
 
     @staticmethod
     def bank(**bound):
-        empty = {"virtual_intid": 0, "physical_intid": 0, "generation": 0}
-        return [
-            bound.get(f"s{spi}", empty)
-            for spi in range(32)
-        ]
+        return {"spi_source": [bound.get(f"s{spi}", 0) for spi in range(32)]}
 
-    def test_only_bound_tokens_travel(self):
-        vm0 = self.bank(s5={"virtual_intid": 37, "physical_intid": 106, "generation": 2})
+    def test_only_spis_with_a_source_travel(self):
+        vm0 = self.bank(s5=106)
         (posted, idle) = derive.vgic_posted([vm0, self.bank()], self.SPIS)
         self.assertEqual(
-            posted, [{"spi": 5, "vintid": 37, "pintid": 106, "generation": 2}]
+            posted, [{"spi": 5, "vintid": 37, "pintid": 106}]
         )
         self.assertEqual(idle, [])
 
@@ -237,7 +214,7 @@ class VgicPostedTest(unittest.TestCase):
     def test_the_spi_index_is_the_bank_position(self):
         # The bank is indexed by SPI number minus the private range, and
         # the position is what lets a reader name the interrupt.
-        vm0 = self.bank(s31={"virtual_intid": 63, "physical_intid": 200, "generation": 9})
+        vm0 = self.bank(s31=200)
         (posted, *_) = derive.vgic_posted([vm0], self.SPIS)
         self.assertEqual(posted[0]["spi"], 31)
 

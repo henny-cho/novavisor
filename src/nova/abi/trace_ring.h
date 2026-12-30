@@ -34,7 +34,7 @@
 #define NOVA_TRACE_RECORDS_OFF 0x40
 
 /* One record: a power of two, so indexing is a mask and no record straddles a cache line. Three argument
- * words let an event carry {vm, vintid, pintid, generation} unpacked. */
+ * words let an event carry what it is about without a side table. */
 #define NOVA_TRACE_REC_SIZE 32
 #define NOVA_TRACE_TS_OFF   0x00 /* u64 CNTPCT_EL0 */
 #define NOVA_TRACE_TYPE_OFF 0x08 /* u16 NOVA_TRACE_EV_* */

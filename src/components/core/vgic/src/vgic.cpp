@@ -37,30 +37,21 @@ inline constexpr std::uint64_t kGicrIpaBase = NOVA_GICR_IPA_BASE;
 DomainArray<VcpuSlot, CpuState> g_cpu;
 // Written only by load()/unload() on the owning core: the record cannot disagree with the hardware.
 PerCpu<std::optional<VcpuSlot>> g_resident;
-std::size_t                     g_lr_count   = 0;
-std::uint64_t                   g_vtr        = 0; // cached ICH_VTR_EL2 (boot-immutable)
-std::uint64_t                   g_vmcr_reset = 0; // vmcr_reset(g_vtr): its binary points come from the hardware
+std::size_t                     g_lr_count    = 0;
+std::size_t                     g_active_regs = 0;
+std::uint64_t                   g_vtr         = 0; // cached ICH_VTR_EL2 (boot-immutable)
+std::uint64_t                   g_vmcr_reset  = 0; // vmcr_reset(g_vtr): its binary points come from the hardware
 
 // One distributor view per VM. Its vCPUs' MMIO and SPI posts race across cores, so a per-VM lock serializes
 // that VM's register-file RMWs; no path touches two VMs, so one VM's MMIO burst never stalls another.
-DomainArray<VmId, DistState>                      g_dist;
-DomainArray<VmId, std::array<EoiToken, kNumSpis>> g_spi_tokens;
-DomainArray<VmId, sync::SpinLock>                 g_vm_lock;
+DomainArray<VmId, DistState>      g_dist;
+DomainArray<VmId, sync::SpinLock> g_vm_lock;
 
 // Announce that `slot`'s deliverable set changed. Subscribers route the
 // refill to the slot's owning core; with none composed this is a no-op.
 void request_reevaluate(VcpuSlot slot) noexcept {
   VirqReevaluateCall call{.slot = slot};
   cib::service<VirqReevaluateService>(&call);
-}
-
-// The resident's registers are the live truth: read them into its shadow.
-void capture(CpuState& cpu) noexcept {
-  for (std::size_t i = 0; i < g_lr_count; ++i) {
-    cpu.lr[i] = gic_virt::read_lr(i);
-  }
-  cpu.vmcr      = gic_virt::read_vmcr();
-  cpu.synced_at = telemetry::last_turn();
 }
 
 // Move one vCPU's deliverable pending INTIDs into its shadow list registers.
@@ -76,15 +67,12 @@ void capture(CpuState& cpu) noexcept {
   {
     const VmId  vm = vm_of(index);
     sync::Guard guard{g_vm_lock[vm]}; // refill claims `pending` bits — races sibling-frame MMIO
-    refilled = refill(cpu, g_lr_count, &g_dist[vm], static_cast<std::uint32_t>(vcpu_of(index)), guest_of(vm).vcpus,
-                      &g_spi_tokens[vm]);
+    refilled = refill(cpu, g_dist[vm], g_lr_count, static_cast<std::uint32_t>(vcpu_of(index)), guest_of(vm).vcpus);
   }
   for (std::size_t i = 0; i < g_lr_count; ++i) {
     if (cpu.lr[i] != before[i] && (cpu.lr[i] & kLrStatePending) != 0U) {
-      // The generation says whether a physical interrupt is behind this
-      // one: refill moves the token here, so its presence is the answer.
       trace_emit(NOVA_TRACE_EV_VGIC_INJECT, static_cast<std::uint32_t>(index.raw()),
-                 trace::pair(lr_vintid(cpu.lr[i]), static_cast<std::uint32_t>(i)), cpu.lr_token[i].generation);
+                 trace::pair(lr_vintid(cpu.lr[i]), static_cast<std::uint32_t>(i)), cpu.lr_source[i]);
     }
   }
   return refilled;
@@ -107,7 +95,7 @@ void drain_eois(VcpuSlot index) noexcept {
   }
 
   // The hardware is the truth for the EoI'd slots: pull them into the
-  // shadow before the model consumes their tokens, then mirror the
+  // shadow before the model consumes their sources, then mirror the
   // slots it emptied back out.
   CpuState& cpu = g_cpu[index];
   for (std::size_t i = 0; i < g_lr_count && i < cpu.lr.size(); ++i) {
@@ -121,17 +109,27 @@ void drain_eois(VcpuSlot index) noexcept {
       gic_virt::write_lr(i, 0);
     }
   }
-  for (std::size_t i = 0; i < harvest.count; ++i) {
+  for (const Eoi& eoi : harvest.sourced.span()) {
     trace_emit(NOVA_TRACE_EV_VGIC_EOI, static_cast<std::uint32_t>(index.raw()),
-               trace::pair(harvest.tokens[i].virtual_intid, harvest.tokens[i].physical_intid),
-               harvest.tokens[i].generation);
-    VirtualEoiCall call{
-        .slot          = index,
-        .virtual_intid = harvest.tokens[i].virtual_intid,
-        .token         = harvest.tokens[i],
-    };
+               trace::pair(eoi.virtual_intid, eoi.physical_intid));
+    VirtualEoiCall call{.slot = index, .eoi = eoi};
     cib::service<VirtualEoiService>(&call);
   }
+}
+
+// The resident's registers are the live truth: read them into its shadow. Its EOIs go first, since an ended LR reads
+// as free and the next refill would drop the source behind it.
+void capture(VcpuSlot index) noexcept {
+  drain_eois(index);
+  CpuState& cpu = g_cpu[index];
+  for (std::size_t i = 0; i < g_lr_count; ++i) {
+    cpu.lr[i] = gic_virt::read_lr(i);
+  }
+  for (std::size_t i = 0; i < g_active_regs; ++i) {
+    cpu.active[i] = gic_virt::read_active(i);
+  }
+  cpu.vmcr      = gic_virt::read_vmcr();
+  cpu.synced_at = telemetry::last_turn();
 }
 
 void log_raz_wi(VmId vm, const char* frame, std::uint64_t off) noexcept {
@@ -144,6 +142,9 @@ void park() noexcept {
   for (std::size_t i = 0; i < g_lr_count; ++i) {
     gic_virt::write_lr(i, 0);
   }
+  for (std::size_t i = 0; i < g_active_regs; ++i) {
+    gic_virt::write_active(i, 0);
+  }
 }
 
 auto dist_mmio(MmioCall& call) noexcept -> Emulation {
@@ -155,12 +156,8 @@ auto dist_mmio(MmioCall& call) noexcept -> Emulation {
   {
     sync::Guard guard{g_vm_lock[vm]}; // SPI banks race post/refill across cores
     if (call.write) {
-      // SPIs holding a live EoI token must survive an ICPENDR1 clear;
-      // the model enforces it, this glue only snapshots the token set
-      // inside the same critical section.
-      const std::uint32_t keep_pending = off == kGicdIcpendr1 ? pending_token_mask(g_spi_tokens[vm]) : 0U;
-      write                            = dist_write(dist, off, call.size, call.value, keep_pending);
-      known                            = write.known;
+      write = dist_write(dist, off, call.size, call.value);
+      known = write.known;
     } else {
       const MmioRead r = dist_read(dist, off, call.size);
       known            = r.known;
@@ -270,7 +267,7 @@ auto emulate_ctlr(SysregCall& call) noexcept -> Emulation {
   return Emulation::kDone;
 }
 
-// ICC_RPR_EL1: idle priority, since no active interrupt is tracked.
+// ICC_RPR_EL1: always the idle priority, whatever the guest has taken.
 auto emulate_rpr(SysregCall& call) noexcept -> Emulation {
   if (!call.sysreg.write) {
     call.value = 0xFF;
@@ -300,8 +297,9 @@ void init_cpu() noexcept {
 }
 
 void init() noexcept {
-  g_vtr        = gic_virt::vtr(); // boot-immutable (homogeneous cores)
-  g_vmcr_reset = arch::gicv3::vmcr_reset(g_vtr);
+  g_vtr         = gic_virt::vtr(); // boot-immutable (homogeneous cores)
+  g_vmcr_reset  = arch::gicv3::vmcr_reset(g_vtr);
+  g_active_regs = arch::gicv3::vtr_active_regs(g_vtr);
   // The LR count is a hardware-derived array index: clamp it to the
   // shadow size instead of trusting the 5-bit field's full range.
   g_lr_count = std::min(gic_virt::lr_count(), kMaxLrs);
@@ -321,14 +319,13 @@ auto resident() noexcept -> std::optional<VcpuSlot> {
 
 // Push deliverable pending INTIDs of one vCPU into its list registers; whether it has a vIRQ to take.
 auto reevaluate(VcpuSlot index) noexcept -> bool {
-  CpuState&  cpu      = g_cpu[index];
   const bool resident = g_resident.local() == index;
   if (resident) {
-    capture(cpu);
+    capture(index);
   }
   const Refill refilled = deliver(index);
   if (resident) {
-    mirror(cpu, refilled);
+    mirror(g_cpu[index], refilled);
   }
   return refilled.signals;
 }
@@ -337,6 +334,9 @@ void load(VcpuSlot slot) noexcept {
   const Refill    refilled = deliver(slot); // self-heal a notification that raced an off/on transition
   const CpuState& cpu      = g_cpu[slot];
   gic_virt::write_vmcr(cpu.vmcr); // before mirror() lets the interface signal
+  for (std::size_t i = 0; i < g_active_regs; ++i) {
+    gic_virt::write_active(i, cpu.active[i]);
+  }
   mirror(cpu, refilled);
   g_resident.local() = slot;
 }
@@ -346,10 +346,24 @@ void unload() noexcept {
   if (!resident) {
     return;
   }
-  drain_eois(*resident);
-  capture(g_cpu[*resident]);
+  capture(*resident);
   park();
   resident.reset();
+}
+
+void retire(VcpuSlot slot) noexcept {
+  if (g_resident.local() == slot) {
+    unload(); // parks the interface: no maintenance IRQ can name the retired vCPU
+  }
+  const VmId vm       = vm_of(slot);
+  bool       returned = false;
+  {
+    sync::Guard guard{g_vm_lock[vm]};
+    returned = return_spis(g_cpu[slot], g_dist[vm]);
+  }
+  for (std::size_t v = 0; const auto sibling = returned ? vcpu_slot(vm, v) : std::nullopt; ++v) {
+    request_reevaluate(*sibling);
+  }
 }
 
 auto post_private(VcpuSlot slot, std::uint32_t vintid) noexcept -> PostResult {
@@ -379,7 +393,6 @@ auto post_spi(VmId vm, std::uint32_t vintid) noexcept -> PostResult {
   if (!route) {
     return PostResult::kInvalid;
   }
-  // No token: nothing physical is behind this one; only post_spi_tracked binds one.
   trace_emit(NOVA_TRACE_EV_VGIC_POST, static_cast<std::uint32_t>(vm.raw()), vintid);
   if (const std::optional<VcpuSlot> target = vcpu_slot(vm, *route)) {
     request_reevaluate(*target);
@@ -387,25 +400,22 @@ auto post_spi(VmId vm, std::uint32_t vintid) noexcept -> PostResult {
   return PostResult::kPosted;
 }
 
-auto post_spi_tracked(VmId vm, std::uint32_t vintid, std::uint32_t physical_intid, std::uint64_t generation) noexcept
-    -> PostResult {
-  if (vintid < kNumPrivate || vintid >= kMaxIntid || generation == 0U) {
+auto post_spi_tracked(VmId vm, std::uint32_t vintid, std::uint32_t physical_intid) noexcept -> PostResult {
+  if (vintid < kNumPrivate || vintid >= kMaxIntid) {
     return PostResult::kInvalid;
   }
   std::optional<std::uint32_t> route;
   {
-    sync::Guard guard{g_vm_lock[vm]};
-    EoiToken&   token = g_spi_tokens[vm][vintid - kNumPrivate];
-    if (token.valid()) {
-      return token.physical_intid == physical_intid && token.generation == generation ? PostResult::kPosted
-                                                                                      : PostResult::kConflict;
+    sync::Guard    guard{g_vm_lock[vm]};
+    std::uint32_t& source = g_dist[vm].spi_source[vintid - kNumPrivate];
+    if (source != 0U) {
+      return source == physical_intid ? PostResult::kPosted : PostResult::kConflict;
     }
-    token = {.virtual_intid = vintid, .physical_intid = physical_intid, .generation = generation};
-    route = pend_spi(g_dist[vm], vintid, guest_of(vm).vcpus);
+    source = physical_intid;
+    route  = pend_spi(g_dist[vm], vintid, guest_of(vm).vcpus);
   }
   // Both INTIDs in one word, physical in the high half: the binding is the whole content of this event.
-  trace_emit(NOVA_TRACE_EV_VGIC_BIND, static_cast<std::uint32_t>(vm.raw()), trace::pair(vintid, physical_intid),
-             generation);
+  trace_emit(NOVA_TRACE_EV_VGIC_BIND, static_cast<std::uint32_t>(vm.raw()), trace::pair(vintid, physical_intid));
   if (const std::optional<VcpuSlot> target = route ? vcpu_slot(vm, *route) : std::nullopt) {
     request_reevaluate(*target);
   }
@@ -418,15 +428,13 @@ namespace nova {
 
 void vgic_component::on_vm_reset(VmResetCall* call) noexcept {
   sync::Guard guard{vgic::g_vm_lock[call->vm]};
-  vgic::g_dist[call->vm]       = vgic::DistState{};
-  vgic::g_spi_tokens[call->vm] = {};
+  vgic::g_dist[call->vm] = vgic::DistState{};
 }
 
 // Injection state is the only route to it: the gdb stub's register set
 // carries no ICH_*, so the EL2 shadow is all there is.
 void vgic_component::telemetry(TelemetryCall* call) noexcept {
   call->declare(&vgic::g_cpu, sizeof vgic::g_cpu);
-  call->declare(&vgic::g_spi_tokens, sizeof vgic::g_spi_tokens);
   call->declare(&vgic::g_dist, sizeof vgic::g_dist);
   call->declare(&vgic::g_resident, sizeof vgic::g_resident);
   call->declare(&vgic::g_lr_count, sizeof vgic::g_lr_count);
@@ -456,8 +464,8 @@ void vgic_component::irq_routes(RouteCall<IrqRoutes>* call) noexcept {
 void vgic_component::handle_irq(const IrqCall& /*call*/) noexcept {
   // unload() parks the interface, so an idle core sees at most one interrupt latched before the park.
   if (const std::optional<VcpuSlot> resident = vgic::resident()) {
-    vgic::drain_eois(*resident);
-    static_cast<void>(vgic::reevaluate(*resident)); // underflow: top the LRs up; UIE drops once the queue is empty
+    static_cast<void>(
+        vgic::reevaluate(*resident)); // harvests its EOIs, then tops the LRs up; UIE drops once the queue is empty
   }
 }
 

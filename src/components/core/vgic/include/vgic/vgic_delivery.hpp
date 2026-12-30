@@ -3,17 +3,20 @@
 // Pure vGICv3 delivery: multiplexes each vCPU's pending bitmap (vgic_model.hpp) onto a shadow of the ICH list
 // registers; refill() moves deliverable INTIDs into free LRs in priority order (Arm IHI 0069).
 
+#include "nova/bounded_vec.hpp"
 #include "vgic/vgic_model.hpp"
 
 #include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <span>
+#include <utility>
 
 namespace nova::vgic {
 
-inline constexpr std::size_t kMaxLrs = 16; // architectural maximum
+// Architectural maxima.
+inline constexpr std::size_t kMaxLrs        = 16;
+inline constexpr std::size_t kMaxActiveRegs = 4;
 
 // --- ICH_LR<n>_EL2 field encoding --------------------------------------------
 // Field positions come from the shared GICv3 register header, which the workbench bridge decodes too.
@@ -62,15 +65,10 @@ static_assert(
 struct CpuState {
   RedistState                        redist;
   std::array<std::uint64_t, kMaxLrs> lr{};
-  std::uint64_t                      vmcr = 0; // ICH_VMCR_EL2: its priority mask and group enable
-  struct EoiToken {
-    std::uint32_t virtual_intid  = 0;
-    std::uint32_t physical_intid = 0;
-    std::uint64_t generation     = 0;
-
-    [[nodiscard]] constexpr auto valid() const noexcept -> bool { return generation != 0U; }
-  };
-  std::array<EoiToken, kMaxLrs> lr_token{};
+  std::uint64_t                      vmcr = 0;    // ICH_VMCR_EL2: its priority mask and group enable
+  std::array<std::uint32_t, kMaxLrs> lr_source{}; // DistState::spi_source, travelling with the LR
+  // ICH_AP1R<n>_EL2, the priorities taken and not ended: left in the core, they would mask the next vCPU's interrupts.
+  std::array<std::uint64_t, kMaxActiveRegs> active{};
   // The publisher turn `lr` and `vmcr` were last matched to the hardware
   // at — a lower bound, since the refresh ran after it. Zero
   // until this VCPU has been resident: the shadow is only the truth as
@@ -78,67 +76,27 @@ struct CpuState {
   std::uint64_t synced_at = 0;
 };
 
-using EoiToken = CpuState::EoiToken;
-
-[[nodiscard]] constexpr auto take_eoi_token(CpuState& cpu, std::size_t slot) noexcept -> EoiToken {
-  if (slot >= cpu.lr_token.size()) {
-    return {};
-  }
-  const EoiToken token = cpu.lr_token[slot];
-  cpu.lr_token[slot]   = {};
-  return token;
-}
-
-// ISPENDR-word mask of SPIs holding a live EoI token: these must
-// survive a guest ICPENDR1 clear (the token still owes a device EOI).
-[[nodiscard]] constexpr auto pending_token_mask(std::span<const EoiToken> spi_tokens) noexcept -> std::uint32_t {
-  std::uint32_t mask = 0;
-  for (std::size_t i = 0; i < spi_tokens.size(); ++i) {
-    mask |= (spi_tokens[i].valid() ? 1U : 0U) << i;
-  }
-  return mask;
-}
-
-// Exactly the SPIs still owing a device EOI are protected, and only the
-// generation says so — an entry whose intids look plausible but whose
-// generation is zero is a cleared slot, and protecting it would pin a
-// pending bit no EOI will ever release.
-static_assert(
-    [] {
-      std::array<EoiToken, kNumSpis> tokens{};
-      const bool                     cleared = pending_token_mask(tokens) == 0U;                      // no live token
-      const bool                     absent  = pending_token_mask(std::span<const EoiToken>{}) == 0U; // no SPI bank
-
-      tokens[0]       = {.virtual_intid = 32, .physical_intid = 32, .generation = 1};
-      tokens[5]       = {.virtual_intid = 37, .physical_intid = 37, .generation = 2};
-      tokens[31]      = {.virtual_intid = 63, .physical_intid = 63, .generation = 3};
-      tokens[7]       = {.virtual_intid = 39, .physical_intid = 39, .generation = 0}; // not a token
-      const bool live = pending_token_mask(tokens) == ((1U << 0U) | (1U << 5U) | (1U << 31U));
-      for (std::uint32_t i = 0; i < kNumSpis; ++i) {
-        tokens[i] = {.virtual_intid = kNumPrivate + i, .physical_intid = kNumPrivate + i, .generation = 1};
-      }
-      return cleared && absent && live && pending_token_mask(tokens) == ~0U; // a full bank protects the whole word
-    }(),
-    "a live EoI token protects its SPI's pending bit against a guest clear, and nothing else does");
-
-// Harvest EOI'd LRs from the shadow the caller synced (EISR bit i: LR i invalid-with-EOI): consume each slot's
-// token, zero the shadow LR, and report the emptied slots in `cleared` for the hardware copies.
-struct EoiHarvest {
-  std::array<EoiToken, kMaxLrs> tokens{};
-  std::size_t                   count   = 0;
-  std::uint64_t                 cleared = 0;
+// EOI'd LRs of the shadow the caller synced (EISR bit i: LR i invalid-with-EOI): each is emptied, and those a
+// physical interrupt stood behind are reported so it can be re-armed.
+struct Eoi {
+  std::uint32_t virtual_intid  = 0;
+  std::uint32_t physical_intid = 0;
 };
 
-[[nodiscard]] constexpr auto harvest_eois(CpuState& cpu, std::uint64_t eisr, std::size_t lr_count) noexcept
-    -> EoiHarvest {
+struct EoiHarvest {
+  BoundedVec<Eoi, kMaxLrs> sourced;
+  std::uint64_t            cleared = 0;
+};
+
+[[nodiscard]] inline auto harvest_eois(CpuState& cpu, std::uint64_t eisr, std::size_t lr_count) noexcept -> EoiHarvest {
   EoiHarvest harvest{};
   for (std::size_t i = 0; i < lr_count && i < cpu.lr.size(); ++i) {
     if ((eisr & (1ULL << i)) == 0U) {
       continue;
     }
-    const EoiToken token = take_eoi_token(cpu, i);
-    if (token.valid()) {
-      harvest.tokens[harvest.count++] = token;
+    if (const std::uint32_t source = std::exchange(cpu.lr_source[i], 0U); source != 0U) {
+      // An entry per LR: it cannot be full.
+      static_cast<void>(harvest.sourced.push({.virtual_intid = lr_vintid(cpu.lr[i]), .physical_intid = source}));
     }
     cpu.lr[i] = 0;
     harvest.cleared |= 1ULL << i;
@@ -171,13 +129,11 @@ struct Refill {
   bool signals  = false; // a vIRQ pends in an LR, or an enabled one waits behind them: what ends the vCPU's wfi
 };
 
-// Move deliverable pending INTIDs (with a distributor bank, also the vCPU's routed SPIs) into free LRs, lowest
-// priority value then INTID first. One already in an LR stays pending and gets EOI maintenance on that LR instead
-// of UIE, which QEMU raises at once while LRs are free; the guest's deactivate then re-runs this refill even on a
-// vCPU that never reaches wfi.
-[[nodiscard]] inline auto refill(CpuState& c, std::size_t lr_count, DistState* dist = nullptr, std::uint32_t vcpu = 0,
-                                 std::size_t vcpus = 1, std::array<EoiToken, kNumSpis>* spi_tokens = nullptr) noexcept
-    -> Refill {
+// Move deliverable pending INTIDs, private and routed here, into free LRs, lowest priority value then INTID first. One
+// already in an LR stays pending and gets EOI maintenance on that LR instead of UIE, which QEMU raises at once while
+// LRs are free; the guest's deactivate then re-runs this refill even on a vCPU that never reaches wfi.
+[[nodiscard]] inline auto refill(CpuState& c, DistState& dist, std::size_t lr_count, std::uint32_t vcpu,
+                                 std::size_t vcpus) noexcept -> Refill {
   constexpr std::uint32_t kPriorityLimit = 0x100; // above every 8-bit priority
 
   // The deliverable and in-flight sets are invariant across iterations
@@ -194,7 +150,7 @@ struct Refill {
     }
   }
   const std::uint32_t priv       = deliverable(c.redist);
-  const std::uint32_t spis       = dist != nullptr ? spi_deliverable(*dist, vcpu, vcpus) : 0U;
+  const std::uint32_t spis       = spi_deliverable(dist, vcpu, vcpus);
   const std::uint64_t wanted     = (static_cast<std::uint64_t>(spis) << kNumPrivate) | priv;
   std::uint64_t       candidates = wanted & ~inflight;
 
@@ -212,7 +168,7 @@ struct Refill {
     std::uint32_t best_prio = kPriorityLimit;
     for (std::uint64_t bits = candidates; bits != 0U; bits &= bits - 1U) {
       const auto         id   = static_cast<std::uint32_t>(std::countr_zero(bits));
-      const std::uint8_t prio = id >= kNumPrivate ? dist->spi_prio[id - kNumPrivate] : c.redist.prio[id];
+      const std::uint8_t prio = id >= kNumPrivate ? dist.spi_prio[id - kNumPrivate] : c.redist.prio[id];
       if (prio < best_prio) {
         best      = id;
         best_prio = prio;
@@ -232,18 +188,14 @@ struct Refill {
     if (slot == lr_count) {
       return {.overflow = true, .signals = true}; // all LRs busy — maintenance IRQ refills later
     }
-    EoiToken token{};
-    if (best >= kNumPrivate && spi_tokens != nullptr) {
-      token                             = (*spi_tokens)[best - kNumPrivate];
-      (*spi_tokens)[best - kNumPrivate] = {};
-    }
-    c.lr_token[slot] = token;
-    c.lr[slot]       = make_lr(best, static_cast<std::uint8_t>(best_prio), token.valid());
+    const std::uint32_t source = best >= kNumPrivate ? std::exchange(dist.spi_source[best - kNumPrivate], 0U) : 0U;
+    c.lr_source[slot]          = source;
+    c.lr[slot]                 = make_lr(best, static_cast<std::uint8_t>(best_prio), source != 0U);
     candidates &= ~(1ULL << best);
     if (best < kNumPrivate) {
       c.redist.pending &= ~(1U << best);
     } else {
-      dist->spi_pending &= ~(1U << (best - kNumPrivate));
+      dist.spi_pending &= ~(1U << (best - kNumPrivate));
     }
   }
   // No distinct candidate remains; a duplicate waits for a later refill, and still counts as pending.
@@ -252,6 +204,25 @@ struct Refill {
     signals = signals || (c.lr[i] & kLrStatePending) != 0U;
   }
   return {.signals = signals};
+}
+
+// A vCPU going off hands the VM back the SPIs its list registers hold, acknowledged or not: only an EOI reopens
+// the source behind one. IROUTER picks who takes them next.
+constexpr auto return_spis(CpuState& c, DistState& d) noexcept -> bool {
+  bool returned = false;
+  for (std::size_t i = 0; i < c.lr.size(); ++i) {
+    const std::uint32_t id = lr_vintid(c.lr[i]);
+    if (lr_in_flight(c.lr[i]) && id >= kNumPrivate && id < kMaxIntid) {
+      d.spi_pending |= 1U << (id - kNumPrivate);
+      returned = true;
+      if (c.lr_source[i] != 0U) {
+        d.spi_source[id - kNumPrivate] = c.lr_source[i]; // one posted behind an unsourced copy keeps its own
+      }
+    }
+    c.lr[i]        = 0;
+    c.lr_source[i] = 0;
+  }
+  return returned;
 }
 
 } // namespace nova::vgic

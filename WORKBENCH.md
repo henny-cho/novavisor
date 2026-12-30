@@ -202,10 +202,10 @@ all and **Devices** without the DMA device.
 | **Context** | one vCPU slot at a time (picked from the run's own): the trap frame `x0–x30, sp, elr, spsr, esr, far` from the last EL2 entry, why it was taken as one line (`EC` and its name, `IL`, `ISS`, `FAR`, `ELR`), and the saved EL1 register bank |
 | **IVC** | both shared-memory rings at PA `0x6000_0000`: write/read indices and a 16-cell occupancy strip, or `링 아님` where the indices lie further apart than a ring can hold, as when the guests keep something else there |
 | **PSCI·SMP** | per-VM lifecycle (claim phase, stop, on, epoch, pending core mask, restart budget, who asked for the last one) and per-core online/mailbox state |
-| **Devices** | vUART FIFO head/count/IMSC, the VM host input goes to, the DMA device (owner, state, generation, deadline), and the heartbeat deadline each VM owes |
+| **Devices** | vUART FIFO head/count/IMSC, the VM host input goes to, the DMA device (owner, state, deadline), and the heartbeat deadline each VM owes |
 | **Sysreg** | H-layer ground truth captured by the pause button (see below) |
 | **smmu** | the stream table entries a run configured: translating through a VM's own Stage 2 root, or aborted so every transaction is refused |
-| **vgic** | list registers in flight with their EoI tokens, SPI tokens bound but not yet taken into one, the INTIDs the emulated distributor has set, the ones pending outside the list registers (`held_spi` per VM, `held_private` per vCPU) with the enable, priority and route the guest gave them, each vCPU's own priority mask and group enable, the resident slot per core, the LR count |
+| **vgic** | list registers in flight with the physical interrupt behind each, the device SPIs posted but not yet taken into one, the INTIDs the emulated distributor has set, the ones pending outside the list registers (`held_spi` per VM, `held_private` per vCPU) with the enable, priority and route the guest gave them, each vCPU's own priority mask and group enable, the resident slot per core, the LR count |
 | **vm** | the guest table compiled into the running image (vmid, vCPUs, core, uart, auto-start, and in hex the IPA, load PA and size) and per-VM generation |
 
 Reading values:
@@ -286,8 +286,8 @@ written dim.
 A stop publishes more than a pause does. The notice names the gdb thread the
 machine stopped on, which on an SMP machine is which core. The event's own
 arguments are read out of the argument registers — so stopping at the interrupt
-bind shows the physical INTID, the virtual one it was bound to, and the
-generation — and the **whole** observation manifest is re-read and published as
+bind shows the physical INTID and the virtual one it was bound to — and the
+**whole** observation manifest is re-read and published as
 `src H`. Nothing is moving, so those reads are all of one instant, with no torn
 value and no writer racing the reader. This is the one place the S layer is
 exact. Those readings are of raw addresses the firmware never stamped, and the
@@ -360,9 +360,9 @@ ask what the records say, decoded once by the bridge:
 ```console
 $ ./nova workbench trace --since 0.05
   ivc.doorbell=138  sched.switch=138  trap=277  vgic.inject=138  vgic.private=138
-    270296us cpu0 vgic.bind     vm=0 vintid=37 pintid=37 generation=3
-    270407us cpu0 vgic.inject   slot=0 vintid=37 lr=0 generation=3
-    270732us cpu0 vgic.eoi      slot=0 vintid=37 pintid=37 generation=3
+    270296us cpu0 vgic.bind     vm=0 vintid=37 pintid=37
+    270407us cpu0 vgic.inject   slot=0 vintid=37 lr=0 pintid=37
+    270732us cpu0 vgic.eoi      slot=0 vintid=37 pintid=37
 ```
 
 Where a bridge runs the machine this reads that bridge's history, not the

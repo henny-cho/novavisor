@@ -11,7 +11,7 @@ export const DRAWN = [
   "smp.lifecycle", "smp.claim", "smp.online", "smp.mail", "smp.budget", "dev.uart", "dev.dma",
 ];
 export const NAMED = [
-  ...DRAWN, "vgic.token", "vgic.capacity", "vgic.dist", "vgic.lr", "smmu.stream", "vm.generation", "dev.focus", "dev.heartbeat",
+  ...DRAWN, "vgic.posted", "vgic.capacity", "vgic.dist", "vgic.lr", "smmu.stream", "vm.generation", "dev.focus", "dev.heartbeat",
 ];
 
 export function fed(create) {

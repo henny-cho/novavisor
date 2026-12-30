@@ -250,8 +250,8 @@ export function createPanels({ tabs, host, world, readings }) {
           body.append(section("DMA 장치"));
           body.append(
             table(
-              ["owner", "state", "gen", "deadline"],
-              [["owner", "state", "generation", "deadline"].map((name) => device.get(name))],
+              ["owner", "state", "deadline"],
+              [["owner", "state", "deadline"].map((name) => device.get(name))],
             ),
           );
         }

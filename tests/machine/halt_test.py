@@ -490,7 +490,7 @@ class AdvanceModeTest(unittest.TestCase):
         stop = inspector.where()
         self.assertEqual(stop.event, "vgic.bind")
         self.assertEqual(stop.edge, "post")
-        self.assertEqual(set(stop.args), {"vm", "vintid", "pintid", "generation"})
+        self.assertEqual(set(stop.args), {"vm", "vintid", "pintid"})
 
     def test_a_stop_somewhere_uncatalogued_says_so(self):
         inspector, _ = self.start()

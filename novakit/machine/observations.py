@@ -100,7 +100,7 @@ POLICY: dict[str, Policy] = {
     # vGIC panel
     "vgic.lr": Policy(rate_hz=10, shape=derive.vgic_inflight, as_of="vgic.synced"),
     "vgic.synced": Policy(rate_hz=10, stamps=("synced_at",)),
-    "vgic.token": Policy(rate_hz=5, shape=derive.vgic_posted),
+    "vgic.posted": Policy(rate_hz=5, shape=derive.vgic_posted),
     "vgic.dist": Policy(rate_hz=5, shape=derive.vgic_dist),
     "vgic.held_spi": Policy(rate_hz=5, shape=derive.vgic_held_spis),
     "vgic.held_private": Policy(rate_hz=5, shape=derive.vgic_held_privates),

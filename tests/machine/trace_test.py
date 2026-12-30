@@ -167,7 +167,6 @@ class DrainTest(unittest.TestCase):
         # unpacking here keeps that a detail of the EL2-to-bridge wire.
         self.assertEqual(decoded["vintid"], 37)
         self.assertEqual(decoded["pintid"], 37)
-        self.assertEqual(decoded["generation"], 3)
 
     def test_a_second_drain_returns_only_what_is_new(self):
         self.region.emit(0, ts=1, code=TRAP)
@@ -609,7 +608,6 @@ class SummaryTest(unittest.TestCase):
         summary = trace.summarise(records)
         self.assertEqual(summary["edges"], {"trap": 2, "post": 1})
         self.assertEqual(summary["last"]["post"]["pintid"], 37)
-        self.assertEqual(summary["last"]["post"]["generation"], 4)
 
     def test_an_unknown_code_is_skipped_rather_than_invented(self):
         summary = trace.summarise([trace.Record(ts=1, code=999, cpu=0, a=0, b=0, c=0)])
@@ -643,15 +641,15 @@ class DecodeTest(unittest.TestCase):
 
     EXPECTED = {
         "vgic.bind": {"event": "vgic.bind", "cpu": 3, "ts": 30064771328, "vm": 258,
-                      "vintid": 33, "pintid": 7, "generation": 30064771200},
+                      "vintid": 33, "pintid": 7},
         "vgic.spi": {"event": "vgic.spi", "cpu": 3, "ts": 30064771328, "vm": 258,
                      "vintid": 30064771105},
         "vgic.private": {"event": "vgic.private", "cpu": 3, "ts": 30064771328, "slot": 258,
                          "vintid": 30064771105},
         "vgic.inject": {"event": "vgic.inject", "cpu": 3, "ts": 30064771328, "slot": 258,
-                        "vintid": 33, "lr": 7, "generation": 30064771200},
+                        "vintid": 33, "lr": 7, "pintid": 30064771200},
         "vgic.eoi": {"event": "vgic.eoi", "cpu": 3, "ts": 30064771328, "slot": 258,
-                     "vintid": 33, "pintid": 7, "generation": 30064771200},
+                     "vintid": 33, "pintid": 7},
         "trap": {"event": "trap", "cpu": 3, "ts": 30064771328, "ec": 0x24, "slot": 5,
                  "esr": "0x700000021", "far": "0x700000080"},
         "guest.fault": {"event": "guest.fault", "cpu": 3, "ts": 30064771328, "slot": 5, "ec": 0x24,

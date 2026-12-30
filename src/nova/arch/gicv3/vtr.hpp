@@ -27,6 +27,12 @@ inline constexpr std::uint64_t kVmcrVpmrAll = std::uint64_t{NOVA_ICH_VMCR_VPMR_M
   return (vtr >> 26U) & 0x7U;
 }
 
+// Group 1 active-priority registers: one per 32 preemption levels, and reading past them is UNDEFINED.
+[[nodiscard]] constexpr auto vtr_active_regs(std::uint64_t vtr) noexcept -> std::size_t {
+  const std::uint64_t pre_bits = vtr_pre_bits_field(vtr) + 1U;
+  return pre_bits <= 5U ? 1U : pre_bits == 6U ? 2U : 4U;
+}
+
 [[nodiscard]] constexpr auto vtr_id_bits_field(std::uint64_t vtr) noexcept -> std::uint64_t {
   return (vtr >> 23U) & 0x7U;
 }
@@ -58,6 +64,8 @@ static_assert(
       };
       return vtr_list_regs(vtr(3, 0, 6, 7)) == 4 &&   // the field is one less than the count
              vtr_list_regs(vtr(15, 0, 6, 7)) == 16 && // the widest interface the register can describe
+             vtr_active_regs(vtr(3, 0, 4, 4)) == 1 && vtr_active_regs(vtr(3, 0, 5, 5)) == 2 &&
+             vtr_active_regs(vtr(3, 0, 6, 7)) == 4 &&
              // 8 priority bits (field 7) and 24-bit INTIDs (field 1), placed at PRIbits [10:8], IDbits [13:11].
              icc_ctlr_view(vtr(3, 1, 6, 7)) == ((1ULL << 11U) | (7ULL << 8U)) &&
              icc_ctlr_view(vtr(3, 0, 4, 4)) == (4ULL << 8U) && // 5 priority bits, 16-bit INTIDs

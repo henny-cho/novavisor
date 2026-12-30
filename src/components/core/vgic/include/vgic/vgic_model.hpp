@@ -210,7 +210,19 @@ struct DistState {
   std::uint32_t                      spi_pending = 0;
   std::array<std::uint8_t, kNumSpis> spi_prio{};
   std::array<std::uint8_t, kNumSpis> spi_route{};
+  // The physical INTID behind each pending SPI, which the guest's EOI re-arms; 0 when EL2 made it up.
+  std::array<std::uint32_t, kNumSpis> spi_source{};
 };
+
+// The pending SPIs with a physical interrupt behind them: a guest ICPENDR1 clear must not drop one, since only
+// its EOI re-arms the device's line.
+[[nodiscard]] constexpr auto sourced_pending(const DistState& d) noexcept -> std::uint32_t {
+  std::uint32_t mask = 0;
+  for (std::size_t i = 0; i < kNumSpis; ++i) {
+    mask |= (d.spi_source[i] != 0U ? 1U : 0U) << i;
+  }
+  return mask;
+}
 
 // Delivery target of an SPI within its VM: IROUTER Aff0 clamped to the
 // VM's vCPU count (an out-of-range route falls back to vCPU 0).
@@ -350,12 +362,8 @@ inline constexpr std::array kRedistIgnored{kGicrIcfgr0, kGicrIcfgr1, kGicrIgrpmo
   }
 }
 
-// `keep_pending` marks SPI bits an ICPENDR1 clear must not drop: an
-// SPI whose EoI token is still live is by construction not yet in any
-// LR (refill consumes the token), so losing its pending bit would lose
-// the interrupt and its EOI-driven rearm with it.
-[[nodiscard]] inline auto dist_write(DistState& d, std::uint64_t off, std::uint32_t size, std::uint64_t value,
-                                     std::uint32_t keep_pending = 0) noexcept -> WriteResult {
+[[nodiscard]] inline auto dist_write(DistState& d, std::uint64_t off, std::uint32_t size, std::uint64_t value) noexcept
+    -> WriteResult {
   if (off >= kGicdIpriorityrSpi && off + size <= kGicdIpriorityrEnd) {
     detail::prio_write(d.spi_prio, off - kGicdIpriorityrSpi, size, value);
     return {.known = true}; // priority orders delivery, never gates it
@@ -385,7 +393,7 @@ inline constexpr std::array kRedistIgnored{kGicrIcfgr0, kGicrIcfgr1, kGicrIgrpmo
     d.spi_pending |= word;
     return {.known = true, .delivery = true};
   case kGicdIcpendr1:
-    d.spi_pending = (d.spi_pending & ~word) | keep_pending;
+    d.spi_pending &= ~word | sourced_pending(d);
     return {.known = true, .delivery = true};
   default:
     // Accepted and dropped: fixed level/group, active state in the LRs.

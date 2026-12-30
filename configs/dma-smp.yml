@@ -1,0 +1,7 @@
+# configs/dma.yml with a second vCPU: what the VM owns has to outlive the vCPU that was using it.
+ivc_page: [0]
+guests:
+  - { name: dma_smp, memory_size: 0x00100000, vcpus: 2, uart: none }
+
+devices:
+  - { id: edu0, owner: 0, guest_ipa: NOVA_EDU_BAR0_IPA, virtual_intid: NOVA_EDU_SPI }

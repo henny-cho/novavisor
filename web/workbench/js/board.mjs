@@ -1016,16 +1016,16 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
           const carried = bySlot.get(at);
           put(cell, carried ? LR_GLYPH[carried.state] || "?" : "·");
           cell.classList.toggle("held", Boolean(carried));
-          /* Where the interrupt came from: a bound EoI token means silicon
+          /* Where the interrupt came from: a physical INTID means silicon
              awaits deactivation; none means the hypervisor made it up, and
              no physical number is invented for it. */
-          const origin = (pintid, generation) => pintid === null
+          const origin = (pintid) => pintid === null
             ? "하이퍼바이저 생성 · 물리 대응 없음"
-            : `물리 SPI ${pintid} · gen ${generation}`;
+            : `물리 SPI ${pintid}`;
           const tip = carried
             ? `LR${at} vINTID ${carried.vintid} · ${carried.state} · prio ${carried.prio}` +
               ` · ${carried.group1 ? "Group1" : "Group0"}${carried.eoi ? " · EoI 유지보수" : ""}` +
-              ` · ${origin(carried.pintid, carried.generation)}`
+              ` · ${origin(carried.pintid)}`
             : `LR${at} 비어 있음`;
           if (cell.title !== tip) cell.title = tip;
         });
@@ -1033,7 +1033,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     }
   }
 
-  function renderVgic(token = [], capacity = 0, dist = [], inflight = []) {
+  function renderVgic(waiting = [], capacity = 0, dist = [], inflight = []) {
     const carried = inflight.reduce((sum, list) => sum + list.length, 0);
     /* The distributor arrives as the interrupts its bitmaps name, so a
        VM with something pending reads as those INTIDs. */
@@ -1042,10 +1042,10 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
       .filter((vm) => vm.intids.length)
       .map((vm) => `vm${vm.index} SPI ${vm.intids.join(", ")}`);
     /* Tracked SPIs a device has posted that no register has taken yet.
-       refill() moves the token out, so this and the in-flight count
+       refill() moves the source out, so this and the in-flight count
        never double-count the same interrupt: together they read as one
        journey, distributor then register. */
-    const posted = token.reduce((sum, list) => sum + list.length, 0);
+    const posted = waiting.reduce((sum, list) => sum + list.length, 0);
     put(
       live.chips.vgic,
       capacity
@@ -1142,7 +1142,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
       }
       put(
         device.body,
-        `owner vm${state.owner} · ${state.state} · gen ${state.generation}`,
+        `owner vm${state.owner} · ${state.state}`,
       );
     }
   }
@@ -1162,7 +1162,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     ivc: { render: renderIvc, topics: ["ivc.page"] },
     cores: { render: renderCores, topics: ["sched.cpu", "smp.online", "sched.run", RESIDENCY, "timer.programmed"] },
     lrs: { render: renderLrs, topics: ["vgic.lr", "vgic.capacity", "vgic.resident"] },
-    vgic: { render: renderVgic, topics: ["vgic.token", "vgic.capacity", "vgic.dist", "vgic.lr"] },
+    vgic: { render: renderVgic, topics: ["vgic.posted", "vgic.capacity", "vgic.dist", "vgic.lr"] },
     streams: { render: renderStreams, topics: ["smmu.stream"] },
     devices: { render: renderDevices, topics: ["dev.dma"] },
   };

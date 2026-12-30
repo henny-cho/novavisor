@@ -190,8 +190,8 @@ void retire_vcpu(VcpuSlot slot) noexcept {
   g_vcpus[slot].state    = sched::State::kOff;
   publish_power(slot, PowerState::kOff);
   end_vcpu_life(slot);
+  vgic::retire(slot);
   if (was_current) {
-    vgic::unload(); // parks the interface: no maintenance IRQ can name the retired vCPU
     g_sched.local().since = hyp_timer::now_relaxed();
     reschedule_slice();
     request_switch(sched::SwitchIntent::kScheduleOut); // the frame still holds the retired guest

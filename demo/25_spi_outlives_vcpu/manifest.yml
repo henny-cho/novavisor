@@ -1,0 +1,24 @@
+name: "25_spi_outlives_vcpu"
+description: "A device interrupt a vCPU held when it went off, taken or not, is delivered to the vCPU its route names."
+enabled: true
+timeout_seconds: 20
+config: "configs/dma-smp.yml"
+
+guests:
+  - name: "spi_outlives_vcpu"
+    binary: "spi_outlives_vcpu.bin"
+    load_addr:   0x50000000
+    entry:       0x50000000
+    memory_size: 0x00100000
+
+forbid:
+  - "spi: the pending one was lost"
+  - "spi: the abandoned one was lost"
+
+steps:
+  - pattern: "spi: the pending one followed its route"
+    within_seconds: 10
+  - pattern: "spi: the next one arrived"
+    within_seconds: 5
+  - pattern: "spi: the abandoned one came again"
+    within_seconds: 5

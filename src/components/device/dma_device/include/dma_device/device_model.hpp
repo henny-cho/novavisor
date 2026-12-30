@@ -24,21 +24,17 @@ enum class State : std::uint8_t {
 
 struct Device {
   std::optional<VmId> owner;
-  State               state      = State::kUnavailable;
-  std::uint64_t       generation = 0; // kActive: the owner's instance it serves
-  std::uint64_t       deadline   = 0; // kDraining: when the drain has failed
+  State               state    = State::kUnavailable;
+  std::uint64_t       deadline = 0; // kDraining: when the drain has failed
 
-  // Whether `vm`'s instance `now` may use the device and its interrupt.
-  [[nodiscard]] constexpr auto serves(VmId vm, std::uint64_t now) const noexcept -> bool {
-    return state == State::kActive && owner == vm && now != 0U && generation == now;
-  }
+  // Whether `vm` may use the device and its interrupt: only while its owner's instance runs is it active.
+  [[nodiscard]] constexpr auto serves(VmId vm) const noexcept -> bool { return state == State::kActive && owner == vm; }
 
-  [[nodiscard]] constexpr auto activate(std::uint64_t now) noexcept -> bool {
-    if (state != State::kQuiesced || now == 0U) {
+  [[nodiscard]] constexpr auto activate() noexcept -> bool {
+    if (state != State::kQuiesced) {
       return false;
     }
-    state      = State::kActive;
-    generation = now;
+    state = State::kActive;
     return true;
   }
 
@@ -46,9 +42,8 @@ struct Device {
     if (state != State::kActive) {
       return false;
     }
-    state      = State::kDraining;
-    generation = 0;
-    deadline   = until;
+    state    = State::kDraining;
+    deadline = until;
     return true;
   }
 
@@ -63,9 +58,8 @@ struct Device {
 
   constexpr void fail() noexcept {
     if (state != State::kUnavailable) {
-      state      = State::kFailed;
-      generation = 0;
-      deadline   = 0;
+      state    = State::kFailed;
+      deadline = 0;
     }
   }
 };

@@ -67,12 +67,12 @@ OBSERVED: tuple[Want, ...] = (
     Want("smp.mail", "nova::smp::g_mail", ("req",)),
     Want("smp.budget", "nova::vm_power::(anonymous)::g_budget"),
     # The only route to injection state: the gdb stub carries no ICH_*.
-    Want("vgic.lr", "nova::vgic::(anonymous)::g_cpu", ("lr", "lr_token")),
+    Want("vgic.lr", "nova::vgic::(anonymous)::g_cpu", ("lr", "lr_source")),
     Want("vgic.synced", "nova::vgic::(anonymous)::g_cpu", ("synced_at",)),
     # The hop before that one: posted, not yet refilled. refill() moves
-    # the token rather than copying it, so this list and the in-flight
+    # the source rather than copying it, so this list and the in-flight
     # one are disjoint — which is what makes one snapshot enough.
-    Want("vgic.token", "nova::vgic::(anonymous)::g_spi_tokens"),
+    Want("vgic.posted", "nova::vgic::(anonymous)::g_dist", ("spi_source",)),
     Want(
         "vgic.dist",
         "nova::vgic::(anonymous)::g_dist",

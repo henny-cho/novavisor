@@ -184,7 +184,7 @@ auto resume_vm(VmId vm, std::uint64_t generation) noexcept -> bool {
   bool active = false;
   {
     sync::Guard guard{g_lock};
-    active = g_device.activate(generation);
+    active = g_device.activate();
   }
   if (!active || !unmask_interrupt()) {
     fail_vm(vm, "activation");
@@ -199,10 +199,10 @@ auto can_start(VmId vm) noexcept -> bool {
   return now.owner != vm || now.state != State::kFailed;
 }
 
-auto start_dma(VmId vm, std::uint64_t generation, std::uint64_t source, std::uint64_t destination, std::uint64_t count,
-               bool to_ram) noexcept -> bool {
+auto start_dma(VmId vm, std::uint64_t source, std::uint64_t destination, std::uint64_t count, bool to_ram) noexcept
+    -> bool {
   sync::Guard guard{g_lock};
-  const bool  ok = g_device.serves(vm, generation) && device::start_dma(source, destination, count, to_ram);
+  const bool  ok = g_device.serves(vm) && device::start_dma(source, destination, count, to_ram);
   // A transaction leaving the device for the SMMU. The address is the
   // one the device is given, which is the IPA the SMMU translates.
   if (ok) {
@@ -233,7 +233,7 @@ void dma_device_component::handle_irq(const IrqCall& call) noexcept {
   if (irq == nullptr || !now.owner || now.state != dma_device::State::kActive) {
     return;
   }
-  switch (vgic::post_spi_tracked(*now.owner, irq->virtual_intid, irq->physical_intid, now.generation)) {
+  switch (vgic::post_spi_tracked(*now.owner, irq->virtual_intid, irq->physical_intid)) {
   case vgic::PostResult::kPosted:
   case vgic::PostResult::kTargetOff: // an SPI is VM-global: never reported for one
     return;
@@ -249,8 +249,8 @@ void dma_device_component::handle_irq(const IrqCall& call) noexcept {
 void dma_device_component::handle_virtual_eoi(const VirtualEoiCall* call) noexcept {
   const VmId                        vm  = vm_of(call->slot);
   const dma::DeviceInterrupt* const irq = dma_device::interrupt();
-  if (irq == nullptr || irq->physical_intid != call->token.physical_intid ||
-      irq->virtual_intid != call->virtual_intid || !dma_device::snapshot().serves(vm, call->token.generation)) {
+  if (irq == nullptr || irq->physical_intid != call->eoi.physical_intid ||
+      irq->virtual_intid != call->eoi.virtual_intid || !dma_device::snapshot().serves(vm)) {
     return;
   }
   static_cast<void>(gic::clear_pending_spi(irq->physical_intid));
