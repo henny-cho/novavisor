@@ -68,6 +68,5 @@ inline constexpr std::uint64_t kStrtabBaseRa   = 1ULL << 62;
 inline constexpr std::uint64_t kStrtabAddrMask = 0x000F'FFFF'FFFF'FFC0ULL;
 inline constexpr std::uint64_t kQueueBaseRwa   = 1ULL << 62;
 inline constexpr std::uint64_t kQueueAddrMask  = 0x000F'FFFF'FFFF'FFE0ULL;
-inline constexpr std::uint64_t kPhysicalMask   = 0x000F'FFFF'FFFF'FFFFULL;
 
 } // namespace nova::arch::smmuv3

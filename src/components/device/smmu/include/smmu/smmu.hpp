@@ -26,7 +26,7 @@ namespace nova {
 struct smmu_component {
   constexpr static auto INIT = flow::action<"smmu_init">([]() noexcept { smmu::init(); });
 
-  // The event, command-sync and global-error SPIs.
+  // The event and global-error SPIs.
   static void irq_routes(RouteCall<IrqRoutes>* call) noexcept { smmu::irq_routes(call); }
 
   // What this component offers the S layer.

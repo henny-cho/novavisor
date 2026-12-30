@@ -75,24 +75,4 @@ TEST(SmmuRuntime, RejectsUnsupportedSoftwareStructures) {
   EXPECT_EQ(validate_capabilities(caps, kLayout), RuntimeError::kInsufficientQueues);
 }
 
-TEST(SmmuRuntime, RejectsInvalidRuntimeMemory) {
-  constexpr Capabilities caps = decode_capabilities(kQemuIdr0, kQemuIdr1, kQemuIdr5);
-
-  auto layout            = kLayout;
-  layout.stream_table_pa = 1ULL << 52U;
-  EXPECT_EQ(validate_capabilities(caps, layout), RuntimeError::kInvalidAddress);
-
-  layout = kLayout;
-  layout.stream_table_pa += 64;
-  EXPECT_EQ(validate_capabilities(caps, layout), RuntimeError::kInvalidAlignment);
-
-  layout = kLayout;
-  layout.command_queue_pa += 32;
-  EXPECT_EQ(validate_capabilities(caps, layout), RuntimeError::kInvalidAlignment);
-
-  layout = kLayout;
-  layout.event_queue_pa += 256;
-  EXPECT_EQ(validate_capabilities(caps, layout), RuntimeError::kInvalidAlignment);
-}
-
 } // namespace

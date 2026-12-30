@@ -8,32 +8,17 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 
 namespace nova::lifecycle {
 
 enum class AckResult : std::uint8_t { kIgnored, kPending, kReady };
 
-template <std::size_t MaxVcpus>
+// The vCPUs of one VM whose stop is still awaited, one bit each.
 class QuiesceTracker {
-  static constexpr std::size_t kMaskBits = std::numeric_limits<std::uint32_t>::digits;
-  static_assert(MaxVcpus > 0 && MaxVcpus <= kMaskBits);
-
-  [[nodiscard]] static consteval auto allowed_mask() noexcept -> std::uint32_t {
-    if constexpr (MaxVcpus == kMaskBits) {
-      return ~std::uint32_t{0};
-    } else {
-      return (std::uint32_t{1} << MaxVcpus) - 1U;
-    }
-  }
-
 public:
-  void begin(std::uint32_t live_mask) noexcept { pending_mask_ = live_mask & allowed_mask(); }
+  void begin(std::uint32_t live_mask) noexcept { pending_mask_ = live_mask; }
 
   [[nodiscard]] auto acknowledge(std::size_t vcpu) noexcept -> AckResult {
-    if (vcpu >= MaxVcpus) {
-      return AckResult::kIgnored;
-    }
     const std::uint32_t bit = std::uint32_t{1} << vcpu;
     if ((pending_mask_ & bit) == 0U) {
       return AckResult::kIgnored;

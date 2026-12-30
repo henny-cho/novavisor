@@ -44,11 +44,11 @@ inline constexpr std::uint64_t kIdlePauseDivisor = 16;
 
 // Any core changes the claim word, only through claim_model's transitions; the rest of the per-VM state
 // belongs to the VM boot vCPU's owner core.
-DomainArray<VmId, std::atomic<std::uint64_t>>                g_claim; // each VM's power state (claim_model.hpp)
-DomainArray<VmId, lifecycle::QuiesceTracker<kMaxVcpusPerVm>> g_lifecycle;
-DomainArray<VmId, lifecycle::RestartBudget>                  g_budget;
-DomainArray<VmId, lifecycle::DmaGate>                        g_dma;
-DomainArray<VmId, soft_timer::Timer>                         g_quiesce_timer;
+DomainArray<VmId, std::atomic<std::uint64_t>> g_claim; // each VM's power state (claim_model.hpp)
+DomainArray<VmId, lifecycle::QuiesceTracker>  g_lifecycle;
+DomainArray<VmId, lifecycle::RestartBudget>   g_budget;
+DomainArray<VmId, lifecycle::DmaGate>         g_dma;
+DomainArray<VmId, soft_timer::Timer>          g_quiesce_timer;
 // The coordinator's own next step: a DMA drain poll, then the restore's steps.
 DomainArray<VmId, soft_timer::Timer> g_step_timer;
 // When this core may take its next restore step: one instant for every VM restoring here, or one VM's pause would

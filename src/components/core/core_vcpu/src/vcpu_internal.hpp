@@ -10,7 +10,6 @@
 #include "soft_timer/soft_timer.hpp"
 
 #include <atomic>
-#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -48,7 +47,6 @@ struct CpuSched {
 };
 
 extern DomainArray<VcpuSlot, Vcpu> g_vcpus;
-extern std::size_t                 g_count; // vCPU slots; boot-immutable after init()
 // Set at init, moved by the slice command. Relaxed on both sides: a core arming its own quantum needs only to
 // see one value or the other.
 extern std::atomic<std::uint64_t> g_slice_ticks;

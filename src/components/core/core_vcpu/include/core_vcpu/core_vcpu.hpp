@@ -98,8 +98,8 @@ void begin_off(VcpuSlot self) noexcept;
 // at the next guest exit, so a coordinator can send its ACK first.
 void retire_vcpu(VcpuSlot slot) noexcept;
 
-// Post a vIRQ from any core. A private INTID pends on `slot` (kTargetOff unless it is published kOn); an
-// SPI is VM-global and the vGIC routes it with the pending update.
+// Post a private vIRQ (SGI or PPI) to `slot` from any core: kTargetOff unless the vCPU is published kOn. An SPI is
+// VM-global and goes to the vGIC directly.
 [[nodiscard]] auto post_virq(VcpuSlot slot, std::uint32_t vintid) noexcept -> vgic::PostResult;
 
 // Is this vCPU slot powered on? Safe from any core through an atomic

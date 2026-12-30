@@ -20,7 +20,6 @@ namespace nova::smp {
 
 PerCpu<Mailbox, CpuAccess::kShared> g_mail;
 
-static_assert(kMaxVcpus <= 32);
 PerCpu<std::atomic<std::uint32_t>, CpuAccess::kShared> g_reevaluate;
 
 PerCpu<std::atomic<bool>, CpuAccess::kShared> g_online;
@@ -87,7 +86,7 @@ void smp_component::handle_irq(const IrqCall& /*call*/) noexcept {
     if (!request) {
       break;
     }
-    request->call();
+    (*request)();
   }
 
   // Drain until stable: a writer racing exchange(0) either joins this

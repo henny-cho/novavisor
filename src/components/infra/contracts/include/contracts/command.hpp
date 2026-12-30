@@ -19,7 +19,7 @@ struct CommandCall {
   std::uint32_t     refused = 0;
 
   void declare(const command::Op& entry) noexcept {
-    if (table == nullptr || !table->declare(entry)) {
+    if (!table->declare(entry)) {
       ++refused;
     }
   }

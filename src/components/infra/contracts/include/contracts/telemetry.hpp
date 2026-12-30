@@ -17,7 +17,7 @@ struct TelemetryCall {
   std::uint32_t         refused   = 0;
 
   void declare(const void* source, std::size_t bytes) noexcept {
-    if (publisher == nullptr || !publisher->declare(source, bytes)) {
+    if (!publisher->declare(source, bytes)) {
       ++refused;
     }
   }

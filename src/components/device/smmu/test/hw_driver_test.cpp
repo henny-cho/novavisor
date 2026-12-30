@@ -313,13 +313,12 @@ protected:
 
   void SetUp() override { FakeSmmu::reset(); }
 
-  // A ready ring over the test-owned storage, published to the fake device.
+  // A ring over the test-owned storage, published to the fake device.
   [[nodiscard]] auto make_ring() -> CommandRing<FakeSmmu> {
     FakeSmmu::ring_view = ring_memory;
     return CommandRing<FakeSmmu>{
         .entries = ring_memory,
         .queue   = {.log2_entries = kLog2, .producer = 0},
-        .ready   = true,
     };
   }
 
@@ -381,15 +380,6 @@ TEST_F(SmmuHwDriver, BlockBypassFailsWhenUpdateNeverCompletes) {
 }
 
 // --- CommandRing ---------------------------------------------------------
-
-TEST_F(SmmuHwDriver, SubmitRejectedBeforeTheQueueIsEnabled) {
-  CommandRing<FakeSmmu> ring = make_ring();
-  ring.ready                 = false;
-
-  const std::array<CommandEntry, 1> commands{nova::smmu::make_cfgi_ste(1)};
-  EXPECT_FALSE(ring.submit(commands));
-  EXPECT_TRUE(FakeSmmu::log.empty());
-}
 
 TEST_F(SmmuHwDriver, SubmitAppendsCommandsThenSync) {
   CommandRing<FakeSmmu> ring = make_ring();
@@ -506,10 +496,8 @@ TEST_F(SmmuHwDriver, BringUpProgramsStructuresBeforeEnablingThem) {
   constexpr std::uint32_t kStaleError  = 0x9;
   FakeSmmu::storage[regs::kGerror]     = kStaleError;
   CommandRing<FakeSmmu> ring           = make_ring();
-  ring.ready                           = false;
 
   ASSERT_EQ(nova::smmu::bring_up_translation(ring, layout(), kStreamCount), BringUpStep::kNone);
-  EXPECT_TRUE(ring.ready);
 
   EXPECT_NE(write_index(regs::kCr1, nova::smmu::kCr1Cacheable), kMissing);
   EXPECT_NE(write_index(regs::kCr2, nova::smmu::kCr2Protected), kMissing);
@@ -560,17 +548,14 @@ TEST_F(SmmuHwDriver, BringUpProgramsStructuresBeforeEnablingThem) {
 TEST_F(SmmuHwDriver, BringUpReportsCommandQueueTimeout) {
   FakeSmmu::cr0.delay        = kNever;
   CommandRing<FakeSmmu> ring = make_ring();
-  ring.ready                 = false;
 
   EXPECT_EQ(nova::smmu::bring_up_translation(ring, layout(), 8), BringUpStep::kCommandQueue);
-  EXPECT_FALSE(ring.ready);
   EXPECT_EQ(write_count(regs::kCmdqProd), 1U); // only the reset to zero
 }
 
 TEST_F(SmmuHwDriver, BringUpReportsStreamInvalidationFailure) {
   FakeSmmu::cmdq_error       = kConsumerError;
   CommandRing<FakeSmmu> ring = make_ring();
-  ring.ready                 = false;
 
   EXPECT_EQ(nova::smmu::bring_up_translation(ring, layout(), 8), BringUpStep::kStreamInvalidation);
   EXPECT_TRUE(FakeSmmu::consumed.empty());
@@ -581,7 +566,6 @@ TEST_F(SmmuHwDriver, BringUpReportsTlbInvalidationFailure) {
   // the fourth producer write, which publishes the translation flush.
   FakeSmmu::cmdq_error_after = 4;
   CommandRing<FakeSmmu> ring = make_ring();
-  ring.ready                 = false;
 
   EXPECT_EQ(nova::smmu::bring_up_translation(ring, layout(), 8), BringUpStep::kTlbInvalidation);
   EXPECT_EQ(write_count(regs::kEvtqBase), 0U);
@@ -590,7 +574,6 @@ TEST_F(SmmuHwDriver, BringUpReportsTlbInvalidationFailure) {
 TEST_F(SmmuHwDriver, BringUpReportsEventQueueEnableTimeout) {
   FakeSmmu::cr0.schedule     = {0, kNever};
   CommandRing<FakeSmmu> ring = make_ring();
-  ring.ready                 = false;
 
   EXPECT_EQ(nova::smmu::bring_up_translation(ring, layout(), 8), BringUpStep::kEventQueue);
   EXPECT_EQ(write_count(regs::kGerrorN), 0U);
@@ -600,7 +583,6 @@ TEST_F(SmmuHwDriver, BringUpReportsEventQueueIrqTimeout) {
   FakeSmmu::irq.value        = nova::smmu::kFaultIrqs;
   FakeSmmu::irq.delay        = kNever;
   CommandRing<FakeSmmu> ring = make_ring();
-  ring.ready                 = false;
 
   EXPECT_EQ(nova::smmu::bring_up_translation(ring, layout(), 8), BringUpStep::kEventQueue);
   EXPECT_EQ(write_count(regs::kGerrorN), 0U);

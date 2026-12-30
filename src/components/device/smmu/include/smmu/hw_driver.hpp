@@ -56,7 +56,6 @@ template <typename Hw>
 struct CommandRing {
   std::span<CommandEntry> entries;
   QueueState              queue{};
-  bool                    ready = false;
 
   // Wait for the device to consume everything published so far. A consumer
   // error latches the queue, so it is a failure rather than a retry.
@@ -78,7 +77,7 @@ struct CommandRing {
   // is staged first, so a refused one leaves the mirror where the device
   // still sees it.
   [[nodiscard]] auto submit(std::span<const CommandEntry> commands) noexcept -> bool {
-    if (!ready || commands.size() + 1U > entries.size() || !wait_idle()) {
+    if (commands.size() + 1U > entries.size() || !wait_idle()) {
       return false;
     }
 
@@ -146,7 +145,6 @@ template <typename Hw>
   if (!write_synced<Hw>(regs::kCr0, regs::kCr0Ack, enables)) {
     return BringUpStep::kCommandQueue;
   }
-  ring.ready = true;
   // Batched invalidation: the queue holds capacity-1 commands plus the
   // trailing CMD_SYNC, so all streams take a few sync round-trips instead of
   // one per SID.

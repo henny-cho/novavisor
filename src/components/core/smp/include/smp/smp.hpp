@@ -30,9 +30,7 @@ void announce_online() noexcept;
 [[nodiscard]] auto online(cpu::CpuId core) noexcept -> bool;
 
 // One cross-core request: a typed call with its argument stored inline.
-struct Request {
-  BoundCall<24> call{};
-};
+using Request = BoundCall<24>;
 
 // Queue `request` in `core`'s mailbox and announce it with the cross-call SGI. Every caller targets a core a
 // vCPU was booted or reserved on, which stays online and drains a bounded box, so a failure is EL2's: panic.
@@ -45,7 +43,7 @@ void run_on(cpu::CpuId core, const Arg& arg) noexcept {
     Fn(arg);
     return;
   }
-  submit(core, Request{.call = BoundCall<24>::make<Fn>(arg)});
+  submit(core, Request::make<Fn>(arg));
 }
 
 } // namespace nova::smp

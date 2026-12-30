@@ -47,7 +47,7 @@ static_assert(
       return make_cfgi_ste(0x1234) == CommandEntry{0x0000'1234'0000'0003, 1} && // leaf: this STE, not a range
              make_tlbi_s12_vmall(0x4567) == CommandEntry{0x0000'4567'0000'0028, 0} &&
              make_tlbi_nsnh_all() == CommandEntry{0x30, 0} &&
-             make_command_sync() == CommandEntry{0x0FC0'0046, 0}; // completion signalled inner-shareable WB
+             make_command_sync() == CommandEntry{0x0FC0'0046, 0}; // no completion interrupt: the consumer index says it
     }(),
     "each command carries its opcode in the low byte and its operand in the field the SMMU reads");
 

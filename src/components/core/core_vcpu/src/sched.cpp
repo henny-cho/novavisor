@@ -20,14 +20,12 @@
 #include "soft_timer/soft_timer.hpp"
 #include "vcpu_internal.hpp"
 #include "vgic/vgic.hpp"
-#include "vgic/vgic_model.hpp"
 
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <span>
 #include <utility>
 
 namespace nova {
@@ -128,8 +126,7 @@ auto states() noexcept -> std::array<sched::State, kMaxVcpus> {
 }
 
 auto pick_next() noexcept -> std::optional<VcpuSlot> {
-  const auto s = states();
-  return sched::pick_next(std::span{s.data(), g_count}, vgic::resident());
+  return sched::pick_next(states(), vgic::resident());
 }
 
 // Swap the resident vCPU: park the outgoing one (trap frame, EL1 bank, vGIC interface), load the incoming one
@@ -305,8 +302,7 @@ void commit_switch(TrapContext* frame) noexcept {
 // switch-in, wake, VM start, and slice expiry itself. An idle core
 // (no resident) arms nothing — its entry loop schedules directly.
 void reschedule_slice() noexcept {
-  const auto s = states();
-  if (vgic::resident() && sched::slice_needed(std::span{s.data(), g_count})) {
+  if (vgic::resident() && sched::slice_needed(states())) {
     const std::uint64_t ticks = g_slice_ticks.load(std::memory_order_relaxed);
     soft_timer::arm<&on_slice>(g_slice.local(), hyp_timer::deadline_after(ticks));
   } else {
@@ -376,9 +372,6 @@ auto core_in_demand() noexcept -> bool {
 
 // Callable from any core: pending is VM-locked vGIC state and the wake rides the reevaluate fan-out.
 auto post_virq(VcpuSlot slot, std::uint32_t vintid) noexcept -> vgic::PostResult {
-  if (vintid >= vgic::kNumPrivate) {
-    return vgic::post_spi(vm_of(slot), vintid); // VM-global: the vGIC routes it with the pending update
-  }
   // A start still pending reseeds the vGIC bank before the vCPU runs, so only a published kOn takes a post.
   return power_state(slot) == PowerState::kOn ? vgic::post_private(slot, vintid) : vgic::PostResult::kTargetOff;
 }

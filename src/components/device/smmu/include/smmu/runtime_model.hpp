@@ -6,7 +6,6 @@
 #include "nova/arch/smmuv3/regs.hpp"
 
 #include <cstdint>
-#include <limits>
 #include <string_view>
 
 namespace nova::smmu {
@@ -36,8 +35,6 @@ enum class RuntimeError : std::uint8_t {
   kInsufficientOutputSize,
   kInsufficientSidBits,
   kInsufficientQueues,
-  kInvalidAddress,
-  kInvalidAlignment,
 };
 
 [[nodiscard]] constexpr auto runtime_error_name(RuntimeError error) noexcept -> std::string_view {
@@ -60,10 +57,6 @@ enum class RuntimeError : std::uint8_t {
     return "insufficient-sid-bits";
   case RuntimeError::kInsufficientQueues:
     return "insufficient-queues";
-  case RuntimeError::kInvalidAddress:
-    return "invalid-address";
-  case RuntimeError::kInvalidAlignment:
-    return "invalid-alignment";
   }
   return "unknown";
 }
@@ -131,26 +124,11 @@ static_assert(kCr1Cacheable == 0x0D75 &&  // write-back inner+outer, inner share
   if (caps.output_size < mmu::kStage2PaSize) {
     return RuntimeError::kInsufficientOutputSize;
   }
-  if (layout.sid_bits == 0U || layout.sid_bits >= std::numeric_limits<std::uint32_t>::digits ||
-      caps.sid_bits < layout.sid_bits) {
+  if (caps.sid_bits < layout.sid_bits) {
     return RuntimeError::kInsufficientSidBits;
   }
-  if (layout.command_log2 == 0U || layout.event_log2 == 0U || caps.cmdq_max_log2 < layout.command_log2 ||
-      caps.eventq_max_log2 < layout.event_log2) {
+  if (caps.cmdq_max_log2 < layout.command_log2 || caps.eventq_max_log2 < layout.event_log2) {
     return RuntimeError::kInsufficientQueues;
-  }
-  if ((layout.stream_table_pa & ~regs::kPhysicalMask) != 0U || (layout.command_queue_pa & ~regs::kPhysicalMask) != 0U ||
-      (layout.event_queue_pa & ~regs::kPhysicalMask) != 0U) {
-    return RuntimeError::kInvalidAddress;
-  }
-
-  const std::uint64_t table_alignment   = std::uint64_t{1} << (layout.sid_bits + 6U);
-  const std::uint64_t command_alignment = std::uint64_t{1} << (layout.command_log2 + 4U);
-  const std::uint64_t event_alignment   = std::uint64_t{1} << (layout.event_log2 + 5U);
-  if ((layout.stream_table_pa & (table_alignment - 1U)) != 0U ||
-      (layout.command_queue_pa & (command_alignment - 1U)) != 0U ||
-      (layout.event_queue_pa & (event_alignment - 1U)) != 0U) {
-    return RuntimeError::kInvalidAlignment;
   }
   return RuntimeError::kNone;
 }

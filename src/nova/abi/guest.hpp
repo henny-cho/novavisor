@@ -38,6 +38,7 @@ using VcpuSlot = Index<struct VcpuSlotTag, kMaxVcpus>;
 }
 
 static_assert(kMaxGuests <= 32, "a VM set is one bit per guest_table index in a u32");
+static_assert(kMaxVcpus <= 32, "a vCPU set is one bit per slot, or per vCPU of a VM, in a u32");
 
 // Cross-VM authority, one bit per guest_table index; empty grants nothing.
 struct GuestAuthority {

@@ -17,10 +17,6 @@ namespace nova::smccc {
 inline constexpr std::uint32_t kRangeLo = 0x8000'0000U;
 inline constexpr std::uint32_t kRangeHi = 0x8000'FFFFU;
 
-[[nodiscard]] constexpr auto in_range(std::uint32_t fid) noexcept -> bool {
-  return kRangeLo <= fid && fid <= kRangeHi;
-}
-
 struct Entry {
   std::uint32_t fid = 0;
   // Set when the answer is a claim about the hardware: the query reads

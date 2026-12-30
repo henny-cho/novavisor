@@ -81,7 +81,6 @@ DomainArray<VmId, std::optional<std::uint64_t>> g_served;
 // this lock would corrupt the ring producer silently.
 sync::SpinLock g_domain_lock;
 sync::SpinLock g_event_lock;
-bool           g_enabled    = false;
 std::uint32_t  g_event_cons = 0;
 
 CommandRing<hw::Frame> g_commands{
@@ -286,14 +285,6 @@ void dispatch_faults(const FaultBatch& batch) noexcept {
   }
 }
 
-void acknowledge_global_error() noexcept {
-  const std::uint32_t error  = hw::Frame::read32(regs::kGerror);
-  const std::uint32_t active = error ^ hw::Frame::read32(regs::kGerrorN);
-  hw::Frame::write32(regs::kGerrorN, error);
-
-  console::line("[smmu] global error=0x", console::Hex{active}, "\n");
-}
-
 } // namespace
 
 void init() noexcept {
@@ -325,9 +316,7 @@ void init() noexcept {
   g_stream_table.fill(StreamTableEntry{});
   g_command_queue.fill(CommandEntry{});
   g_event_queue.fill(EventRecord{});
-  g_commands.ready          = false;
   g_commands.queue.producer = 0;
-  g_enabled                 = false;
   g_event_cons              = 0;
   if (!build_dma_contexts()) {
     fail_init("DMA contexts");
@@ -340,7 +329,6 @@ void init() noexcept {
   }
 
   if (!gic::enable_spi(hw::kEventIntid, cpu::kBootCpu, gic::SpiTrigger::kEdge) ||
-      !gic::enable_spi(hw::kCommandIntid, cpu::kBootCpu, gic::SpiTrigger::kEdge) ||
       !gic::enable_spi(hw::kErrorIntid, cpu::kBootCpu, gic::SpiTrigger::kEdge)) {
     fail_init("interrupt routing");
   }
@@ -349,7 +337,6 @@ void init() noexcept {
     fail_init(bring_up_reason(step));
   }
 
-  g_enabled = true;
   console::line("[smmu] stage-2 isolation active\n");
 }
 
@@ -369,9 +356,6 @@ void block_vm(VmId vm) noexcept {
 }
 
 auto poll_events() noexcept -> std::size_t {
-  if (!g_enabled) {
-    return 0;
-  }
   FaultBatch batch{};
   {
     sync::Guard guard{g_event_lock};
@@ -394,20 +378,18 @@ void on_event(const IrqCall& /*call*/) noexcept {
   static_cast<void>(poll_events()); // the count is the preflight probe's question, not the IRQ's
 }
 
-void on_command_sync(const IrqCall& /*call*/) noexcept {
-} // completion is polled; the edge needs only its EOI
-
 void on_global_error(const IrqCall& /*call*/) noexcept {
-  if (g_enabled) {
-    acknowledge_global_error();
-  }
+  const std::uint32_t error  = hw::Frame::read32(regs::kGerror);
+  const std::uint32_t active = error ^ hw::Frame::read32(regs::kGerrorN);
+  hw::Frame::write32(regs::kGerrorN, error);
+
+  console::line("[smmu] global error=0x", console::Hex{active}, "\n");
 }
 
 } // namespace
 
 void irq_routes(RouteCall<IrqRoutes>* call) noexcept {
   call->declare(hw::kEventIntid, &on_event);
-  call->declare(hw::kCommandIntid, &on_command_sync);
   call->declare(hw::kErrorIntid, &on_global_error);
 }
 

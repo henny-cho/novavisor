@@ -38,11 +38,6 @@ inline constexpr std::uint32_t kRangeHi = PSCI_FN_VERSION | 0x1FU;
   return fid & ~static_cast<std::uint32_t>(PSCI_FN_SMC64);
 }
 
-// True for the PSCI slots in either calling convention.
-[[nodiscard]] constexpr auto in_range(std::uint32_t fid) noexcept -> bool {
-  return kRangeLo <= strip_smc64(fid) && strip_smc64(fid) <= kRangeHi;
-}
-
 struct Entry {
   std::uint32_t fid    = 0;
   Action        action = Action::kNone; // what the component must carry out
@@ -103,8 +98,7 @@ inline constexpr std::array kTable{
     // Linux gates all of SMCCC 1.1 on PSCI_FEATURES(SMCCC_VERSION), and
     // a NOT_SUPPORTED there disables its firmware mitigations entirely.
     const auto queried = static_cast<std::uint32_t>(arg);
-    const bool present =
-        (in_range(queried) && is_implemented(queried)) || (smccc::in_range(queried) && smccc::is_implemented(queried));
+    const bool present = is_implemented(queried) || smccc::is_implemented(queried);
     return {.ret = present ? std::uint64_t{PSCI_SUCCESS} : static_cast<std::uint64_t>(PSCI_NOT_SUPPORTED)};
   }
   return {.action = entry->action, .ret = entry->ret};
@@ -115,8 +109,7 @@ static_assert(
     [] {
       const Verdict hole          = dispatch(0x84000007, 0); // reserved, inside the range
       const auto    not_supported = static_cast<std::uint64_t>(PSCI_NOT_SUPPORTED);
-      return !in_range(0x80000000) && // the SMCCC arch service next door
-             !is_implemented(0x84000007) && hole.action == Action::kNone && hole.ret == not_supported;
+      return !is_implemented(0x84000007) && hole.action == Action::kNone && hole.ret == not_supported;
     }(),
     "a slot the table does not fill answers NOT_SUPPORTED");
 

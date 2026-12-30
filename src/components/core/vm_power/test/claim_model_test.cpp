@@ -146,7 +146,7 @@ TEST(ClaimModel, AStopMarkedWhileReservedTurnsTheResetIntoAStop) {
 }
 
 TEST(ClaimModel, AStopDuringAQuiescingResetTurnsItsFinishIntoAStop) {
-  QuiesceTracker<2> tracker;
+  QuiesceTracker tracker;
   tracker.begin(0b11U);
   const std::uint64_t marked =
       claim_or_mark_stop(enter(*claim_idle(kOn, Lifecycle::kReset, Origin::kHost), Phase::kQuiescing));

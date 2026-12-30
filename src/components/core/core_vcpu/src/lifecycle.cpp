@@ -26,8 +26,6 @@
 
 namespace nova::vcpu {
 
-std::size_t g_count = 0;
-
 DomainArray<VcpuSlot, std::atomic<PowerState>> g_published_state;
 
 DomainArray<VmId, std::atomic<std::uint64_t>> g_cntvoff;
@@ -90,7 +88,6 @@ auto owner(VcpuSlot slot) noexcept -> cpu::CpuId {
 
 void init() noexcept {
   const auto guests = guest_table();
-  g_count           = guests.size() * kMaxVcpusPerVm;
   for (std::size_t i = 0; const auto vm = vm_id(i); ++i) {
     for (std::size_t v = 0; const auto slot = vcpu_slot(*vm, v); ++v) {
       g_core[*slot] = cpu::CpuId::from(guests[i].cpu[v]);
