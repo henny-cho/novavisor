@@ -192,6 +192,7 @@ The headers in `common/include/` are the contracts a guest speaks:
 | `fdt_el1.h` | reading the DTB the hypervisor passes in x0 |
 | `ivc_shm.h` | the mailbox protocol on the IVC shared page |
 | `guest_ring.h` | the lock-free SPSC rings in that page (`nova/abi/ivc_ring.h`) |
+| `boot_count.h` | counting a VM's boots across warm resets, in that page's scratch tail |
 | `el1_mmu.h` | building a guest's own Stage 1 tables |
 | `edu_el1.h` | the EDU test device's registers |
 

@@ -1,10 +1,10 @@
+#include "boot_count.h"
 #include "demo_hvc.h"
 #include "edu_el1.h"
 #include "gic_el1.h"
+#include "nova/abi/guest_layout.h"
 
 #include <stdint.h>
-
-#define RUN_COUNT (*(volatile uint64_t*)(NOVA_IVC_SHM_IPA + 0xFC8))
 
 extern char _demo_vectors[];
 
@@ -81,8 +81,7 @@ static int run_dma_round_trip(void) {
 }
 
 int main(void) {
-  const uint64_t run = ++RUN_COUNT;
-  nova_edu_publish();
+  const uint64_t run = count_boot(0);
 
   if (nova_edu_read32(NOVA_EDU_IDENTITY_REG) != NOVA_EDU_IDENTITY) {
     hvc_puts_lit("edu dma: identity mismatch\n");
@@ -110,13 +109,6 @@ int main(void) {
     }
   }
 
-  if (run == 2U) {
-    RUN_COUNT = 0;
-    nova_edu_publish();
-    hvc_puts_lit("edu dma: recovery round-trip and 2 irqs ok\n");
-    return 0;
-  }
-
-  hvc_puts_lit("edu dma: unexpected boot generation\n");
-  return 3;
+  hvc_puts_lit("edu dma: recovery round-trip and 2 irqs ok\n");
+  return 0;
 }

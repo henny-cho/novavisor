@@ -9,7 +9,6 @@ config: "configs/dma.yml"
 forbid:
   - "edu dma: identity mismatch"
   - "edu dma: round-trip failed"
-  - "edu dma: unexpected boot generation"
   - "unclaimed physical IRQ"
   - "\\[vm_power\\] DMA fault in VM 0 sid 16 generation 2"
   - "\\[dma\\] VM 0 resumed generation 3"

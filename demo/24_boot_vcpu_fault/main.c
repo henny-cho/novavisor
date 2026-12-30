@@ -1,14 +1,13 @@
 // The boot vCPU goes off and its sibling turns it back on. The VM never stopped, so a DMA fault after that is still
 // charged to the instance the device is attached to, and resets it.
+#include "boot_count.h"
 #include "demo_hvc.h"
 #include "edu_el1.h"
 #include "gic_el1.h"
 #include "guest_psci.h"
+#include "nova/abi/guest_layout.h"
 
 #include <stdint.h>
-
-// The IVC page is not restored by a reset, so it counts the boots.
-#define RUN_COUNT (*(volatile uint64_t*)(NOVA_IVC_SHM_IPA + 0xFC8))
 
 extern char _secondary_start[]; // common/secondary.S
 extern char __stack_top[];      // linker script (boot vCPU's stack)
@@ -39,7 +38,7 @@ void secondary_main(void) {
 }
 
 int main(void) {
-  if (++RUN_COUNT > 1U) {
+  if (count_boot(0) > 1U) {
     hvc_puts_lit("fault: the VM was reset\n");
     return 0;
   }

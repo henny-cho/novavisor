@@ -1,10 +1,10 @@
 // One VM, two vCPUs on two physical cores: CPU_ON boots the sibling, each wakes its own GICR frame, and the pair
 // trade IPIs through trapped ICC_SGI1R writes. Separate PING/PONG INTIDs keep each side acking only its own SGIs.
 
+#include "boot_count.h"
 #include "demo_hvc.h"
 #include "gic_el1.h"
 #include "guest_psci.h"
-#include "nova/abi/guest_layout.h"
 #include "timer_el1.h"
 
 #include <stdint.h>
@@ -21,10 +21,6 @@
 #define SGI_BURST_BASE  3
 #define SGI_BURST_COUNT 7
 #define SGI_BURST_ALL   ((1U << SGI_BURST_COUNT) - 1U)
-
-// Outside the reset guest window, so it survives the pristine-image
-// restore while g_ready/g_done/g_pongs below return to zero.
-#define RUN_COUNT ((volatile uint64_t*)(NOVA_IVC_SHM_IPA + 0xF80))
 
 extern char _demo_vectors[];    // common/irq_vectors.S
 extern char _secondary_start[]; // common/secondary.S
@@ -141,7 +137,7 @@ void secondary_main(void) {
 }
 
 int main(void) {
-  const uint64_t run = ++RUN_COUNT[0];
+  const uint64_t run = count_boot(0);
   if (run == 3) {
     hvc_puts_lit("guest smp: the watchdog reset the vm\n");
     return 0;

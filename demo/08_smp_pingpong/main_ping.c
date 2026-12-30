@@ -1,6 +1,7 @@
 // Initiator on core 0 while pong polls on core 1: a round takes no trap, yield or doorbell, so the timed RTT is
 // cross-core latency. Runs 1-3 end in guest faults; run 4 retires pong (MSG_DONE), then exhausts the restart budget.
 
+#include "boot_count.h"
 #include "demo_hvc.h"
 #include "guest_ring.h"
 #include "nova/abi/guest_layout.h"
@@ -13,7 +14,6 @@
 
 #define MSG_READY (~(uint64_t)0)
 #define MSG_DONE  (~(uint64_t)1)
-#define RUN_COUNT ((volatile uint64_t*)(NOVA_IVC_SHM_IPA + 0xF80))
 
 static uint64_t pop_wait(uintptr_t ring) {
   uint64_t v;
@@ -54,7 +54,7 @@ __attribute__((noreturn)) static void trigger_fault(uint64_t run) {
 }
 
 int main(void) {
-  const uint64_t run = ++RUN_COUNT[0];
+  const uint64_t run = count_boot(0);
   hvc_puts_lit("ping: up\n");
 
   if (run == 1) {
