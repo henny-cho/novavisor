@@ -1,6 +1,6 @@
 #pragma once
 
-// Pure watchdog deadline and generation policy, host-testable.
+// Pure watchdog deadline policy, host-testable.
 
 #include "nova/arch/timebase.hpp"
 
@@ -24,18 +24,6 @@ struct DeadlinePlan {
                        : DeadlinePlan{};
 }
 
-[[nodiscard]] constexpr auto accepts_generation(std::uint64_t request, std::uint64_t current,
-                                                bool boot_vcpu_on) noexcept -> bool {
-  return request != 0 && request == current && boot_vcpu_on;
-}
-
-[[nodiscard]] constexpr auto accepts_update(std::uint64_t request_generation, std::uint64_t current_generation,
-                                            std::uint64_t request_sequence, std::uint64_t current_sequence,
-                                            bool boot_vcpu_on) noexcept -> bool {
-  return accepts_generation(request_generation, current_generation, boot_vcpu_on) && request_sequence != 0 &&
-         request_sequence == current_sequence;
-}
-
 // A zero window is the disarm token, not a deadline of zero ticks: it is
 // accepted, and the deadline it plans is the one the caller compares
 // against to mean "nothing armed".
@@ -46,17 +34,5 @@ static_assert(
              deadline_after_ms(arch::kNoDeadline - 1, 1'000'000, 10).deadline == arch::kNoDeadline;
     }(),
     "a zero window disarms the watchdog instead of expiring it, and a window past the counter's end never does");
-
-// A pet is honoured only with the live boot generation, from a running boot vCPU, at the awaited sequence;
-// generation zero is never live, so a pet before the first arm or after a reset is refused.
-static_assert(
-    [] {
-      return accepts_generation(7, 7, true) && !accepts_generation(6, 7, true) &&         // a stale generation
-             !accepts_generation(7, 7, false) &&                                          // boot vCPU is down
-             !accepts_generation(0, 0, true) &&                                           // zero is never a generation
-             accepts_update(7, 7, 12, 12, true) && !accepts_update(7, 7, 11, 12, true) && // superseded sequence
-             !accepts_update(6, 7, 12, 12, true);
-    }(),
-    "only the current sequence of the live boot generation refreshes the watchdog");
 
 } // namespace nova::watchdog

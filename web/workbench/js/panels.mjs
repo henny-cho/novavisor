@@ -241,7 +241,7 @@ export function createPanels({ tabs, host, world, readings }) {
     {
       id: "dev",
       title: "Devices",
-      draws: ["dev.uart", "dev.dma", "dev.watchdog"],
+      draws: ["dev.uart", "dev.dma"],
       render(body) {
         const fifo = ["count", "head", "imsc"];
         listed(body, "vUART FIFO", "dev.uart", fifo, (uart) => fifo.map((name) => uart.get(name)));
@@ -255,7 +255,6 @@ export function createPanels({ tabs, host, world, readings }) {
             ),
           );
         }
-        listed(body, "워치독 갱신 시퀀스", "dev.watchdog", ["seq"], (seq) => [seq]);
       },
     },
     {

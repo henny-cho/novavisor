@@ -291,11 +291,9 @@ def timer_heads(value: object, info: elfsym.TypeInfo) -> object:
     return [f"{head:#x}" if head else None for head in value]
 
 
-def armed_deadlines(value: object, info: elfsym.TypeInfo) -> object:
-    """Each timer as the deadline it will fire at, None where it will not: no queue holds it, though it keeps its last
-    one, or it is armed for never."""
-    deadline = next(field.type for field in info.element.fields if field.name == "deadline_")
-    return [none_if_unset(timer["deadline_"], deadline) if timer["queue_"] else None for timer in value]
+def heartbeat_deadlines(value: object, info: elfsym.TypeInfo) -> object:
+    """When each VM's newest heartbeat runs out, None where the VM is not guarded or its window never ends."""
+    return [due or None for due in none_if_unset(value, info)]
 
 
 def smmu_streams(value: object, info: elfsym.TypeInfo) -> object:

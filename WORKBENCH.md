@@ -190,7 +190,7 @@ carries how many values in its drawer moved since the previous stop — which
 is what says which drawer to open next.
 
 The topology advertises **what this run's image can answer**, and the drawers
-follow it. A full profile publishes 35 observation topics, which with the halt
+follow it. A full profile publishes 34 observation topics, which with the halt
 layer's `sysreg` make the ten below; a profile composing no SMMU resolves
 neither `smmu.stream` nor `dev.dma`, so its runs offer no **smmu** drawer at
 all and **Devices** without the DMA device.
@@ -202,7 +202,7 @@ all and **Devices** without the DMA device.
 | **Context** | one vCPU slot at a time (picked from the run's own): the trap frame `x0–x30, sp, elr, spsr, esr, far` from the last EL2 entry, why it was taken as one line (`EC` and its name, `IL`, `ISS`, `FAR`, `ELR`), and the saved EL1 register bank |
 | **IVC** | both shared-memory rings at PA `0x6000_0000`: write/read indices and a 16-cell occupancy strip, or `링 아님` where the indices lie further apart than a ring can hold, as when the guests keep something else there |
 | **PSCI·SMP** | per-VM lifecycle (claim phase, stop, on, epoch, pending core mask, restart budget, who asked for the last one) and per-core online/mailbox state |
-| **Devices** | vUART FIFO head/count/IMSC, the VM host input goes to, the DMA device (owner, state, generation, deadline), watchdog update sequences and the heartbeat deadline each VM owes |
+| **Devices** | vUART FIFO head/count/IMSC, the VM host input goes to, the DMA device (owner, state, generation, deadline), and the heartbeat deadline each VM owes |
 | **Sysreg** | H-layer ground truth captured by the pause button (see below) |
 | **smmu** | the stream table entries a run configured: translating through a VM's own Stage 2 root, or aborted so every transaction is refused |
 | **vgic** | list registers in flight with their EoI tokens, SPI tokens bound but not yet taken into one, the INTIDs the emulated distributor has set, the ones pending outside the list registers (`held_spi` per VM, `held_private` per vCPU) with the enable, priority and route the guest gave them, each vCPU's own priority mask and group enable, the resident slot per core, the LR count |

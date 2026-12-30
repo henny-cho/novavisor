@@ -81,17 +81,13 @@ class TimerHeadsTest(unittest.TestCase):
         self.assertEqual(derive.timer_heads([0, 0], self.QUEUE), [None, None])
 
 
-class ArmedDeadlinesTest(unittest.TestCase):
-    """A timer as the moment it will fire, if it will."""
+class HeartbeatDeadlinesTest(unittest.TestCase):
+    """The moment each VM's newest heartbeat runs out."""
 
-    TIMER = elfsym.TypeInfo("struct", 64, fields=(elfsym.Field("deadline_", 8, U64),))
-
-    def test_only_a_timer_that_will_fire_has_a_deadline(self):
-        # A cancelled one keeps its last, and one armed past the end of the clock never comes due.
-        timers = [{"queue_": 0x4008_0000, "deadline_": 900}, {"queue_": 0, "deadline_": 700},
-                  {"queue_": 0x4008_0000, "deadline_": (1 << 64) - 1}]
-        bank = elfsym.TypeInfo("array", 0, element=self.TIMER, count=3)
-        self.assertEqual(derive.armed_deadlines(timers, bank), [900, None, None])
+    def test_only_a_heartbeat_that_can_be_missed_has_one(self):
+        # A VM nobody guards, and a window past the end of the clock.
+        due = elfsym.TypeInfo("array", 0, element=U64, count=3)
+        self.assertEqual(derive.heartbeat_deadlines([900, 0, (1 << 64) - 1], due), [900, None, None])
 
 
 class ClaimWordsTest(unittest.TestCase):

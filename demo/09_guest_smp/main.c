@@ -14,6 +14,7 @@
 #define PPI_REMOTE_WAKE 20
 #define ROUNDS          100
 #define WATCHDOG_MS     300
+#define STORM_LINES     8
 
 /* More distinct SGIs than any CPU interface has list registers. A guest
  * cannot read ICH_VTR_EL2, so this exceeds the architectural 16. */
@@ -39,7 +40,9 @@ static volatile uint32_t g_burst       = 0; // vCPU 0 -> vCPU 1: hold everything
 static volatile uint32_t g_burst_ready = 0; // vCPU 1 is masked and waiting
 static volatile uint32_t g_burst_sent  = 0; // vCPU 0 has sent all of them
 static volatile uint32_t g_burst_seen  = 0; // one bit per burst INTID vCPU 1 took
-static volatile uint32_t g_handoff     = 0; // vCPU 0 -> vCPU 1: take the VM and exit
+static volatile uint32_t g_storm       = 0; // vCPU 1 has begun its heartbeat storm
+static volatile uint32_t g_storm_over  = 0; // vCPU 0 -> vCPU 1: stop the heartbeat storm
+static volatile uint32_t g_handoff     = 0; // vCPU 0 -> vCPU 1: take the VM over
 
 static inline void irq_mask(void) {
   __asm__ volatile("msr daifset, #2");
@@ -89,19 +92,34 @@ static void take_burst(void) {
   }
 }
 
+// Any vCPU may owe the VM's heartbeat: missing one while the boot vCPU is off resets the VM all the same.
+__attribute__((noreturn)) static void hang_guarded(void) {
+  while (psci_affinity_info(0) != PSCI_AFFINITY_OFF) {
+  }
+  hvc_heartbeat(WATCHDOG_MS);
+  hvc_puts_lit("guest smp: hanging with the boot vcpu off\n");
+  for (;;) {
+  }
+}
+
 // Secondary vCPU main (from common/secondary.S, own stack, BSS shared).
 // Returning powers the vCPU off.
 void secondary_main(void) {
   if (g_handoff) {
     hvc_puts_lit("guest smp: handoff ok\n");
-    hvc_exit(0); // EXIT stops the whole VM
+    hang_guarded();
   }
   __asm__ volatile("msr vbar_el1, %0" ::"r"(_demo_vectors));
   gicr_wake_at(my_vcpu()); // own redistributor frame (SGIs enabled at reset)
   icc_init();
 
-  // A sibling's disarm must cancel the boot owner's single VM slot,
-  // not a second per-core copy.
+  // Each re-arm asks the boot vCPU's core to look at the VM's one deadline, and must not fill its mailbox while that
+  // core is busy. The disarm that ends the storm must hold there too.
+  g_storm = 1;
+  while (!g_storm_over) {
+    hvc_heartbeat(0);
+    hvc_heartbeat(WATCHDOG_MS);
+  }
   hvc_heartbeat(0);
 
   hvc_puts_lit("vcpu1 online\n");
@@ -124,6 +142,10 @@ void secondary_main(void) {
 
 int main(void) {
   const uint64_t run = ++RUN_COUNT[0];
+  if (run == 3) {
+    hvc_puts_lit("guest smp: the watchdog reset the vm\n");
+    return 0;
+  }
 
   __asm__ volatile("msr vbar_el1, %0" ::"r"(_demo_vectors));
   gicd_enable_group1();
@@ -144,6 +166,14 @@ int main(void) {
   if (duplicate != PSCI_ON_PENDING && duplicate != PSCI_ALREADY_ON) {
     return 2; // exactly one concurrent CPU_ON may report success
   }
+  // Each line keeps this core in the hypervisor, where it answers no other core, while the sibling's storm runs.
+  while (!g_storm) {
+  }
+  for (uint32_t n = 0; n < STORM_LINES; ++n) {
+    hvc_puts_lit(
+        "guest smp: a long line keeps core 0 in the hypervisor while core 1 sends heartbeat after heartbeat\n");
+  }
+  g_storm_over = 1;
   while (!g_ready) {
     // the sibling boots in parallel on the other physical core
   }

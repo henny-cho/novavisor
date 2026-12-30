@@ -53,11 +53,11 @@ export function createCards({ root, about, world, readings }) {
     return cards.get(id) || makeCard(id, "", NaN);
   }
 
-  /* How far off a VM's heartbeat deadline is, nothing while it owes none. The present is the newest reading's, so
-     one that has just been missed can still be waiting for its reset. */
-  function heartbeat(deadline) {
+  /* How far off a VM's heartbeat deadline is, nothing while it owes none, as a VM that is off does. The present is the
+     newest reading's, so one that has just been missed can still be waiting for its reset. */
+  function heartbeat(claim, deadline) {
     const now = readings.now();
-    if (!deadline || now === null) return "";
+    if (!claim?.on || !deadline || now === null) return "";
     const us = readings.micros(deadline - now);
     if (us === null) return "";
     return us > 0 ? `워치독 ${placed(us)}` : "워치독 마감 지남";
@@ -80,7 +80,7 @@ export function createCards({ root, about, world, readings }) {
         Number.isFinite(spent[id]) ? `재시작 ${spent[id]}${limit}` : "",
         claim?.by ? `마지막 요청 ${claim.by}` : "",
       ].filter(Boolean).join(" · ");
-      card.watchdog.textContent = heartbeat(deadlines[id]);
+      card.watchdog.textContent = heartbeat(claim, deadlines[id]);
     }
   }
 

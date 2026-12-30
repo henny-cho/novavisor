@@ -1,5 +1,5 @@
 name: "09_guest_smp"
-description: "One VM as an SMP guest: reset while vCPU 1 is active, then restart it and complete 100 trapped-SGI IPI round-trips."
+description: "One VM as an SMP guest: reset while vCPU 1 is active, 100 trapped-SGI IPI round-trips, then a watchdog reset with the boot vCPU off."
 phase: 13
 enabled: true
 timeout_seconds: 40
@@ -16,7 +16,7 @@ guests:
 
 # Order is deterministic: secondaries come online in RuntimeStart, before any guest output, and the boot vCPU
 # waits on READY before the round trips. A second "vcpu1 online" follows only the quiesce ACK and pristine
-# restore; the rounds line follows AFFINITY_INFO's OFF, and the sibling takes the VM over and exits last.
+# restore; the rounds line follows AFFINITY_INFO's OFF, and the sibling takes the VM over, hangs and is reset.
 
 # The two compositions this demo must hold on: the full profile, and
 # the tier a real board closes before an IOMMU is characterized. Same
@@ -54,6 +54,13 @@ variants:
       - pattern: "guest smp: 100 ipi rounds ok"
         within_seconds: 10
       - pattern: "guest smp: handoff ok"
+        within_seconds: 10
+      - pattern: "guest smp: hanging with the boot vcpu off"
+        within_seconds: 10
+      - event: "vm.lifecycle"
+        where: { vm: 0, outcome: "restarted", by: "watchdog" }
+        within_seconds: 5
+      - pattern: "guest smp: the watchdog reset the vm"
         within_seconds: 10
       - pattern: "demo_exit code=0"
         within_seconds: 10

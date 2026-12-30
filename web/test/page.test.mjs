@@ -44,7 +44,6 @@ const READINGS = {
   "ctx.trap": [{ ctx: { elr: "0x9000000" } }],
   "ivc.page": { ring0: { widx: "0x5", ridx: "0x2", used: 3, tail: 2, slots: ["0x0"] } },
   "smp.claim": [{ phase: 0, stop: false, on: true, epoch: 1, by: "boot" }],
-  "dev.watchdog": [7],
   "dev.focus": 0,
   "vm.generation": [1],
   "smmu.stream": [{ stream: 5, state: "translate", vmid: 1, root: "0x1000" }],

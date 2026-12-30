@@ -8,7 +8,7 @@ import { createWorld } from "../workbench/js/world.mjs";
 export const DRAWN = [
   "sched.cpu", "sched.slots", "sched.run", "sched.affinity", "sched.slice", "vgic.resident",
   "timer.queue", "timer.programmed", "timer.cntvoff", "ctx.trap", "ctx.el1", "ctx.syndrome", "ivc.page",
-  "smp.lifecycle", "smp.claim", "smp.online", "smp.mail", "smp.budget", "dev.uart", "dev.dma", "dev.watchdog",
+  "smp.lifecycle", "smp.claim", "smp.online", "smp.mail", "smp.budget", "dev.uart", "dev.dma",
 ];
 export const NAMED = [
   ...DRAWN, "vgic.token", "vgic.capacity", "vgic.dist", "vgic.lr", "smmu.stream", "vm.generation", "dev.focus", "dev.heartbeat",

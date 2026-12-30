@@ -18,7 +18,7 @@ namespace nova::smp {
 // Guests never see physical SGIs (they get vINTIDs via ICH_LR).
 inline constexpr std::uint32_t kCrossCallSgi = 0;
 // A queued request holds a token until drained, at most three per slot: the boot slot's start reservation,
-// lifecycle begin and watchdog apply; a secondary's CPU_ON reservation, quiesce and ACK.
+// lifecycle begin and watchdog call; a secondary's CPU_ON reservation, quiesce and ACK.
 inline constexpr std::size_t kMailboxCapacity = 3 * kMaxVcpus;
 
 // One mailbox per core, written by any core under its lock, drained by the owner in IRQ context. Every

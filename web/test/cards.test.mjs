@@ -145,5 +145,7 @@ describe("vm cards", () => {
     assert.deepEqual(watchdog(), ["워치독 500.0ms 뒤", ""]);
     states(kit, [claim({ on: true }), claim({ on: true })], {}, 1_300_000);
     assert.deepEqual(watchdog(), ["워치독 마감 지남", ""]);
+    states(kit, [claim({ on: false }), claim({ on: true })], {}, 701_000);
+    assert.deepEqual(watchdog(), ["", ""], "a VM that is off owes none");
   });
 });
