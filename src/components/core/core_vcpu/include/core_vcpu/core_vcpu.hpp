@@ -3,13 +3,13 @@
 // vCPU state, the per-core scheduler and EL1 entry. A switch swaps the live EL2 trap frame with the
 // target's saved copy, so vec.S resumes whichever guest is now resident. Every function naming a vCPU
 // runs on its affinity core (vm_power routes foreign requests) except post_virq; other cores see only the
-// atomic power-state and counter-offset snapshots.
+// atomic vCPU states and counter offsets.
 
 #include "contracts/command.hpp"
 #include "contracts/phase.hpp"
 #include "contracts/telemetry.hpp"
 #include "contracts/vm_liveness.hpp"
-#include "core_vcpu/power_model.hpp"
+#include "core_vcpu/sched_model.hpp"
 #include "hal/cpu.hpp"
 #include "nova/abi/guest.hpp"
 #include "trap_handler/hvc.hpp"
@@ -69,20 +69,14 @@ void begin_off(VcpuSlot self) noexcept;
 // at the next guest exit, so a coordinator can send its ACK first.
 void retire_vcpu(VcpuSlot slot) noexcept;
 
-// Post a private vIRQ (SGI or PPI) to `slot` from any core: kTargetOff unless the vCPU is published kOn. An SPI is
+// Post a private vIRQ (SGI or PPI) to `slot` from any core: kTargetOff unless the vCPU is started. An SPI is
 // VM-global and goes to the vGIC directly.
 [[nodiscard]] auto post_virq(VcpuSlot slot, std::uint32_t vintid) noexcept -> vgic::PostResult;
 
-// Is this vCPU slot powered on? Safe from any core through an atomic
-// published snapshot.
-[[nodiscard]] auto vcpu_on(VcpuSlot slot) noexcept -> bool;
+// A vCPU's state, from any core. A slot past its VM's vCPU count reads as kOff.
+[[nodiscard]] auto state_of(VcpuSlot slot) noexcept -> sched::State;
 
-// Exact published state for PSCI CPU_ON/AFFINITY_INFO. Slots past a VM's
-// vCPU count read as kOff.
-[[nodiscard]] auto power_state(VcpuSlot slot) noexcept -> PowerState;
-
-// Is any vCPU of this VM powered on? Safe from every core through the
-// same atomic snapshots as vcpu_on().
+// Is any vCPU of this VM not off? From any core.
 [[nodiscard]] auto vm_on(VmId vm) noexcept -> bool;
 
 // Refill a target on this core after its deliverable set changed; a newly deliverable interrupt wakes

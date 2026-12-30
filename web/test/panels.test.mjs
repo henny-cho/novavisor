@@ -261,7 +261,7 @@ describe("drawers from the manifest", () => {
     const { panels, host, says, world } = harness(["sched", "timer"]);
     world({
       ...TOPO({
-        "sched.cpu": { index: "Cpu" }, "sched.slots": { index: "VcpuSlot" }, "sched.affinity": { index: "VcpuSlot" },
+        "sched.cpu": { index: "Cpu" }, "sched.run": { index: "VcpuSlot" }, "sched.affinity": { index: "VcpuSlot" },
         "timer.cntvoff": { index: "Vm" },
       }),
       ...ONE_AND_TWO,
@@ -269,7 +269,7 @@ describe("drawers from the manifest", () => {
     says(SCHED);
     panels.settle();
     assert.deepEqual(rowsOf(findAll(host, "ptable")[1]), [], "slots not read yet read as empty ones");
-    says(snapshot("sched.slots", eight((slot) => `state${slot}`)));
+    says(snapshot("sched.run", eight((slot) => ({ state: `state${slot}` }))));
     says(snapshot("sched.affinity", eight((slot) => slot)));
     says(snapshot("timer.cntvoff", ["0x0", "0x1", "0x2", "0x3"]));
     panels.settle();
@@ -277,9 +277,9 @@ describe("drawers from the manifest", () => {
     const [cores, slots, , offsets] = findAll(host, "ptable").map(rowsOf);
     assert.deepEqual(cores.map((row) => row[0]), ["cpu0", "cpu1"]);
     assert.deepEqual(slots, [
-      ["vm0.s0", "state0", "—", "0"],
-      ["vm2.s4", "state4", "—", "4"],
-      ["vm2.s5", "state5", "—", "5"],
+      ["vm0.s0", "state0", "0"],
+      ["vm2.s4", "state4", "4"],
+      ["vm2.s5", "state5", "5"],
     ]);
     assert.deepEqual(offsets, [["vm0", "0x0"], ["vm2", "0x2"]]);
     assert.deepEqual(titles(host, "psec-h"), ["pCPU", "vCPU 슬롯 3/8", "pCPU", "VM 2/4"]);

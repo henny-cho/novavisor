@@ -4,7 +4,6 @@
 
 #include "core_vcpu/core_vcpu.hpp"
 #include "core_vcpu/fp_model.hpp"
-#include "core_vcpu/power_model.hpp"
 #include "core_vcpu/sched_model.hpp"
 #include "hal/cpu.hpp"
 #include "hal/fp.hpp"
@@ -24,8 +23,6 @@ namespace nova {
 // Per-vCPU runtime state, owned by core_vcpu. `ctx` and `el1` shadow registers that live in hardware while the
 // vCPU is resident, so they are current as of `synced_at`; vgic owns the virtual interrupt state per slot.
 struct Vcpu {
-  using State = sched::State;
-
   TrapContext ctx{}; // GP regs + SP_EL1 + ELR/SPSR_EL2
   el1::Bank   el1{}; // EL1 sysregs + SP_EL0 + CNTV
   fpu::Bank   fp{};  // Q0–Q31 + FPSR/FPCR — stale while owner (fp_model.hpp)
@@ -34,7 +31,8 @@ struct Vcpu {
   std::uint64_t synced_at = 0;
   // When it last stopped to wait, on the trace ring's clock and never cleared: `state` says whether it waits now.
   std::uint64_t blocked_at = 0;
-  State         state      = State::kOff;
+  // The one word other cores act on: they read it, and reserve or cancel a start in it.
+  std::atomic<sched::State> state = sched::State::kOff;
 };
 
 } // namespace nova
@@ -78,11 +76,7 @@ extern DomainArray<VcpuSlot, Vcpu> g_vcpus;
 extern std::atomic<std::uint64_t> g_slice_ticks;
 extern PerCpu<CpuSched>           g_sched;
 
-static_assert(std::atomic<PowerState>::is_always_lock_free);
-
-// The scheduler's detailed state is owner-core only. Cross-core PSCI,
-// reset fan-out, and liveness queries use this minimal published view.
-extern DomainArray<VcpuSlot, std::atomic<PowerState>> g_published_state;
+static_assert(std::atomic<sched::State>::is_always_lock_free);
 
 // Per-VM CNTVOFF (CNTVCT = CNTPCT - offset), re-based at cold start and warm reset so a VM's counter restarts
 // near zero. Release-published, since a VM's vCPUs switch in on different cores.
@@ -96,16 +90,9 @@ extern std::atomic<bool> g_halt_announced;
 // vCPU count, which is never seeded, started or picked and stays kOff for the machine's life.
 extern DomainArray<VcpuSlot, std::optional<cpu::CpuId>> g_core;
 
-[[nodiscard]] inline auto valid_slot(VcpuSlot slot) noexcept -> bool {
-  return g_core[slot].has_value();
-}
-
-inline void publish_power(VcpuSlot slot, PowerState state) noexcept {
-  g_published_state[slot].store(state, std::memory_order_release);
-}
-
-[[nodiscard]] inline auto published_power(VcpuSlot slot) noexcept -> PowerState {
-  return g_published_state[slot].load(std::memory_order_acquire);
+// Owner core. Release: a core that sees a vCPU started sees what seeded it.
+inline void enter(VcpuSlot slot, sched::State state) noexcept {
+  g_vcpus[slot].state.store(state, std::memory_order_release);
 }
 
 inline void publish_cntvoff(VmId vm, std::uint64_t value) noexcept {

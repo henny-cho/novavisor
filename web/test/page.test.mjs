@@ -38,7 +38,7 @@ const IDLE = { phase: "idle", code: null, run_id: 0, booted: false, halted: fals
 const FREE = ["launch", "stop", "input", "inspect", "advance"];
 /* One reading for each drawer, and what the board, the cards and the console go by. */
 const READINGS = {
-  "sched.slots": ["On", "Off"],
+  "sched.run": [{ state: "Running" }, { state: "Off" }],
   "vgic.capacity": 4,
   "timer.cntvoff": ["0x1000"],
   "ctx.trap": [{ ctx: { elr: "0x9000000" } }],

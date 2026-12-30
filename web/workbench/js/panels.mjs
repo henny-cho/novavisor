@@ -61,7 +61,7 @@ export function createPanels({ tabs, host, world, readings }) {
     {
       id: "sched",
       title: "Scheduler",
-      draws: ["sched.cpu", "sched.slots", "sched.run", "sched.affinity", "sched.slice"],
+      draws: ["sched.cpu", "sched.run", "sched.affinity", "sched.slice"],
       reads: ["vgic.resident"],
       render(body) {
         const resident = at("vgic.resident");
@@ -72,13 +72,8 @@ export function createPanels({ tabs, host, world, readings }) {
           cpu.get("fp"),
           cpu.get("fp_trap"),
         ]);
-        const run = at("sched.run");
         const affinity = at("sched.affinity");
-        listed(body, "vCPU 슬롯", "sched.slots", ["power", "run", "aff"], (state, slot) => [
-          state,
-          run.get(slot).get("state"),
-          affinity.get(slot),
-        ]);
+        listed(body, "vCPU 슬롯", "sched.run", ["state", "aff"], (vcpu, slot) => [vcpu.get("state"), affinity.get(slot)]);
         const slice = at("sched.slice");
         if (slice.shown !== undefined) {
           body.append(note(`slice: ${read(slice)}`, slice.moved, slice.title));

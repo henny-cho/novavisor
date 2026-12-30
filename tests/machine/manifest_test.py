@@ -58,7 +58,7 @@ class ObservationWireTest(unittest.TestCase):
 
     def test_only_what_a_reader_consumes_travels(self):
         wire = observations.observation_rates(None, set())
-        self.assertEqual(set(wire["sched.slots"]), {"rate", "asserted"})
+        self.assertEqual(set(wire["sched.affinity"]), {"rate", "asserted"})
         self.assertEqual(wire["ctx.el1"]["as_of"], "ctx.synced")
         for topic, info in wire.items():
             with self.subTest(topic=topic):
@@ -75,7 +75,7 @@ class ObservationWireTest(unittest.TestCase):
         for topic, words in self.WORDS.items():
             with self.subTest(topic=topic):
                 self.assertEqual({key: wire[topic][key] for key in words}, words)
-        for topic in ("sched.slots", "vgic.lr", "ctx.syndrome", "timer.queue"):
+        for topic in ("sched.affinity", "vgic.lr", "ctx.syndrome", "timer.queue"):
             self.assertNotIn("stamps", wire[topic])
             self.assertNotIn("durations", wire[topic])
 
@@ -102,8 +102,8 @@ class AdvertisedTopicTest(unittest.TestCase):
         self.assertEqual(set(wire), self.TOPICS - {"smmu.stream", "dev.dma"})
 
     def test_a_topic_says_whether_a_demo_asserts_it(self):
-        wire = observations.observation_rates(None, {"sched.slots", "trap"})  # an event is no topic
-        self.assertEqual({topic for topic, info in wire.items() if info["asserted"]}, {"sched.slots"})
+        wire = observations.observation_rates(None, {"sched.affinity", "trap"})  # an event is no topic
+        self.assertEqual({topic for topic, info in wire.items() if info["asserted"]}, {"sched.affinity"})
 
     def test_no_image_still_advertises_everything(self):
         # A pre-run topology has none to ask, and the manifest is all
@@ -187,10 +187,13 @@ class ManifestResolutionTest(unittest.TestCase):
         names = [member.name for member in sched.type.element.fields]
         self.assertEqual(names, ["since", "fp", "fp_trap"])
 
-        published = resolved["sched.slots"]
-        self.assertEqual(published.type.count, MAX_VCPUS)
-        labels = dict(published.type.element.enumerators)
-        self.assertEqual(labels, {0: "Off", 1: "OnPending", 2: "On", 3: "OffPending"})
+        run = resolved["sched.run"]
+        self.assertEqual(run.type.count, MAX_VCPUS)
+        state = next(member.type for member in run.type.element.fields if member.name == "state")
+        self.assertEqual(
+            dict(state.enumerators),
+            {0: "Off", 1: "OnPending", 2: "Ready", 3: "Running", 4: "Blocked", 5: "OffPending"},
+        )
 
     def test_vgic_state_is_banked_the_way_the_manifest_reads_it(self):
         resolved = shared_image.view().resolved

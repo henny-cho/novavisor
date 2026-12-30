@@ -6,7 +6,7 @@ import { createWorld } from "../workbench/js/world.mjs";
 
 /* What the drawers draw, and then all that any view reads by name: a manifest that lacks one is a fault to say. */
 export const DRAWN = [
-  "sched.cpu", "sched.slots", "sched.run", "sched.affinity", "sched.slice", "vgic.resident",
+  "sched.cpu", "sched.run", "sched.affinity", "sched.slice", "vgic.resident",
   "timer.queue", "timer.programmed", "timer.cntvoff", "ctx.trap", "ctx.el1", "ctx.syndrome", "ivc.page",
   "smp.lifecycle", "smp.claim", "smp.online", "smp.mail", "smp.budget", "dev.uart", "dev.dma",
 ];

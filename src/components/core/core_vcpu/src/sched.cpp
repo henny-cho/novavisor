@@ -1,6 +1,6 @@
 // Scheduler glue: a switch swaps the live EL2 trap frame with the target's saved one, moves the EL1
-// bank and the vGIC interface, and retargets VTTBR_EL2. All of a vCPU's state is touched only on its
-// affinity core; other cores observe the atomic published snapshots.
+// bank and the vGIC interface, and retargets VTTBR_EL2. A vCPU is touched only on its affinity
+// core, but for its atomic `state`, which other cores read and reserve a start in.
 
 #include "console_mux/console_mux.hpp"
 #include "contracts/command.hpp"
@@ -60,7 +60,6 @@ void core_vcpu_component::telemetry(TelemetryCall* call) noexcept {
   call->declare(vcpu::g_sched);
   call->declare(vcpu::g_vcpus);
   call->declare(vcpu::g_slice_ticks);
-  call->declare(vcpu::g_published_state);
   call->declare(vcpu::g_core);
   call->declare(vcpu::g_cntvoff);
   // What this image was built to run; the manifest a run names is only what was asked for.
@@ -103,7 +102,7 @@ auto states() noexcept -> std::array<sched::State, kMaxVcpus> {
   const cpu::CpuId                    self = cpu::id();
   std::array<sched::State, kMaxVcpus> s{};
   for (std::size_t i = 0; const auto slot = VcpuSlot::from(i); ++i) {
-    s[i] = g_core[*slot] == self ? g_vcpus[*slot].state : sched::State::kOff;
+    s[i] = g_core[*slot] == self ? state_of(*slot) : sched::State::kOff;
   }
   return s;
 }
@@ -127,8 +126,8 @@ void switch_to(TrapContext* frame, VcpuSlot next_slot) noexcept {
     cur.el1       = el1::read_bank();
     cur.synced_at = telemetry::last_turn();
     vgic::unload();
-    if (cur.state == sched::State::kRunning) {
-      cur.state = sched::State::kReady;
+    if (state_of(*prev) == sched::State::kRunning) {
+      enter(*prev, sched::State::kReady);
     }
   }
 
@@ -145,18 +144,18 @@ void switch_to(TrapContext* frame, VcpuSlot next_slot) noexcept {
   // skips the CPTR write; the ERET synchronizes an actual change.
   switch_fp_trap(cs.fp.trap_needed(next_slot));
 
-  next.state = sched::State::kRunning;
-  cs.since   = hyp_timer::now_relaxed();
+  enter(next_slot, sched::State::kRunning);
+  cs.since = hyp_timer::now_relaxed();
   reschedule_slice();
 }
 
 // Owner core: kBlocked → kReady, cancelling the soft-timer mirror; no-op for any other state.
 void wake(VcpuSlot slot, WaitEnd how) noexcept {
-  if (g_vcpus[slot].state != sched::State::kBlocked) {
+  if (state_of(slot) != sched::State::kBlocked) {
     return;
   }
   end_wait(slot, how);
-  g_vcpus[slot].state = sched::State::kReady;
+  enter(slot, sched::State::kReady);
   soft_timer::cancel(g_cntv_wake[slot]);
   reschedule_slice(); // the resident VCPU just gained a competitor
 }
@@ -195,10 +194,10 @@ void wait_at_el2() noexcept {
   g_switch.local() = sched::SwitchIntent::kNone;
 }
 
-// No vCPU is on or reserved machine-wide; the published states are the only liveness record.
+// No vCPU is on or reserved machine-wide.
 [[nodiscard]] auto all_off() noexcept -> bool {
   for (std::size_t i = 0; const auto slot = VcpuSlot::from(i); ++i) {
-    if (published_power(*slot) != PowerState::kOff) {
+    if (state_of(*slot) != sched::State::kOff) {
       return false;
     }
   }
@@ -230,7 +229,7 @@ void schedule_out(TrapContext* frame) noexcept {
     if (const std::optional<VcpuSlot> next = pick_next()) {
       if (next == vgic::resident()) {
         // Woke itself while the core waited — resume without a frame swap.
-        g_vcpus[*next].state = sched::State::kRunning;
+        enter(*next, sched::State::kRunning);
         reschedule_slice();
       } else {
         switch_to(frame, *next);
@@ -254,7 +253,7 @@ auto enter_from_guest(TrapContext* ctx) noexcept -> VcpuSlot {
   }
   Vcpu&               v    = g_vcpus[*resident];
   const std::uint64_t turn = telemetry::last_turn();
-  if (sched::shadow_due(v.state, turn, v.synced_at)) {
+  if (sched::shadow_due(state_of(*resident), turn, v.synced_at)) {
     v.ctx       = *ctx;
     v.el1       = el1::read_bank();
     v.synced_at = turn;
@@ -319,7 +318,7 @@ namespace {
 // Park `self` as kBlocked and leave the core at the exit.
 void block_current(VcpuSlot self) noexcept {
   g_vcpus[self].blocked_at = hyp_timer::now_relaxed();
-  g_vcpus[self].state      = sched::State::kBlocked;
+  enter(self, sched::State::kBlocked);
 
   // A parked CNTV can never fire, so mirror an armed, unmasked one into a soft-timer wake-up at the same
   // deadline, re-based from virtual to physical time through the VM's CNTVOFF.
@@ -355,12 +354,12 @@ auto core_in_demand() noexcept -> bool {
 
 // Callable from any core: pending is VM-locked vGIC state and the wake rides the reevaluate fan-out.
 auto post_virq(VcpuSlot slot, std::uint32_t vintid) noexcept -> vgic::PostResult {
-  // A start still pending reseeds the vGIC bank before the vCPU runs, so only a published kOn takes a post.
-  return power_state(slot) == PowerState::kOn ? vgic::post_private(slot, vintid) : vgic::PostResult::kTargetOff;
+  // A start still pending reseeds the vGIC bank before the vCPU runs, so only a started one takes a post.
+  return sched::started(state_of(slot)) ? vgic::post_private(slot, vintid) : vgic::PostResult::kTargetOff;
 }
 
 void reevaluate_virq(VcpuSlot slot) noexcept {
-  if (owner(slot) != cpu::id() || g_vcpus[slot].state == sched::State::kOff) {
+  if (owner(slot) != cpu::id() || !sched::started(state_of(slot))) {
     return;
   }
   if (vgic::reevaluate(slot)) {
@@ -368,12 +367,8 @@ void reevaluate_virq(VcpuSlot slot) noexcept {
   }
 }
 
-auto vcpu_on(VcpuSlot slot) noexcept -> bool {
-  return power_state(slot) != PowerState::kOff;
-}
-
-auto power_state(VcpuSlot slot) noexcept -> PowerState {
-  return valid_slot(slot) ? published_power(slot) : PowerState::kOff;
+auto state_of(VcpuSlot slot) noexcept -> sched::State {
+  return g_vcpus[slot].state.load(std::memory_order_acquire);
 }
 
 void claim_fp(VcpuSlot self) noexcept {

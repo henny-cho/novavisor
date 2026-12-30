@@ -71,7 +71,6 @@ POLICY: dict[str, Policy] = {
     # `since` is when the core's current vCPU became resident, so the
     # panel can say how long it has been there rather than at what tick.
     "sched.cpu": Policy(rate_hz=20, stamps=("since",)),
-    "sched.slots": Policy(rate_hz=20),
     "sched.run": Policy(rate_hz=20, stamps=("blocked_at",)),
     "sched.affinity": Policy(rate_hz=2),
     "sched.slice": Policy(rate_hz=10, durations=("",)),

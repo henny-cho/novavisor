@@ -73,7 +73,7 @@ class AgainstTheImageTest(unittest.TestCase):
         """The type is the only place that says it: two arrays of eight can be eight vCPUs or eight of anything."""
         resolved = shared_image.view().resolved
         for topic, index in {
-            "sched.cpu": "Cpu", "sched.slots": "VcpuSlot", "timer.cntvoff": "Vm", "smmu.stream": "", "sched.slice": "",
+            "sched.cpu": "Cpu", "sched.affinity": "VcpuSlot", "timer.cntvoff": "Vm", "smmu.stream": "", "sched.slice": "",
         }.items():
             with self.subTest(topic=topic):
                 self.assertEqual(resolved[topic].type.index, index)

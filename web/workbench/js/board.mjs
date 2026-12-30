@@ -948,10 +948,6 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     }
   }
 
-  /* The cell shows the scheduler's own run state and nothing else.
-     Falling back to the published power state would substitute a
-     different fact under the same word — the Scheduler panel keeps the
-     two in separate columns, which is where the comparison belongs. */
   function renderVcpus(run = [], affinity = []) {
     for (const entry of live.guests || []) {
       for (const vcpu of entry.vcpus) {

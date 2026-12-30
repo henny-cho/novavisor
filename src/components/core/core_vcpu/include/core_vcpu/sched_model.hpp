@@ -1,6 +1,6 @@
 #pragma once
 
-// Pure scheduler decisions: vCPU run states and the pick/predicate logic; sched.cpp is the glue.
+// Pure scheduler decisions: a vCPU's state and the pick/predicate logic; sched.cpp is the glue.
 
 #include "nova/abi/guest.hpp"
 
@@ -11,12 +11,26 @@
 
 namespace nova::sched {
 
+// A vCPU's one state, moved by its owner core alone but for the reservation: any core may take kOff to kOnPending,
+// so concurrent callers cannot both report success, and back.
 enum class State : std::uint8_t {
-  kOff,     // never started, or exited
-  kReady,   // runnable, waiting for the scheduler
-  kRunning, // resident on the core
-  kBlocked, // parked in wfi, waiting for a deliverable vIRQ
+  kOff,        // never started, or exited
+  kOnPending,  // reserved by a CPU_ON its owner core has yet to run
+  kReady,      // runnable, waiting for the scheduler
+  kRunning,    // resident on the core
+  kBlocked,    // parked in wfi, waiting for a deliverable vIRQ
+  kOffPending, // its own CPU_OFF is deciding its VM's fate before it retires
 };
+
+// It has been seeded and not left: only then does it take an interrupt.
+[[nodiscard]] constexpr auto started(State state) noexcept -> bool {
+  return state == State::kReady || state == State::kRunning || state == State::kBlocked;
+}
+
+// A sibling that runs or holds a start reservation carries the VM on; one leaving with its own CPU_OFF does not.
+[[nodiscard]] constexpr auto carries_vm(State sibling) noexcept -> bool {
+  return started(sibling) || sibling == State::kOnPending;
+}
 
 // Next kReady slot after `current` in ring order, `current` itself last (it may have been woken
 // while scheduling out); an idle core scans from slot 0.
@@ -33,7 +47,7 @@ enum class State : std::uint8_t {
 }
 
 // Whether a door may refresh the resident vCPU's shadow of its hardware registers: only while it runs (a
-// reseeding slot is kOff/kReady, an idle core's frame is EL2 scratch), and once per published `turn` past the
+// reseeding slot has not entered kRunning, an idle core's frame is EL2 scratch), and once per published `turn` past the
 // shadow's `taken` one, so never before the first turn.
 [[nodiscard]] inline auto shadow_due(State state, std::uint64_t turn, std::uint64_t taken) noexcept -> bool {
   return state == State::kRunning && turn != taken;

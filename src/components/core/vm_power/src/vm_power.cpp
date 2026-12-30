@@ -303,7 +303,7 @@ void begin(VmId vm) noexcept {
 
   std::uint32_t live_mask = 0;
   for (std::size_t v = 0; const auto slot = vcpu_slot(vm, v); ++v) {
-    if (vcpu::vcpu_on(*slot)) {
+    if (vcpu::state_of(*slot) != sched::State::kOff) {
       live_mask |= std::uint32_t{1} << v;
     }
   }
@@ -405,7 +405,7 @@ void complete_cpu_on(const CpuOnArgs& args) noexcept {
 // No sibling of `self` runs or is starting: every other vCPU is off or leaving with its own CPU_OFF.
 [[nodiscard]] auto last_on(VcpuSlot self) noexcept -> bool {
   for (std::size_t v = 0; const auto slot = vcpu_slot(vm_of(self), v); ++v) {
-    if (*slot != self && vcpu::carries_vm(vcpu::power_state(*slot))) {
+    if (*slot != self && sched::carries_vm(vcpu::state_of(*slot))) {
       return false;
     }
   }
@@ -448,14 +448,16 @@ auto cpu_on(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) noexce
     return StartResult::kFailed;
   }
   if (!vcpu::reserve_start(slot)) {
-    switch (vcpu::power_state(slot)) {
-    case vcpu::PowerState::kOn:
-    case vcpu::PowerState::kOffPending:
-      return StartResult::kAlreadyOn;
-    case vcpu::PowerState::kOnPending:
-      return StartResult::kOnPending;
-    case vcpu::PowerState::kOff:
+    switch (vcpu::state_of(slot)) {
+    case sched::State::kOff:
       return StartResult::kFailed;
+    case sched::State::kOnPending:
+      return StartResult::kOnPending;
+    case sched::State::kReady:
+    case sched::State::kRunning:
+    case sched::State::kBlocked:
+    case sched::State::kOffPending:
+      return StartResult::kAlreadyOn;
     }
   }
   if (blocked(vm_of(slot))) { // a claim raced the reservation
@@ -466,7 +468,7 @@ auto cpu_on(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) noexce
   if (owner != cpu::id()) {
     return StartResult::kAccepted; // the caller observes the boot through its own synchronization
   }
-  return vcpu::power_state(slot) == vcpu::PowerState::kOn ? StartResult::kAccepted : StartResult::kFailed;
+  return sched::started(vcpu::state_of(slot)) ? StartResult::kAccepted : StartResult::kFailed;
 }
 
 // The last vCPU out stops its VM. Each caller reads as leaving before it looks at its siblings, so of two

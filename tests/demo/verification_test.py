@@ -1101,7 +1101,7 @@ class NamedByDemosTest(unittest.TestCase):
     """What the demos hold a run to and ask of it, read off the steps of every variant."""
 
     DEMOS = [
-        ("plain", {"steps": [{"pattern": "ready"}, {"observe": "sched.slots"}, {"command": "stop 2"}]}),
+        ("plain", {"steps": [{"pattern": "ready"}, {"observe": "sched.affinity"}, {"command": "stop 2"}]}),
         ("varied", {"variants": [{"steps": [{"event": "trap"}, {"command": "mark 7"}]}, {"steps": [{"walk": "vm1"}]}, {}]}),
     ]
 
@@ -1109,7 +1109,7 @@ class NamedByDemosTest(unittest.TestCase):
         self.enterContext(mock.patch.object(manifest, "iter_demos", return_value=self.DEMOS))
 
     def test_an_observation_an_event_and_the_bank_a_walk_roots_in_are_asserted(self):
-        self.assertEqual(manifest.asserted_names(), {"sched.slots", "trap", "ctx.el1"})
+        self.assertEqual(manifest.asserted_names(), {"sched.affinity", "trap", "ctx.el1"})
 
     def test_an_issued_command_is_its_opcode(self):
         self.assertEqual(manifest.issued_ops(), {"stop", "mark"})

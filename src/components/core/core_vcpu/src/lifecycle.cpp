@@ -26,8 +26,6 @@
 
 namespace nova::vcpu {
 
-DomainArray<VcpuSlot, std::atomic<PowerState>> g_published_state;
-
 DomainArray<VmId, std::atomic<std::uint64_t>> g_cntvoff;
 
 DomainArray<VcpuSlot, std::optional<cpu::CpuId>> g_core;
@@ -71,7 +69,7 @@ auto cntvoff(VmId vm) noexcept -> std::uint64_t {
 
 auto vm_on(VmId vm) noexcept -> bool {
   for (std::size_t v = 0; const auto slot = vcpu_slot(vm, v); ++v) {
-    if (published_power(*slot) != PowerState::kOff) {
+    if (state_of(*slot) != sched::State::kOff) {
       return true;
     }
   }
@@ -106,14 +104,14 @@ void init_cpu() noexcept {
 }
 
 auto reserve_start(VcpuSlot slot) noexcept -> bool {
-  PowerState expected = PowerState::kOff;
-  return g_published_state[slot].compare_exchange_strong(expected, PowerState::kOnPending, std::memory_order_acq_rel);
+  sched::State expected = sched::State::kOff;
+  return g_vcpus[slot].state.compare_exchange_strong(expected, sched::State::kOnPending, std::memory_order_acq_rel);
 }
 
 void cancel_start(VcpuSlot slot) noexcept {
-  PowerState expected = PowerState::kOnPending;
-  static_cast<void>(g_published_state[slot].compare_exchange_strong(expected, PowerState::kOff,
-                                                                    std::memory_order_acq_rel)); // already settled
+  sched::State expected = sched::State::kOnPending;
+  static_cast<void>(g_vcpus[slot].state.compare_exchange_strong(expected, sched::State::kOff,
+                                                                std::memory_order_acq_rel)); // already settled
 }
 
 void seed_boot(VmId vm) noexcept {
@@ -129,25 +127,22 @@ void seed_boot(VmId vm) noexcept {
 }
 
 void publish_boot(VmId vm) noexcept {
-  const VcpuSlot slot = boot_slot(vm);
-  g_vcpus[slot].state = sched::State::kReady;
-  publish_power(slot, PowerState::kOn);
+  enter(boot_slot(vm), sched::State::kReady);
   reschedule_slice(); // the resident vCPU just gained a competitor
 }
 
 auto start_vcpu(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) noexcept -> bool {
-  if (owner(slot) != cpu::id() || g_vcpus[slot].state != sched::State::kOff || !may_start(published_power(slot))) {
+  if (owner(slot) != cpu::id() || state_of(slot) != sched::State::kOnPending) {
     return false; // a lifecycle cancelled the reservation, or the slot is not this core's
   }
   seed(slot, entry, /*sp=*/0, context_id);
-  g_vcpus[slot].state = sched::State::kReady;
-  publish_power(slot, PowerState::kOn);
+  enter(slot, sched::State::kReady);
   reschedule_slice();
   return true;
 }
 
 void begin_off(VcpuSlot self) noexcept {
-  publish_power(self, PowerState::kOffPending); // only this core writes a running vCPU's state
+  enter(self, sched::State::kOffPending);
 }
 
 // Retire one vCPU (CPU_OFF, VM-wide stop fan-out) on its affinity core, which holds its timers.
@@ -155,16 +150,16 @@ void retire_vcpu(VcpuSlot slot) noexcept {
   if (owner(slot) != cpu::id()) {
     return;
   }
-  if (g_vcpus[slot].state == sched::State::kOff) {
+  const sched::State state = state_of(slot);
+  if (state == sched::State::kOff || state == sched::State::kOnPending) {
     cancel_start(slot); // quiesce also cancels an accepted CPU_ON not yet executed
     return;
   }
-  if (g_vcpus[slot].state == sched::State::kBlocked) {
+  if (state == sched::State::kBlocked) {
     end_wait(slot, WaitEnd::kOff);
   }
   const bool was_current = vgic::resident() == slot;
-  g_vcpus[slot].state    = sched::State::kOff;
-  publish_power(slot, PowerState::kOff);
+  enter(slot, sched::State::kOff);
   end_vcpu_life(slot);
   vgic::retire(slot);
   if (was_current) {

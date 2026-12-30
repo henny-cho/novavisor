@@ -190,14 +190,14 @@ carries how many values in its drawer moved since the previous stop — which
 is what says which drawer to open next.
 
 The topology advertises **what this run's image can answer**, and the drawers
-follow it. A full profile publishes 33 observation topics, which with the halt
+follow it. A full profile publishes 32 observation topics, which with the halt
 layer's `sysreg` make the ten below; a profile composing no SMMU resolves
 neither `smmu.stream` nor `dev.dma`, so its runs offer no **smmu** drawer at
 all and **Devices** without the DMA device.
 
 | Drawer | What it shows |
 |---|---|
-| **Scheduler** | per-pCPU resident vCPU (the vGIC's record) and how long it has been resident, FP ownership/trap; per-slot power (`Off/OnPending/On`), run state, affinity; slice length |
+| **Scheduler** | per-pCPU resident vCPU (the vGIC's record) and how long it has been resident, FP ownership/trap; per-slot state (`Off/OnPending/Ready/Running/Blocked/OffPending`), affinity; slice length |
 | **Timer** | per-CPU programmed deadline and the soft timer it fires next, named as the image names its holder (`nova::vcpu::g_slice[0]`, `nova::g_heartbeat[1]`, …); per-VM CNTVOFF |
 | **Context** | one vCPU slot at a time (picked from the run's own): the trap frame `x0–x30, sp, elr, spsr, esr, far` from the last EL2 entry, why it was taken as one line (`EC` and its name, `IL`, `ISS`, `FAR`, `ELR`), and the saved EL1 register bank |
 | **IVC** | both shared-memory rings at PA `0x6000_0000`: write/read indices and a 16-cell occupancy strip, or `링 아님` where the indices lie further apart than a ring can hold, as when the guests keep something else there |
@@ -856,7 +856,7 @@ naming what it draws and what it reads:
 {
   id: "sched",
   title: "Scheduler",
-  draws: ["sched.cpu", "sched.slots", "sched.run", "sched.affinity", "sched.slice"],
+  draws: ["sched.cpu", "sched.run", "sched.affinity", "sched.slice"],
   reads: ["vgic.resident"],        // another drawer's topic, joined in here
   render(body) { /* build DOM from at(topic) cursors */ },
 }

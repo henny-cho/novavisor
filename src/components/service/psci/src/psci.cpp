@@ -103,15 +103,17 @@ void psci_component::handle_hvc(const HvcCall& call) noexcept {
     if (!target) {
       call.ctx->x[0] = static_cast<std::uint64_t>(PSCI_INVALID_PARAMETERS);
     } else {
-      switch (vcpu::power_state(*target)) {
-      case vcpu::PowerState::kOff:
+      switch (vcpu::state_of(*target)) {
+      case sched::State::kOff:
         call.ctx->x[0] = PSCI_AFFINITY_OFF;
         break;
-      case vcpu::PowerState::kOnPending:
+      case sched::State::kOnPending:
         call.ctx->x[0] = PSCI_AFFINITY_ON_PENDING;
         break;
-      case vcpu::PowerState::kOn:
-      case vcpu::PowerState::kOffPending: // on until its retire
+      case sched::State::kReady:
+      case sched::State::kRunning:
+      case sched::State::kBlocked:
+      case sched::State::kOffPending: // on until its retire
         call.ctx->x[0] = PSCI_AFFINITY_ON;
         break;
       }

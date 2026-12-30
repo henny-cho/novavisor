@@ -33,7 +33,6 @@ class Want:
 
 OBSERVED: tuple[Want, ...] = (
     Want("sched.cpu", "nova::vcpu::g_sched"),
-    Want("sched.slots", "nova::vcpu::g_published_state"),
     Want("sched.run", "nova::vcpu::g_vcpus", ("state", "blocked_at")),
     # Each slot's core, empty for a slot its VM does not configure.
     Want("sched.affinity", "nova::vcpu::g_core"),

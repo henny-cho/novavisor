@@ -98,10 +98,9 @@ TEST(SchedModel, ShadowNotDueBeforeTheFirstTurn) {
 }
 
 TEST(SchedModel, ShadowNeverDueOffARunningGuest) {
-  // The reseed guard: every path that reseeds a slot demands kOff and
-  // leaves kReady, so a fresh bank cannot be written over by a door
-  // firing between the two — however many turns have passed.
-  for (const auto state : {kOff, kReady, kBlocked}) {
+  // The reseed guard: a slot is reseeded in kOff or kOnPending and leaves in kReady, so a door firing in
+  // between cannot write over the fresh bank, however many turns have passed.
+  for (const auto state : {kOff, State::kOnPending, kReady, kBlocked, State::kOffPending}) {
     EXPECT_FALSE(nova::sched::shadow_due(state, 1'000'000, 0));
   }
   EXPECT_TRUE(nova::sched::shadow_due(kRunning, 1'000'000, 0));
@@ -129,6 +128,20 @@ TEST(FpModel, EveryClaimNamesTheStateToSaveFirst) {
                fp.claim(kA) == std::nullopt;
       }(),
       "the FP register file has one owner, and every claim names the state that must be saved first");
+}
+
+TEST(SchedState, AReservedSiblingCarriesTheVmBeforeItTakesAnInterrupt) {
+  EXPECT_TRUE(nova::sched::carries_vm(State::kOnPending)); // the caller's CPU_OFF claims no stop
+  EXPECT_FALSE(nova::sched::started(State::kOnPending));   // its vGIC bank is reseeded before it runs
+}
+
+TEST(SchedState, OnlyAStartedVcpuTakesInterruptsAndALeavingOneCarriesNothing) {
+  for (const State state : {State::kReady, State::kRunning, State::kBlocked}) {
+    EXPECT_TRUE(nova::sched::started(state) && nova::sched::carries_vm(state));
+  }
+  for (const State state : {State::kOffPending, State::kOff}) {
+    EXPECT_FALSE(nova::sched::started(state) || nova::sched::carries_vm(state));
+  }
 }
 
 } // namespace
