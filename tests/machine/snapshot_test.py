@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 from novakit.image import abi, elfsym
-from novakit.machine import hardware, regions, snapshot
+from novakit.machine import hardware, regions, snapshot, trace
 from novakit.machine.observations import (
     OBSERVATIONS,
     PUBLISH_HZ,
@@ -595,7 +595,7 @@ class ImageViewTest(unittest.TestCase):
         self.assertEqual(restored.resolved.keys(), view.resolved.keys())
         for topic, symbol in view.resolved.items():
             self.assertEqual(restored.resolved[topic], symbol)
-        self.assertTrue(restored.symbols.has("nova::trace::g_ring"))
+        self.assertTrue(restored.symbols.has(trace.WRITER_SYMBOL))
 
     def test_a_provider_given_a_view_never_opens_the_image(self):
         """Which is what lets the parse happen somewhere else: the
@@ -607,4 +607,4 @@ class ImageViewTest(unittest.TestCase):
                 ram.truncate(_observed_top() - RAM_BASE)  # sparse
             provider = snapshot.ElfRamProvider(Path("/nonexistent.elf"), ram_path, RAM_BASE, view)
             self.addCleanup(provider.close)
-            self.assertTrue(provider.symbols.has("nova::trace::g_ring"))
+            self.assertTrue(provider.symbols.has(trace.WRITER_SYMBOL))

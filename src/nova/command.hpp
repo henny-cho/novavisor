@@ -71,8 +71,6 @@ static_assert(offsetof(Row, a_kind) == NOVA_CMD_ROW_AKIND_OFF);
 static_assert(offsetof(Row, b_kind) == NOVA_CMD_ROW_BKIND_OFF);
 static_assert(offsetof(Row, a_lo) == NOVA_CMD_ROW_A_OFF);
 static_assert(offsetof(Row, b_lo) == NOVA_CMD_ROW_B_OFF);
-static_assert(NOVA_CMD_OPS_OFF + NOVA_CMD_OPS_CAP * NOVA_CMD_OPS_ROW == NOVA_CMD_RECORDS_OFF,
-              "the rows end where the records begin");
 
 // The depth is a power-of-two mask and the deepest the page allows.
 static_assert((NOVA_CMD_SLOTS & (NOVA_CMD_SLOTS - 1)) == 0);

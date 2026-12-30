@@ -11,8 +11,7 @@
 
 namespace nova::dma_probe {
 
-void               run() noexcept;
-[[nodiscard]] auto inject_runtime_fault(VmId vm) noexcept -> bool;
+void run() noexcept;
 
 } // namespace nova::dma_probe
 

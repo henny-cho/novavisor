@@ -4,6 +4,7 @@
 // interrupt state, and multiplexes pending vIRQs onto the list registers (overflow arms the
 // underflow maintenance IRQ). core_vcpu drives residency and funnels its posts here.
 
+#include "contracts/command.hpp"
 #include "contracts/phase.hpp"
 #include "contracts/telemetry.hpp"
 #include "contracts/vm_reset.hpp"
@@ -54,16 +55,6 @@ enum class PostResult : std::uint8_t { kPosted, kTargetOff, kInvalid, kConflict 
 // the advertised SPI range.
 [[nodiscard]] auto post_spi(VmId vm, std::uint32_t vintid) noexcept -> PostResult;
 
-// The virtual INTIDs post_spi accepts, inclusive. The model advertises
-// this range in GICD_TYPER, so it is what a guest driver sizes itself
-// to and what an injector may offer.
-struct SpiBand {
-  std::uint32_t lo = 0;
-  std::uint32_t hi = 0;
-};
-
-[[nodiscard]] auto spi_band() noexcept -> SpiBand;
-
 // post_spi for a hardware-backed SPI: the guest's EOI comes back through VirtualEoiService with the physical
 // INTID behind it. While it still waits for a list register, another source's post is kConflict.
 [[nodiscard]] auto post_spi_tracked(VmId vm, std::uint32_t vintid, std::uint32_t physical_intid) noexcept -> PostResult;
@@ -108,19 +99,22 @@ struct vgic_component {
   // SPI state is VM-global, so per-vCPU cpu_reset cannot drop it: a new instance starts from boot values.
   static void on_vm_reset(VmResetCall* call) noexcept;
 
+  // The host command that injects a virtual SPI.
+  static void commands(CommandCall* call) noexcept;
+
   // What this component offers the S layer.
   static void telemetry(TelemetryCall* call) noexcept;
 
   constexpr static auto INIT    = flow::action<"vgic_init">([]() noexcept { vgic::init(); });
   constexpr static auto PER_CPU = flow::action<"vgic_per_cpu">([]() noexcept { vgic::init_cpu(); });
 
-  constexpr static auto config =
-      cib::config(cib::exports<VirtualEoiService, VirqReevaluateService>, cib::extend<cib::RuntimeInit>(*INIT),
-                  cib::extend<PerCpuInit>(*PER_CPU), cib::extend<MmioRouteService>(&vgic_component::mmio_routes),
-                  cib::extend<SysregRouteService>(&vgic_component::sysreg_routes),
-                  cib::extend<IrqRouteService>(&vgic_component::irq_routes),
-                  cib::extend<VmResetService>(&vgic_component::on_vm_reset),
-                  cib::extend<TelemetryService>(&vgic_component::telemetry));
+  constexpr static auto config = cib::config(
+      cib::exports<VirtualEoiService, VirqReevaluateService>, cib::extend<cib::RuntimeInit>(*INIT),
+      cib::extend<PerCpuInit>(*PER_CPU), cib::extend<MmioRouteService>(&vgic_component::mmio_routes),
+      cib::extend<SysregRouteService>(&vgic_component::sysreg_routes),
+      cib::extend<IrqRouteService>(&vgic_component::irq_routes),
+      cib::extend<VmResetService>(&vgic_component::on_vm_reset), cib::extend<CommandService>(&vgic_component::commands),
+      cib::extend<TelemetryService>(&vgic_component::telemetry));
 };
 
 } // namespace nova

@@ -3,51 +3,40 @@
 // Static DMA ownership shared by board policy and the SMMU component.
 
 #include "nova/abi/guest.hpp"
+#include "nova/arch/gicv3/spi.hpp"
+#include "nova/index.hpp"
 
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <span>
 
 namespace nova::dma {
 
-using DeviceId = std::uint16_t;
-
-inline constexpr DeviceId kNoDevice = std::numeric_limits<DeviceId>::max();
+// A device by its number in the board's inventory, which the image generator holds to the same bound.
+using DeviceId = Index<struct DeviceTag, 0xFFFF>;
 
 // StreamIDs the SMMU stream table covers, as 2^kStreamIdBits linear entries. The image generator refuses an
 // inventory stream outside it, so a board cannot assign one EL2 has no entry for.
 inline constexpr std::uint8_t kStreamIdBits = 5;
 
 struct Assignment {
-  DeviceId      device_id = kNoDevice;
+  DeviceId      device_id;
   std::uint32_t stream_id = 0;
   VmId          vm;
 };
 
 struct DeviceRegion {
-  DeviceId      device_id = kNoDevice;
-  std::uint64_t ipa_base  = 0;
-  std::uint64_t pa_base   = 0;
-  std::uint64_t size      = 0;
-};
-
-enum class InterruptTrigger : std::uint8_t {
-  kLevel,
-  kEdge,
-};
-
-enum class ResetCapability : std::uint8_t {
-  kNone,
-  kQuiesce,
-  kFunction,
+  DeviceId      device_id;
+  std::uint64_t ipa_base = 0;
+  std::uint64_t pa_base  = 0;
+  std::uint64_t size     = 0;
 };
 
 struct DeviceInterrupt {
-  DeviceId         device_id      = kNoDevice;
-  std::uint32_t    physical_intid = 0;
-  std::uint32_t    virtual_intid  = 0;
-  InterruptTrigger trigger        = InterruptTrigger::kLevel;
+  DeviceId                device_id;
+  std::uint32_t           physical_intid = 0;
+  std::uint32_t           virtual_intid  = 0;
+  arch::gicv3::SpiTrigger trigger        = arch::gicv3::SpiTrigger::kLevel;
 };
 
 // Defined by the active project. An empty table keeps every stream

@@ -58,7 +58,6 @@ static_assert(sizeof(Header) <= NOVA_TLM_HEADER_SIZE);
 static_assert(NOVA_TLM_HEADER_SIZE + (NOVA_TLM_MAX_SLOTS * NOVA_TLM_DESC_SIZE) <= NOVA_TLM_PAYLOAD_OFF,
               "the descriptor table overruns the payload area");
 static_assert(NOVA_TLM_PAYLOAD_OFF % NOVA_TLM_ALIGN == 0);
-static_assert(NOVA_TLM_REGION_SIZE == NOVA_TLM_PAYLOAD_OFF + NOVA_TLM_PAYLOAD_BYTES);
 
 // Copy `bytes` from `source` over `destination` and report whether any byte differed, in one pass: the
 // destination holds the previous reading. Words while both sides are aligned, then the tail in bytes.

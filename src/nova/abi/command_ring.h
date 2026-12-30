@@ -47,7 +47,8 @@
 #define NOVA_CMD_ARG_VM     1 /* an index into this machine's guest table */
 #define NOVA_CMD_ARG_MICROS 2 /* a duration */
 
-#define NOVA_CMD_RECORDS_OFF 0x2C0
+/* The records begin where the rows end. */
+#define NOVA_CMD_RECORDS_OFF (NOVA_CMD_OPS_OFF + NOVA_CMD_OPS_CAP * NOVA_CMD_OPS_ROW)
 
 /* One command: an opcode and two argument words, the pair the answering trace record carries in `b` and `c`,
  * so neither side repacks. REC_ keeps these offsets out of the NOVA_CMD_OP_* name family. */
@@ -73,13 +74,13 @@
 #define NOVA_CMD_OP_RESET 5 /* a: VM index */
 #define NOVA_CMD_OP_START 6 /* a: VM index */
 
-/* What became of a command, carried beside the opcode in the answering record. FULL is producer-side: no slot,
- * so EL2 never saw the command, but it shares the vocabulary. */
+/* What became of a command, carried beside the opcode in the answering record. FULL is host-only: no slot, so EL2
+ * never saw the command, but the numbers are one vocabulary. */
 #define NOVA_CMD_RESULT_OK      0
 #define NOVA_CMD_RESULT_UNKNOWN 1 /* an opcode this build does not implement */
 #define NOVA_CMD_RESULT_RANGE   2 /* an argument outside what EL2 accepts */
 #define NOVA_CMD_RESULT_STATE   3 /* well formed, but not something to do now */
-#define NOVA_CMD_RESULT_FULL    4 /* producer-side: no slot, never delivered */
+#define NOVA_CMD_RESULT_FULL    4 /* host-only: no slot, never delivered */
 
 // NOLINTEND(cppcoreguidelines-macro-usage, cppcoreguidelines-macro-to-enum, modernize-macro-to-enum)
 

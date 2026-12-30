@@ -78,8 +78,7 @@ GAP_CODE = events.BY_ID["trace.gap"].code
 Names = Mapping[str, Mapping[int, str]]
 UNNAMED: Names = MappingProxyType({})
 
-# The window a fill rate is measured over, from the header that declares the rate
-# a board is sized against; measured over any other span the two would not compare.
+# The window a fill rate is measured over: the host stall a board's rings are sized to survive.
 HORIZON_SECONDS = _LAYOUT["NOVA_TRACE_HORIZON_MS"] / 1000
 # How finely the window slides. Ten puts a burst's boundary within a
 # tenth of the window instead of splitting it across two of them.
@@ -132,7 +131,7 @@ def stride_for(capacity: int) -> int:
 # The image symbol that settles whether a build carries the ring writer.
 # One-sided: present means certainly yes, absent only means this reader
 # cannot tell, since an optimised image inlines every use.
-WRITER_SYMBOL = "nova::trace::g_ring"
+WRITER_SYMBOL = "nova::g_trace_rings"
 
 
 @dataclass(frozen=True)

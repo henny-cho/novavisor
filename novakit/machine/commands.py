@@ -144,8 +144,6 @@ _RECORD = abi.struct_of(
     REC_SIZE,
 )
 _INDEX = struct.Struct("<" + _WORD)
-if _OPS_OFF + OPS_CAP * OPS_ROW != _RECORDS_OFF:
-    raise ValueError("command page: the op rows do not end where the records begin")
 _WORD_MAX = (1 << (8 * struct.calcsize(_WORD))) - 1
 
 

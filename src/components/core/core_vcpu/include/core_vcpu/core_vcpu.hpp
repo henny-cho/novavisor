@@ -9,14 +9,9 @@
 #include "contracts/phase.hpp"
 #include "contracts/telemetry.hpp"
 #include "contracts/vm_liveness.hpp"
-#include "core_vcpu/fp_model.hpp"
 #include "core_vcpu/power_model.hpp"
-#include "core_vcpu/sched_model.hpp"
 #include "hal/cpu.hpp"
-#include "hal/fp.hpp"
-#include "hal/vcpu_context.hpp"
 #include "nova/abi/guest.hpp"
-#include "nova/arch/trap_context.hpp"
 #include "trap_handler/hvc.hpp"
 #include "trap_handler/sysreg.hpp"
 #include "vgic/vgic.hpp"
@@ -25,26 +20,6 @@
 #include <cstdint>
 #include <flow/flow.hpp>
 #include <optional>
-
-namespace nova {
-
-// Per-vCPU runtime state, owned by core_vcpu. `ctx` and `el1` shadow registers that live in hardware while the
-// vCPU is resident, so they are current as of `synced_at`; vgic owns the virtual interrupt state per slot.
-struct Vcpu {
-  using State = sched::State;
-
-  TrapContext ctx{}; // GP regs + SP_EL1 + ELR/SPSR_EL2
-  el1::Bank   el1{}; // EL1 sysregs + SP_EL0 + CNTV
-  fpu::Bank   fp{};  // Q0–Q31 + FPSR/FPCR — stale while owner (fp_model.hpp)
-  // Publisher turn at which `ctx` and `el1` were last synced, a lower bound on their age; zero before the first
-  // turn. The publish stamp cannot say this: it dates the copy of this struct, not the registers.
-  std::uint64_t synced_at = 0;
-  // When it last stopped to wait, on the trace ring's clock and never cleared: `state` says whether it waits now.
-  std::uint64_t blocked_at = 0;
-  State         state      = State::kOff;
-};
-
-} // namespace nova
 
 namespace nova::vcpu {
 
@@ -63,12 +38,8 @@ namespace nova::vcpu {
 // so whoever carries one across rebases it through this.
 auto cntvoff(VmId vm) noexcept -> std::uint64_t;
 
-// Switches happen only where EL2 returns to a guest; these record what the exit owes. Give the core to
-// the next kReady vCPU once (no-op when none is ready).
-void yield_current() noexcept;
-
 // WFI and PSCI CPU_SUSPEND: return at once when a vIRQ is deliverable, otherwise park `self` as kBlocked
-// (an armed CNTV is mirrored into a soft-timer wake-up) and leave the core at the exit.
+// (an armed CNTV is mirrored into a soft-timer wake-up) and leave the core where EL2 returns to a guest.
 void wait_for_interrupt(VcpuSlot self) noexcept;
 
 // A vCPU of this core runs or is ready to.
@@ -154,10 +125,7 @@ struct core_vcpu_component {
   // What this component offers the S layer.
   static void telemetry(TelemetryCall* call) noexcept;
 
-  // The host commands this component carries out: the scheduler slice,
-  // and virtual SPI injection — which is already routed here, because
-  // the VM-state gate an injection needs is this component's and the
-  // vGIC cannot ask for it without depending back on us.
+  // The host command that moves the scheduler slice.
   static void commands(CommandCall* call) noexcept;
 
   constexpr static auto config = cib::config(cib::extend<cib::RuntimeInit>(*INIT), cib::extend<PerCpuInit>(*PER_CPU),

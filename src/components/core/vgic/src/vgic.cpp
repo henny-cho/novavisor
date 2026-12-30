@@ -4,6 +4,7 @@
 #include "vgic/vgic.hpp"
 
 #include "console_mux/console_mux.hpp"
+#include "contracts/vm_liveness.hpp"
 #include "hal/console.hpp"
 #include "hal/gic.hpp"
 #include "hal/gic_virt.hpp"
@@ -376,10 +377,6 @@ auto post_private(VcpuSlot slot, std::uint32_t vintid) noexcept -> PostResult {
   return PostResult::kPosted;
 }
 
-auto spi_band() noexcept -> SpiBand {
-  return {.lo = kNumPrivate, .hi = kMaxIntid - 1};
-}
-
 auto post_spi(VmId vm, std::uint32_t vintid) noexcept -> PostResult {
   std::optional<std::uint32_t> route;
   {
@@ -420,9 +417,31 @@ auto post_spi_tracked(VmId vm, std::uint32_t vintid, std::uint32_t physical_inti
   return PostResult::kPosted;
 }
 
+namespace {
+
+// An off VM has nothing to deliver to; posting anyway leaves a pending bit for whatever boots there next.
+auto command_spi(command::Record c) noexcept -> std::uint64_t {
+  VmLivenessCall vm{.vm = argument_vm(c.a)};
+  cib::service<VmLivenessService>(&vm);
+  return vm.live && post_spi(vm.vm, static_cast<std::uint32_t>(c.b)) == PostResult::kPosted ? NOVA_CMD_RESULT_OK
+                                                                                            : NOVA_CMD_RESULT_STATE;
+}
+
+} // namespace
+
 } // namespace nova::vgic
 
 namespace nova {
+
+// The SPIs offered are the ones GICD_TYPER advertises to a guest.
+void vgic_component::commands(CommandCall* call) noexcept {
+  call->declare(
+      {.op    = NOVA_CMD_OP_SPI,
+       .words = 2,
+       .a     = vm_argument(),
+       .b = {.kind = NOVA_CMD_ARG_PLAIN, .lo = vgic::kNumPrivate, .hi = vgic::kMaxIntid - 1, .def = vgic::kNumPrivate},
+       .run = &vgic::command_spi});
+}
 
 void vgic_component::on_vm_reset(VmResetCall* call) noexcept {
   sync::Guard guard{vgic::g_vm_lock[call->vm]};

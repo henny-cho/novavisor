@@ -74,10 +74,11 @@ static_assert(offsetof(Header, freq_hz) == NOVA_TRACE_FREQ_OFF);
 static_assert(offsetof(Header, early) == NOVA_TRACE_EARLY_OFF);
 static_assert(sizeof(Header) <= NOVA_TRACE_HEADER_SIZE);
 
-// The capacity floor stays the rule it derives from; nonzero terms keep the equality from holding vacuously.
-static_assert(NOVA_TRACE_PEAK_PER_SEC > 0 && NOVA_TRACE_HORIZON_MS > 0 &&
-                  NOVA_TRACE_MIN_CAPACITY == NOVA_TRACE_PEAK_PER_SEC * NOVA_TRACE_HORIZON_MS / 1000,
-              "the minimum capacity is the declared peak over the declared horizon");
+// The least a board may reserve: one ring's peak fill over the host stall the design survives. The peak is a
+// per-second ceiling above measured boots (Linux ~42k/s/ring, mixed recovery ~35k), and each run publishes its
+// own figure through the bridge's budget.
+inline constexpr std::size_t kPeakPerSec  = 133'000;
+inline constexpr std::size_t kMinCapacity = kPeakPerSec * NOVA_TRACE_HORIZON_MS / 1000;
 
 // Bytes one ring occupies, header included.
 [[nodiscard]] constexpr auto ring_stride(std::size_t capacity) noexcept -> std::size_t {
@@ -101,11 +102,7 @@ static_assert(NOVA_TRACE_PEAK_PER_SEC > 0 && NOVA_TRACE_HORIZON_MS > 0 &&
   return std::bit_floor((per_ring - NOVA_TRACE_RECORDS_OFF) / NOVA_TRACE_REC_SIZE);
 }
 
-// Events emitted before any ring was placed: lost, but counted so early boot does not read as silent.
-// place() folds the total into the region header.
-inline std::atomic<std::uint32_t> g_early{};
-
-// One core's ring. Default-constructed it is inert: an unplaced ring counts events rather than faulting.
+// One core's ring. Default-constructed it is unplaced and takes nothing.
 class Ring {
 public:
   Ring() = default;
@@ -123,16 +120,16 @@ public:
   }
 
   // `head` is core-private, so its load is relaxed; the release store publishes the record. A reader that
-  // the writer laps mid-copy detects it by re-reading `head`.
-  void emit(std::uint64_t ts, std::uint16_t type, std::uint8_t cpu, std::uint32_t a, std::uint64_t b,
-            std::uint64_t c) noexcept {
+  // the writer laps mid-copy detects it by re-reading `head`. False when there is no ring to hold it.
+  [[nodiscard]] auto emit(std::uint64_t ts, std::uint16_t type, std::uint8_t cpu, std::uint32_t a, std::uint64_t b,
+                          std::uint64_t c) noexcept -> bool {
     if (!placed()) {
-      g_early.fetch_add(1, std::memory_order_relaxed);
-      return;
+      return false;
     }
     const std::uint64_t index = std::atomic_ref{*head_}.load(std::memory_order_relaxed);
     records_[index & mask_]   = Record{.ts = ts, .type = type, .cpu = cpu, .flags = 0, .a = a, .b = b, .c = c};
     std::atomic_ref{*head_}.store(index + 1, std::memory_order_release);
+    return true;
   }
 
 private:
@@ -140,10 +137,6 @@ private:
   Record*        records_ = nullptr;
   std::uint64_t  mask_    = 0;
 };
-
-// One ring per core, bound by place(). Inline rather than a component global so emitters need no link
-// dependency on the placer; a profile without one leaves every ring unplaced.
-inline std::array<Ring, NOVA_TRACE_MAX_RINGS> g_ring{};
 
 // Where ring `index` begins inside a region at `base`.
 [[nodiscard]] inline auto ring_at(void* base, std::size_t index, std::size_t capacity) noexcept -> void* {
@@ -176,21 +169,37 @@ inline void publish(void* base, std::uint32_t early) noexcept {
   std::atomic_ref{header->magic}.store(NOVA_TRACE_MAGIC, std::memory_order_release);
 }
 
-// Split `size` bytes into `rings` rings, bind each core's ring, then publish. Heads are zeroed before any ring
-// is bound and `early` is read after the last, so no event lands where the zeroing discards it and `early`
-// cannot grow once read. Boot context, primary core, before any secondary starts.
-inline void place(void* base, std::size_t size, std::size_t rings, std::uint32_t freq_hz) noexcept {
-  const std::size_t count    = rings < NOVA_TRACE_MAX_RINGS ? rings : NOVA_TRACE_MAX_RINGS;
-  const std::size_t capacity = records_per_ring(size, count);
-  if (capacity == 0) {
-    // No room for one record: left unpublished, so readers see no region and the rings keep counting drops.
-    return;
+// Every core's ring. An event emitted before place() is lost but counted, so early boot does not read as silent.
+class Rings {
+public:
+  // Split `size` bytes into `rings` rings, bind each core's, then publish. Heads are zeroed before any ring is
+  // bound and `early` is read after the last, so no event lands where the zeroing discards it and `early` cannot
+  // grow once read. Boot context, primary core, before any secondary starts.
+  void place(void* base, std::size_t size, std::size_t rings, std::uint32_t freq_hz) noexcept {
+    const std::size_t count    = rings < NOVA_TRACE_MAX_RINGS ? rings : NOVA_TRACE_MAX_RINGS;
+    const std::size_t capacity = records_per_ring(size, count);
+    if (capacity == 0) {
+      // No room for one record: left unpublished, so readers see no region and drops keep being counted.
+      return;
+    }
+    format(base, static_cast<std::uint32_t>(count), static_cast<std::uint32_t>(capacity), freq_hz);
+    for (std::size_t index = 0; index < count; ++index) {
+      ring_[index] = Ring{ring_at(base, index, capacity), capacity};
+    }
+    publish(base, early_.load(std::memory_order_relaxed));
   }
-  format(base, static_cast<std::uint32_t>(count), static_cast<std::uint32_t>(capacity), freq_hz);
-  for (std::size_t index = 0; index < count; ++index) {
-    g_ring[index] = Ring{ring_at(base, index, capacity), capacity};
+
+  // On core `cpu`, below NOVA_TRACE_MAX_RINGS: a core writes only its own ring.
+  void emit(std::size_t cpu, std::uint64_t ts, std::uint16_t type, std::uint32_t a, std::uint64_t b,
+            std::uint64_t c) noexcept {
+    if (!ring_[cpu].emit(ts, type, static_cast<std::uint8_t>(cpu), a, b, c)) {
+      early_.fetch_add(1, std::memory_order_relaxed);
+    }
   }
-  publish(base, g_early.load(std::memory_order_relaxed));
-}
+
+private:
+  std::array<Ring, NOVA_TRACE_MAX_RINGS> ring_{};
+  std::atomic<std::uint32_t>             early_{};
+};
 
 } // namespace nova::trace

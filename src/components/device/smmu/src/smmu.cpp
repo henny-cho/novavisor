@@ -349,13 +349,6 @@ auto poll_events() noexcept -> std::size_t {
   return batch.processed;
 }
 
-// What each device stream is allowed to do. Published rather than read
-// once with the tables it points at: a fault blocks a stream, and
-// this entry is the one that changes.
-void telemetry(TelemetryCall* call) noexcept {
-  call->declare(&g_stream_table, sizeof g_stream_table);
-}
-
 namespace {
 
 void on_event(const IrqCall& /*call*/) noexcept {
@@ -372,9 +365,20 @@ void on_global_error(const IrqCall& /*call*/) noexcept {
 
 } // namespace
 
-void irq_routes(RouteCall<IrqRoutes>* call) noexcept {
-  call->declare(hw::kEventIntid, &on_event);
-  call->declare(hw::kErrorIntid, &on_global_error);
+} // namespace nova::smmu
+
+namespace nova {
+
+// What each device stream is allowed to do. Published rather than read
+// once with the tables it points at: a fault blocks a stream, and
+// this entry is the one that changes.
+void smmu_component::telemetry(TelemetryCall* call) noexcept {
+  call->declare(&smmu::g_stream_table, sizeof smmu::g_stream_table);
 }
 
-} // namespace nova::smmu
+void smmu_component::irq_routes(RouteCall<IrqRoutes>* call) noexcept {
+  call->declare(smmu::hw::kEventIntid, &smmu::on_event);
+  call->declare(smmu::hw::kErrorIntid, &smmu::on_global_error);
+}
+
+} // namespace nova

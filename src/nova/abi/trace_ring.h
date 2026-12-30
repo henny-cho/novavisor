@@ -45,14 +45,8 @@
 #define NOVA_TRACE_C_OFF    0x18 /* u64 */
 
 /* Ring capacity is not a constant: the writer divides a board's reservation by its real ring count and
- * publishes the result. A reservation must hold one ring's peak fill over the host stall the design survives;
- * the peak is a per-second ceiling above measured boots (Linux ~42k/s/ring, mixed recovery ~35k), and each
- * run publishes its own figure through the bridge's budget. */
-#define NOVA_TRACE_PEAK_PER_SEC 133000
-#define NOVA_TRACE_HORIZON_MS   1000
-
-/* The smallest ring that rule permits, derived so reserving too little fails the build. */
-#define NOVA_TRACE_MIN_CAPACITY (NOVA_TRACE_PEAK_PER_SEC * NOVA_TRACE_HORIZON_MS / 1000)
+ * publishes the result. A reservation must hold what one ring fills over the longest host stall it survives. */
+#define NOVA_TRACE_HORIZON_MS 1000
 
 /* The ABI ceiling on the header's `rings` and the writer's inline ring storage; a reader vets `rings`
  * against it before sizing anything. */
@@ -157,8 +151,9 @@
  * a trapped register access does not. */
 #define NOVA_TRACE_EV_GUEST_FAULT 24
 
-/* Codes the host writes into the same stream, a separate family far above the firmware's. A drain knows both
- * ends of a hole, so it writes the hole as a record that sorts, decodes and lands in a lane like any other. */
+/* Host-only: codes the host writes into the same stream, far above the firmware's family, which they must not meet. A
+ * drain knows both ends of a hole, so it writes the hole as a record that sorts, decodes and lands in a lane like any
+ * other. */
 #define NOVA_TRACE_HOST_CODE_BASE 0x8000
 
 /* A stretch nothing watched: a ring lapped before a drain, or events before the region existed. `ts` closes

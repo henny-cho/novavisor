@@ -32,16 +32,6 @@ namespace nova {
 
 namespace {
 
-// Injecting an SPI needs the VM to be on, which is this component's state, so the command lands here
-// rather than in the vGIC.
-auto command_spi(command::Record c) noexcept -> std::uint64_t {
-  const VmId vm = argument_vm(c.a);
-  // An off VM has nothing to deliver to; posting anyway leaves a pending bit for whatever boots there next.
-  return vcpu::vm_on(vm) && vgic::post_spi(vm, static_cast<std::uint32_t>(c.b)) == vgic::PostResult::kPosted
-             ? NOVA_CMD_RESULT_OK
-             : NOVA_CMD_RESULT_STATE;
-}
-
 // Moves the machine-wide preemption quantum. This core restarts its slice at the new length now; a peer keeps its
 // armed slice and takes the new value at its next ready-set change.
 auto command_slice(command::Record c) noexcept -> std::uint64_t {
@@ -57,12 +47,6 @@ auto command_slice(command::Record c) noexcept -> std::uint64_t {
 } // namespace
 
 void core_vcpu_component::commands(CommandCall* call) noexcept {
-  const auto spi = vgic::spi_band();
-  call->declare({.op    = NOVA_CMD_OP_SPI,
-                 .words = 2,
-                 .a     = vm_argument(),
-                 .b     = {.kind = NOVA_CMD_ARG_PLAIN, .lo = spi.lo, .hi = spi.hi, .def = spi.lo},
-                 .run   = &command_spi});
   call->declare(
       {.op    = NOVA_CMD_OP_SLICE,
        .words = 1,

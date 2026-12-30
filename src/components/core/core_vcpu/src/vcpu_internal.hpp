@@ -3,15 +3,41 @@
 // State and declarations the core_vcpu translation units share; under src/ so peers cannot reach it.
 
 #include "core_vcpu/core_vcpu.hpp"
+#include "core_vcpu/fp_model.hpp"
+#include "core_vcpu/power_model.hpp"
+#include "core_vcpu/sched_model.hpp"
 #include "hal/cpu.hpp"
+#include "hal/fp.hpp"
 #include "hal/per_cpu.hpp"
+#include "hal/vcpu_context.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/trace_ring.h"
+#include "nova/arch/trap_context.hpp"
 #include "soft_timer/soft_timer.hpp"
 
 #include <atomic>
 #include <cstdint>
 #include <optional>
+
+namespace nova {
+
+// Per-vCPU runtime state, owned by core_vcpu. `ctx` and `el1` shadow registers that live in hardware while the
+// vCPU is resident, so they are current as of `synced_at`; vgic owns the virtual interrupt state per slot.
+struct Vcpu {
+  using State = sched::State;
+
+  TrapContext ctx{}; // GP regs + SP_EL1 + ELR/SPSR_EL2
+  el1::Bank   el1{}; // EL1 sysregs + SP_EL0 + CNTV
+  fpu::Bank   fp{};  // Q0–Q31 + FPSR/FPCR — stale while owner (fp_model.hpp)
+  // Publisher turn at which `ctx` and `el1` were last synced, a lower bound on their age; zero before the first
+  // turn. The publish stamp cannot say this: it dates the copy of this struct, not the registers.
+  std::uint64_t synced_at = 0;
+  // When it last stopped to wait, on the trace ring's clock and never cleared: `state` says whether it waits now.
+  std::uint64_t blocked_at = 0;
+  State         state      = State::kOff;
+};
+
+} // namespace nova
 
 namespace nova::vcpu {
 
@@ -55,7 +81,7 @@ extern PerCpu<CpuSched>           g_sched;
 static_assert(std::atomic<PowerState>::is_always_lock_free);
 
 // The scheduler's detailed state is owner-core only. Cross-core PSCI,
-// reset fan-out, and console liveness use this minimal published view.
+// reset fan-out, and liveness queries use this minimal published view.
 extern DomainArray<VcpuSlot, std::atomic<PowerState>> g_published_state;
 
 // Per-VM CNTVOFF (CNTVCT = CNTPCT - offset), re-based at cold start and warm reset so a VM's counter restarts
@@ -110,5 +136,8 @@ void               claim_fp(VcpuSlot self) noexcept; // lazy FP: save the previo
 // A guest fault the router could not emulate, `frame` as it trapped: VmFaultService may recover the VM, then
 // `self` retires unless that already did it.
 void handle_guest_fault(const TrapContext& frame, VcpuSlot self) noexcept;
+
+// Give the core to the next kReady vCPU once, at the exit (no-op when none is ready).
+void yield_current() noexcept;
 
 } // namespace nova::vcpu

@@ -31,22 +31,11 @@ Device         g_device;
   return g_device;
 }
 
-// dma::InterruptTrigger is the guest-shareable ABI spelling of the same
-// two GIC trigger modes as arch::gicv3::SpiTrigger; nova/abi must not
-// pull in an arch header, so bridge the two here.
-[[nodiscard]] constexpr auto to_spi_trigger(dma::InterruptTrigger trigger) noexcept -> gic::SpiTrigger {
-  return trigger == dma::InterruptTrigger::kLevel ? gic::SpiTrigger::kLevel : gic::SpiTrigger::kEdge;
-}
-
-// The device has stopped its transfer, with what it wrote visible.
+// The device has stopped its transfer, with what it wrote visible: draining is its only reset.
 [[nodiscard]] auto drained() noexcept -> bool {
   device::acquire_memory();
   return !device::dma_running();
 }
-
-// The device states how it resets. Draining is the only reset this component performs, so a board whose
-// device needs another cannot carry it.
-static_assert(device::kResetCapability == dma::ResetCapability::kQuiesce, "the board's DMA device resets by draining");
 
 // The device's interrupt as this run assigned it; null when no VM owns the device.
 [[nodiscard]] auto interrupt() noexcept -> const dma::DeviceInterrupt* {
@@ -72,8 +61,8 @@ static_assert(device::kResetCapability == dma::ResetCapability::kQuiesce, "the b
 // Cleared, masked and routed to the owner's boot core.
 [[nodiscard]] auto prepare_interrupt(VmId vm) noexcept -> bool {
   const dma::DeviceInterrupt* const irq = interrupt();
-  return irq == nullptr || (reset_interrupt() && gic::configure_spi(irq->physical_intid, vcpu::owner(boot_slot(vm)),
-                                                                    to_spi_trigger(irq->trigger)));
+  return irq == nullptr ||
+         (reset_interrupt() && gic::configure_spi(irq->physical_intid, vcpu::owner(boot_slot(vm)), irq->trigger));
 }
 
 [[nodiscard]] auto unmask_interrupt() noexcept -> bool {

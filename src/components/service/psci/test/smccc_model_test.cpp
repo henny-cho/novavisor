@@ -4,9 +4,12 @@
 #include "psci/psci_model.hpp"
 #include "psci/smccc_model.hpp"
 
+#include <cstdint>
 #include <gtest/gtest.h>
 
 namespace {
+
+constexpr std::uint32_t kSocIdFn = 0x8000'0002; // SMCCC_ARCH_SOC_ID, which EL2 does not offer
 
 using nova::arch::SpeculationState;
 
@@ -17,7 +20,7 @@ constexpr SpeculationState kSilentPe{};
 
 TEST(SmcccModel, ArchFeaturesAnswersPerFunction) {
   EXPECT_EQ(nova::smccc::dispatch(SMCCC_FN_ARCH_FEATURES, SMCCC_FN_VERSION, kSafePe), std::uint64_t{SMCCC_SUCCESS});
-  EXPECT_EQ(nova::smccc::dispatch(SMCCC_FN_ARCH_FEATURES, SMCCC_FN_ARCH_SOC_ID, kSafePe),
+  EXPECT_EQ(nova::smccc::dispatch(SMCCC_FN_ARCH_FEATURES, kSocIdFn, kSafePe),
             static_cast<std::uint64_t>(SMCCC_NOT_SUPPORTED));
 }
 
@@ -69,8 +72,7 @@ TEST(SmcccModel, UnknownArchIdAnswersNotSupported) {
 TEST(SmcccModel, PsciFeaturesReportsSmcccVersionPresent) {
   EXPECT_EQ(nova::psci::dispatch(PSCI_FN_FEATURES, SMCCC_FN_VERSION).ret, std::uint64_t{PSCI_SUCCESS});
   EXPECT_EQ(nova::psci::dispatch(PSCI_FN_FEATURES, SMCCC_FN_WORKAROUND_1).ret, std::uint64_t{PSCI_SUCCESS});
-  EXPECT_EQ(nova::psci::dispatch(PSCI_FN_FEATURES, SMCCC_FN_ARCH_SOC_ID).ret,
-            static_cast<std::uint64_t>(PSCI_NOT_SUPPORTED));
+  EXPECT_EQ(nova::psci::dispatch(PSCI_FN_FEATURES, kSocIdFn).ret, static_cast<std::uint64_t>(PSCI_NOT_SUPPORTED));
 }
 
 } // namespace

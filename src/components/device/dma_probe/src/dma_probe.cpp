@@ -5,6 +5,7 @@
 #include "hal/dma_device.hpp"
 #include "hal/panic.hpp"
 #include "hal/timer.hpp"
+#include "nova/abi/dma.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/hvc_abi.h"
 #include "nova/arch/trap_context.hpp"
@@ -144,7 +145,9 @@ void run() noexcept {
   console::line("[dma] EDU isolation probe passed\n");
 }
 
-auto inject_runtime_fault(VmId vm) noexcept -> bool {
+namespace {
+
+[[nodiscard]] auto inject_runtime_fault(VmId vm) noexcept -> bool {
   if (!device::present()) {
     return false;
   }
@@ -155,6 +158,8 @@ auto inject_runtime_fault(VmId vm) noexcept -> bool {
   console::line("[dma] runtime fault requested\n");
   return true;
 }
+
+} // namespace
 
 } // namespace nova::dma_probe
 

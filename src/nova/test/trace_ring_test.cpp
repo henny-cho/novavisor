@@ -15,6 +15,7 @@ namespace {
 using nova::trace::Header;
 using nova::trace::Record;
 using nova::trace::Ring;
+using nova::trace::Rings;
 
 // One region's worth of bytes, aligned like the real reserved page.
 //
@@ -77,36 +78,26 @@ auto drain(void* base, std::size_t index, std::uint64_t cursor, std::uint64_t ca
   return out;
 }
 
-TEST(TraceRing, AnUnplacedRingCountsRatherThanFaults) {
+TEST(TraceRing, AnUnplacedRingTakesNothing) {
   Ring ring;
   EXPECT_FALSE(ring.placed());
-  const std::uint32_t before = nova::trace::g_early.load(std::memory_order_relaxed);
-  ring.emit(1, NOVA_TRACE_EV_TRAP, 0, 2, 3, 4); // must not crash
+  EXPECT_FALSE(ring.emit(1, NOVA_TRACE_EV_TRAP, 0, 2, 3, 4)); // must not crash
   EXPECT_EQ(ring.head(), 0U);
-  // The event is gone — there is nowhere for it to go — but counted,
-  // because an uncounted loss reads as nothing having happened.
-  EXPECT_EQ(nova::trace::g_early.load(std::memory_order_relaxed), before + 1);
 }
 
 TEST(TraceRing, PlacementPublishesWhatWasLostBeforeIt) {
   Region<1> region;
-  nova::trace::g_early.store(0, std::memory_order_relaxed);
+  Rings     rings;
   // Three events with no ring to land in, then the region arrives.
   for (int i = 0; i < 3; ++i) {
-    nova::trace::g_ring[0].emit(1, NOVA_TRACE_EV_TRAP, 0, 0, 0, 0);
+    rings.emit(0, 1, NOVA_TRACE_EV_TRAP, 0, 0, 0);
   }
-  nova::trace::place(region.base(), region.size(), 1, 1'000'000);
-
+  rings.place(region.base(), region.size(), 1, 1'000'000);
   EXPECT_EQ(region.header()->early, 3U);
 
-  // And from here the same emit lands, so the counter stops moving.
-  nova::trace::g_ring[0].emit(9, NOVA_TRACE_EV_TRAP, 0, 0, 0, 0);
-  EXPECT_EQ(nova::trace::g_early.load(std::memory_order_relaxed), 3U);
+  // And from here the same emit lands.
+  rings.emit(0, 9, NOVA_TRACE_EV_TRAP, 0, 0, 0);
   EXPECT_EQ(drain(region.base(), 0, 0, region.kCapacity).records.size(), 1U);
-
-  // g_ring is inline storage shared by the whole binary: leave it inert
-  // so a later test does not write into this stack region.
-  nova::trace::g_ring[0] = Ring{};
 }
 
 TEST(TraceRing, AFormattedRegionIsNotFindableUntilPublished) {
@@ -164,9 +155,15 @@ TEST(TraceRing, ARegionTooSmallForARingIsLeftUnplacedRatherThanPublished) {
   alignas(64) std::array<unsigned char, NOVA_TRACE_HEADER_SIZE + NOVA_TRACE_RECORDS_OFF> bytes{};
   EXPECT_EQ(nova::trace::records_per_ring(bytes.size(), 1), 0U);
 
-  nova::trace::place(bytes.data(), bytes.size(), 1, 1'000'000);
+  Rings rings;
+  rings.place(bytes.data(), bytes.size(), 1, 1'000'000);
   EXPECT_NE(reinterpret_cast<const Header*>(bytes.data())->magic, NOVA_TRACE_MAGIC);
-  EXPECT_FALSE(nova::trace::g_ring[0].placed());
+
+  // Still counting: a region that does hold a ring is told of it.
+  rings.emit(0, 1, NOVA_TRACE_EV_TRAP, 0, 0, 0);
+  Region<1> region;
+  rings.place(region.base(), region.size(), 1, 1'000'000);
+  EXPECT_EQ(region.header()->early, 1U);
 }
 
 TEST(TraceRing, EmitRoundTrips) {
@@ -174,7 +171,7 @@ TEST(TraceRing, EmitRoundTrips) {
   region.format(1'000'000);
   Ring ring = region.ring(0);
 
-  ring.emit(0x1122334455667788ULL, NOVA_TRACE_EV_VGIC_BIND, 1, 37, 0x25, 2);
+  EXPECT_TRUE(ring.emit(0x1122334455667788ULL, NOVA_TRACE_EV_VGIC_BIND, 1, 37, 0x25, 2));
 
   const Drain out = drain(region.base(), 0, 0, region.kCapacity);
   ASSERT_EQ(out.records.size(), 1U);
@@ -201,8 +198,8 @@ TEST(TraceRing, APairKeepsItsHalvesApart) {
 TEST(TraceRing, RingsAreIndependent) {
   Region<2> region;
   region.format(1'000'000);
-  region.ring(0).emit(10, NOVA_TRACE_EV_TRAP, 0, 1, 0, 0);
-  region.ring(1).emit(20, NOVA_TRACE_EV_MMIO, 1, 2, 0, 0);
+  EXPECT_TRUE(region.ring(0).emit(10, NOVA_TRACE_EV_TRAP, 0, 1, 0, 0));
+  EXPECT_TRUE(region.ring(1).emit(20, NOVA_TRACE_EV_MMIO, 1, 2, 0, 0));
 
   const std::size_t capacity = region.kCapacity;
   EXPECT_EQ(drain(region.base(), 0, 0, capacity).records.size(), 1U);
@@ -220,7 +217,7 @@ TEST(TraceRing, TheWriterNeverStopsAndTheReaderIsToldWhatItMissed) {
   const std::uint64_t capacity = region.kCapacity;
   const std::uint64_t total    = capacity * 3;
   for (std::uint64_t index = 0; index < total; ++index) {
-    ring.emit(index, NOVA_TRACE_EV_TRAP, 0, static_cast<std::uint32_t>(index), 0, 0);
+    EXPECT_TRUE(ring.emit(index, NOVA_TRACE_EV_TRAP, 0, static_cast<std::uint32_t>(index), 0, 0));
   }
   EXPECT_EQ(ring.head(), total);
 
@@ -241,7 +238,7 @@ TEST(TraceRing, IncrementalDrainsLoseNothingWhenKeepingUp) {
   std::uint64_t seen   = 0;
   for (int round = 0; round < 8; ++round) {
     for (int i = 0; i < 100; ++i) {
-      ring.emit(cursor + static_cast<std::uint64_t>(i), NOVA_TRACE_EV_TRAP, 0, 0, 0, 0);
+      EXPECT_TRUE(ring.emit(cursor + static_cast<std::uint64_t>(i), NOVA_TRACE_EV_TRAP, 0, 0, 0, 0));
     }
     const Drain out = drain(region.base(), 0, cursor, region.kCapacity);
     EXPECT_EQ(out.lost, 0U);
@@ -264,8 +261,9 @@ TEST(TraceRing, ConcurrentWriterNeverYieldsATornRecord) {
   std::atomic<bool>       done{false};
   std::thread             writer([&] {
     for (std::uint64_t index = 1; index <= kEvents; ++index) {
-      ring.emit(index, NOVA_TRACE_EV_VGIC_BIND, static_cast<std::uint8_t>(index & 1),
-                            static_cast<std::uint32_t>(index & 0xFFFFFFFFU), index * 2, index * 3);
+      // A placed ring takes every event; what the reader finds is the claim here.
+      static_cast<void>(ring.emit(index, NOVA_TRACE_EV_VGIC_BIND, static_cast<std::uint8_t>(index & 1),
+                                              static_cast<std::uint32_t>(index & 0xFFFFFFFFU), index * 2, index * 3));
     }
     done.store(true, std::memory_order_release);
   });
