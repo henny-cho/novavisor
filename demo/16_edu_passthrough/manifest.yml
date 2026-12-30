@@ -10,11 +10,7 @@ forbid:
   - "unclaimed physical IRQ"
 
 guests:
-  - name: "edu_passthrough"
-    binary: "edu_passthrough.bin"
-    load_addr:   0x50000000
-    entry:       0x50000000
-    memory_size: 0x00100000
+  vm0: "edu_passthrough.bin"
 
 # The diagnostic build probes the device before the guest's instance; a product build of the same tier
 # has no probe. Either way the first instance is generation 1.

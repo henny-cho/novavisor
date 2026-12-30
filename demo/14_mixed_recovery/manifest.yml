@@ -9,19 +9,10 @@ timeout_seconds: 180
 config: "configs/mixed.yml"
 
 # External images assembled by fetch.sh from the 12/13 pipelines
-# (run `./nova demo fetch 14` once). Linux sits at the packed PA
-# slot after Zephyr's 8 MiB window.
+# (run `./nova demo fetch 14` once).
 guests:
-  - name: "zephyr"
-    binary: "zephyr.bin"
-    load_addr:   0x50000000
-    entry:       0x50000000
-    memory_size: 0x00800000
-  - name: "linux"
-    binary: "Image"
-    load_addr:   0x50800000
-    entry:       0x50000000
-    memory_size: 0x08000000
+  zephyr: "zephyr.bin"
+  linux: "Image"
 
 # The verifier focuses Linux after its first shell prompt, starts its
 # load-and-panic helper, then observes an autonomous warm reset.
@@ -37,7 +28,7 @@ steps:
     within_seconds: 30
     send: "\u0014"
   # Linux's own Stage 1 is on and the pinned kernel keeps this VA still: the walk gives the guest's IPA and
-  # Stage 2 the PA beneath (IPA + 0x800000, load_addr - NOVA_GUEST_IPA_BASE), before the load moves anything.
+  # Stage 2 the PA beneath (IPA + 0x800000, past Zephyr's window), before the load moves anything.
   - walk: "vm1.v0.el1.high"
     address: "0xffff8000807c12a4"
     equals: { output: "0x507c12a4", through: "0x50fc12a4", fault: "" }

@@ -4,20 +4,10 @@ phase: 12
 enabled: true
 timeout_seconds: 30
 
-# pong loads at slot 2 (0x50400000) — guest_table gives slots 2/3
-# core 1 affinity, so the load address alone places it on the other
-# physical core (started via ping's HVC_VM_START -> cross-call).
+# The default config runs vm2 on core 1, so pong is started across cores by ping's HVC_VM_START.
 guests:
-  - name: "ping"
-    binary: "smp_ping.bin"
-    load_addr:   0x50000000
-    entry:       0x50000000
-    memory_size: 0x00100000
-  - name: "pong"
-    binary: "smp_pong.bin"
-    load_addr:   0x50400000
-    entry:       0x50000000
-    memory_size: 0x00100000
+  vm0: "smp_ping.bin"
+  vm2: "smp_pong.bin"
 
 # Ping's shared run counter survives each reset. Pong remains live on
 # core 1 until the fourth run, then retires before ping consumes its

@@ -1,8 +1,7 @@
 #pragma once
 
-// What each guest window holds. RuntimeInit loads every window and keeps a pristine copy; between two instances
-// of a VM its window is restored from that copy in bounded steps. The IVC shared page lies outside the windows
-// and is never touched.
+// The first contents of guest memory. RuntimeInit writes every window and the IVC shared page; between two
+// instances of a VM its window is rewritten in bounded steps, while the page goes on as its guests left it.
 
 #include "guest_image/restore_model.hpp"
 #include "nova/abi/guest.hpp"
@@ -14,11 +13,11 @@
 
 namespace nova::guest_image {
 
-// Load every configured window and keep its pristine copy (boot core, once).
+// Write every configured window and the IVC shared page (boot core, once).
 void load() noexcept;
 
 // Boot vCPU's owner core, every vCPU of `vm` off and its DMA detached: go on restoring its window until
-// `deadline`, at least one block. The totals once the window is pristine; nothing while blocks remain, and the
+// `deadline`, at least one block. The totals once the window is fresh; nothing while blocks remain, and the
 // next call goes on from there.
 [[nodiscard]] auto restore_until(VmId vm, std::uint64_t deadline) noexcept -> std::optional<RestoreTotals>;
 

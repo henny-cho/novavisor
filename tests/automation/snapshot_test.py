@@ -145,7 +145,7 @@ class OwnImageTest(unittest.TestCase):
             mock.patch.object(artifacts, "build_demos", return_value=self.root),
             mock.patch.object(artifacts.cmake, "build", side_effect=lambda _spec, into: into) as build,
             mock.patch.object(artifacts, "build_qemu_cmd", side_effect=lambda elf, *_: ["qemu", str(elf)]),
-            mock.patch.object(artifacts.manifests, "payload_mode", return_value="none"),
+            mock.patch.object(artifacts, "prepare_payload_manifest", return_value=config.DEFAULT_PAYLOADS),
         ):
             scenario = artifacts.scenario_for("demo", {}, {}, into=self.own)
         self.assertEqual(build.call_args.args[1], self.own)

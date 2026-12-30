@@ -241,8 +241,7 @@ def collect_evidence(
     for dtb in sorted((preset_dir / "guest_dtb").glob("*.dtb")):
         evidence.keep(dtb)
     guest_cache = config.REPO / "external" / "cache" / "guests" / name
-    for guest in manifest.get("guests", []):
-        binary = Path(guest["binary"])
+    for binary in map(Path, manifest.get("guests", {}).values()):
         evidence.keep(config.DEMO_BUILD_DIR / name / binary.name)
         evidence.keep(guest_cache / binary.name)
         evidence.keep(guest_cache / f"{binary.stem}.elf")

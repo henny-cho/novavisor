@@ -5,11 +5,7 @@ timeout_seconds: 20
 config: "configs/dma-smp.yml"
 
 guests:
-  - name: "boot_vcpu_fault"
-    binary: "boot_vcpu_fault.bin"
-    load_addr:   0x50000000
-    entry:       0x50000000
-    memory_size: 0x00100000
+  vm0: "boot_vcpu_fault.bin"
 
 steps:
   - pattern: "fault: boot vCPU is back"

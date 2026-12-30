@@ -18,12 +18,9 @@ phase: 7                         # required, roadmap phase number
 enabled: true                    # required; CI skips a demo that says false
 timeout_seconds: 30              # required, the whole run's budget
 
-guests:                          # what to load, and where; vCPUs and UART are the config's
-  - name: "ping"
-    binary: "ping.bin"           # under build/demo/<demo>/, or external/cache/guests/<demo>/
-    load_addr: 0x50000000        # PA slot QEMU places it at
-    entry:     0x50000000        # EL1 entry PC
-    memory_size: 0x00100000      # IPA window size
+guests:                          # the binary each of the config's guests boots; the rest is the config's
+  vm0: "ping.bin"                # under build/demo/<demo>/, or external/cache/guests/<demo>/
+  vm1: "pong.bin"
 
 steps: [...]                     # what the run must show — see below
 ```
@@ -34,7 +31,6 @@ Optional keys:
 | --- | --- |
 | `config:` | the guest config YAML the hypervisor is built with (`configs/*.yml`); the run attaches the board's device for each one its `devices:` assigns. Omitted = `configs/default.yml` |
 | `preset:` | the CMake preset — which components are underneath. Omitted = the development profile. Per variant |
-| `payload_mode:` | `loader` (default) or `embedded`, where the guests travel inside the ELF |
 | `forbid:` | patterns that invalidate the run if they ever appear |
 | `expects_panic:` | this demo's subject *is* the firmware's failure report, so that one global guard stands down. Per variant |
 | `variants:` | run the demo once per entry, each a full build + QEMU + verify, sharing `guests` |
@@ -216,16 +212,15 @@ and re-arming unmasks it. Every VM gets a private `CNTVOFF`, so
 `CNTVCT` restarts near zero on every boot and reboot.
 
 **Placement.** Every guest links against the same IPA window and is
-loaded at its own PA slot (`load_addr` = `NOVA_GUEST_IPA_BASE + index *
-NOVA_GUEST_PA_STRIDE`); Stage 2 separates them. Slot index also decides
-the physical core: slots 0/1 run on core 0, slots 2/3 on core 1 — so a
-manifest puts a guest on the other core purely by `load_addr`. Guests on
+written to its own PA window; Stage 2 separates them. The config decides
+both the window and the cores: a guest's `cores`, or by default core 0
+for the first two guests and core 1 for the next two. Guests on
 one core are time-shared and preemptible; a guest waiting on another
 must poll and `hvc_yield()` or park in `wfi`.
 
 **Power.** Guests control their own through PSCI, not through a private
 hypercall: `SYSTEM_OFF` stops the VM, `SYSTEM_RESET` warm-reboots it
-from the pristine image (the IVC shared page survives; the guest window
+from its boot image (the IVC shared page survives; the guest window
 does not). `CPU_ON` brings up a sibling vCPU at the stub in
 `common/secondary.S` — pass the stack top as `context_id`; BSS is not
 re-zeroed. A vCPU identifies itself by MPIDR Aff0, programs its own
@@ -285,9 +280,8 @@ rather than an artifact of `-O2` vectorization.
    `preset`, after syncing its `config` and payload selection into the
    preset's build tree. The image is copied into the run's directory, so
    a later build does not touch what this run boots.
-3. Compose the QEMU command: that copy as `-kernel`, each guest
-   as its own `-device loader` (skipped under `payload_mode: embedded`,
-   where they travel inside the ELF), plus a `-device` for each board device the config assigns.
+3. Compose the QEMU command: that copy, which carries the guests, as
+   `-kernel`, plus a `-device` for each board device the config assigns.
 4. Attach the observation surfaces — guest RAM as a file the reader
    maps, a GDB socket — which steps that need more than the console read.
 5. Spawn QEMU, stream its output, and carry out each step within its

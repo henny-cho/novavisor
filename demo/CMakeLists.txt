@@ -70,7 +70,7 @@ add_custom_command(
 add_custom_target(demo_linker_script DEPENDS ${DEMO_LINKER_SCRIPT})
 
 # add_demo_guest(<name> [FPSIMD] <sources...>)
-#   <name> (ELF) and <name>.bin, the raw image loaded at the manifest's load_addr. Guests build GP-only unless
+#   <name> (ELF) and <name>.bin, the raw image a manifest names. Guests build GP-only unless
 #   FPSIMD is given, so a demo's FP use is deliberate rather than -O2 vectorization.
 function(add_demo_guest name)
     cmake_parse_arguments(ARG "FPSIMD" "" "" ${ARGN})
@@ -85,7 +85,7 @@ function(add_demo_guest name)
     )
     set_target_properties(${name} PROPERTIES LINK_DEPENDS ${DEMO_LINKER_SCRIPT})
     # Produce raw binary next to the ELF. The demo runner reads
-    # build/demo/<manifest-dir>/<binary> where <binary> is manifest.guests[i].binary.
+    # build/demo/<manifest-dir>/<binary> where <binary> is one its manifest's guests name.
     # Use an explicit output path — mixing a generator expression with a
     # ".bin" suffix in BYPRODUCTS trips the Ninja generator.
     set(_bin_path ${CMAKE_CURRENT_BINARY_DIR}/${name}.bin)

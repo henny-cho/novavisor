@@ -20,12 +20,6 @@
 #define NOVA_GUEST_IPA_BASE 0x50000000
 #define NOVA_GUEST_IPA_SIZE 0x00100000 /* 1 MiB */
 
-/* Guest PA windows are packed: guest i starts where guest i-1 ended,
- * rounded up to this alignment (keeps every window Block-mappable and
- * slot 0 identity with the IPA window). A demo manifest's
- * guests[].load_addr must equal the packed PA novakit.image.dtb computes. */
-#define NOVA_GUEST_PA_ALIGN 0x00200000 /* 2 MiB */
-
 /* IVC shared page: one 4 KiB page mapped RW (XN) into every VM the config places on ivc_page.
  * Its physical location is selected by the active board. */
 #define NOVA_IVC_SHM_IPA  0x60000000
@@ -48,7 +42,7 @@
 #define NOVA_EDU_BAR0_SIZE 0x00100000
 #define NOVA_EDU_SPI       37
 
-/* Each guest's DTB sits at the top of its window, copied before the pristine snapshot, with its IPA in the
+/* Each guest's DTB sits at the top of its window, with its IPA in the
  * boot vCPU's x0. The guest table and the demo linker script's __stack_top both derive from this size. */
 #define NOVA_GUEST_DTB_SIZE 0x00002000 /* 8 KiB */
 

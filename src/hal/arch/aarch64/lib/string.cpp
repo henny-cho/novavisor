@@ -28,7 +28,7 @@ auto memcpy(void* dst, const void* src, std::size_t n) noexcept -> void* {
     }
     auto blocks = n / 64U;
     if (blocks != 0 && ((reinterpret_cast<std::uintptr_t>(d) | reinterpret_cast<std::uintptr_t>(s)) & kPairMask) == 0) {
-      // Pair and unroll aligned accesses so large pristine-image restores
+      // Pair and unroll aligned accesses so large image copies
       // remain practical under TCG without touching guest SIMD state.
       asm volatile("1:\n"
                    "ldp x3, x4, [%[source], #0]\n"

@@ -5,11 +5,7 @@ enabled: true
 timeout_seconds: 10
 
 guests:
-  - name: "native_gic"
-    binary: "native_gic.bin"
-    load_addr:   0x50000000
-    entry:       0x50000000
-    memory_size: 0x00100000
+  vm0: "native_gic.bin"
 
 variants:
   - name: "default"

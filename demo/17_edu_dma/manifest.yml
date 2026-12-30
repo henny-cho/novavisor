@@ -14,11 +14,7 @@ forbid:
   - "\\[dma\\] VM 0 resumed generation 3"
 
 guests:
-  - name: "edu_dma"
-    binary: "edu_dma.bin"
-    load_addr:   0x50000000
-    entry:       0x50000000
-    memory_size: 0x00100000
+  vm0: "edu_dma.bin"
 
 steps:
   - pattern: "\\[dma\\] EDU isolation probe passed"

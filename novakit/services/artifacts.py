@@ -1,8 +1,7 @@
 """A manifest turned into the artifacts a run needs.
 
-The hypervisor ELF, the guest binaries, an optional embedded-payload
-manifest, the QEMU argv — and the scenario that ties them to what the run
-must print.
+The guest binaries, the hypervisor ELF that carries them, the QEMU argv — and
+the scenario that ties them to what the run must print.
 """
 
 from __future__ import annotations
@@ -13,7 +12,6 @@ from pathlib import Path
 
 from ..core import board, config, cpu_profiles
 from ..image import observe
-from ..image.payload import make_record
 from . import cmake, expect
 from . import manifest as manifests
 
@@ -47,12 +45,12 @@ def build_demos() -> Path:
     return demo_build
 
 
-def resolve_guest_binary(demo_name: str, demo_build: Path, spec: dict) -> Path:
+def resolve_guest_binary(demo_name: str, demo_build: Path, binary: str) -> Path:
     # Search order: custom-built demo artifacts, then external cache for
     # prebuilt/reference images (Zephyr, Linux).
     candidates = [
-        demo_build / demo_name / spec["binary"],
-        config.REPO / "external" / "cache" / "guests" / demo_name / spec["binary"],
+        demo_build / demo_name / binary,
+        config.REPO / "external" / "cache" / "guests" / demo_name / binary,
     ]
     for c in candidates:
         if c.exists():
@@ -69,55 +67,28 @@ def resolve_guest_binary(demo_name: str, demo_build: Path, spec: dict) -> Path:
     )
 
 
-def prepare_payload_manifest(
-    demo_name: str,
-    demo_build: Path,
-    manifest: dict,
-) -> Path | None:
-    if manifests.payload_mode(manifest) != "embedded":
-        return None
-
-    records = []
-    for index, guest in enumerate(manifest.get("guests", [])):
-        binary = resolve_guest_binary(demo_name, demo_build, guest)
-        records.append(make_record(
-            binary,
-            guest=index,
-            name=guest["name"],
-            load_pa=guest["load_addr"],
-            entry=guest["entry"],
-            memory_size=guest["memory_size"],
-        ))
-    if not records:
-        raise SystemExit(f"[nova demo] {demo_name}: embedded mode requires guests")
-
+def prepare_payload_manifest(demo_name: str, demo_build: Path, manifest: dict) -> Path:
+    """The manifest's guests, each binary where this build has it."""
     path = config.BUILD_ROOT / "payload-manifests" / f"{demo_name}.yml"
-    write_payload_manifest(path, records)
+    write_payload_manifest(path, {
+        vm: resolve_guest_binary(demo_name, demo_build, binary) for vm, binary in manifest.get("guests", {}).items()
+    })
     return path
 
 
-def write_payload_manifest(path: Path, records: list[dict]) -> None:
+def write_payload_manifest(path: Path, binaries: dict[str, Path]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    content = f"{json.dumps({'payloads': records}, indent=2)}\n"
+    payloads = {vm: str(binary.resolve()) for vm, binary in binaries.items()}
+    content = f"{json.dumps({'payloads': payloads}, indent=2)}\n"
     if not path.exists() or path.read_text() != content:
         path.write_text(content)
 
 
 def build_qemu_cmd(
     elf: Path,
-    demo_name: str,
-    demo_build: Path,
-    manifest: dict,
     guest_config: Path,
 ) -> list[str]:
-    cmd = board.command(kernel=elf, cpu_model=runtime_cpu(elf), guest_config=guest_config)
-    if manifests.payload_mode(manifest) == "embedded":
-        # The payloads travel inside the ELF; QEMU loads nothing extra.
-        return cmd
-    for guest in manifest.get("guests", []):
-        binary = resolve_guest_binary(demo_name, demo_build, guest)
-        cmd += ["-device", f"loader,file={binary},addr={guest['load_addr']:#x},force-raw=on"]
-    return cmd
+    return board.command(kernel=elf, cpu_model=runtime_cpu(elf), guest_config=guest_config)
 
 
 def runtime_cpu(elf: Path) -> str:
@@ -155,7 +126,7 @@ def scenario_for(
     return expect.Scenario(
         label=name if "name" not in variant else f"{name}[{variant['name']}]",
         phase=demo_manifest.get("phase"),
-        command=tuple(build_qemu_cmd(elf, name, demo_build, demo_manifest, spec.config_path)),
+        command=tuple(build_qemu_cmd(elf, spec.config_path)),
         timeout_seconds=int(demo_manifest.get("timeout_seconds", 30)),
         steps=steps,
         forbidden_patterns=forbidden,

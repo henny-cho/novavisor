@@ -5,16 +5,8 @@ timeout_seconds: 20
 config: "configs/restart.yml"
 
 guests:
-  - name: "manager"
-    binary: "restart_manager.bin"
-    load_addr:   0x50000000
-    entry:       0x50000000
-    memory_size: 0x00100000
-  - name: "worker"
-    binary: "restart_worker.bin"
-    load_addr:   0x50200000
-    entry:       0x50000000
-    memory_size: 0x00100000
+  manager: "restart_manager.bin"
+  worker: "restart_worker.bin"
 
 steps:
   - pattern: "W: life 1"

@@ -1,20 +1,12 @@
 name: "07_lifecycle"
-description: "PSCI SYSTEM_RESET self-reboot + watchdog recovery of a hung guest, both via warm reset from the pristine image."
+description: "PSCI SYSTEM_RESET self-reboot + watchdog recovery of a hung guest, both via warm reset from the boot image."
 phase: 11
 enabled: true
 timeout_seconds: 30
 
 guests:
-  - name: "reset"
-    binary: "reset.bin"
-    load_addr:   0x50000000
-    entry:       0x50000000
-    memory_size: 0x00100000
-  - name: "hang"
-    binary: "hang.bin"
-    load_addr:   0x50200000
-    entry:       0x50000000
-    memory_size: 0x00100000
+  vm0: "reset.bin"
+  vm1: "hang.bin"
 
 # Order is deterministic: A's in-place reset keeps it resident, so A exits before B's first slice; the watchdog
 # fires >= 700 ms after B boots, and B's second run follows its reset causally.

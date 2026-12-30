@@ -18,7 +18,7 @@ static inline void psci_system_off(void) {
   smccc_park();
 }
 
-// Warm-reboot the calling VM from its pristine image. Does not return
+// Warm-reboot the calling VM from its boot image. Does not return
 // to the call site — execution resumes at the guest entry point.
 static inline void psci_system_reset(void) {
   (void)smccc_call(PSCI_FN_SYSTEM_RESET, 0, 0, 0);

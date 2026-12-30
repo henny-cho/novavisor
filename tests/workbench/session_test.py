@@ -733,30 +733,25 @@ class InitialTopologyTest(unittest.TestCase):
 class RunGuestsTest(unittest.TestCase):
     """The manifest names the guests; the configuration the image is built from places them."""
 
-    CONFIGURED = [
-        {"load_pa": 0x1000, "entry": 0x9000, "memory_size": 0x100, "vcpus": 2, "uart": "none"},
-        {"load_pa": 0x2000, "entry": 0x9000, "memory_size": 0x200, "vcpus": 1, "uart": "vuart"},
-    ]
-
     def test_a_guest_takes_its_slot_and_its_shape_from_the_configuration(self):
-        (guest,) = run_guests([{"name": "pong", "load_addr": 0x2000}], self.CONFIGURED)
-        self.assertEqual(guest, {"slot": 1, "name": "pong", "vcpus": 1, "pa": 0x2000, "ipa": 0x9000,
+        configured = [
+            {"name": "vm0", "load_pa": 0x1000, "memory_size": 0x100, "vcpus": 2, "uart": "none"},
+            {"name": "vm1", "load_pa": 0x2000, "memory_size": 0x200, "vcpus": 1, "uart": "vuart"},
+        ]
+        (guest,) = run_guests({"vm1": "pong.bin"}, configured)
+        self.assertEqual(guest, {"slot": 1, "name": "pong", "vcpus": 1, "pa": 0x2000, "ipa": 0x5000_0000,
                                  "size": 0x200, "uart": "vuart"})
 
-    def test_a_guest_named_after_its_slot_has_no_name_beside_it(self):
-        named = [{"name": "vm1", "load_addr": 0x2000}, {"name": "vm1", "load_addr": 0x1000}]
-        self.assertEqual([guest["name"] for guest in run_guests(named, self.CONFIGURED)], ["", "vm1"])
+    def test_a_guest_the_configuration_names_goes_by_that_name(self):
+        configured = [{"name": "linux", "load_pa": 0x1000, "memory_size": 0x100, "vcpus": 1, "uart": "vuart"}]
+        self.assertEqual(run_guests({"linux": "Image"}, configured)[0]["name"], "linux")
 
-    def test_a_guest_loaded_where_the_image_places_none_is_refused(self):
-        with self.assertRaisesRegex(SystemExit, "vm0"):
-            run_guests([{"name": "vm0", "load_addr": 0x3000}], self.CONFIGURED)
-
-    def test_every_shipped_variant_loads_its_guests_where_its_image_places_them(self):
+    def test_every_shipped_variant_configures_the_guests_it_loads(self):
         for name, demo in manifest.iter_demos():
             for variant in manifest.manifest_variants(demo):
                 with self.subTest(demo=name, variant=variant.get("name")):
                     configured = board.configured_guests(manifest.variant_config(variant))
-                    run_guests(demo.get("guests", []), configured)
+                    self.assertLessEqual(demo["guests"].keys(), {guest["name"] for guest in configured})
 
 
 class PollLoopTest(Draining):

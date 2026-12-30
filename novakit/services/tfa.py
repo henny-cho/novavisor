@@ -14,7 +14,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..core import board, config, proc
-from ..image.payload import make_record
 from . import artifacts, cmake, expect, manifest, report, verify
 
 REPOSITORY = "https://github.com/ARM-software/arm-trusted-firmware.git"
@@ -33,19 +32,16 @@ SMOKE_CONFIG = config.REPO / "configs" / "platform-smoke.yml"
 @dataclass(frozen=True)
 class Profile:
     preset: str
-    load_pa: int
     manifest_name: str
 
 
 PROFILES = {
     "n1sdp": Profile(
         "aarch64-n1sdp-release",
-        0x80000000,
         "n1sdp-payloads.yml",
     ),
     "qemu-tfa": Profile(
         "aarch64-qemu-tfa-release",
-        0x50000000,
         "qemu-tfa-payloads.yml",
     ),
 }
@@ -150,16 +146,10 @@ def build_profile(name: str) -> Path:
     """Link the BL33 payload a profile boots, and return its flat binary."""
     profile = PROFILES[name]
     artifacts.build_demos()
-    record = make_record(
-        config.DEMO_BUILD_DIR / SMOKE_DEMO / "hello.bin",
-        guest=0,
-        name="platform-smoke",
-        load_pa=profile.load_pa,
-        entry=0x50000000,
-        memory_size=0x00100000,
-    )
     payload_manifest = config.BUILD_ROOT / profile.manifest_name
-    artifacts.write_payload_manifest(payload_manifest, [record])
+    artifacts.write_payload_manifest(
+        payload_manifest, {"platform-smoke": config.DEMO_BUILD_DIR / SMOKE_DEMO / "hello.bin"}
+    )
     elf = cmake.build(cmake.BuildSpec.of(
         preset=profile.preset,
         config_path=SMOKE_CONFIG,

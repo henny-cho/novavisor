@@ -8,14 +8,10 @@ timeout_seconds: 40
 # image serves both — vCPU 1 enters at the CPU_ON entry point, not
 # _start, so BSS and the boot path stay untouched.
 guests:
-  - name: "guest_smp"
-    binary: "guest_smp.bin"
-    load_addr:   0x50000000
-    entry:       0x50000000
-    memory_size: 0x00100000
+  vm0: "guest_smp.bin"
 
 # Order is deterministic: secondaries come online in RuntimeStart, before any guest output, and the boot vCPU
-# waits on READY before the round trips. A second "vcpu1 online" follows only the quiesce ACK and pristine
+# waits on READY before the round trips. A second "vcpu1 online" follows only the quiesce ACK and window
 # restore; the rounds line follows AFFINITY_INFO's OFF, and the sibling takes the VM over, hangs and is reset.
 
 # The two compositions this demo must hold on: the full profile, and

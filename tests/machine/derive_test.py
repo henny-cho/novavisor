@@ -298,12 +298,12 @@ class GuestTableTest(unittest.TestCase):
     def test_where_a_guest_is_placed_reads_in_hex(self):
         entry = {
             "vmid": 2, "ipa_base": 0x5000_0000, "load_pa": 0x5080_0000, "ipa_size": 0x800_0000, "vcpus": 1,
-            "cpu": [1, 0], "uart": "Vuart", "auto_start": True, "entry_pc": 0x5000_0000,
+            "cpu": [1, 0], "uart": "Vuart", "auto_start": True, "payload_size": 0x1000,
         }
         (guest,) = derive.guest_table([entry], None)
         self.assertEqual((guest["ipa"], guest["pa"], guest["size"]), ("0x50000000", "0x50800000", "0x8000000"))
         self.assertEqual((guest["vm"], guest["vmid"], guest["cpu"]), (0, 2, [1, 0]))
-        self.assertNotIn("entry_pc", guest)  # only what places a guest
+        self.assertNotIn("payload_size", guest)  # only what places a guest
 
 
 class SmmuStreamTest(unittest.TestCase):

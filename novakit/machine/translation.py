@@ -16,14 +16,13 @@ from ..image import abi
 
 _VMSA = config.REPO / "src" / "nova" / "arch" / "vmsa"
 STAGE2_DESCRIPTOR = _VMSA / "stage2_descriptor.hpp"
-STAGE2_BUILDER = _VMSA / "stage2_builder.hpp"
 STAGE1_TABLES = _VMSA / "stage1_tables.hpp"
 STE_MODEL = config.REPO / "src" / "nova" / "arch" / "smmuv3" / "ste.hpp"
 
 # The granule seeds the readers that spell kPageShift/kPageSize.
 _GRANULE = abi.read_constexprs(abi.GRANULE, abi.read_defines(abi.GRANULE_H, ["NOVA_PAGE_SHIFT"]))
 _S2 = abi.read_constexprs(STAGE2_DESCRIPTOR, _GRANULE)
-_S2.update(abi.read_constexprs(STAGE2_BUILDER, _GRANULE | _S2))
+_S2.update(abi.read_constexprs(abi.STAGE2_BUILDER, _GRANULE | _S2))
 _S1 = abi.read_constexprs(STAGE1_TABLES, _GRANULE)
 # Which table set a device stream walks. Its geometry fields come from
 # the Stage 2 definition, so that dictionary seeds the read.

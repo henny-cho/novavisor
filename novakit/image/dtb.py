@@ -39,6 +39,8 @@ MIB = 0x10_0000
 # Each guest's cores when its config names none: VMs 0/1 on core 0 and 2/3 on core 1, with VM 0's second vCPU
 # across, so the boot guest can run SMP.
 DEFAULT_CORES = ((0, 1), (0, 0), (1, 0), (1, 1))
+# One Stage 2 Block, so a window maps with block descriptors.
+WINDOW_ALIGN = abi.read_constexprs(abi.STAGE2_BUILDER, wanted={"k2MiB"})["k2MiB"]
 # The stream-table width is the runtime's: an inventory this accepts must be one EL2 can hold.
 STREAM_ID_BITS = abi.read_constexprs(abi.DMA, wanted={"kStreamIdBits"})["kStreamIdBits"]
 # How many slots and functions a requester ID's fields hold, from the header EL2 builds the same IDs from.
@@ -55,7 +57,7 @@ _PCI_FIELDS = {
 def read_layout(path: Path, board_layout: Path) -> dict[str, int | str]:
     try:
         values = abi.read_defines(path, [
-            "NOVA_GUEST_IPA_BASE", "NOVA_GUEST_IPA_SIZE", "NOVA_GUEST_PA_ALIGN",
+            "NOVA_GUEST_IPA_BASE", "NOVA_GUEST_IPA_SIZE",
             "NOVA_IVC_SHM_IPA", "NOVA_IVC_SHM_SIZE", "NOVA_GUEST_DTB_SIZE",
             "NOVA_VUART_IPA_BASE", "NOVA_VUART_IPA_SIZE", "NOVA_VUART_SPI",
             "NOVA_GICD_IPA_BASE", "NOVA_GICR_IPA_BASE",
@@ -68,7 +70,6 @@ def read_layout(path: Path, board_layout: Path) -> dict[str, int | str]:
             "NOVA_BOARD_IVC_SHM_PA",
             "NOVA_BOARD_TRACE_PA",
             "NOVA_BOARD_TRACE_SIZE",
-            "NOVA_BOARD_PRISTINE_PA", "NOVA_BOARD_PRISTINE_SIZE",
             "NOVA_BOARD_UART0_BASE", "NOVA_BOARD_UART0_INTID",
             "NOVA_BOARD_GICD_BASE", "NOVA_BOARD_GICR_BASE",
             "NOVA_BOARD_SMMU_BASE", "NOVA_BOARD_SMMU_SIZE",
@@ -434,14 +435,13 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
     if not isinstance(guests, list) or not 1 <= len(guests) <= abi.MAX_GUESTS:
         sys.exit(f"nova dtb: {path}: 'guests' must list 1..{abi.MAX_GUESTS} entries")
 
-    # Guest windows pack upward with Block-aligned starts and their pristine copies end to end, each inside its
-    # board region; overlaps fall to the range check.
-    align = layout["NOVA_GUEST_PA_ALIGN"]
+    # Guest windows pack upward inside the board's region; overlaps fall to the range check.
     load_pa = layout["NOVA_BOARD_GUEST_PA_BASE"]
-    pristine_base = pristine_pa = layout["NOVA_BOARD_PRISTINE_PA"]
     parsed = []
     for i, g in enumerate(guests):
         name = g.get("name", f"vm{i}")
+        if name in {guest["name"] for guest in parsed}:
+            sys.exit(f"nova dtb: {path}: two guests are named {name}")
         size = int(g.get("memory_size", layout["NOVA_GUEST_IPA_SIZE"]))
         vcpus = abi.validate_guest(f"nova dtb: {name}", g)
         uart = g.get("uart", "none")
@@ -465,17 +465,11 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
         if load_pa + size > window_end:
             sys.exit(f"nova dtb: {name}: window {load_pa:#x}+{size:#x} exceeds "
                      f"the guest PA region ending at {window_end:#x}")
-        pristine_end = pristine_base + layout["NOVA_BOARD_PRISTINE_SIZE"]
-        if pristine_pa + size > pristine_end:
-            sys.exit(f"nova dtb: {name}: pristine copy {pristine_pa:#x}+{size:#x} exceeds "
-                     f"the pristine region ending at {pristine_end:#x}")
         parsed.append({"name": name, "memory_size": size, "vcpus": vcpus,
                        "uart": uart, "bootargs": bootargs, "cores": cores,
-                       "autostart": autostart, "load_pa": load_pa, "pristine_pa": pristine_pa,
-                       "entry": layout["NOVA_GUEST_IPA_BASE"], "devices": [],
+                       "autostart": autostart, "load_pa": load_pa, "devices": [],
                        "manages": manages, "ivc_peers": ivc_peers})
-        load_pa = (load_pa + size + align - 1) & ~(align - 1)
-        pristine_pa += size
+        load_pa = (load_pa + size + WINDOW_ALIGN - 1) & ~(WINDOW_ALIGN - 1)
 
     # One page for every guest on it; a doorbell is the narrower grant, mutual, between two guests on the page.
     ivc_page = _vm_set(str(path), "ivc_page", doc.get("ivc_page"), len(guests))
@@ -496,7 +490,6 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
         # Reserved, not merely unused: the overlap check below is what
         # keeps a future guest window or a resized IVC page off it.
         ("trace", layout["NOVA_BOARD_TRACE_PA"], layout["NOVA_BOARD_TRACE_SIZE"]),
-        ("pristine", pristine_base, pristine_pa - pristine_base),
     ]
     ram_base = layout["NOVA_BOARD_PHYS_RAM_BASE"]
     ram_end = ram_base + layout["NOVA_BOARD_PHYS_RAM_SIZE"]
@@ -561,67 +554,30 @@ def load_config(path: Path, layout: dict[str, int], inventory: dict) -> tuple[li
 
 
 def load_payloads(path: Path, guests: list[dict], layout: dict[str, int]) -> list[dict | None]:
+    """The binary each guest boots, by guest table index; `path` names them by the configuration's guest names."""
     doc = _yaml(path)
-    records = doc.get("payloads") if isinstance(doc, dict) else None
-    if not isinstance(records, list):
-        config_error(path, "'payloads' must be a list")
-    if not records:
-        return [None] * len(guests)
-    if len(records) > len(guests):
-        config_error(path, "payload count exceeds the guest table")
+    binaries = doc.get("payloads") if isinstance(doc, dict) else None
+    if not isinstance(binaries, dict):
+        config_error(path, "'payloads' must map guest names to binaries")
+    if unknown := binaries.keys() - {guest["name"] for guest in guests}:
+        config_error(path, f"payloads name no configured guest: {', '.join(sorted(unknown))}")
 
-    parsed: list[dict | None] = [None] * len(guests)
-    for record_index, record in enumerate(records):
-        if not isinstance(record, dict):
-            config_error(path, f"payloads[{record_index}] must be a mapping")
-        guest_index = integer(
-            record.get("guest"), path, f"payloads[{record_index}].guest"
-        )
-        if not 0 <= guest_index < len(guests):
-            config_error(path, f"payloads[{record_index}].guest is outside the guest table")
-        if parsed[guest_index] is not None:
-            config_error(path, f"duplicate payload for guest {guest_index}")
-        guest = guests[guest_index]
-
-        binary_value = record.get("binary")
-        if not isinstance(binary_value, str) or not binary_value or '"' in binary_value or "\n" in binary_value:
-            config_error(path, f"payloads[{record_index}].binary must be an assembly-safe path")
-        binary = Path(binary_value)
-        if not binary.is_absolute() or not binary.is_file():
-            config_error(path, f"payloads[{record_index}].binary must be an existing absolute file")
+    parsed: list[dict | None] = []
+    for guest in guests:
+        if guest["name"] not in binaries:
+            parsed.append(None)
+            continue
+        value = binaries[guest["name"]]
+        if not isinstance(value, str) or '"' in value or "\n" in value or not Path(value).is_absolute():
+            config_error(path, f"payloads.{guest['name']} must be an absolute, assembly-safe path")
+        binary = Path(value)
+        if not binary.is_file():
+            config_error(path, f"payloads.{guest['name']} is not a file: {binary}")
         inputs.record(binary)
         data = binary.read_bytes()
-        if not data:
-            config_error(path, f"payloads[{record_index}].binary must not be empty")
-
-        expected_sha256 = record.get("sha256")
-        actual_sha256 = hashlib.sha256(data).hexdigest()
-        if not isinstance(expected_sha256, str) or expected_sha256 != actual_sha256:
-            config_error(path, f"payloads[{record_index}].sha256 does not match the binary")
-
-        load_pa = integer(
-            record.get("load_pa"), path, f"payloads[{record_index}].load_pa"
-        )
-        entry = integer(record.get("entry"), path, f"payloads[{record_index}].entry")
-        memory_size = integer(
-            record.get("memory_size"), path, f"payloads[{record_index}].memory_size"
-        )
-        if load_pa != guest["load_pa"] or memory_size != guest["memory_size"]:
-            config_error(path, f"payloads[{record_index}] placement does not match guest config")
-        ipa_base = layout["NOVA_GUEST_IPA_BASE"]
-        if not ipa_base <= entry < ipa_base + memory_size:
-            config_error(path, f"payloads[{record_index}].entry lies outside guest memory")
-        usable_size = memory_size - layout["NOVA_GUEST_DTB_SIZE"]
-        if len(data) > usable_size:
-            config_error(path, f"payloads[{record_index}].binary overlaps the guest DTB reservation")
-
-        parsed[guest_index] = {
-            "binary": binary.resolve(),
-            "size": len(data),
-            "entry": entry,
-            "checksum": zlib.crc32(data) & 0xFFFFFFFF,
-            "sha256": actual_sha256,
-        }
+        if not 0 < len(data) <= guest["memory_size"] - layout["NOVA_GUEST_DTB_SIZE"]:
+            config_error(path, f"payloads.{guest['name']} is empty or overlaps the guest DTB reservation")
+        parsed.append({"binary": binary.resolve(), "size": len(data), "checksum": zlib.crc32(data) & 0xFFFFFFFF})
     return parsed
 
 
@@ -667,8 +623,6 @@ def _guest(index: int, guest: dict, blob: bytes, payload: dict | None, layout: d
         "ipa_base": f"0x{layout['NOVA_GUEST_IPA_BASE']:X}ULL",
         "ipa_size": f"0x{guest['memory_size']:X}ULL",
         "load_pa": f"0x{guest['load_pa']:X}ULL",
-        "pristine_pa": f"0x{guest['pristine_pa']:X}ULL",
-        "entry_pc": f"0x{payload['entry'] if payload else guest['entry']:X}ULL",
         "vmid": index + 1,
         "vcpus": guest["vcpus"],
         "cpu": "{" + ", ".join(map(str, guest["cores"])) + "}",
@@ -795,7 +749,7 @@ def main() -> int:
             sys.exit(f"nova dtb: {guest['name']}: dtc rejected the blob:\n{r.stderr}")
     for payload in payloads:
         if payload is not None:
-            digest.update(payload["sha256"].encode())
+            digest.update(payload["binary"].read_bytes())
     (args.outdir / "guest_dtbs.S").write_text(
         emit_asm(args.outdir.resolve(), payloads, digest.hexdigest()))
     (args.outdir / "guest_tables.hpp").write_text(

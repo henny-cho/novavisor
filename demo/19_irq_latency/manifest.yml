@@ -11,11 +11,7 @@ timeout_seconds: 35
 # measurement lane runs, and it is not in the demo suite.
 
 guests:
-  - name: "irq_latency"
-    binary: "irq_latency.bin"
-    load_addr:   0x50000000
-    entry:       0x50000000
-    memory_size: 0x00100000
+  vm0: "irq_latency.bin"
 
 steps:
   - pattern: "irq_latency: 100000"

@@ -16,10 +16,8 @@
 #define NOVA_BOARD_GUEST_PA_SIZE 0x10000000 /* windows end at the IVC page */
 #define NOVA_BOARD_IVC_SHM_PA    0x60000000
 /* Trace rings, EL2-mapped only: 2^18 records per core. */
-#define NOVA_BOARD_TRACE_PA      0x60001000
-#define NOVA_BOARD_TRACE_SIZE    0x01010000 /* 16 MiB + 64 KiB */
-#define NOVA_BOARD_PRISTINE_PA   0x61100000
-#define NOVA_BOARD_PRISTINE_SIZE 0x0EF00000 /* up to the end of physical RAM */
+#define NOVA_BOARD_TRACE_PA   0x60001000
+#define NOVA_BOARD_TRACE_SIZE 0x01010000 /* 16 MiB + 64 KiB */
 
 // NOLINTEND(cppcoreguidelines-macro-usage, cppcoreguidelines-macro-to-enum, modernize-macro-to-enum)
 

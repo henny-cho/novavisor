@@ -1,5 +1,4 @@
 import contextlib
-import hashlib
 import importlib.util
 import io
 import json
@@ -13,7 +12,7 @@ from unittest import mock
 
 from novakit.core import board, config
 from novakit.image import abi, elfsym, observe
-from novakit.machine import events
+from novakit.machine import events, hardware
 from novakit.services import (
     artifacts,
     demo,
@@ -167,7 +166,7 @@ class DemoRunnerVerificationTest(ScenarioHarness):
 
     def test_the_run_attaches_what_its_config_assigns_where_the_header_puts_it(self):
         command = artifacts.build_qemu_cmd(
-            Path("/tmp/novavisor.elf"), "15_dma_isolation", Path("/tmp/demo"), {"guests": []}, config.REPO / "configs" / "dma.yml"
+            Path("/tmp/novavisor.elf"), config.REPO / "configs" / "dma.yml"
         )
         machine = abi.read_defines(
             config.BOARD_DIR / "qemu_virt" / "machine.h", ["NOVA_BOARD_EDU_SLOT", "NOVA_BOARD_EDU_FUNCTION"]
@@ -182,9 +181,7 @@ class DemoRunnerVerificationTest(ScenarioHarness):
         )
 
     def test_a_config_without_devices_attaches_none(self):
-        command = artifacts.build_qemu_cmd(
-            Path("/tmp/novavisor.elf"), "demo", Path("/tmp/demo"), {"guests": []}, config.DEFAULT_CONFIG
-        )
+        command = artifacts.build_qemu_cmd(Path("/tmp/novavisor.elf"), config.DEFAULT_CONFIG)
 
         self.assertFalse(any(argument.startswith("edu,") for argument in command))
 
@@ -192,57 +189,16 @@ class DemoRunnerVerificationTest(ScenarioHarness):
         with mock.patch.dict(board._QEMU_MODELS, clear=True), self.assertRaises(SystemExit):  # noqa: SLF001
             board.devices(config.REPO / "configs" / "dma.yml")
 
-    def test_embedded_qemu_command_omits_external_loader(self):
-        command = artifacts.build_qemu_cmd(
-            Path("/tmp/novavisor.elf"),
-            "embedded",
-            Path("/tmp/demo"),
-            {
-                "payload_mode": "embedded",
-                "guests": [{
-                    "name": "guest",
-                    "binary": "guest.bin",
-                    "load_addr": 0x50000000,
-                    "entry": 0x50000000,
-                    "memory_size": 0x100000,
-                }],
-            },
-            config.DEFAULT_CONFIG,
-        )
-
-        self.assertFalse(any("loader,file=" in argument for argument in command))
-
-    def test_embedded_payload_manifest_pins_binary_digest_and_placement(self):
+    def test_a_payload_manifest_says_where_this_build_has_each_guests_binary(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            binary = root / "guest.bin"
+            (root / "demo").mkdir()
+            binary = root / "demo" / "guest.bin"
             binary.write_bytes(b"guest image")
-            manifest = {
-                "payload_mode": "embedded",
-                "guests": [{
-                    "name": "guest",
-                    "binary": "guest.bin",
-                    "load_addr": 0x50000000,
-                    "entry": 0x50000000,
-                    "memory_size": 0x100000,
-                }],
-            }
-            with (
-                mock.patch.object(config, "BUILD_ROOT", root / "build"),
-                mock.patch.object(
-                    artifacts, "resolve_guest_binary", return_value=binary
-                ),
-            ):
-                path = artifacts.prepare_payload_manifest(
-                    "embedded", root, manifest
-                )
+            with mock.patch.object(config, "BUILD_ROOT", root / "build"):
+                path = artifacts.prepare_payload_manifest("demo", root, {"guests": {"vm1": "guest.bin"}})
 
-            payload = json.loads(path.read_text())["payloads"][0]
-            self.assertEqual(payload["binary"], str(binary))
-            self.assertEqual(payload["load_pa"], 0x50000000)
-            self.assertEqual(
-                payload["sha256"], hashlib.sha256(b"guest image").hexdigest()
-            )
+            self.assertEqual(json.loads(path.read_text()), {"payloads": {"vm1": str(binary.resolve())}})
 
     def test_scenario_deadline_bounds_each_pattern_wait(self):
         clock = FakeClock()
@@ -849,7 +805,7 @@ class RunSurfacesTest(unittest.TestCase):
     SCENARIO = expect.Scenario(
         label="console",
         phase=0,
-        command=("qemu", "-machine", "virt", "-m", "1"),
+        command=("qemu", "-machine", "virt", "-m", "1024"),
         timeout_seconds=10,
         steps=({"pattern": "ready"},),
     )
@@ -861,8 +817,11 @@ class RunSurfacesTest(unittest.TestCase):
         def remember(scenario, **kwargs):
             seen.update(command=" ".join(scenario.command), handlers=kwargs["handlers"])
             if opened is not None:
-                seen["left"] = opened.shm_path.exists()
-                opened.shm_path.touch()
+                platform = hardware.platform()
+                with open(opened.shm_path, "rb") as ram:
+                    seen["ram"] = ram.read(16), ram.seek(0, os.SEEK_END)
+                    ram.seek(platform["NOVA_BOARD_IVC_SHM_PA"] - platform["NOVA_BOARD_PHYS_RAM_BASE"])
+                    seen["page"] = ram.read(abi.PAGE_SIZE + 1)
             raise RuntimeError("stop here: the launch is what this test wants")
 
         with mock.patch.object(spawn, "observe", side_effect=remember), self.assertRaises(RuntimeError):
@@ -871,16 +830,17 @@ class RunSurfacesTest(unittest.TestCase):
 
     def test_a_console_scenarios_machine_can_be_read_too(self):
         opened = surfaces.Surfaces(Path(self.enterContext(tempfile.TemporaryDirectory())))
-        opened.shm_path.touch()  # an earlier attempt's
+        opened.shm_path.write_bytes(b"an earlier attempt's")
         seen = self.launched(opened)
         self.assertIn("memory-backend=wbram", seen["command"])
         self.assertIn(str(opened.shm_path), seen["command"])
         self.assertEqual(sorted(seen["handlers"]), ["command", "event", "observe", "walk"])
-        self.assertFalse(seen["left"], "no machine starts beside another's memory")
+        self.assertEqual(seen["ram"], (bytes(16), 1 << 30), "no machine starts beside another's memory")
+        self.assertEqual(seen["page"], b"\xa5" * abi.PAGE_SIZE + b"\0", "nor on a page nobody has written but in zeros")
         self.assertFalse(opened.shm_path.exists(), "and its own goes even when the run raises")
 
     def test_a_run_without_surfaces_is_read_by_its_console_alone(self):
-        self.assertEqual(self.launched(None), {"command": "qemu -machine virt -m 1", "handlers": None})
+        self.assertEqual(self.launched(None), {"command": "qemu -machine virt -m 1024", "handlers": None})
 
     def test_a_run_without_surfaces_is_not_started_to_read_its_machine(self):
         scenario = replace(self.SCENARIO, steps=({"pattern": "ready"}, {"observe": "smmu.stream"}))
@@ -908,7 +868,7 @@ class KeptMachineTest(unittest.TestCase):
             return spawn.Run(expect.VerificationResult(failure=expect.FailureKind.EOF), spawn.OutputCapture(None))
 
         paths, said = self.paths.verify_run("d", 1), io.StringIO()
-        platform = {"NOVA_BOARD_PHYS_RAM_BASE": RAM_BASE, "NOVA_BOARD_TRACE_PA": TRACE_PA,
+        platform = {"NOVA_BOARD_PHYS_RAM_BASE": RAM_BASE, "NOVA_BOARD_IVC_SHM_PA": RAM_BASE, "NOVA_BOARD_TRACE_PA": TRACE_PA,
                     "NOVA_BOARD_TRACE_SIZE": REGION_SIZE}
         with (
             mock.patch.object(spawn, "observe", side_effect=observe),

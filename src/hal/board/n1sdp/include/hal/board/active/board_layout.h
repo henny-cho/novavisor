@@ -13,11 +13,9 @@
 #define NOVA_BOARD_GUEST_PA_BASE 0x80000000
 #define NOVA_BOARD_GUEST_PA_SIZE 0x20000000 /* windows end at the IVC page */
 #define NOVA_BOARD_IVC_SHM_PA    0xA0000000
-/* Trace rings between the IVC page and the pristine images, EL2-mapped only: 2^18 records per core, four cores. */
-#define NOVA_BOARD_TRACE_PA      0xA0001000
-#define NOVA_BOARD_TRACE_SIZE    0x02010000 /* 32 MiB + 64 KiB */
-#define NOVA_BOARD_PRISTINE_PA   0xA2100000
-#define NOVA_BOARD_PRISTINE_SIZE 0x3DF00000 /* below the EL2 image at RAM_BASE */
+/* Trace rings, EL2-mapped only: 2^18 records per core, four cores. */
+#define NOVA_BOARD_TRACE_PA   0xA0001000
+#define NOVA_BOARD_TRACE_SIZE 0x02010000 /* 32 MiB + 64 KiB */
 
 #define NOVA_BOARD_SMP_CPUS     4
 #define NOVA_BOARD_BOOT_MPIDR   0x0

@@ -12,11 +12,7 @@ forbid:
   - "\\[dma\\] VM 0 resumed generation 4"
 
 guests:
-  - name: "dma_isolation"
-    binary: "dma_isolation.bin"
-    load_addr:   0x50000000
-    entry:       0x50000000
-    memory_size: 0x00100000
+  vm0: "dma_isolation.bin"
 
 steps:
   - pattern: "\\[dma\\] EDU round-trip ok"

@@ -1,6 +1,6 @@
 # Default guest configuration: four 1 MiB slots, VM0 with a second vCPU on the other core, every slot with the
-# emulated PL011. Placement (PA slot, entry, affinity, VMID) derives from the list index: slots 0/1 boot on
-# core 0, slots 2/3 on core 1. Per-guest keys:
+# emulated PL011. Placement (PA slot, affinity, VMID) derives from the list index: slots 0/1 boot on core 0,
+# slots 2/3 on core 1. Per-guest keys:
 #   name          default vm<index>
 #   memory_size   MiB multiple, >= 1 MiB (linker window)
 #   vcpus         1..2

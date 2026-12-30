@@ -1,5 +1,5 @@
-// Warm-reset pristine restore: rewrite a guest window from its snapshot, skipping stores for blocks that already
-// match, which keeps a restore practical under TCG.
+// Guest window restore: rewrite memory from its source, skipping stores for blocks that already match, which
+// keeps a restore practical under TCG.
 
 #include "hal/arch/aarch64/lib/word.hpp"
 #include "hal/mem.hpp"
@@ -9,9 +9,9 @@
 
 namespace nova::memory {
 
-auto restore_changed(void* destination, const void* pristine, std::size_t size) noexcept -> std::size_t {
+auto restore_changed(void* destination, const void* source, std::size_t size) noexcept -> std::size_t {
   auto*       dst     = static_cast<unsigned char*>(destination);
-  const auto* src     = static_cast<const unsigned char*>(pristine);
+  const auto* src     = static_cast<const unsigned char*>(source);
   std::size_t written = 0;
 
   if (arch::word::misalign(dst) == arch::word::misalign(src)) {

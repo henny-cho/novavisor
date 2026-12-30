@@ -1,4 +1,4 @@
-import hashlib
+import json
 import tempfile
 import unittest
 import zlib
@@ -251,23 +251,21 @@ class AuthorityTest(ConfigCase):
 
 
 class PlacementTest(ConfigCase):
-    """Where each guest and its pristine copy land, and which cores run it."""
+    """Where each guest lands, and which cores run it."""
 
     GUEST = "  - {{name: vm{i}, memory_size: {size:#x}, vcpus: {vcpus}}}\n"
 
     def guests(self, *sizes_mib: int, vcpus: int = 1) -> str:
         return "".join(self.GUEST.format(i=i, size=mib << 20, vcpus=vcpus) for i, mib in enumerate(sizes_mib))
 
-    def test_windows_align_and_pristine_copies_pack_end_to_end(self):
+    def test_windows_pack_upward_from_aligned_starts(self):
         _, guests, _ = self.load(self.guests(1, 3, 1))
-        window, pristine = (self.layout[f"NOVA_BOARD_{name}"] for name in ("GUEST_PA_BASE", "PRISTINE_PA"))
+        window = self.layout["NOVA_BOARD_GUEST_PA_BASE"]
         self.assertEqual([guest["load_pa"] - window for guest in guests], [0, 0x20_0000, 0x60_0000])
-        self.assertEqual([guest["pristine_pa"] - pristine for guest in guests], [0, 0x10_0000, 0x40_0000])
 
-    def test_the_copies_may_fill_the_pristine_region_and_no_more(self):
-        self.load(self.guests(128, 109, 1, 1))
-        with self.assertRaisesRegex(SystemExit, "exceeds the pristine region"):
-            self.load(self.guests(128, 109, 1, 2))
+    def test_two_guests_may_not_share_a_name(self):
+        with self.assertRaisesRegex(SystemExit, "two guests are named vm1"):
+            self.load("  - {name: vm1, vcpus: 1}\n  - {vcpus: 1}\n")
 
     def test_cores_default_by_guest_and_are_checked_either_way(self):
         _, guests, _ = self.load(self.guests(1, 1, 1, 1, vcpus=2))
@@ -296,23 +294,12 @@ class PayloadBundleTest(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
-    def write_payloads(self, *, sha256: str | None = None):
-        digest = sha256 or hashlib.sha256(self.binary_path.read_bytes()).hexdigest()
-        self.payload_path.write_text(
-            "payloads:\n"
-            f"  - {{guest: 0, name: vm0, binary: {self.binary_path}, "
-            f"sha256: {digest}, load_pa: 0x50000000, "
-            "entry: 0x50000000, memory_size: 0x00100000}\n"
-            f"  - {{guest: 1, name: vm1, binary: {self.binary_path}, "
-            f"sha256: {digest}, load_pa: 0x50200000, "
-            "entry: 0x50000000, memory_size: 0x00100000}\n"
-        )
+    def load_payloads(self, binaries: dict) -> list[dict | None]:
+        self.payload_path.write_text(json.dumps({"payloads": binaries}))
+        return dtb.load_payloads(self.payload_path, self.guests, self.layout)
 
     def test_embeds_the_binary_and_describes_it(self):
-        self.write_payloads()
-        payloads = dtb.load_payloads(
-            self.payload_path, self.guests, self.layout
-        )
+        payloads = self.load_payloads({"vm0": str(self.binary_path), "vm1": str(self.binary_path)})
 
         self.assertEqual(payloads[0]["size"], len(self.binary_path.read_bytes()))
         self.assertEqual(
@@ -326,28 +313,25 @@ class PayloadBundleTest(unittest.TestCase):
         self.assertIn(".load_pa = 0x50200000ULL", table)
         self.assertIn(f".payload_checksum = 0x{payloads[0]['checksum']:08X}U", table)
 
-    def test_empty_payload_list_keeps_loader_compatibility(self):
-        self.payload_path.write_text("payloads: []\n")
-        payloads = dtb.load_payloads(
-            self.payload_path, self.guests, self.layout
-        )
-        self.assertEqual(payloads, [None, None])
-        self.assertNotIn("guest_image_0", dtb.emit_asm(self.root, payloads, "test-digest"))
-        self.assertNotIn(".payload", tables(self.guests, [], self.layout, payloads))
+    def test_a_guest_without_a_binary_has_no_image(self):
+        payloads = self.load_payloads({"vm1": str(self.binary_path)})
+        self.assertIsNone(payloads[0])
+        assembly = dtb.emit_asm(self.root, payloads, "test-digest")
+        self.assertNotIn("guest_image_0", assembly)
+        self.assertIn(".global guest_image_1", assembly)
 
-    def test_rejects_checksum_and_guest_index_mismatch(self):
-        self.write_payloads(sha256="0" * 64)
-        with self.assertRaisesRegex(SystemExit, "sha256 does not match"):
-            dtb.load_payloads(self.payload_path, self.guests, self.layout)
+    def test_rejects_a_name_no_guest_has(self):
+        with self.assertRaisesRegex(SystemExit, "no configured guest: vm7"):
+            self.load_payloads({"vm7": str(self.binary_path)})
 
-        self.payload_path.write_text("payloads:\n  - {guest: 2}\n")
-        with self.assertRaisesRegex(SystemExit, "outside the guest table"):
-            dtb.load_payloads(self.payload_path, self.guests, self.layout)
+    def test_rejects_a_named_guest_without_a_path(self):
+        for value in (None, 5, "relative.bin"):
+            with self.subTest(value=value), self.assertRaisesRegex(SystemExit, "vm0 must be an absolute"):
+                self.load_payloads({"vm0": value})
 
     def test_rejects_binary_overlapping_dtb_reservation(self):
         self.binary_path.write_bytes(
             b"x" * (self.guests[0]["memory_size"] - self.layout["NOVA_GUEST_DTB_SIZE"] + 1)
         )
-        self.write_payloads()
         with self.assertRaisesRegex(SystemExit, "overlaps the guest DTB"):
-            dtb.load_payloads(self.payload_path, self.guests, self.layout)
+            self.load_payloads({"vm0": str(self.binary_path)})

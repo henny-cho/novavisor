@@ -125,7 +125,7 @@ void seed_boot(VmId vm) noexcept {
   // x0 = the guest's DTB IPA, the Linux boot protocol, and the stack grows down from below that blob; a CPU_ON
   // seeds its own entry and context_id instead.
   const GuestDescriptor& guest = guest_of(vm);
-  seed(slot, guest.entry_pc, /*sp=*/guest.dtb_ipa, guest.dtb_size != 0 ? guest.dtb_ipa : 0);
+  seed(slot, guest.ipa_base, /*sp=*/guest.dtb_ipa, guest.dtb_size != 0 ? guest.dtb_ipa : 0);
 }
 
 void publish_boot(VmId vm) noexcept {

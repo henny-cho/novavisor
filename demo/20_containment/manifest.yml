@@ -4,11 +4,7 @@ enabled: true
 timeout_seconds: 20
 
 guests:
-  - name: "containment"
-    binary: "containment.bin"
-    load_addr:   0x50000000
-    entry:       0x50000000
-    memory_size: 0x00100000
+  vm0: "containment.bin"
 
 forbid: ["containment: debug or pmu leaked", "containment: fault resumed", "unclaimed guest sysreg trap"]
 

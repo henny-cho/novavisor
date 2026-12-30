@@ -53,13 +53,11 @@ struct GuestAuthority {
 enum class UartKind : std::uint8_t { kNone, kVuart };
 
 struct GuestDescriptor {
-  std::uint64_t ipa_base    = 0; // Stage 2 IPA window base (guest view; same for every guest)
-  std::uint64_t ipa_size    = 0; // IPA window length in bytes
-  std::uint64_t load_pa     = 0; // PA slot backing the window (Stage 2 output address)
-  std::uint64_t pristine_pa = 0; // PA of the window's pristine copy, which a restart restores from
-  std::uint64_t entry_pc    = 0; // initial ELR_EL2 — EL1 entry point (IPA)
-  std::uint16_t vmid        = 0; // VTTBR_EL2 VMID tag (0 is reserved — never valid here)
-  std::uint8_t  vcpus       = 1; // execution contexts sharing this VM's Stage 2 window
+  std::uint64_t ipa_base = 0; // Stage 2 IPA window base and EL1 entry point (same for every guest)
+  std::uint64_t ipa_size = 0; // IPA window length in bytes
+  std::uint64_t load_pa  = 0; // PA slot backing the window (Stage 2 output address)
+  std::uint16_t vmid     = 0; // VTTBR_EL2 VMID tag (0 is reserved — never valid here)
+  std::uint8_t  vcpus    = 1; // execution contexts sharing this VM's Stage 2 window
 
   // Static affinity per vCPU: the physical core each one runs on. A
   // vCPU executes only there; all its state is owned by that core.
@@ -70,16 +68,13 @@ struct GuestDescriptor {
   // Start at machine boot, without a guest-issued HVC_VM_START.
   bool auto_start = false;
 
-  // Configuration blob (FDT) embedded in the hypervisor image. Copied
-  // to dtb_ipa before the pristine snapshot (so warm reset restores it
-  // with the image) and handed to the boot vCPU in x0 — the Linux boot
-  // protocol shape. Secondary vCPUs keep the PSCI context_id contract.
+  // Configuration blob (FDT) embedded in the hypervisor image: at dtb_ipa in every fresh window and handed to
+  // the boot vCPU in x0, the Linux boot protocol shape. Secondary vCPUs keep the PSCI context_id contract.
   const std::uint8_t* dtb      = nullptr;
   std::uint32_t       dtb_size = 0;
   std::uint64_t       dtb_ipa  = 0;
 
-  // Optional binary embedded in the hypervisor image. A zero size keeps
-  // compatibility with an external loader.
+  // The guest binary embedded in the hypervisor image, at ipa_base in every fresh window; none leaves it zeroed.
   const std::uint8_t* payload          = nullptr;
   std::uint64_t       payload_size     = 0;
   std::uint32_t       payload_checksum = 0;

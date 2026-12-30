@@ -1,7 +1,6 @@
 # Mixed-criticality pair: Zephyr (RT) pinned to core 0, Linux (GP)
-# pinned to core 1 and auto-started. Packed PA puts Linux at
-# 0x50800000 (manifest load_addr must match). The verifier drives the
-# first-boot load and panic through the focused virtual UART.
+# pinned to core 1 and auto-started. The verifier drives the first-boot
+# load and panic through the focused virtual UART.
 guests:
   - name: zephyr
     memory_size: 0x00800000

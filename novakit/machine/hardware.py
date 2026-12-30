@@ -25,7 +25,6 @@ KIND_SHARED = "shared"
 # is "what is at this address, and who can see it", drawing them alike
 # would state the opposite of the isolation.
 KIND_TRACE = "trace"
-KIND_PRISTINE = "pristine"
 KIND_HOLE = "hole"
 KIND_TRAP = "trap"
 KIND_ASSIGNED = "assigned"
@@ -85,8 +84,6 @@ def _physical_regions(values: dict) -> list[dict]:
         # misstate what is at those addresses.
         _region(values["NOVA_BOARD_TRACE_PA"], values["NOVA_BOARD_TRACE_SIZE"],
                 KIND_TRACE, "트레이스 링"),
-        _region(values["NOVA_BOARD_PRISTINE_PA"], values["NOVA_BOARD_PRISTINE_SIZE"],
-                KIND_PRISTINE, "초기 사본"),
     ]
     return _with_holes(
         values["NOVA_BOARD_PHYS_RAM_BASE"], values["NOVA_BOARD_PHYS_RAM_SIZE"], placed

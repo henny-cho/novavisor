@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ...core import board, cpu_profiles
-from ...image import observe
+from ...image import abi, observe
 from ...machine import derive, events, hardware, paths
 from ...machine.observations import observation_rates
 from ...machine.regions import Refused
@@ -152,26 +152,22 @@ def _select_variant(demo_manifest: dict, name: str | None) -> dict:
     raise SystemExit(f"[workbench] unknown variant '{name}'")
 
 
-def run_guests(loaded: list[dict], configured: list[dict]) -> list[dict]:
-    """The guests a run loads, placed by the configuration its image is built from. `name` is what the manifest calls
-    one beyond its slot, "" where it says only that."""
-    slots = {guest["load_pa"]: slot for slot, guest in enumerate(configured)}
-    guests = []
-    for guest in loaded:
-        slot = slots.get(guest["load_addr"])
-        if slot is None:
-            raise SystemExit(f"[workbench] guest '{guest['name']}' loads where this image places no guest")
-        window = configured[slot]
-        guests.append({
+def run_guests(loaded: dict[str, str], configured: list[dict]) -> list[dict]:
+    """The guests a run loads, as the configuration its image is built from places them. One it gives no name of its
+    own goes by its binary's."""
+    return [
+        {
             "slot": slot,
-            "name": "" if guest["name"] == f"vm{slot}" else guest["name"],
-            "vcpus": window["vcpus"],
-            "pa": window["load_pa"],
-            "ipa": window["entry"],
-            "size": window["memory_size"],
-            "uart": window["uart"],
-        })
-    return guests
+            "name": Path(loaded[guest["name"]]).stem if guest["name"] == f"vm{slot}" else guest["name"],
+            "vcpus": guest["vcpus"],
+            "pa": guest["load_pa"],
+            "ipa": abi.GUEST_IPA_BASE,
+            "size": guest["memory_size"],
+            "uart": guest["uart"],
+        }
+        for slot, guest in enumerate(configured)
+        if guest["name"] in loaded
+    ]
 
 
 def prepare(target: Target, into: Path | None) -> Prepared:
@@ -189,7 +185,7 @@ def prepare(target: Target, into: Path | None) -> Prepared:
         "variant": target.variant,
         "description": demo_manifest.get("description", ""),
         "guests": run_guests(
-            demo_manifest.get("guests", []),
+            demo_manifest.get("guests", {}),
             board.configured_guests(manifest.variant_config(variant)),
         ),
         **_world(view, elf),

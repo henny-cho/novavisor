@@ -1,6 +1,6 @@
 #pragma once
 
-// CRC-32 as the image builder computes it, for checking what the loader copied.
+// CRC-32 as the image builder computes it, for checking the guest image a window received.
 
 #include <array>
 #include <cstddef>

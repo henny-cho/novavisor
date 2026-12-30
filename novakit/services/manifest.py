@@ -134,13 +134,6 @@ def manifest_pattern_list(manifest: dict, key: str) -> tuple[str, ...]:
     return tuple(patterns)
 
 
-def payload_mode(manifest: dict) -> str:
-    mode = manifest.get("payload_mode", "loader")
-    if mode not in ("loader", "embedded"):
-        raise SystemExit("[nova demo] payload_mode must be 'loader' or 'embedded'")
-    return mode
-
-
 def asserted_names() -> set[str]:
     """Return every observable a demo's steps name; a walk step names the `ctx.el1` bank it roots in."""
     named: set[str] = set()

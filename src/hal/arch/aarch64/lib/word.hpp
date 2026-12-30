@@ -1,6 +1,6 @@
 #pragma once
 
-// Word-alignment predicates shared by the mem* routines and the pristine-restore loop: both take their word
+// Word-alignment predicates shared by the mem* routines and the restore loop: both take their word
 // path only when source and destination are co-aligned.
 
 #include <cstdint>

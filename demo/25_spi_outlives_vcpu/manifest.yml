@@ -5,11 +5,7 @@ timeout_seconds: 20
 config: "configs/dma-smp.yml"
 
 guests:
-  - name: "spi_outlives_vcpu"
-    binary: "spi_outlives_vcpu.bin"
-    load_addr:   0x50000000
-    entry:       0x50000000
-    memory_size: 0x00100000
+  vm0: "spi_outlives_vcpu.bin"
 
 forbid:
   - "spi: the pending one was lost"

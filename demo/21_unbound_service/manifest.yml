@@ -3,14 +3,9 @@ description: "A call into a cib service no component exports reaches the first-f
 phase: 25
 enabled: true
 timeout_seconds: 15
-payload_mode: embedded
 
 guests:
-  - name: "unbound_service"
-    binary: "unbound_service.bin"
-    load_addr:   0x50000000
-    entry:       0x50000000
-    memory_size: 0x00100000
+  vm0: "unbound_service.bin"
 
 # The full profile composes the diagnostic hypercall and panics; the standard tier leaves it unclaimed, so the
 # guest's request is refused and the guest exits.

@@ -21,11 +21,6 @@ static_assert(cpu::kMaxCpus <= NOVA_TRACE_MAX_RINGS, "this board has more cores 
 static_assert(trace::records_per_ring(board::active::kTraceSize, cpu::kMaxCpus) >= trace::kMinCapacity,
               "this board reserves less trace region than the T layer is worth");
 
-// The rings must not reach the pristine images recovery reloads from; unlike the DTB generator's check
-// over a config's placements, this runs for every build.
-static_assert(board::active::kTracePa + board::active::kTraceSize <= board::active::kGuestPristinePa,
-              "the trace region overruns the pristine guest images");
-
 // The IVC page is the guests' window into EL2 memory; reaching into the rings would let a guest rewrite its trace.
 static_assert(board::active::kIvcShmPa + NOVA_IVC_SHM_SIZE <= board::active::kTracePa,
               "the IVC shared page overruns the trace region");

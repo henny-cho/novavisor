@@ -28,6 +28,7 @@ TELEMETRY_COMPONENT = component_dir("telemetry") / "include" / "telemetry" / "te
 DMA = REPO / "src" / "nova" / "abi" / "dma.hpp"
 GRANULE_H = REPO / "src" / "nova" / "arch" / "granule.h"
 GRANULE = REPO / "src" / "nova" / "arch" / "granule.hpp"
+STAGE2_BUILDER = REPO / "src" / "nova" / "arch" / "vmsa" / "stage2_builder.hpp"
 GIC_SPI = REPO / "src" / "nova" / "arch" / "gicv3" / "spi.hpp"
 PCI_REGS = REPO / "src" / "nova" / "arch" / "pci" / "regs.h"
 

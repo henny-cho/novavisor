@@ -10,8 +10,10 @@ import contextlib
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
+from pathlib import Path
 
-from ..image import observe
+from ..core import board
+from ..image import abi, observe
 from ..machine import hardware, trace
 from ..machine.regions import LayoutMismatch, NotYet
 from . import expect, report, spawn, steps, surfaces
@@ -45,6 +47,15 @@ def attached(scenario: expect.Scenario, opened: surfaces.Surfaces) -> expect.Sce
     return replace(scenario, command=tuple(opened.attach(scenario.command)))
 
 
+def _fill_ivc_page(ram_path: Path, size: int) -> None:
+    """Start the machine's RAM with a non-zero IVC page: QEMU hands out zeros, a board whatever its RAM held."""
+    platform = hardware.platform()
+    with open(ram_path, "wb") as ram:
+        ram.truncate(size)
+        ram.seek(platform["NOVA_BOARD_IVC_SHM_PA"] - platform["NOVA_BOARD_PHYS_RAM_BASE"])
+        ram.write(b"\xa5" * abi.read_define(abi.GUEST_LAYOUT, "NOVA_IVC_SHM_SIZE"))
+
+
 @contextlib.contextmanager
 def _launchable(
     scenario: expect.Scenario, opened: surfaces.Surfaces | None
@@ -60,7 +71,9 @@ def _launchable(
     opened.reset()
     try:
         with contextlib.closing(steps.Machine(opened)) as machine:
-            yield attached(scenario, opened), steps.handlers_for(machine)
+            launched = attached(scenario, opened)
+            _fill_ivc_page(opened.shm_path, board.aperture_bytes(launched.command))
+            yield launched, steps.handlers_for(machine)
     finally:
         opened.reset()
 

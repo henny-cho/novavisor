@@ -32,7 +32,7 @@ inline void print_payload() noexcept {
     return;
   }
   console::line("[nova] payload crc=", console::Hex{guests[0].payload_checksum},
-                " entry=", console::Hex{guests[0].entry_pc}, " load_pa=", console::Hex{guests[0].load_pa},
+                " entry=", console::Hex{guests[0].ipa_base}, " load_pa=", console::Hex{guests[0].load_pa},
                 " guests=", console::Dec{guests.size()}, "\n");
 }
 

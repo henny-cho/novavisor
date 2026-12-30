@@ -129,8 +129,8 @@ client — the bridge and QEMU keep running for the next connection.
   byte goes to the VM it moves to; until then the line shows the one it still
   points at. An image without telemetry shows neither.
 - **VM cards** — under a line saying which demo runs and what it shows, per VM:
-  its name from the demo manifest, its slot and vCPU count from the
-  configuration the image is built from, its power state, how many lives and
+  its name from the configuration the image is built from, or its binary's
+  where that gives none, its slot and vCPU count from that configuration, its power state, how many lives and
   warm resets it has had, who asked for the last lifecycle, how long until the
   heartbeat it owes, and the last line it printed. A command that names a VM
   (`정지`, `리셋`, `기동`, an SPI) is on the card of each VM it can name.
