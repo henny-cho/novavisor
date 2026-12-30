@@ -1,4 +1,4 @@
-// Guest B, MMU left off: the ln 2 series with twice A's iterations, so it finishes second. An exact sum means
+// Guest B, MMU left off: the ln 2 series, about as long as A's so the two share the core. An exact sum means
 // the lazy FP switch kept its registers apart from A's; staying flat-mapped means A's Stage 1 regime never leaked in.
 
 #include "demo_hvc.h"
