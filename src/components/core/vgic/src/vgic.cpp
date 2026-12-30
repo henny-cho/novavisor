@@ -148,23 +148,21 @@ void park() noexcept {
 }
 
 auto dist_mmio(MmioCall& call) noexcept -> Emulation {
-  const std::uint64_t off  = call.ipa - kGicdIpaBase;
-  const VmId          vm   = vm_of(call.self);
-  DistState&          dist = g_dist[vm];
-  WriteResult         write{};
-  bool                known = false;
+  const std::uint64_t          off  = call.ipa - kGicdIpaBase;
+  const VmId                   vm   = vm_of(call.self);
+  DistState&                   dist = g_dist[vm];
+  WriteResult                  write{};
+  std::optional<std::uint64_t> read;
   {
     sync::Guard guard{g_vm_lock[vm]}; // SPI banks race post/refill across cores
     if (call.write) {
       write = dist_write(dist, off, call.size, call.value);
-      known = write.known;
     } else {
-      const MmioRead r = dist_read(dist, off, call.size);
-      known            = r.known;
-      call.value       = r.value;
+      read       = dist_read(dist, off, call.size);
+      call.value = read.value_or(0);
     }
   }
-  if (!known) {
+  if (!read && !write.known) {
     log_raz_wi(vm, "GICD", off);
     return Emulation::kDone;
   }
@@ -182,16 +180,16 @@ auto dist_mmio(MmioCall& call) noexcept -> Emulation {
 // unmapped frames complete RAZ/WI (the guest's TYPER walk stops at Last
 // and never reaches them).
 auto redist_mmio(MmioCall& call) noexcept -> Emulation {
-  const std::uint64_t           off   = call.ipa - kGicrIpaBase;
-  const VmId                    vm    = vm_of(call.self);
-  const RedistFrameRef          frame = decode_redist_frame(off, guest_of(vm).vcpus);
-  const std::optional<VcpuSlot> slot  = frame.valid ? vcpu_slot(vm, frame.vcpu) : std::nullopt;
+  const std::uint64_t                 off   = call.ipa - kGicrIpaBase;
+  const VmId                          vm    = vm_of(call.self);
+  const std::optional<RedistFrameRef> frame = decode_redist_frame(off, guest_of(vm).vcpus);
+  const std::optional<VcpuSlot>       slot  = frame ? vcpu_slot(vm, frame->vcpu) : std::nullopt;
   if (!slot) {
     log_raz_wi(vm, "GICR", off); // a read keeps the zero the dispatcher preloads
     return Emulation::kDone;
   }
   CpuState&           cpu    = g_cpu[*slot];
-  const std::uint64_t in_off = frame.offset;
+  const std::uint64_t in_off = frame->offset;
 
   if (call.write) {
     WriteResult write{};
@@ -208,15 +206,15 @@ auto redist_mmio(MmioCall& call) noexcept -> Emulation {
     }
     return Emulation::kDone;
   }
-  MmioRead r;
+  std::optional<std::uint64_t> read;
   {
     sync::Guard guard{g_vm_lock[vm]}; // sibling frames are cross-core writable
-    r = redist_read(cpu.redist, in_off, call.size, frame.id);
+    read = redist_read(cpu.redist, in_off, call.size, frame->id);
   }
-  if (!r.known) {
+  if (!read) {
     log_raz_wi(vm, "GICR", off);
   }
-  call.value = r.value;
+  call.value = read.value_or(0);
   return Emulation::kDone;
 }
 

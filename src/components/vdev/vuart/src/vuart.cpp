@@ -101,9 +101,9 @@ auto vuart_component::handle_mmio(MmioCall& call) noexcept -> Emulation {
       known          = effect.known;
       raise          = !was && vuart::mis(u) != 0U; // IMSC unmasking a waiting level
     } else {
-      const vuart::RegRead r = vuart::reg_read(u, off);
-      known                  = r.known;
-      call.value             = r.value;
+      const std::optional<std::uint64_t> read = vuart::reg_read(u, off);
+      known                                   = read.has_value();
+      call.value                              = read.value_or(0);
     }
   }
   if (!known) {

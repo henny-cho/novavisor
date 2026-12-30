@@ -10,6 +10,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace nova::vuart {
 
@@ -93,11 +94,6 @@ struct UartState {
   return ris(u) & u.imsc;
 }
 
-struct RegRead {
-  bool          known = false;
-  std::uint64_t value = 0;
-};
-
 struct WriteEffect {
   bool         known   = false;
   bool         tx      = false; // caller forwards tx_byte to the console mux
@@ -116,26 +112,27 @@ static_assert(kUartIdValues[0] == 0x11 && kUartIdValues[1] == 0x10 && // part nu
                   kUartIdValues[7] == 0xB1, // PrimeCell 0xB105F00D, low byte first
               "the identification block reads back the PL011 periphid a guest driver binds on");
 
-[[nodiscard]] constexpr auto reg_read(UartState& u, std::uint64_t off) noexcept -> RegRead {
+// Nothing for an offset the model does not cover.
+[[nodiscard]] constexpr auto reg_read(UartState& u, std::uint64_t off) noexcept -> std::optional<std::uint64_t> {
   if (off >= kUartIds && off < kUartFrameSize && (off % 4U) == 0U) {
-    return {.known = true, .value = kUartIdValues[(off - kUartIds) / 4U]};
+    return kUartIdValues[(off - kUartIds) / 4U];
   }
   if (is_config_reg(off)) {
-    return {.known = true, .value = 0}; // RAZ
+    return 0; // RAZ
   }
   switch (off) {
   case kUartDr:
-    return {.known = true, .value = rx_pop(u)};
+    return rx_pop(u);
   case kUartFr:
-    return {.known = true, .value = kFrTxfe | (rx_empty(u) ? kFrRxfe : 0U)};
+    return kFrTxfe | (rx_empty(u) ? kFrRxfe : 0U);
   case kUartImsc:
-    return {.known = true, .value = u.imsc};
+    return u.imsc;
   case kUartRis:
-    return {.known = true, .value = ris(u)};
+    return ris(u);
   case kUartMis:
-    return {.known = true, .value = mis(u)};
+    return mis(u);
   default:
-    return {};
+    return std::nullopt;
   }
 }
 
@@ -163,11 +160,10 @@ static_assert(
       UartState  u{};
       const auto first = reg_read(u, kUartIds);
       const auto last  = reg_read(u, kUartIds + ((kUartIdValues.size() - 1) * 4U));
-      return first.known && first.value == kUartIdValues.front() && //
-             last.known && last.value == kUartIdValues.back() &&    //
-             !reg_read(u, kUartIds + 2U).known &&                   // misaligned inside the block
-             !reg_read(u, kUartFrameSize).known &&                  // past the frame
-             !reg_read(u, kUartDmacr + 4U).known && !reg_write(u, kUartDmacr + 4U, 1).known; // past the last register
+      return first == kUartIdValues.front() && last == kUartIdValues.back() &&         //
+             !reg_read(u, kUartIds + 2U) &&                                            // misaligned inside the block
+             !reg_read(u, kUartFrameSize) &&                                           // past the frame
+             !reg_read(u, kUartDmacr + 4U) && !reg_write(u, kUartDmacr + 4U, 1).known; // past the last register
     }(),
     "the identification block reads out of its table, and an unmodeled offset is answered by nobody");
 

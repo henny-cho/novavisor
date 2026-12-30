@@ -58,20 +58,22 @@ static_assert(device::kResetCapability == dma::ResetCapability::kQuiesce, "the b
   return nullptr;
 }
 
-void reset_interrupt() noexcept {
-  if (const dma::DeviceInterrupt* const irq = interrupt()) {
-    static_cast<void>(gic::mask_spi(irq->physical_intid));
-    device::clear_interrupts();
-    static_cast<void>(gic::clear_pending_spi(irq->physical_intid));
+// Masked, and cleared at the device and the distributor. False when the mask or the clear did not take.
+[[nodiscard]] auto reset_interrupt() noexcept -> bool {
+  const dma::DeviceInterrupt* const irq = interrupt();
+  if (irq == nullptr) {
+    return true;
   }
+  const bool masked = gic::mask_spi(irq->physical_intid);
+  device::clear_interrupts();
+  return gic::clear_pending_spi(irq->physical_intid) && masked;
 }
 
 // Cleared, masked and routed to the owner's boot core.
 [[nodiscard]] auto prepare_interrupt(VmId vm) noexcept -> bool {
-  reset_interrupt();
   const dma::DeviceInterrupt* const irq = interrupt();
-  return irq == nullptr ||
-         gic::configure_spi(irq->physical_intid, vcpu::owner(boot_slot(vm)), to_spi_trigger(irq->trigger));
+  return irq == nullptr || (reset_interrupt() && gic::configure_spi(irq->physical_intid, vcpu::owner(boot_slot(vm)),
+                                                                    to_spi_trigger(irq->trigger)));
 }
 
 [[nodiscard]] auto unmask_interrupt() noexcept -> bool {
@@ -84,8 +86,9 @@ void fail_vm(VmId vm, std::string_view reason) noexcept {
     sync::Guard guard{g_lock};
     g_device.fail();
   }
-  reset_interrupt();
-  static_cast<void>(device::disable_bus_master()); // best effort: the VM is isolated either way
+  // Best effort: the VM is isolated either way.
+  static_cast<void>(reset_interrupt());
+  static_cast<void>(device::disable_bus_master());
   smmu::block_vm(vm);
   console::line("[dma] VM ", console::Dec{vm.raw()}, " isolated: ", reason, "\n");
 }
@@ -126,7 +129,10 @@ auto quiesce(VmId vm) noexcept -> QuiesceResult {
     started = g_device.drain(hyp_timer::deadline_after_ms(kTimeoutMs));
   }
   if (started) {
-    reset_interrupt();
+    if (!reset_interrupt()) {
+      fail_vm(vm, "interrupt reset");
+      return QuiesceResult::kFailed;
+    }
     if (!device::disable_bus_master()) {
       fail_vm(vm, "bus-master disable");
       return QuiesceResult::kFailed;
@@ -220,10 +226,18 @@ void dma_device_component::irq_routes(RouteCall<IrqRoutes>* call) noexcept {
 }
 
 void dma_device_component::handle_irq(const IrqCall& call) noexcept {
-  static_cast<void>(gic::mask_spi(call.intid));
-  const dma::DeviceInterrupt* const irq = dma_device::interrupt();
-  const dma_device::Device          now = dma_device::snapshot();
-  if (irq == nullptr || !now.owner || now.state != dma_device::State::kActive) {
+  const bool                        masked = gic::mask_spi(call.intid);
+  const dma::DeviceInterrupt* const irq    = dma_device::interrupt();
+  const dma_device::Device          now    = dma_device::snapshot();
+  if (irq == nullptr || !now.owner || now.state == dma_device::State::kUnavailable ||
+      now.state == dma_device::State::kFailed) {
+    return;
+  }
+  if (!masked) { // a level left open would arrive again without end
+    dma_device::fail_vm(*now.owner, "interrupt mask");
+    return;
+  }
+  if (now.state != dma_device::State::kActive) {
     return;
   }
   switch (vgic::post_spi_tracked(*now.owner, irq->virtual_intid, irq->physical_intid)) {
@@ -246,8 +260,7 @@ void dma_device_component::handle_virtual_eoi(const VirtualEoiCall* call) noexce
       irq->virtual_intid != call->eoi.virtual_intid || !dma_device::snapshot().serves(vm)) {
     return;
   }
-  static_cast<void>(gic::clear_pending_spi(irq->physical_intid));
-  if (!dma_device::unmask_interrupt()) {
+  if (!gic::clear_pending_spi(irq->physical_intid) || !dma_device::unmask_interrupt()) {
     dma_device::fail_vm(vm, "interrupt rearm");
   }
 }

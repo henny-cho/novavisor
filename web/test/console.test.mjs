@@ -326,6 +326,12 @@ describe("console focus", () => {
     assert.equal(reading(2).input.placeholder, "[vm2 · 콘솔 없음] 입력");
   });
 
+  it("says so, and marks no tab, when no VM takes input", () => {
+    const { tabs, input } = reading(null, [OFF, OFF, OFF]);
+    assert.deepEqual(marked(tabs), []);
+    assert.equal(input.placeholder, "[받을 VM 없음] 입력");
+  });
+
   it("drops the mark, and gives the tab its name back, once the reading is withdrawn", () => {
     const { tabs, input, forgets, settles } = reading(1);
     const tab = findAll(tabs, "focused")[0];

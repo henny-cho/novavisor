@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <optional>
 
 namespace nova {
 namespace {
@@ -68,16 +69,16 @@ void watchdog_component::hvc_routes(RouteCall<HvcRoutes>* call) noexcept {
 }
 
 void watchdog_component::handle_hvc(const HvcCall& call) noexcept {
-  const VmId          vm        = vm_of(call.self);
-  const std::uint64_t window_ms = call.ctx->x[1];
-  const auto          plan      = watchdog::deadline_after_ms(hyp_timer::now(), hyp_timer::freq(), window_ms);
-  if (!plan.accepted) {
+  const VmId                         vm = vm_of(call.self);
+  const std::optional<std::uint64_t> deadline =
+      watchdog::deadline_after_ms(hyp_timer::now(), hyp_timer::freq(), call.ctx->x[1]);
+  if (!deadline) {
     call.ctx->x[0] = kSmcccNotSupported;
     return;
   }
   // A later deadline is found by the timer when it fires; only a first or an earlier one has to be armed for.
-  const std::uint64_t before = g_due[vm].exchange(plan.deadline, std::memory_order_acq_rel);
-  if ((before == 0U || plan.deadline < before) && !g_called[vm].exchange(true, std::memory_order_acq_rel)) {
+  const std::uint64_t before = g_due[vm].exchange(*deadline, std::memory_order_acq_rel);
+  if ((before == 0U || *deadline < before) && !g_called[vm].exchange(true, std::memory_order_acq_rel)) {
     smp::run_on<&answer>(vcpu::owner(boot_slot(vm)), vm);
   }
   call.ctx->x[0] = 0;

@@ -15,24 +15,24 @@ TEST(VgicDist, CtlrRoundTripsWithDsAlwaysSet) {
   DistState d{};
   EXPECT_TRUE(dist_write(d, kGicdCtlr, 4, 0x12));
   const auto r = dist_read(d, kGicdCtlr, 4);
-  EXPECT_TRUE(r.known);
-  EXPECT_EQ(r.value, 0x12U | kGicdCtlrDs);
+  EXPECT_TRUE(r);
+  EXPECT_EQ(r, 0x12U | kGicdCtlrDs);
 
   // DS is RO-set: a zero write cannot clear it.
   EXPECT_TRUE(dist_write(d, kGicdCtlr, 4, 0));
-  EXPECT_EQ(dist_read(d, kGicdCtlr, 4).value, kGicdCtlrDs);
+  EXPECT_EQ(dist_read(d, kGicdCtlr, 4), kGicdCtlrDs);
 }
 
 TEST(VgicDist, UnknownOffsetReported) {
   DistState d{};
-  EXPECT_FALSE(dist_read(d, 0x0080, 4).known); // GICD_IGROUPR0: RES0 under ARE
+  EXPECT_FALSE(dist_read(d, 0x0080, 4));       // GICD_IGROUPR0: RES0 under ARE
   EXPECT_FALSE(dist_write(d, 0x0100, 4, ~0U)); // GICD_ISENABLER0: redistributor's job
 }
 
 TEST(VgicDist, SpiEnableSetAndClearAreOneSided) {
   DistState d{};
   EXPECT_TRUE(dist_write(d, kGicdIsenabler1, 4, 1U << 1U)); // INTID 33
-  EXPECT_EQ(dist_read(d, kGicdIsenabler1, 4).value, 1U << 1U);
+  EXPECT_EQ(dist_read(d, kGicdIsenabler1, 4), 1U << 1U);
 
   // Writing zeros through ISENABLER must not clear anything.
   EXPECT_TRUE(dist_write(d, kGicdIsenabler1, 4, 0));
@@ -46,7 +46,7 @@ TEST(VgicDist, SpiPendingSetAndClear) {
   DistState d{};
   EXPECT_TRUE(dist_write(d, kGicdIspendr1, 4, 1U << 3U));
   EXPECT_EQ(d.spi_pending, 1U << 3U);
-  EXPECT_EQ(dist_read(d, kGicdIcpendr1, 4).value, 1U << 3U);
+  EXPECT_EQ(dist_read(d, kGicdIcpendr1, 4), 1U << 3U);
   EXPECT_TRUE(dist_write(d, kGicdIcpendr1, 4, 1U << 3U));
   EXPECT_EQ(d.spi_pending, 0U);
 }
@@ -60,7 +60,7 @@ TEST(VgicDist, SpiPriorityByteAndWordAccess) {
 
   // Single-byte access to INTID 33.
   EXPECT_TRUE(dist_write(d, kGicdIpriorityrSpi + 1, 1, 0x60));
-  EXPECT_EQ(dist_read(d, kGicdIpriorityrSpi + 1, 1).value, 0x60U);
+  EXPECT_EQ(dist_read(d, kGicdIpriorityrSpi + 1, 1), 0x60U);
 }
 
 TEST(VgicDist, IrouterKeepsAff0AndRoutesDelivery) {
@@ -68,8 +68,8 @@ TEST(VgicDist, IrouterKeepsAff0AndRoutesDelivery) {
   // IROUTER(33) = 0x6108: Aff0 stored, IRM/upper affinities dropped.
   const std::uint64_t off = kGicdIrouterSpi + 8U * (33U - kNumPrivate);
   EXPECT_TRUE(dist_write(d, off, 8, (1ULL << 31U) | 0x01U));
-  EXPECT_EQ(dist_read(d, off, 8).value, 1U);
-  EXPECT_EQ(dist_read(d, off + 4, 4).value, 0U); // high word RES0
+  EXPECT_EQ(dist_read(d, off, 8), 1U);
+  EXPECT_EQ(dist_read(d, off + 4, 4), 0U); // high word RES0
 
   EXPECT_EQ(spi_target(d, 33, /*vcpus=*/2), 1U);
   EXPECT_EQ(spi_target(d, 33, /*vcpus=*/1), 0U); // clamp to the VM's width
@@ -83,14 +83,14 @@ TEST(VgicDist, EveryIgnoredOffsetAcceptsAWriteAndReadsZero) {
   DistState d{};
   for (const auto off : kDistIgnored) {
     EXPECT_TRUE(dist_write(d, off, 4, ~0U));
-    EXPECT_EQ(dist_read(d, off, 4).value, 0U);
+    EXPECT_EQ(dist_read(d, off, 4), 0U);
   }
 }
 
 TEST(VgicDist, Typer2ReadsAsZero) {
   const DistState d{};
-  EXPECT_TRUE(dist_read(d, kGicdTyper2, 4).known); // no extended features
-  EXPECT_EQ(dist_read(d, kGicdTyper2, 4).value, 0U);
+  EXPECT_TRUE(dist_read(d, kGicdTyper2, 4)); // no extended features
+  EXPECT_EQ(dist_read(d, kGicdTyper2, 4), 0U);
 }
 
 // The read path to the identification words: a driver binds on these three offsets, so answering from a
@@ -102,12 +102,12 @@ TEST(VgicDist, IdentificationWordsComeFromTheirOwnRegisters) {
   const auto iidr  = dist_read(d, kGicdIidr, 4);
   const auto pidr2 = dist_read(d, kGicdPidr2, 4);
 
-  ASSERT_TRUE(typer.known);
-  ASSERT_TRUE(iidr.known);
-  ASSERT_TRUE(pidr2.known);
-  EXPECT_EQ(typer.value, kGicdTyperValue);
-  EXPECT_EQ(iidr.value, kGicIidrValue);
-  EXPECT_EQ(pidr2.value, kPidr2GicV3);
+  ASSERT_TRUE(typer);
+  ASSERT_TRUE(iidr);
+  ASSERT_TRUE(pidr2);
+  EXPECT_EQ(typer, kGicdTyperValue);
+  EXPECT_EQ(iidr, kGicIidrValue);
+  EXPECT_EQ(pidr2, kPidr2GicV3);
 }
 
 // ---------------------------------------------------------------------------
@@ -124,26 +124,26 @@ TEST(VgicRedist, TyperIsReadableAsTwoWords) {
   const auto low  = redist_read(c, kGicrTyper, 4, kId);
   const auto high = redist_read(c, kGicrTyperHi, 4, kId);
 
-  ASSERT_TRUE(low.known);
-  ASSERT_TRUE(high.known);
-  EXPECT_EQ(low.value, redist_typer(kId));
-  EXPECT_EQ(high.value, redist_typer(kId) >> 32U);
+  ASSERT_TRUE(low);
+  ASSERT_TRUE(high);
+  EXPECT_EQ(low, redist_typer(kId));
+  EXPECT_EQ(high, redist_typer(kId) >> 32U);
 }
 
 TEST(VgicRedist, WakerHandshake) {
   RedistState c{};
   auto        r = redist_read(c, kGicrWaker, 4);
-  EXPECT_EQ(r.value, kWakerProcessorSleep | kWakerChildrenAsleep);
+  EXPECT_EQ(r, kWakerProcessorSleep | kWakerChildrenAsleep);
 
   EXPECT_TRUE(redist_write(c, kGicrWaker, 4, 0));
   r = redist_read(c, kGicrWaker, 4);
-  EXPECT_EQ(r.value, 0U); // ChildrenAsleep clears with ProcessorSleep
+  EXPECT_EQ(r, 0U); // ChildrenAsleep clears with ProcessorSleep
 }
 
 TEST(VgicRedist, EnableSetAndClearAreOneSided) {
   RedistState c{};
   EXPECT_TRUE(redist_write(c, kGicrIsenabler0, 4, 1U << 27U));
-  EXPECT_EQ(redist_read(c, kGicrIsenabler0, 4).value, 0xFFFFU | (1U << 27U));
+  EXPECT_EQ(redist_read(c, kGicrIsenabler0, 4), 0xFFFFU | (1U << 27U));
 
   // Writing zeros through ISENABLER must not clear anything.
   EXPECT_TRUE(redist_write(c, kGicrIsenabler0, 4, 0));
@@ -170,20 +170,20 @@ TEST(VgicRedist, PriorityByteAndWordAccess) {
 
   // Single-byte access to INTID 27.
   EXPECT_TRUE(redist_write(c, kGicrIpriorityr + 27, 1, 0x60));
-  EXPECT_EQ(redist_read(c, kGicrIpriorityr + 27, 1).value, 0x60U);
+  EXPECT_EQ(redist_read(c, kGicrIpriorityr + 27, 1), 0x60U);
 }
 
 TEST(VgicRedist, EveryIgnoredOffsetAcceptsAWriteAndReadsZero) {
   RedistState c{};
   for (const auto off : kRedistIgnored) {
     EXPECT_TRUE(redist_write(c, off, 4, ~0U));
-    EXPECT_EQ(redist_read(c, off, 4).value, 0U);
+    EXPECT_EQ(redist_read(c, off, 4), 0U);
   }
 }
 
 TEST(VgicRedist, UnknownOffsetReported) {
   RedistState c{};
-  EXPECT_FALSE(redist_read(c, 0x1F000, 4).known);
+  EXPECT_FALSE(redist_read(c, 0x1F000, 4));
   EXPECT_FALSE(redist_write(c, 0x1F000, 4, 1));
 }
 

@@ -2,14 +2,17 @@
 // assembly, tag rendering and input-focus cycling.
 
 #include "console_mux/line_model.hpp"
+#include "nova/abi/guest.hpp"
 
 #include <cstddef>
 #include <gtest/gtest.h>
+#include <optional>
 #include <string>
 #include <string_view>
 
 namespace {
 
+using nova::VmId;
 using nova::console_mux::kLineMax;
 using nova::console_mux::kTagLen;
 using nova::console_mux::LineBuf;
@@ -94,28 +97,35 @@ TEST(ConsoleMuxTag, RendersEveryVmIndex) {
 // Focus cycling
 // ---------------------------------------------------------------------------
 
-TEST(ConsoleMuxFocus, WrapsPastTheLastIndex) {
-  const auto all = [](std::size_t) { return true; };
-  EXPECT_EQ(next_focus(0, 3, all), 1U);
-  EXPECT_EQ(next_focus(1, 3, all), 2U);
-  EXPECT_EQ(next_focus(2, 3, all), 0U);
+TEST(ConsoleMuxFocus, WrapsPastTheLastVm) {
+  const auto all = [](VmId) { return true; };
+  EXPECT_EQ(next_focus(VmId::at<0>(), 3, all), VmId::at<1>());
+  EXPECT_EQ(next_focus(VmId::at<1>(), 3, all), VmId::at<2>());
+  EXPECT_EQ(next_focus(VmId::at<2>(), 3, all), VmId::at<0>());
 }
 
 TEST(ConsoleMuxFocus, SkipsInvalidTargets) {
-  const auto only_two = [](std::size_t vm) { return vm == 2; };
-  EXPECT_EQ(next_focus(0, 4, only_two), 2U);
-  EXPECT_EQ(next_focus(3, 4, only_two), 2U); // wraps forward to find it
-  EXPECT_EQ(next_focus(2, 4, only_two), 2U); // full turn back to itself
+  const auto only_two = [](VmId vm) { return vm == VmId::at<2>(); };
+  EXPECT_EQ(next_focus(VmId::at<0>(), 4, only_two), VmId::at<2>());
+  EXPECT_EQ(next_focus(VmId::at<3>(), 4, only_two), VmId::at<2>()); // wraps forward to find it
+  EXPECT_EQ(next_focus(VmId::at<2>(), 4, only_two), VmId::at<2>()); // full turn back to itself
 }
 
-TEST(ConsoleMuxFocus, KeepsCurrentWhenNoneValid) {
-  const auto none = [](std::size_t) { return false; };
-  EXPECT_EQ(next_focus(1, 4, none), 1U);
+// A focus kept on a VM that takes no input would be announced as if typing reached it.
+TEST(ConsoleMuxFocus, NamesNoVmWhenNoneIsValid) {
+  const auto none = [](VmId) { return false; };
+  EXPECT_EQ(next_focus(VmId::at<1>(), 4, none), std::nullopt);
+  EXPECT_EQ(next_focus(std::nullopt, 4, none), std::nullopt);
+}
+
+TEST(ConsoleMuxFocus, LooksFromTheFirstVmWhenThereIsNoFocus) {
+  const auto all = [](VmId) { return true; };
+  EXPECT_EQ(next_focus(std::nullopt, 4, all), VmId::at<0>());
 }
 
 TEST(ConsoleMuxFocus, SingleTargetStaysPut) {
-  const auto all = [](std::size_t) { return true; };
-  EXPECT_EQ(next_focus(0, 1, all), 0U);
+  const auto all = [](VmId) { return true; };
+  EXPECT_EQ(next_focus(VmId::at<0>(), 1, all), VmId::at<0>());
 }
 
 } // namespace

@@ -4,6 +4,7 @@
 
 #include "hal/timer.hpp"
 #include "nova/arch/pl011/regs.h"
+#include "nova/poll.hpp"
 
 #include <cstdint>
 #include <span>
@@ -33,9 +34,9 @@ struct Pl011 {
 
   static void write(std::span<const std::uint8_t> data) noexcept {
     for (const std::uint8_t byte : data) {
-      timer::Budget budget{kTxTimeoutUs};
-      while ((*reg(NOVA_PL011_FR) & NOVA_PL011_FR_TXFF) != 0U && !budget.expired()) {
-      }
+      // A FIFO that never drains costs this byte, not the caller.
+      static_cast<void>(
+          poll_until(timer::Budget{kTxTimeoutUs}, [] { return (*reg(NOVA_PL011_FR) & NOVA_PL011_FR_TXFF) == 0U; }));
       *reg(NOVA_PL011_DR) = byte;
     }
   }

@@ -18,7 +18,7 @@ namespace nova::console_mux {
 namespace {
 
 DomainArray<VcpuSlot, LineBuf> g_line;
-std::size_t                    g_focus = 0; // VM receiving host input, always configured
+std::optional<VmId>            g_focus = VmId::at<0>(); // VM receiving host input; none once no VM can
 
 struct DiagState {
   sync::SpinLock lock; // a VM's vCPUs and its DMA faults report from several cores
@@ -38,18 +38,17 @@ void emit(VcpuSlot slot) noexcept {
 }
 
 // A focus target must carry a vuart and be on: input to anything else would land in a void no guest reads.
-[[nodiscard]] auto focus_valid(std::size_t raw) noexcept -> bool {
-  const std::optional<VmId> vm = vm_id(raw);
-  if (!vm || guest_of(*vm).uart != UartKind::kVuart) {
+[[nodiscard]] auto takes_input(VmId vm) noexcept -> bool {
+  if (guest_of(vm).uart != UartKind::kVuart) {
     return false;
   }
-  VmLivenessCall call{.vm = *vm};
+  VmLivenessCall call{.vm = vm};
   cib::service<VmLivenessService>(&call);
   return call.live;
 }
 
-[[nodiscard]] auto cycle_focus(std::size_t from) noexcept -> std::size_t {
-  return next_focus(from, guest_table().size(), focus_valid);
+void cycle_focus() noexcept {
+  g_focus = next_focus(g_focus, guest_table().size(), takes_input);
 }
 
 } // namespace
@@ -82,13 +81,17 @@ auto input_route(char c) noexcept -> std::optional<VmId> {
   if (c != kFocusByte) {
     // The boot default (VM 0) may not carry a vuart, and the focused VM
     // may have died since — re-route instead of feeding a void.
-    if (!focus_valid(g_focus)) {
-      g_focus = cycle_focus(g_focus);
+    if (!g_focus || !takes_input(*g_focus)) {
+      cycle_focus();
     }
-    return vm_id(g_focus);
+    return g_focus;
   }
-  g_focus = cycle_focus(g_focus);
-  console::line("[mux] focus vm", console::Dec{g_focus}, "\n");
+  cycle_focus();
+  if (g_focus) {
+    console::line("[mux] focus vm", console::Dec{g_focus->raw()}, "\n");
+  } else {
+    console::line("[mux] no VM takes input\n");
+  }
   return std::nullopt;
 }
 

@@ -5,6 +5,7 @@
 #include "nova/arch/gicv3/regs.h"
 
 #include <cstdint>
+#include <optional>
 
 namespace nova::arch::gicv3 {
 
@@ -22,7 +23,6 @@ enum class SpiTrigger : std::uint8_t {
 };
 
 struct SpiRegisters {
-  bool          valid           = false;
   std::uint32_t bit             = 0;
   std::uint32_t group_offset    = 0;
   std::uint32_t grpmod_offset   = 0;
@@ -35,15 +35,14 @@ struct SpiRegisters {
   std::uint32_t route_offset    = 0;
 };
 
-[[nodiscard]] constexpr auto spi_registers(std::uint32_t intid) noexcept -> SpiRegisters {
+[[nodiscard]] constexpr auto spi_registers(std::uint32_t intid) noexcept -> std::optional<SpiRegisters> {
   if (intid < kSpiIntidBase || intid >= kSpecialIntidBase) {
-    return {};
+    return std::nullopt;
   }
 
   const std::uint32_t bank        = intid / kIntidsPerBank;
   const std::uint32_t config_bank = intid / 16U;
-  return {
-      .valid           = true,
+  return SpiRegisters{
       .bit             = std::uint32_t{1} << (intid % kIntidsPerBank),
       .group_offset    = NOVA_GICD_IGROUPR + bank * kBankStride,
       .grpmod_offset   = NOVA_GICD_IGRPMODR + bank * kBankStride,
@@ -61,23 +60,22 @@ struct SpiRegisters {
 // word's last INTID bit 31; ICFGR banks half as many (two bits each) and IROUTER one 64-bit entry each.
 static_assert(
     [] {
-      const SpiRegisters first = spi_registers(kSpiIntidBase);
-      const SpiRegisters last  = spi_registers(kSpiIntidBase + kIntidsPerBank - 1);
-      const SpiRegisters next  = spi_registers(kSpiIntidBase + kIntidsPerBank);
+      const SpiRegisters first = spi_registers(kSpiIntidBase).value();
+      const SpiRegisters last  = spi_registers(kSpiIntidBase + kIntidsPerBank - 1).value();
+      const SpiRegisters next  = spi_registers(kSpiIntidBase + kIntidsPerBank).value();
       // Two INTIDs sharing one ICFGR word, neither of them at its start:
       // the config bit is the odd bit of the INTID's own pair, and only
       // an INTID away from a word boundary tells that apart from the
       // pair index.
-      const SpiRegisters cfg_lo = spi_registers(106);
-      const SpiRegisters cfg_hi = spi_registers(109);
-      return first.valid && last.valid && next.valid && cfg_lo.valid && cfg_hi.valid && //
-             first.bit == 1U && last.bit == 1U << 31U && next.bit == 1U &&              //
-             first.group_offset == NOVA_GICD_IGROUPR + kBankStride &&                   //
-             first.grpmod_offset == NOVA_GICD_IGRPMODR + kBankStride &&                 //
-             first.enable_offset == NOVA_GICD_ISENABLER + kBankStride &&                //
-             first.disable_offset == NOVA_GICD_ICENABLER + kBankStride &&               //
-             first.clear_offset == NOVA_GICD_ICPENDR + kBankStride &&                   //
-             first.deactive_offset == NOVA_GICD_ICACTIVER + kBankStride &&              //
+      const SpiRegisters cfg_lo = spi_registers(106).value();
+      const SpiRegisters cfg_hi = spi_registers(109).value();
+      return first.bit == 1U && last.bit == 1U << 31U && next.bit == 1U && //
+             first.group_offset == NOVA_GICD_IGROUPR + kBankStride &&      //
+             first.grpmod_offset == NOVA_GICD_IGRPMODR + kBankStride &&    //
+             first.enable_offset == NOVA_GICD_ISENABLER + kBankStride &&   //
+             first.disable_offset == NOVA_GICD_ICENABLER + kBankStride &&  //
+             first.clear_offset == NOVA_GICD_ICPENDR + kBankStride &&      //
+             first.deactive_offset == NOVA_GICD_ICACTIVER + kBankStride && //
              first.config_offset == NOVA_GICD_ICFGR + 2U * kBankStride && first.edge_bit == 1U << 1U &&
              cfg_lo.config_offset == NOVA_GICD_ICFGR + 6U * kBankStride && // 106 / 16 = word 6
              cfg_hi.config_offset == cfg_lo.config_offset &&               // 109 lands in it too
@@ -99,7 +97,7 @@ static_assert(
 }
 
 [[nodiscard]] constexpr auto spi_implemented(std::uint32_t intid, std::uint32_t typer) noexcept -> bool {
-  return spi_registers(intid).valid && intid < implemented_intids(typer);
+  return spi_registers(intid) && intid < implemented_intids(typer);
 }
 
 // Number of 32-INTID banks a distributor implements, including the

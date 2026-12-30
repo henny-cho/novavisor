@@ -8,6 +8,7 @@
 #include "hal/gic.hpp"
 #include "hal/timer.hpp"
 #include "nova/abi/psci.h"
+#include "nova/poll.hpp"
 #include "smp_internal.hpp"
 
 #include <atomic>
@@ -36,11 +37,7 @@ void start_secondaries() noexcept {
       continue;
     }
 
-    const std::uint64_t deadline = hyp_timer::deadline_after_ms(kOnlineWaitMs);
-    while (!online(*core) && hyp_timer::now() < deadline) {
-      // secondary is booting
-    }
-    if (online(*core)) {
+    if (poll_until(timer::Budget{kOnlineWaitUs}, [core] { return online(*core); })) {
       console::line("[smp] core ", console::Dec{i}, " online\n");
     } else {
       console::line("[smp] core ", console::Dec{i}, " did not come online\n");

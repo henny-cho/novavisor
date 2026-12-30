@@ -115,6 +115,7 @@ RULES: tuple[Rule, ...] = (
     Rule("core_gic", re.compile(r"^unclaimed physical IRQ INTID=(?P<intid>\d+)"), badge=Badge.IRQ),
     Rule("dma", re.compile(r"^VM (?P<vm>\d+)")),
     Rule("mux", re.compile(r"^focus vm(?P<focus>\d+)$")),
+    Rule("mux", re.compile(r"^no VM takes input$"), severity=Severity.WARN),
     # console::Hex prints sixteen digits with no 0x prefix.
     Rule("nova", re.compile(r"^boot pe mpidr=(?P<mpidr>[0-9a-f]+) cores=(?P<cores>\d+)")),
     Rule("psci", re.compile(r"^VM (?P<vm>\d+)")),

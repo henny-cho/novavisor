@@ -97,7 +97,7 @@ export function createConsole({ tabs, logs, banner, form, input, sendButton, foc
     const guest = world.guests().find(({ slot }) => slot === focus);
     const claim = readings.at(CLAIM).shown?.[focus];
     const reach = guest?.uart === "vuart" ? vmState(claim, world.taxonomy()) : "콘솔 없음";
-    const target = guest ? [`vm${focus}`, reach].filter(Boolean).join(" · ") : "";
+    const target = focus === null ? "받을 VM 없음" : guest ? [`vm${focus}`, reach].filter(Boolean).join(" · ") : "";
     for (const [key, view] of views) {
       const on = key === guest?.slot;
       view.tab.classList.toggle("focused", on);

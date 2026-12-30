@@ -22,7 +22,7 @@ inline constexpr std::uint32_t kSpecialIntidBase = arch::gicv3::kSpecialIntidBas
 
 // This core's redistributor and physical CPU interface, run by every core on itself before its banked init.
 // False when the redistributor is missing or does not wake: interrupts cannot work on this core.
-inline auto init_cpu() noexcept -> bool {
+[[nodiscard]] inline auto init_cpu() noexcept -> bool {
   const bool ok = board::active::Gicv3::redistributor_init();
   arch::icc::init();
   // The panic-stop SGI is deliverable on every PE from cold boot: it keeps a first failure's report
@@ -32,8 +32,9 @@ inline auto init_cpu() noexcept -> bool {
 }
 
 // The system-wide distributor, once on the boot core: inherited state is scrubbed before Group 1 is enabled.
-inline void init_distributor() noexcept {
-  board::active::Gicv3::distributor_init();
+// False when a write never settles.
+[[nodiscard]] inline auto init_distributor() noexcept -> bool {
+  return board::active::Gicv3::distributor_init();
 }
 
 // True when the distributor runs in a single security state. With two, the group registers are
@@ -44,7 +45,7 @@ inline void init_distributor() noexcept {
 
 // Disable an INTID nobody claims and clear its pending/active state (an SGI or PPI at this PE): without
 // this a still-asserted level source re-arrives forever.
-inline auto quarantine(std::uint32_t intid) noexcept -> bool {
+[[nodiscard]] inline auto quarantine(std::uint32_t intid) noexcept -> bool {
   return board::active::Gicv3::quarantine(intid);
 }
 
@@ -55,25 +56,26 @@ inline void enable_ppi(std::uint32_t intid) noexcept {
 
 // Route a shared peripheral interrupt to one core and enable it. GICD state is system-wide and not
 // serialized.
-inline auto enable_spi(std::uint32_t intid, cpu::CpuId target, SpiTrigger trigger = SpiTrigger::kLevel) noexcept
-    -> bool {
+[[nodiscard]] inline auto enable_spi(std::uint32_t intid, cpu::CpuId target,
+                                     SpiTrigger trigger = SpiTrigger::kLevel) noexcept -> bool {
   return board::active::Gicv3::enable_spi(intid, static_cast<std::uint32_t>(target.raw()), trigger);
 }
 
-inline auto configure_spi(std::uint32_t intid, cpu::CpuId target, SpiTrigger trigger = SpiTrigger::kLevel) noexcept
-    -> bool {
+[[nodiscard]] inline auto configure_spi(std::uint32_t intid, cpu::CpuId target,
+                                        SpiTrigger trigger = SpiTrigger::kLevel) noexcept -> bool {
   return board::active::Gicv3::configure_spi(intid, static_cast<std::uint32_t>(target.raw()), trigger);
 }
 
-inline auto mask_spi(std::uint32_t intid) noexcept -> bool {
+// False when the distributor did not take it: the interrupt may still arrive.
+[[nodiscard]] inline auto mask_spi(std::uint32_t intid) noexcept -> bool {
   return board::active::Gicv3::mask_spi(intid);
 }
 
-inline auto unmask_spi(std::uint32_t intid) noexcept -> bool {
+[[nodiscard]] inline auto unmask_spi(std::uint32_t intid) noexcept -> bool {
   return board::active::Gicv3::unmask_spi(intid);
 }
 
-inline auto clear_pending_spi(std::uint32_t intid) noexcept -> bool {
+[[nodiscard]] inline auto clear_pending_spi(std::uint32_t intid) noexcept -> bool {
   return board::active::Gicv3::clear_pending_spi(intid);
 }
 

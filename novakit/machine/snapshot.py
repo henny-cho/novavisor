@@ -442,7 +442,7 @@ class SnapshotPoller:
                 self._seq[obs.topic] = reading.seq
             if reading.stamp is not None:
                 self._stamp[obs.topic] = reading.stamp
-            if self._last.get(obs.topic) != reading.value:
+            if obs.topic not in self._last or self._last[obs.topic] != reading.value:
                 self._last[obs.topic] = reading.value
                 changes.append((obs, reading.value))
         return changes

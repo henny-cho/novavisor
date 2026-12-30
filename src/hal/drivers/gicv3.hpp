@@ -7,11 +7,13 @@
 #include "hal/timer.hpp"
 #include "nova/arch/gicv3/regs.h"
 #include "nova/arch/gicv3/spi.hpp"
+#include "nova/poll.hpp"
 #include "nova/sync.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace nova::drivers {
 
@@ -29,28 +31,14 @@ struct Gicv3 {
   // involve a power domain coming up, not just a register settling.
   static constexpr std::uint64_t kWakeTimeoutUs = 100'000;
 
-  static auto wait_for_rwp() noexcept -> bool {
-    timer::Budget budget{kRwpTimeoutUs};
-    for (;;) { // read before judging the budget: an already-clear RWP must not cost a poll
-      if ((*mmio32(Config::kDistributorBase + NOVA_GICD_CTLR) & NOVA_GICD_CTLR_RWP) == 0U) {
-        return true;
-      }
-      if (budget.expired()) {
-        return false;
-      }
-    }
+  [[nodiscard]] static auto wait_for_rwp() noexcept -> bool {
+    return poll_until(timer::Budget{kRwpTimeoutUs},
+                      [] { return (*mmio32(Config::kDistributorBase + NOVA_GICD_CTLR) & NOVA_GICD_CTLR_RWP) == 0U; });
   }
 
-  static auto wait_for_redist_rwp(std::uintptr_t frame) noexcept -> bool {
-    timer::Budget budget{kRwpTimeoutUs};
-    for (;;) {
-      if ((*mmio32(frame + NOVA_GICR_CTLR) & NOVA_GICR_CTLR_RWP) == 0U) {
-        return true;
-      }
-      if (budget.expired()) {
-        return false;
-      }
-    }
+  [[nodiscard]] static auto wait_for_redist_rwp(std::uintptr_t frame) noexcept -> bool {
+    return poll_until(timer::Budget{kRwpTimeoutUs},
+                      [frame] { return (*mmio32(frame + NOVA_GICR_CTLR) & NOVA_GICR_CTLR_RWP) == 0U; });
   }
 
   // GICR_TYPER packs Aff3 into bits 31:24 of the high word, while the
@@ -94,7 +82,7 @@ struct Gicv3 {
 
   // Scrub inherited distributor state before enabling anything: after TF-A/UEFI, leftover enables and pending
   // bits arrive unclaimed and a still-asserted level SPI livelocks the drain. Bank 0 is the redistributor's.
-  static void scrub_distributor() noexcept {
+  [[nodiscard]] static auto scrub_distributor() noexcept -> bool {
     const std::uint32_t banks = arch::gicv3::implemented_banks(distributor_typer());
     for (std::uint32_t bank = 1; bank < banks; ++bank) {
       const std::uint32_t offset                                       = bank * arch::gicv3::kBankStride;
@@ -102,7 +90,7 @@ struct Gicv3 {
       *mmio32(Config::kDistributorBase + NOVA_GICD_ICPENDR + offset)   = ~0U;
       *mmio32(Config::kDistributorBase + NOVA_GICD_ICACTIVER + offset) = ~0U;
     }
-    wait_for_rwp();
+    return wait_for_rwp();
   }
 
   // True when the distributor presents a single security state: with
@@ -113,17 +101,19 @@ struct Gicv3 {
     return (*mmio32(Config::kDistributorBase + NOVA_GICD_CTLR) & NOVA_GICD_CTLR_DS) != 0U;
   }
 
-  static void distributor_init() noexcept {
+  // False when a write never settles: nothing the distributor then forwards can be relied on.
+  [[nodiscard]] static auto distributor_init() noexcept -> bool {
     // Enable affinity routing first (ARE is a prerequisite for the
     // IROUTER-based routing every SPI uses), scrub, then enable Group 1.
     // Both writes preserve nothing on purpose: the scrub between them
     // means no interrupt can be delivered from inherited state.
     *mmio32(Config::kDistributorBase + NOVA_GICD_CTLR) = NOVA_GICD_CTLR_ARE;
-    wait_for_rwp();
-    scrub_distributor();
+    if (!wait_for_rwp() || !scrub_distributor()) {
+      return false;
+    }
     *mmio32(Config::kDistributorBase + NOVA_GICD_CTLR) = NOVA_GICD_CTLR_ARE | NOVA_GICD_CTLR_ENABLE_GRP1;
-    wait_for_rwp();
     __asm__ volatile("dsb sy" ::: "memory");
+    return wait_for_rwp();
   }
 
   // Wake this PE's redistributor and scrub its private-interrupt bank.
@@ -137,15 +127,8 @@ struct Gicv3 {
     }
     auto* const waker = mmio32(frame + NOVA_GICR_WAKER);
     *waker            = *waker & ~NOVA_GICR_WAKER_PROCESSOR_SLEEP;
-    timer::Budget budget{kWakeTimeoutUs};
-    bool          awake = false;
-    for (;;) {
-      awake = (*waker & NOVA_GICR_WAKER_CHILDREN_ASLEEP) == 0U;
-      if (awake || budget.expired()) {
-        break;
-      }
-    }
-    if (!awake) {
+    if (!poll_until(timer::Budget{kWakeTimeoutUs},
+                    [waker] { return (*waker & NOVA_GICR_WAKER_CHILDREN_ASLEEP) == 0U; })) {
       return false;
     }
 
@@ -177,14 +160,9 @@ struct Gicv3 {
     return typer;
   }
 
-  // Validated register view for one SPI; `valid` is false when the
-  // INTID is out of range or unimplemented on this distributor.
-  static auto resolve_spi(std::uint32_t intid) noexcept -> arch::gicv3::SpiRegisters {
-    const arch::gicv3::SpiRegisters registers = arch::gicv3::spi_registers(intid);
-    if (!registers.valid || !arch::gicv3::spi_implemented(intid, distributor_typer())) {
-      return {};
-    }
-    return registers;
+  // Register view for one SPI; nothing when the INTID is out of range or unimplemented on this distributor.
+  static auto resolve_spi(std::uint32_t intid) noexcept -> std::optional<arch::gicv3::SpiRegisters> {
+    return arch::gicv3::spi_implemented(intid, distributor_typer()) ? arch::gicv3::spi_registers(intid) : std::nullopt;
   }
 
   // Serializes read-modify-writes of shared GICD words (IGROUPR and IGRPMODR cover 32 INTIDs, ICFGR 16):
@@ -195,24 +173,26 @@ struct Gicv3 {
   }
 
   static auto configure_spi(std::uint32_t intid, std::uint32_t core, arch::gicv3::SpiTrigger trigger) noexcept -> bool {
-    const arch::gicv3::SpiRegisters registers = resolve_spi(intid);
-    if (!registers.valid || core >= Config::kCpuAffinity.size()) {
+    const std::optional<arch::gicv3::SpiRegisters> registers = resolve_spi(intid);
+    if (!registers || core >= Config::kCpuAffinity.size()) {
       return false;
     }
     sync::Guard guard{config_lock()};
 
-    *mmio32(Config::kDistributorBase + registers.disable_offset) = registers.bit;
-    wait_for_rwp();
+    *mmio32(Config::kDistributorBase + registers->disable_offset) = registers->bit;
+    if (!wait_for_rwp()) {
+      return false;
+    }
 
     // Non-secure Group 1 = IGROUPR set, IGRPMODR clear. Both are RAZ/WI
     // for secure-owned INTIDs when DS=0, so verify the group actually
     // took and refuse the SPI otherwise — silently returning success
     // would leave the interrupt going to EL3 as an FIQ we never see.
-    *mmio32(Config::kDistributorBase + registers.group_offset) |= registers.bit;
-    auto* const grpmod = mmio32(Config::kDistributorBase + registers.grpmod_offset);
-    *grpmod            = *grpmod & ~registers.bit;
-    const bool grouped = (*mmio32(Config::kDistributorBase + registers.group_offset) & registers.bit) != 0U &&
-                         (*grpmod & registers.bit) == 0U;
+    *mmio32(Config::kDistributorBase + registers->group_offset) |= registers->bit;
+    auto* const grpmod = mmio32(Config::kDistributorBase + registers->grpmod_offset);
+    *grpmod            = *grpmod & ~registers->bit;
+    const bool grouped = (*mmio32(Config::kDistributorBase + registers->group_offset) & registers->bit) != 0U &&
+                         (*grpmod & registers->bit) == 0U;
     if (!grouped) {
       return false; // firmware owns this INTID's security state
     }
@@ -220,11 +200,11 @@ struct Gicv3 {
     *reinterpret_cast<volatile std::uint8_t*>(Config::kDistributorBase + NOVA_GICD_IPRIORITYR + intid) =
         arch::gicv3::kDefaultPriority;
 
-    auto* const         config = mmio32(Config::kDistributorBase + registers.config_offset);
-    const std::uint32_t edge   = trigger == arch::gicv3::SpiTrigger::kEdge ? registers.edge_bit : 0U;
-    *config                    = (*config & ~registers.edge_bit) | edge;
+    auto* const         config = mmio32(Config::kDistributorBase + registers->config_offset);
+    const std::uint32_t edge   = trigger == arch::gicv3::SpiTrigger::kEdge ? registers->edge_bit : 0U;
+    *config                    = (*config & ~registers->edge_bit) | edge;
 
-    *reinterpret_cast<volatile std::uint64_t*>(Config::kDistributorBase + registers.route_offset) =
+    *reinterpret_cast<volatile std::uint64_t*>(Config::kDistributorBase + registers->route_offset) =
         Config::kCpuAffinity[core];
     __asm__ volatile("dsb sy" ::: "memory");
     return true;
@@ -244,43 +224,42 @@ struct Gicv3 {
       __asm__ volatile("dsb sy" ::: "memory");
       return wait_for_redist_rwp(frame);
     }
-    const arch::gicv3::SpiRegisters registers = resolve_spi(intid);
-    if (!registers.valid) {
+    const std::optional<arch::gicv3::SpiRegisters> registers = resolve_spi(intid);
+    if (!registers) {
       return false;
     }
-    *mmio32(Config::kDistributorBase + registers.disable_offset)  = registers.bit;
-    *mmio32(Config::kDistributorBase + registers.clear_offset)    = registers.bit;
-    *mmio32(Config::kDistributorBase + registers.deactive_offset) = registers.bit;
+    *mmio32(Config::kDistributorBase + registers->disable_offset)  = registers->bit;
+    *mmio32(Config::kDistributorBase + registers->clear_offset)    = registers->bit;
+    *mmio32(Config::kDistributorBase + registers->deactive_offset) = registers->bit;
     __asm__ volatile("dsb sy" ::: "memory");
     return wait_for_rwp();
   }
 
   static auto mask_spi(std::uint32_t intid) noexcept -> bool {
-    const arch::gicv3::SpiRegisters registers = resolve_spi(intid);
-    if (!registers.valid) {
+    const std::optional<arch::gicv3::SpiRegisters> registers = resolve_spi(intid);
+    if (!registers) {
       return false;
     }
-    *mmio32(Config::kDistributorBase + registers.disable_offset) = registers.bit;
-    wait_for_rwp();
-    return true;
+    *mmio32(Config::kDistributorBase + registers->disable_offset) = registers->bit;
+    return wait_for_rwp();
   }
 
   static auto unmask_spi(std::uint32_t intid) noexcept -> bool {
-    const arch::gicv3::SpiRegisters registers = resolve_spi(intid);
-    if (!registers.valid) {
+    const std::optional<arch::gicv3::SpiRegisters> registers = resolve_spi(intid);
+    if (!registers) {
       return false;
     }
-    *mmio32(Config::kDistributorBase + registers.enable_offset) = registers.bit;
+    *mmio32(Config::kDistributorBase + registers->enable_offset) = registers->bit;
     __asm__ volatile("dsb sy" ::: "memory");
     return true;
   }
 
   static auto clear_pending_spi(std::uint32_t intid) noexcept -> bool {
-    const arch::gicv3::SpiRegisters registers = resolve_spi(intid);
-    if (!registers.valid) {
+    const std::optional<arch::gicv3::SpiRegisters> registers = resolve_spi(intid);
+    if (!registers) {
       return false;
     }
-    *mmio32(Config::kDistributorBase + registers.clear_offset) = registers.bit;
+    *mmio32(Config::kDistributorBase + registers->clear_offset) = registers->bit;
     __asm__ volatile("dsb sy" ::: "memory");
     return true;
   }

@@ -37,6 +37,6 @@ extern PerCpu<std::atomic<std::uint32_t>, CpuAccess::kShared> g_reevaluate; // r
 extern PerCpu<std::atomic<bool>, CpuAccess::kShared> g_online;
 
 // Bounded wait for one core to report online.
-inline constexpr std::uint64_t kOnlineWaitMs = 100;
+inline constexpr std::uint64_t kOnlineWaitUs = 100'000;
 
 } // namespace nova::smp

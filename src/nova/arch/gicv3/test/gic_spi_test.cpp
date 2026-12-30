@@ -11,11 +11,11 @@ namespace {
 using nova::arch::gicv3::spi_registers;
 
 TEST(GicSpi, RejectsPrivateAndSpecialIntids) {
-  EXPECT_FALSE(spi_registers(0).valid);
-  EXPECT_FALSE(spi_registers(31).valid);
-  EXPECT_TRUE(spi_registers(1019).valid);
-  EXPECT_FALSE(spi_registers(1020).valid);
-  EXPECT_FALSE(spi_registers(UINT32_MAX).valid);
+  EXPECT_FALSE(spi_registers(0));
+  EXPECT_FALSE(spi_registers(31));
+  EXPECT_TRUE(spi_registers(1019));
+  EXPECT_FALSE(spi_registers(1020));
+  EXPECT_FALSE(spi_registers(UINT32_MAX));
 }
 
 TEST(GicSpi, LimitsSelectionToImplementedIntids) {

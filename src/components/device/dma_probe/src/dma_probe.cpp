@@ -8,6 +8,7 @@
 #include "nova/abi/guest.hpp"
 #include "nova/abi/hvc_abi.h"
 #include "nova/arch/trap_context.hpp"
+#include "nova/poll.hpp"
 #include "smmu/smmu.hpp"
 
 #include <cstdint>
@@ -20,7 +21,7 @@ namespace {
 using namespace std::literals;
 
 inline constexpr std::uint64_t kTransferBytes = sizeof(std::uint64_t);
-inline constexpr std::uint64_t kTimeoutMs     = 2'000;
+inline constexpr std::uint64_t kTimeoutUs     = 2'000'000;
 inline constexpr std::uint64_t kSentinelMask  = 0xA5A5'5A5A'3C3C'C3C3ULL;
 
 namespace device = dma_device::hw::device;
@@ -35,26 +36,15 @@ namespace device = dma_device::hw::device;
 }
 
 [[nodiscard]] auto wait_idle() noexcept -> bool {
-  const std::uint64_t deadline = hyp_timer::deadline_after_ms(kTimeoutMs);
-  while (device::dma_running()) {
-    if (hyp_timer::now() >= deadline) {
-      return false;
-    }
+  if (!poll_until(timer::Budget{kTimeoutUs}, [] { return !device::dma_running(); })) {
+    return false;
   }
   device::acquire_memory();
   return true;
 }
 
 [[nodiscard]] auto wait_for_fault() noexcept -> bool {
-  const std::uint64_t deadline = hyp_timer::deadline_after_ms(kTimeoutMs);
-  for (;;) {
-    if (smmu::poll_events() != 0U) {
-      return true;
-    }
-    if (hyp_timer::now() >= deadline) {
-      return false;
-    }
-  }
+  return poll_until(timer::Budget{kTimeoutUs}, [] { return smmu::poll_events() != 0U; });
 }
 
 [[nodiscard]] auto transfer(VmId vm, std::uint64_t source, std::uint64_t destination, bool to_ram) noexcept -> bool {

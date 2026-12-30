@@ -4,6 +4,7 @@
 // goes through the `Hw` seam, so the whole sequence runs against a fake device on the host.
 
 #include "nova/arch/smmuv3/regs.hpp"
+#include "nova/poll.hpp"
 #include "smmu/command_model.hpp"
 #include "smmu/fault_model.hpp"
 #include "smmu/queue_model.hpp"
@@ -26,23 +27,10 @@ inline constexpr std::size_t kMaxCommandBatch = 32;
 // treats that as fatal.
 inline constexpr std::uint64_t kAckTimeoutUs = 1'000'000;
 
-template <typename Hw, typename Done>
-[[nodiscard]] auto poll_until(Done&& done) noexcept -> bool {
-  typename Hw::Budget budget{kAckTimeoutUs};
-  for (;;) { // read before judging the budget: an ack already there must not cost a poll
-    if (done()) {
-      return true;
-    }
-    if (budget.expired()) {
-      return false;
-    }
-  }
-}
-
 template <typename Hw>
 [[nodiscard]] auto write_synced(std::uint32_t offset, std::uint32_t ack_offset, std::uint32_t value) noexcept -> bool {
   Hw::write32(offset, value);
-  return poll_until<Hw>([&] { return Hw::read32(ack_offset) == value; });
+  return poll_until(typename Hw::Budget{kAckTimeoutUs}, [&] { return Hw::read32(ack_offset) == value; });
 }
 
 // Force unmatched streams to abort instead of bypassing translation. GBPA
@@ -55,11 +43,11 @@ template <typename Hw>
     current = Hw::read32(regs::kGbpa);
     return (current & regs::kGbpaUpdate) == 0U;
   };
-  if (!poll_until<Hw>(settled)) {
+  if (!poll_until(typename Hw::Budget{kAckTimeoutUs}, settled)) {
     return false;
   }
   Hw::write32(regs::kGbpa, current | regs::kGbpaUpdate | regs::kGbpaAbort);
-  return poll_until<Hw>(settled);
+  return poll_until(typename Hw::Budget{kAckTimeoutUs}, settled);
 }
 
 // Producer side of the device-shared command queue: `entries` is the ring (1 << queue.log2_entries) and `queue`
@@ -74,7 +62,7 @@ struct CommandRing {
   // error latches the queue, so it is a failure rather than a retry.
   [[nodiscard]] auto wait_idle() noexcept -> bool {
     std::uint32_t consumer = 0;
-    const bool    answered = poll_until<Hw>([&] {
+    const bool    answered = poll_until(typename Hw::Budget{kAckTimeoutUs}, [&] {
       consumer = Hw::read32(regs::kCmdqCons);
       return (consumer & regs::kCmdqConsErrorMask) != 0U || (consumer & queue.pointer_mask()) == queue.producer;
     });

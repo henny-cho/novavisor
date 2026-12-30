@@ -4,7 +4,6 @@
 #include "hal/timer.hpp"
 #include "hal/trace.hpp"
 #include "nova/abi/trace_ring.h"
-#include "nova/arch/timebase.hpp"
 #include "soft_timer/soft_timer.hpp"
 
 #include <cib/top.hpp>
@@ -64,14 +63,7 @@ void execute(Record command) noexcept {
 }
 
 void start() noexcept {
-  const auto plan = arch::us_to_ticks(hyp_timer::freq(), kPeriodUs);
-  if (!plan.accepted) {
-    // An unusable counter rate is the timebase contract's business.
-    // Leaving the page unpublished says "no commands here", which is
-    // true, rather than arming a slot the header would misdescribe.
-    return;
-  }
-  g_period_ticks = plan.ticks;
+  g_period_ticks = hyp_timer::us_to_ticks(kPeriodUs);
 
   // Collect, then publish. The page's rows are this table projected, so
   // a row arriving after placement could not be advertised; doing both

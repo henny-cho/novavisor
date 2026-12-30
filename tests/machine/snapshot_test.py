@@ -118,6 +118,13 @@ class PollerTest(unittest.TestCase):
         changed = self.poller.tick()
         self.assertEqual([(obs.topic, value) for obs, value in changed], [("fast", 2)])
 
+    def test_a_first_reading_of_none_is_a_value_like_any_other(self):
+        # An empty optional decodes to None: the console focus with no VM to type to.
+        self.provider.values["fast"] = None
+        self.assertIn(("fast", None), [(obs.topic, value) for obs, value in self.poller.tick()])
+        self.now += 0.05
+        self.assertEqual(self.poller.tick(), [])
+
     def test_an_unmoved_value_costs_a_publish_and_nothing_else(self):
         # "Not moved" is not a value: nothing was decoded, so the cached reading must
         # survive it and the next real change is measured against what the UI shows.

@@ -27,7 +27,9 @@ struct boot_component {
   constexpr static auto CONTRACT = flow::action<"boot_contract">([]() noexcept { boot_contract::enforce(); });
   constexpr static auto TRACE    = flow::action<"boot_trace">([]() noexcept { trace_place(); });
   constexpr static auto GIC      = flow::action<"boot_gic">([]() noexcept {
-    gic::init_distributor();
+    if (!gic::init_distributor()) {
+      panic::fail("[boot] the interrupt distributor does not answer");
+    }
     join_gic();
   });
 

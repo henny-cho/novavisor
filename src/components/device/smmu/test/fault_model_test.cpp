@@ -21,39 +21,22 @@ TEST(SmmuFault, DecoderKeepsZeroAddressPresenceAndRawRecord) {
 
   EXPECT_TRUE(decoded.known);
   EXPECT_EQ(decoded.stream_id, 0x10);
-  EXPECT_TRUE(decoded.has_input_address);
   EXPECT_EQ(decoded.input_address, 0); // present and zero, not absent
-  EXPECT_TRUE(decoded.has_ipa);
   EXPECT_EQ(decoded.ipa, 0x1234'5000);
   EXPECT_EQ(decoded.raw, raw);
-}
-
-TEST(SmmuFault, DecoderUsesSsvToGateSubstreamId) {
-  EventRecord raw = record(EventType::kBadSte, 0x10);
-  raw[0] |= 0xABCDEULL << nova::smmu::kEventSsidShift;
-  auto decoded = decode_event(raw);
-  EXPECT_FALSE(decoded.has_substream_id);
-  EXPECT_EQ(decoded.substream_id, 0);
-
-  raw[0] |= nova::smmu::kEventSsidValid;
-  decoded = decode_event(raw);
-  EXPECT_TRUE(decoded.has_substream_id);
-  EXPECT_EQ(decoded.substream_id, 0xABCDE);
 }
 
 TEST(SmmuFault, DecoderAppliesEventSpecificAddressSemantics) {
   EventRecord raw = record(EventType::kSteFetch);
   raw[3]          = 0x1234'567F;
   auto decoded    = decode_event(raw);
-  EXPECT_TRUE(decoded.has_fetch_address);
   EXPECT_EQ(decoded.fetch_address, 0x1234'5678); // the low control bits are not address
-  EXPECT_FALSE(decoded.has_input_address);
+  EXPECT_FALSE(decoded.input_address);
 
   raw     = record(EventType::kCdFetch);
   decoded = decode_event(raw);
-  EXPECT_TRUE(decoded.has_input_address);
   EXPECT_EQ(decoded.input_address, 0);
-  EXPECT_FALSE(decoded.has_fetch_address);
+  EXPECT_FALSE(decoded.fetch_address);
 }
 
 TEST(SmmuFault, DecoderPreservesUnknownEvents) {

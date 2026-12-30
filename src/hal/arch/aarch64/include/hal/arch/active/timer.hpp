@@ -83,10 +83,13 @@ inline std::uint64_t g_freq_hz = 0;
   return detail::g_freq_hz;
 }
 
-// Ticks in `ms`; a span the timebase cannot express saturates to kNoDeadline (never, not now).
+// Ticks in a span the code fixes; one the timebase cannot express saturates to kNoDeadline (never, not now).
 [[nodiscard]] inline auto ms_to_ticks(std::uint64_t ms) noexcept -> std::uint64_t {
-  const TickPlan plan = nova::arch::ms_to_ticks(freq(), ms);
-  return plan.accepted ? plan.ticks : kNoDeadline;
+  return nova::arch::ms_to_ticks(freq(), ms).value_or(kNoDeadline);
+}
+
+[[nodiscard]] inline auto us_to_ticks(std::uint64_t us) noexcept -> std::uint64_t {
+  return nova::arch::us_to_ticks(freq(), us).value_or(kNoDeadline);
 }
 
 // Absolute counter value `ticks` from now, saturating.

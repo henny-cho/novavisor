@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstddef>
+#include <optional>
 #include <string_view>
 
 namespace nova::console_mux {
@@ -60,18 +61,19 @@ constexpr void render_tag(LineBuf& l, std::size_t vm) noexcept {
   return std::string_view{l.data.data(), kTagLen + l.len + 1};
 }
 
-// First index after `from` (wrapping over `count`) that `valid` accepts;
-// `from` itself when none does — the caller keeps its current focus
-// rather than routing input into a void.
+// The first of `count` VMs that `valid` accepts, going round from the one after `from`, or from VM 0 when there is
+// none; `from` itself comes last.
 template <typename Pred>
-[[nodiscard]] constexpr auto next_focus(std::size_t from, std::size_t count, Pred&& valid) -> std::size_t {
-  for (std::size_t i = 1; i <= count; ++i) {
-    const std::size_t vm = (from + i) % count;
-    if (valid(vm)) {
+[[nodiscard]] constexpr auto next_focus(std::optional<VmId> from, std::size_t count, Pred&& valid)
+    -> std::optional<VmId> {
+  const std::size_t first = from ? from->raw() + 1U : 0U;
+  for (std::size_t i = 0; i < count; ++i) {
+    const std::optional<VmId> vm = VmId::from((first + i) % count);
+    if (vm && valid(*vm)) {
       return vm;
     }
   }
-  return from;
+  return std::nullopt;
 }
 
 } // namespace nova::console_mux

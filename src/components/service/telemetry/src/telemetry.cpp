@@ -3,7 +3,6 @@
 #include "contracts/telemetry.hpp"
 #include "hal/console.hpp"
 #include "hal/timer.hpp"
-#include "nova/arch/timebase.hpp"
 #include "nova/telemetry.hpp"
 #include "soft_timer/soft_timer.hpp"
 
@@ -53,15 +52,7 @@ auto last_turn() noexcept -> std::uint64_t {
 }
 
 void start() noexcept {
-  const auto plan = arch::us_to_ticks(hyp_timer::freq(), kPeriodUs);
-  if (!plan.accepted) {
-    // An unusable counter rate is the timebase contract's business.
-    // Leaving the region unopened says "nothing is published here",
-    // which is true, rather than arming a turn whose header would
-    // misdescribe how often it comes.
-    return;
-  }
-  g_period_ticks = plan.ticks;
+  g_period_ticks = hyp_timer::us_to_ticks(kPeriodUs);
   g_publisher.bind(g_region.byte.data(), kPeriodUs, kBudgetBytes, static_cast<std::uint32_t>(hyp_timer::freq()));
 
   TelemetryCall call{.publisher = &g_publisher};

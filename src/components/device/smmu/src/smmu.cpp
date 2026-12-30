@@ -235,10 +235,10 @@ void log_fault(const DecodedEvent& event) noexcept {
   };
   // The address the record carries, whichever one it is: a fault is only actionable if it says where.
   const auto address = console::Hex{stream_fault(event).address};
-  if (event.has_input_address && event.has_ipa) {
-    report(" iova=0x", address, " ipa=0x", console::Hex{event.ipa});
-  } else if (event.has_input_address || event.has_fetch_address) {
-    report(event.has_input_address ? " iova=0x" : " fetch=0x", address);
+  if (event.input_address && event.ipa) {
+    report(" iova=0x", address, " ipa=0x", console::Hex{*event.ipa});
+  } else if (event.input_address || event.fetch_address) {
+    report(event.input_address ? " iova=0x" : " fetch=0x", address);
   } else if (!event.known) {
     report(" raw=", console::Hex{event.raw[0]}, ":", console::Hex{event.raw[1]}, ":", console::Hex{event.raw[2]}, ":",
            console::Hex{event.raw[3]});

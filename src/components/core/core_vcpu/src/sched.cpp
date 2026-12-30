@@ -47,11 +47,11 @@ auto command_spi(command::Record c) noexcept -> std::uint64_t {
 // Moves the machine-wide preemption quantum. This core restarts its slice at the new length now; a peer keeps its
 // armed slice and takes the new value at its next ready-set change.
 auto command_slice(command::Record c) noexcept -> std::uint64_t {
-  const auto plan = arch::us_to_ticks(hyp_timer::freq(), c.a);
-  if (!plan.accepted) {
+  const std::optional<std::uint64_t> ticks = arch::us_to_ticks(hyp_timer::freq(), c.a);
+  if (!ticks) {
     return NOVA_CMD_RESULT_STATE;
   }
-  vcpu::g_slice_ticks.store(plan.ticks, std::memory_order_relaxed);
+  vcpu::g_slice_ticks.store(*ticks, std::memory_order_relaxed);
   vcpu::reschedule_slice();
   return NOVA_CMD_RESULT_OK;
 }

@@ -121,7 +121,6 @@ static_assert(
     "GICR_TYPER names the vCPU owning the frame and marks the VM's highest one");
 
 struct RedistFrameRef {
-  bool          valid  = false;
   std::size_t   vcpu   = 0; // frame index within the VM
   std::uint64_t offset = 0; // offset within the frame
   RedistId      id{};
@@ -129,13 +128,13 @@ struct RedistFrameRef {
 
 // A GICR access selects a frame by stride; frames at or past the VM's
 // vcpu count are unmapped (RAZ/WI).
-[[nodiscard]] constexpr auto decode_redist_frame(std::uint64_t off, std::size_t vcpus) noexcept -> RedistFrameRef {
+[[nodiscard]] constexpr auto decode_redist_frame(std::uint64_t off, std::size_t vcpus) noexcept
+    -> std::optional<RedistFrameRef> {
   const auto frame = static_cast<std::size_t>(off / kGicrFrameSize);
   if (frame >= vcpus) {
-    return {};
+    return std::nullopt;
   }
-  return {
-      .valid  = true,
+  return RedistFrameRef{
       .vcpu   = frame,
       .offset = off % kGicrFrameSize,
       .id     = {.number = static_cast<std::uint32_t>(frame), .last = frame == vcpus - 1U},
@@ -147,19 +146,19 @@ struct RedistFrameRef {
 // vCPU as the RD_base half rather than to the next frame's registers.
 static_assert(
     [] {
-      const RedistFrameRef first = decode_redist_frame(0, 4);
-      const RedistFrameRef mid   = decode_redist_frame((2 * kGicrFrameSize) + kGicrIsenabler0, 4);
-      const RedistFrameRef last  = decode_redist_frame((3 * kGicrFrameSize) + kGicrTyper, 4);
-      const RedistFrameRef only  = decode_redist_frame(kGicrWaker, 1);
-      const RedistFrameRef sgi   = decode_redist_frame(kGicrFrameSize + kGicrIspendr0, 2);
-      return first.valid && first.vcpu == 0U && first.offset == 0U && first.id.number == 0U && !first.id.last &&
-             mid.valid && mid.vcpu == 2U && mid.offset == kGicrIsenabler0 && mid.id.number == 2U && !mid.id.last &&
-             last.valid && last.vcpu == 3U && last.offset == kGicrTyper && last.id.last && only.valid &&
-             only.vcpu == 0U && only.id.last && // a single-vCPU VM has one frame, and it is the last
-             sgi.valid && sgi.vcpu == 1U && sgi.offset == kGicrIspendr0 && sgi.offset >= kGicrSgiFrame &&
-             !decode_redist_frame(kGicrFrameSize, 1).valid && !decode_redist_frame(2 * kGicrFrameSize, 2).valid &&
-             !decode_redist_frame((8 * kGicrFrameSize) + kGicrCtlr, 2).valid &&
-             !decode_redist_frame(0, 0).valid; // no vCPU owns any frame
+      const RedistFrameRef first = decode_redist_frame(0, 4).value();
+      const RedistFrameRef mid   = decode_redist_frame((2 * kGicrFrameSize) + kGicrIsenabler0, 4).value();
+      const RedistFrameRef last  = decode_redist_frame((3 * kGicrFrameSize) + kGicrTyper, 4).value();
+      const RedistFrameRef only  = decode_redist_frame(kGicrWaker, 1).value();
+      const RedistFrameRef sgi   = decode_redist_frame(kGicrFrameSize + kGicrIspendr0, 2).value();
+      return first.vcpu == 0U && first.offset == 0U && first.id.number == 0U && !first.id.last && mid.vcpu == 2U &&
+             mid.offset == kGicrIsenabler0 && mid.id.number == 2U && !mid.id.last && last.vcpu == 3U &&
+             last.offset == kGicrTyper && last.id.last && only.vcpu == 0U &&
+             only.id.last && // a single-vCPU VM has one frame, and it is the last
+             sgi.vcpu == 1U && sgi.offset == kGicrIspendr0 && sgi.offset >= kGicrSgiFrame &&
+             !decode_redist_frame(kGicrFrameSize, 1) && !decode_redist_frame(2 * kGicrFrameSize, 2) &&
+             !decode_redist_frame((8 * kGicrFrameSize) + kGicrCtlr, 2) &&
+             !decode_redist_frame(0, 0); // no vCPU owns any frame
     }(),
     "a redistributor access resolves to the vCPU owning its stride, or to nothing");
 
@@ -274,11 +273,6 @@ static_assert(
   return spi_target(d, vintid, vcpus);
 }
 
-struct MmioRead {
-  bool          known = false;
-  std::uint64_t value = 0;
-};
-
 // Write outcome: `delivery` marks enable/pending/route writes, which can change what refill delivers or
 // where; the component re-evaluates the VM's vCPUs only for those.
 struct WriteResult {
@@ -327,38 +321,40 @@ inline constexpr std::array kRedistIgnored{kGicrIcfgr0, kGicrIcfgr1, kGicrIgrpmo
   return false;
 }
 
-[[nodiscard]] inline auto dist_read(const DistState& d, std::uint64_t off, std::uint32_t size) noexcept -> MmioRead {
+// A read answers nothing for an offset the model does not cover.
+[[nodiscard]] inline auto dist_read(const DistState& d, std::uint64_t off, std::uint32_t size) noexcept
+    -> std::optional<std::uint64_t> {
   if (off >= kGicdIpriorityrSpi && off + size <= kGicdIpriorityrEnd) {
-    return {.known = true, .value = detail::prio_read(d.spi_prio, off - kGicdIpriorityrSpi, size)};
+    return detail::prio_read(d.spi_prio, off - kGicdIpriorityrSpi, size);
   }
   if (off >= kGicdIrouterSpi && off < kGicdIrouterEnd) {
     // Aligned low word (or a full 64-bit read) sees the stored Aff0;
     // the high word is always zero in the flat virtual topology.
-    return {.known = true, .value = (off % 8U) == 0U ? d.spi_route[(off - kGicdIrouterSpi) / 8U] : 0U};
+    return (off % 8U) == 0U ? d.spi_route[(off - kGicdIrouterSpi) / 8U] : 0U;
   }
   switch (off) {
   case kGicdCtlr:
     // DS is RO-set: one security state is all there is, and guest GIC
     // drivers pick their register view (and may refuse to boot) by it.
-    return {.known = true, .value = d.ctlr | kGicdCtlrDs};
+    return d.ctlr | kGicdCtlrDs;
   case kGicdTyper:
-    return {.known = true, .value = kGicdTyperValue};
+    return kGicdTyperValue;
   case kGicdTyper2:
-    return {.known = true, .value = 0}; // no extended features (pre-GICv3.1 shape)
+    return 0; // no extended features (pre-GICv3.1 shape)
   case kGicdIidr:
-    return {.known = true, .value = kGicIidrValue};
+    return kGicIidrValue;
   case kGicdPidr2:
-    return {.known = true, .value = kPidr2GicV3};
+    return kPidr2GicV3;
   case kGicdIgroupr1:
-    return {.known = true, .value = d.spi_group};
+    return d.spi_group;
   case kGicdIsenabler1:
   case kGicdIcenabler1:
-    return {.known = true, .value = d.spi_enabled};
+    return d.spi_enabled;
   case kGicdIspendr1:
   case kGicdIcpendr1:
-    return {.known = true, .value = d.spi_pending};
+    return d.spi_pending;
   default:
-    return is_ignored(kDistIgnored, off) ? MmioRead{.known = true, .value = 0} : MmioRead{};
+    return is_ignored(kDistIgnored, off) ? std::optional<std::uint64_t>{0} : std::nullopt;
   }
 }
 
@@ -402,35 +398,35 @@ inline constexpr std::array kRedistIgnored{kGicrIcfgr0, kGicrIcfgr1, kGicrIgrpmo
 }
 
 [[nodiscard]] inline auto redist_read(const RedistState& r, std::uint64_t off, std::uint32_t size,
-                                      RedistId id = {}) noexcept -> MmioRead {
+                                      RedistId id = {}) noexcept -> std::optional<std::uint64_t> {
   if (off >= kGicrIpriorityr && off + size <= kGicrIpriorityEnd) {
-    return {.known = true, .value = detail::prio_read(r.prio, off - kGicrIpriorityr, size)};
+    return detail::prio_read(r.prio, off - kGicrIpriorityr, size);
   }
   switch (off) {
   case kGicrCtlr:
-    return {.known = true, .value = 0};
+    return 0;
   case kGicrIidr:
-    return {.known = true, .value = kGicIidrValue};
+    return kGicIidrValue;
   case kGicrTyper:
-    return {.known = true, .value = redist_typer(id)}; // trap layer truncates 4-byte reads
+    return redist_typer(id); // trap layer truncates 4-byte reads
   case kGicrTyperHi:
-    return {.known = true, .value = redist_typer(id) >> 32U};
+    return redist_typer(id) >> 32U;
   case kGicrWaker:
     // ChildrenAsleep mirrors ProcessorSleep — the wake handshake
     // completes immediately (there is no physical child to wait for).
-    return {.known = true, .value = r.asleep ? (kWakerProcessorSleep | kWakerChildrenAsleep) : 0U};
+    return r.asleep ? (kWakerProcessorSleep | kWakerChildrenAsleep) : 0U;
   case kGicrPidr2:
-    return {.known = true, .value = kPidr2GicV3};
+    return kPidr2GicV3;
   case kGicrIgroupr0:
-    return {.known = true, .value = r.igroupr0};
+    return r.igroupr0;
   case kGicrIsenabler0:
   case kGicrIcenabler0:
-    return {.known = true, .value = r.isenabler0};
+    return r.isenabler0;
   case kGicrIspendr0:
   case kGicrIcpendr0:
-    return {.known = true, .value = r.pending};
+    return r.pending;
   default:
-    return is_ignored(kRedistIgnored, off) ? MmioRead{.known = true, .value = 0} : MmioRead{};
+    return is_ignored(kRedistIgnored, off) ? std::optional<std::uint64_t>{0} : std::nullopt;
   }
 }
 

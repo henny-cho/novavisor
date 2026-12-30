@@ -47,12 +47,12 @@ TEST(VuartIrq, MisIsRisGatedByImsc) {
 
 TEST(VuartReg, DrReadPopsAndFrTracksFifo) {
   UartState u{};
-  EXPECT_EQ(reg_read(u, kUartFr).value, kFrTxfe | kFrRxfe); // TX always empty
+  EXPECT_EQ(reg_read(u, kUartFr), kFrTxfe | kFrRxfe); // TX always empty
 
   EXPECT_TRUE(rx_push(u, 'z'));
-  EXPECT_EQ(reg_read(u, kUartFr).value, kFrTxfe);
-  EXPECT_EQ(reg_read(u, kUartDr).value, 'z');
-  EXPECT_EQ(reg_read(u, kUartFr).value, kFrTxfe | kFrRxfe);
+  EXPECT_EQ(reg_read(u, kUartFr), kFrTxfe);
+  EXPECT_EQ(reg_read(u, kUartDr), 'z');
+  EXPECT_EQ(reg_read(u, kUartFr), kFrTxfe | kFrRxfe);
 }
 
 TEST(VuartReg, DrWriteReportsTxByte) {
@@ -66,5 +66,5 @@ TEST(VuartReg, DrWriteReportsTxByte) {
 TEST(VuartReg, ImscRoundTripsMasked) {
   UartState u{};
   EXPECT_TRUE(reg_write(u, kUartImsc, ~0ULL).known);
-  EXPECT_EQ(reg_read(u, kUartImsc).value, kImscMask);
+  EXPECT_EQ(reg_read(u, kUartImsc), kImscMask);
 }

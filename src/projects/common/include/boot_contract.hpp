@@ -22,8 +22,8 @@ inline std::uint64_t g_boot_ctr = 0;
 } // namespace detail
 
 // Adopt the machine timebase and decode the speculation-barrier features. A timebase the hardware does not
-// report usably has no safe fallback: every deadline would saturate to "never" (the slice never preempts,
-// the secondary online wait never ends), so this stops the boot with the raw value in the report instead.
+// report usably has no safe fallback: every deadline would saturate to "never" (the slice never preempts),
+// so this stops the boot with the raw value in the report instead.
 inline void enforce() noexcept {
   if (const arch::TimebaseError error = hyp_timer::adopt_timebase(); error != arch::TimebaseError::kNone) {
     panic::fail("timebase: ", arch::to_string(error), " (CNTFRQ_EL0=", console::Dec{hyp_timer::raw_freq()}, ")");

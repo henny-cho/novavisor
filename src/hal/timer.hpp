@@ -6,6 +6,7 @@
 #include "nova/arch/timebase.hpp"
 
 #include <cstdint>
+#include <optional>
 
 namespace nova {
 
@@ -19,14 +20,14 @@ namespace timer {
 class Budget {
 public:
   explicit Budget(std::uint64_t microseconds) noexcept {
-    if (const auto plan = arch::us_to_ticks(hyp_timer::freq(), microseconds); plan.accepted) {
-      deadline_ = arch::deadline_after(hyp_timer::now(), plan.ticks);
+    if (const std::optional<std::uint64_t> ticks = arch::us_to_ticks(hyp_timer::freq(), microseconds)) {
+      deadline_ = hyp_timer::deadline_after(*ticks);
     }
   }
 
   [[nodiscard]] auto expired() noexcept -> bool {
-    if (deadline_ != 0U) {
-      return hyp_timer::now() >= deadline_;
+    if (deadline_) {
+      return hyp_timer::now() >= *deadline_;
     }
     return iterations_-- == 0U;
   }
@@ -35,8 +36,8 @@ private:
   // Pre-timebase fallback only: outlasts any real handshake at a few instructions per iteration.
   static constexpr std::uint32_t kFallbackIterations = 1'000'000;
 
-  std::uint64_t deadline_   = 0;
-  std::uint32_t iterations_ = kFallbackIterations;
+  std::optional<std::uint64_t> deadline_;
+  std::uint32_t                iterations_ = kFallbackIterations;
 };
 
 } // namespace timer

@@ -16,6 +16,7 @@ CLASSIFY_TABLE = (
     ("[vm_power] DMA fault in VM 2", Badge.FAULT, Severity.WARN, {"vm": "2"}),
     ("[watchdog] VM 0 missed its heartbeat window", Badge.WDG, Severity.WARN, {"vm": "0"}),
     ("[mux] focus vm2", Badge.MUX, Severity.INFO, {"focus": "2"}),
+    ("[mux] no VM takes input", Badge.MUX, Severity.WARN, {}),
     (
         "[core_gic] unclaimed physical IRQ INTID=54 — quarantined",
         Badge.IRQ,
