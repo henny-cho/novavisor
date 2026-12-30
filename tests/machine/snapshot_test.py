@@ -19,18 +19,19 @@ from novakit.machine.observations import (
     observation_rates,
 )
 from tests.support import image as shared_image
+from tests.support.regions import put
 
 ELF = shared_image.ELF
 RAM_BASE = hardware.platform()["NOVA_BOARD_PHYS_RAM_BASE"]
 # The reader's own parse of the published format, so the fixture below
 # writes what the reader reads rather than a second description of it.
-# Where payloads go is the publisher's half of that format, which the
-# reader learns per slot and so does not parse.
+# Where payloads go is the publisher's alone, which the reader learns
+# per slot: any place past the descriptors serves here.
 _TLM = snapshot._TLM  # noqa: SLF001
-_PLACE = abi.read_defines(
-    abi.TELEMETRY,
-    ["NOVA_TLM_PAYLOAD_OFF", "NOVA_TLM_REGION_SIZE", "NOVA_TLM_ALIGN"],
-)
+_HEADER = abi.read_struct(abi.TELEMETRY_WIRE, "Header")
+_DESCRIPTOR = abi.read_struct(abi.TELEMETRY_WIRE, "Descriptor")
+_PAYLOAD_OFF = 0x1000
+_PAYLOAD_ALIGN = 8
 
 
 def _cpu_sched(since: int, fp_trap: bool = True) -> bytes:
@@ -347,83 +348,56 @@ class Publisher:
 
     def __init__(self, view, ram_path: Path):
         self._path = ram_path
-        self.base = view.symbols.extent_of(snapshot.TELEMETRY_REGION)[0]
-        self._region = bytearray(_PLACE["NOVA_TLM_REGION_SIZE"])
+        self.base, size = view.symbols.extent_of(snapshot.TELEMETRY_REGION)
+        self._region = bytearray(size)
         self._slot: dict[str, int] = {}
         self._at: dict[str, int] = {}
 
         topics = [obs for obs in OBSERVATIONS if obs.pa is None]
-        at = _PLACE["NOVA_TLM_PAYLOAD_OFF"]
-        align = _PLACE["NOVA_TLM_ALIGN"]
+        at = _PAYLOAD_OFF
         for index, obs in enumerate(topics):
             size = view.resolved[obs.topic].size
             self._slot[obs.topic], self._at[obs.topic] = index, at
-            self._descriptor(
-                index,
-                source=view.addresses[obs.symbol],
-                seq=2,
-                stamp=1000,
-                at=at,
-                size=size,
-            )
-            at += -(-size // align) * align
+            self._put(index, source=view.addresses[obs.symbol], seq=2, stamp=1000, at=at, bytes=size)
+            at += -(-size // _PAYLOAD_ALIGN) * _PAYLOAD_ALIGN
 
-        header = _TLM["NOVA_TLM_HEADER_SIZE"]
-        self._put(_TLM["NOVA_TLM_MAGIC_OFF"], 8, _TLM["NOVA_TLM_MAGIC"])
-        self._put(_TLM["NOVA_TLM_VERSION_OFF"], 4, _TLM["NOVA_TLM_VERSION"])
-        self._put(_TLM["NOVA_TLM_SLOTS_OFF"], 4, len(topics))
-        self._put(_TLM["NOVA_TLM_DESCSIZE_OFF"], 4, _TLM["NOVA_TLM_DESC_SIZE"])
-        self._put(_TLM["NOVA_TLM_PERIOD_OFF"], 4, round(1_000_000 / PUBLISH_HZ))
-        self._put(_TLM["NOVA_TLM_BUDGET_OFF"], 4, at - header)
-        self._put(_TLM["NOVA_TLM_BYTES_OFF"], 4, at - header)
+        used = at - _TLM["NOVA_TLM_HEADER_SIZE"]
+        self.header(
+            magic=_TLM["NOVA_TLM_MAGIC"], version=_TLM["NOVA_TLM_VERSION"], slots=len(topics),
+            desc_size=_DESCRIPTOR.size, period_us=round(1_000_000 / PUBLISH_HZ), budget=used, bytes=used,
+        )
+
+    def header(self, **values: int) -> None:
+        """Rewrite words of the header, as a build with another idea of them would."""
+        put(self._region, 0, _HEADER, **values)
         self.flush()
 
-    def _put(self, offset: int, width: int, value: int) -> None:
-        self._region[offset : offset + width] = value.to_bytes(width, "little")
-
-    def _descriptor(self, index: int, *, source: int, seq: int, stamp: int, at: int, size: int):
-        base = _TLM["NOVA_TLM_HEADER_SIZE"] + index * _TLM["NOVA_TLM_DESC_SIZE"]
-        self._put(base + _TLM["NOVA_TLM_DESC_SOURCE_OFF"], 8, source)
-        self._put(base + _TLM["NOVA_TLM_DESC_SEQ_OFF"], 8, seq)
-        self._put(base + _TLM["NOVA_TLM_DESC_STAMP_OFF"], 8, stamp)
-        self._put(base + _TLM["NOVA_TLM_DESC_AT_OFF"], 4, at)
-        self._put(base + _TLM["NOVA_TLM_DESC_BYTES_OFF"], 4, size)
-
-    def _field(self, topic: str, offset: int) -> int:
-        """Where one descriptor field of one slot sits in the region."""
-        base = _TLM["NOVA_TLM_HEADER_SIZE"] + self._slot[topic] * _TLM["NOVA_TLM_DESC_SIZE"]
-        return base + offset
+    def _put(self, index: int, **values: int) -> None:
+        put(self._region, _TLM["NOVA_TLM_HEADER_SIZE"] + index * _DESCRIPTOR.size, _DESCRIPTOR, **values)
 
     def _seq(self, topic: str) -> int:
-        at = self._field(topic, _TLM["NOVA_TLM_DESC_SEQ_OFF"])
-        return int.from_bytes(self._region[at : at + 8], "little")
+        at = _TLM["NOVA_TLM_HEADER_SIZE"] + self._slot[topic] * _DESCRIPTOR.size
+        return _DESCRIPTOR.codec("seq").unpack_from(self._region, at)[0]
 
     def turn(self, topic: str, payload: bytes, *, stamp: int) -> None:
         """One publish turn for one slot: new bytes, new clock, sequence on."""
         at = self._at[topic]
         self._region[at : at + len(payload)] = payload
-        self._put(self._field(topic, _TLM["NOVA_TLM_DESC_SEQ_OFF"]), 8, self._seq(topic) + 2)
-        self._put(self._field(topic, _TLM["NOVA_TLM_DESC_STAMP_OFF"]), 8, stamp)
+        self._put(self._slot[topic], seq=self._seq(topic) + 2, stamp=stamp)
         self.flush()
 
     def open_window(self, topic: str) -> None:
         """Stop inside the copy: an odd sequence is a writer at work."""
-        self._put(self._field(topic, _TLM["NOVA_TLM_DESC_SEQ_OFF"]), 8, self._seq(topic) + 1)
+        self._put(self._slot[topic], seq=self._seq(topic) + 1)
         self.flush()
 
     def unvisit(self, topic: str) -> None:
         """A slot the publisher has not reached since the machine came up."""
-        self._put(self._field(topic, _TLM["NOVA_TLM_DESC_SEQ_OFF"]), 8, 0)
+        self._put(self._slot[topic], seq=0)
         self.flush()
 
     def word(self, field: str) -> int:
-        at = _TLM[field]
-        return int.from_bytes(self._region[at : at + 4], "little")
-
-    def header(self, field: str, value: int) -> None:
-        """Rewrite one word of the header, as a build with another idea of it would."""
-        self._put(_TLM[field], 4, value)
-        self.flush()
+        return _HEADER.codec(field).unpack_from(self._region)[0]
 
     def flush(self) -> None:
         with self._path.open("r+b") as ram:
@@ -470,18 +444,12 @@ class TelemetryProviderTest(unittest.TestCase):
         self.assertNotIn("sched.cpu", {obs.topic for obs, _ in poller.tick()})
 
     def test_a_header_of_another_build_is_not_waited_for(self):
-        for field in (
-            "NOVA_TLM_VERSION_OFF",
-            "NOVA_TLM_DESCSIZE_OFF",
-            "NOVA_TLM_PERIOD_OFF",
-            "NOVA_TLM_BUDGET_OFF",
-            "NOVA_TLM_SLOTS_OFF",
-        ):
+        for field in ("version", "desc_size", "period_us", "budget", "slots"):
             held = self.publisher.word(field)
             with self.subTest(field=field), self.assertRaises(regions.LayoutMismatch):
-                self.publisher.header(field, 0)
+                self.publisher.header(**{field: 0})
                 snapshot.TelemetryProvider(self.memory, self.view)
-            self.publisher.header(field, held)
+            self.publisher.header(**{field: held})
 
     def test_the_saving_is_the_cursor_the_caller_brings(self):
         taken = self.provider.read(self.obs)

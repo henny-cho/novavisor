@@ -1,7 +1,7 @@
 #pragma once
 
-// EL2's consumer of the host command ring over the nova/abi/command_ring.h layout, host-tested under real
-// threads. It never interprets an opcode; each record is copied out of the shared page once before it is decoded.
+// The host command ring's structs and EL2's consumer of it, host-tested under real threads. It never interprets
+// an opcode; each record is copied out of the shared page once before it is decoded.
 //
 // The producer is untrusted: slot indices stay inside the page, a drain stops at its entry index and the
 // ring depth, and a producer that broke the protocol is resynchronised rather than obeyed.
@@ -17,65 +17,45 @@
 
 namespace nova::command {
 
-// Mirrors of the ABI layouts: a moved #define stops the build at these static_asserts.
+// The wire layouts, which the host reads from these definitions: fixed-width members only.
 struct Record {
-  std::uint64_t op = 0;
+  std::uint64_t op = 0; // NOVA_CMD_OP_*
   std::uint64_t a  = 0;
   std::uint64_t b  = 0;
 };
-
-static_assert(sizeof(Record) == NOVA_CMD_REC_SIZE);
-static_assert(offsetof(Record, op) == NOVA_CMD_REC_OP_OFF);
-static_assert(offsetof(Record, a) == NOVA_CMD_REC_A_OFF);
-static_assert(offsetof(Record, b) == NOVA_CMD_REC_B_OFF);
 
 struct Header {
   std::uint64_t magic       = 0;
   std::uint32_t version     = 0;
   std::uint32_t record_size = 0;
   std::uint32_t slots       = 0;
-  std::uint32_t period_us   = 0;
-  std::uint32_t rows        = 0;
+  std::uint32_t period_us   = 0; // between drains
+  std::uint32_t rows        = 0; // this build filled
   std::uint32_t row_size    = 0;
 };
 
-static_assert(offsetof(Header, magic) == NOVA_CMD_MAGIC_OFF);
-static_assert(offsetof(Header, version) == NOVA_CMD_VERSION_OFF);
-static_assert(offsetof(Header, record_size) == NOVA_CMD_RECSIZE_OFF);
-static_assert(offsetof(Header, slots) == NOVA_CMD_SLOTS_OFF);
-static_assert(offsetof(Header, period_us) == NOVA_CMD_PERIOD_OFF);
-static_assert(offsetof(Header, rows) == NOVA_CMD_NROWS_OFF);
-static_assert(offsetof(Header, row_size) == NOVA_CMD_ROWSZ_OFF);
 static_assert(sizeof(Header) <= NOVA_CMD_WIDX_OFF);
 
-// One published row: what an op accepts, mirrored from the ABI like Record and Header.
+// One published row: what an op accepts.
 struct Row {
   std::uint16_t op     = 0;
-  std::uint8_t  words  = 0;
-  std::uint8_t  a_kind = 0;
+  std::uint8_t  words  = 0; // how many of a, b the op reads
+  std::uint8_t  a_kind = 0; // NOVA_CMD_ARG_*
   std::uint8_t  b_kind = 0;
-  // No padding member: the alignment the bands need puts it there, and
-  // the offsets below are what says where everything landed.
-  std::uint32_t a_lo  = 0;
-  std::uint32_t a_hi  = 0;
-  std::uint32_t a_def = 0;
-  std::uint32_t b_lo  = 0;
-  std::uint32_t b_hi  = 0;
-  std::uint32_t b_def = 0;
+  std::uint32_t a_lo   = 0;
+  std::uint32_t a_hi   = 0;
+  std::uint32_t a_def  = 0;
+  std::uint32_t b_lo   = 0;
+  std::uint32_t b_hi   = 0;
+  std::uint32_t b_def  = 0;
 };
 
-static_assert(sizeof(Row) == NOVA_CMD_OPS_ROW);
-static_assert(offsetof(Row, op) == NOVA_CMD_ROW_OP_OFF);
-static_assert(offsetof(Row, words) == NOVA_CMD_ROW_WORDS_OFF);
-static_assert(offsetof(Row, a_kind) == NOVA_CMD_ROW_AKIND_OFF);
-static_assert(offsetof(Row, b_kind) == NOVA_CMD_ROW_BKIND_OFF);
-static_assert(offsetof(Row, a_lo) == NOVA_CMD_ROW_A_OFF);
-static_assert(offsetof(Row, b_lo) == NOVA_CMD_ROW_B_OFF);
+static_assert(NOVA_CMD_OPS_OFF + NOVA_CMD_OPS_CAP * sizeof(Row) == NOVA_CMD_RECORDS_OFF);
 
 // The depth is a power-of-two mask and the deepest the page allows.
 static_assert((NOVA_CMD_SLOTS & (NOVA_CMD_SLOTS - 1)) == 0);
-static_assert(NOVA_CMD_RECORDS_OFF + NOVA_CMD_SLOTS * NOVA_CMD_REC_SIZE <= NOVA_CMD_PAGE);
-static_assert(NOVA_CMD_RECORDS_OFF + 2 * NOVA_CMD_SLOTS * NOVA_CMD_REC_SIZE > NOVA_CMD_PAGE,
+static_assert(NOVA_CMD_RECORDS_OFF + NOVA_CMD_SLOTS * sizeof(Record) <= NOVA_CMD_PAGE);
+static_assert(NOVA_CMD_RECORDS_OFF + sizeof(Record) * NOVA_CMD_SLOTS * 2 > NOVA_CMD_PAGE,
               "the page holds more commands than this ring offers");
 
 // One argument word's meaning and band, declared by its reader. `kind` is a meaning, not a width (a VM index,
@@ -212,11 +192,11 @@ private:
 inline void format(void* base, std::uint32_t period_us, const OpTable& ops) noexcept {
   const std::span<const Op> entries = ops.entries();
   *reinterpret_cast<Header*>(base)  = Header{.version     = NOVA_CMD_VERSION,
-                                             .record_size = NOVA_CMD_REC_SIZE,
+                                             .record_size = sizeof(Record),
                                              .slots       = NOVA_CMD_SLOTS,
                                              .period_us   = period_us,
                                              .rows        = static_cast<std::uint32_t>(entries.size()),
-                                             .row_size    = NOVA_CMD_OPS_ROW};
+                                             .row_size    = sizeof(Row)};
 
   auto*       row   = reinterpret_cast<Row*>(static_cast<char*>(base) + NOVA_CMD_OPS_OFF);
   std::size_t count = 0;

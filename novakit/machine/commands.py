@@ -69,29 +69,11 @@ _LAYOUT = abi.read_defines(
         "NOVA_CMD_VERSION",
         "NOVA_CMD_PAGE",
         "NOVA_CMD_SLOTS",
-        "NOVA_CMD_REC_SIZE",
         "NOVA_CMD_WIDX_OFF",
         "NOVA_CMD_RIDX_OFF",
         "NOVA_CMD_RECORDS_OFF",
-        "NOVA_CMD_MAGIC_OFF",
-        "NOVA_CMD_VERSION_OFF",
-        "NOVA_CMD_RECSIZE_OFF",
-        "NOVA_CMD_SLOTS_OFF",
-        "NOVA_CMD_PERIOD_OFF",
-        "NOVA_CMD_NROWS_OFF",
-        "NOVA_CMD_ROWSZ_OFF",
         "NOVA_CMD_OPS_OFF",
         "NOVA_CMD_OPS_CAP",
-        "NOVA_CMD_OPS_ROW",
-        "NOVA_CMD_ROW_OP_OFF",
-        "NOVA_CMD_ROW_WORDS_OFF",
-        "NOVA_CMD_ROW_AKIND_OFF",
-        "NOVA_CMD_ROW_BKIND_OFF",
-        "NOVA_CMD_ROW_A_OFF",
-        "NOVA_CMD_ROW_B_OFF",
-        "NOVA_CMD_REC_OP_OFF",
-        "NOVA_CMD_REC_A_OFF",
-        "NOVA_CMD_REC_B_OFF",
     ],
 )
 MAGIC = _LAYOUT["NOVA_CMD_MAGIC"]
@@ -99,52 +81,24 @@ VERSION = _LAYOUT["NOVA_CMD_VERSION"]
 # Public: the write window is exactly this, and a test says so.
 PAGE = _LAYOUT["NOVA_CMD_PAGE"]
 SLOTS = _LAYOUT["NOVA_CMD_SLOTS"]
-REC_SIZE = _LAYOUT["NOVA_CMD_REC_SIZE"]
 _WIDX_OFF = _LAYOUT["NOVA_CMD_WIDX_OFF"]
 _RIDX_OFF = _LAYOUT["NOVA_CMD_RIDX_OFF"]
 _RECORDS_OFF = _LAYOUT["NOVA_CMD_RECORDS_OFF"]
 _OPS_OFF = _LAYOUT["NOVA_CMD_OPS_OFF"]
 OPS_CAP = _LAYOUT["NOVA_CMD_OPS_CAP"]
-OPS_ROW = _LAYOUT["NOVA_CMD_OPS_ROW"]
 
-# Page header, one op row, one command, each field where the ABI header puts it.
-_WORD = "Q"  # one command word, at the width the record declares
-_HEADER = abi.struct_of(
-    _LAYOUT,
-    (
-        ("NOVA_CMD_MAGIC_OFF", "Q"),
-        ("NOVA_CMD_VERSION_OFF", "I"),
-        ("NOVA_CMD_RECSIZE_OFF", "I"),
-        ("NOVA_CMD_SLOTS_OFF", "I"),
-        ("NOVA_CMD_PERIOD_OFF", "I"),
-        ("NOVA_CMD_NROWS_OFF", "I"),
-        ("NOVA_CMD_ROWSZ_OFF", "I"),
-    ),
-    _WIDX_OFF,
+_HEADER = abi.read_struct(abi.COMMAND, "Header").codec(
+    "magic", "version", "record_size", "slots", "period_us", "rows", "row_size"
 )
-_ROW = abi.struct_of(
-    _LAYOUT,
-    (
-        ("NOVA_CMD_ROW_OP_OFF", "H"),
-        ("NOVA_CMD_ROW_WORDS_OFF", "B"),
-        ("NOVA_CMD_ROW_AKIND_OFF", "B"),
-        ("NOVA_CMD_ROW_BKIND_OFF", "B"),
-        ("NOVA_CMD_ROW_A_OFF", "3I"),
-        ("NOVA_CMD_ROW_B_OFF", "3I"),
-    ),
-    OPS_ROW,
+_ROW = abi.read_struct(abi.COMMAND, "Row").codec(
+    "op", "words", "a_kind", "b_kind", "a_lo", "a_hi", "a_def", "b_lo", "b_hi", "b_def"
 )
-_RECORD = abi.struct_of(
-    _LAYOUT,
-    (
-        ("NOVA_CMD_REC_OP_OFF", _WORD),
-        ("NOVA_CMD_REC_A_OFF", _WORD),
-        ("NOVA_CMD_REC_B_OFF", _WORD),
-    ),
-    REC_SIZE,
-)
-_INDEX = struct.Struct("<" + _WORD)
-_WORD_MAX = (1 << (8 * struct.calcsize(_WORD))) - 1
+_WIRE = abi.read_struct(abi.COMMAND, "Record")
+_RECORD = _WIRE.codec("op", "a", "b")
+OPS_ROW = _ROW.size
+REC_SIZE = _RECORD.size
+_INDEX = struct.Struct("<Q")
+_WORD_MAX = (1 << 8 * struct.calcsize(_WIRE.members["a"][1])) - 1
 
 
 @dataclass(frozen=True)

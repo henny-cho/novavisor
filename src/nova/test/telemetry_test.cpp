@@ -49,8 +49,7 @@ struct Reading {
 }
 
 constexpr std::uint32_t kPeriodUs = 10'000;
-constexpr std::uint32_t kBudget   = NOVA_TLM_PAYLOAD_BYTES;
-constexpr std::uint32_t kFreq     = 62'500'000;
+constexpr std::uint32_t kBudget   = nova::telemetry::kPayloadBytes;
 
 // Every word carries the same generation, so a reading with two different words is a torn copy.
 constexpr std::size_t kWords = 64;
@@ -70,7 +69,7 @@ struct Fixture {
   Region    region{};
   Publisher publisher{};
 
-  Fixture() { publisher.bind(region.byte.data(), kPeriodUs, kBudget, kFreq); }
+  Fixture() { publisher.bind(region.byte.data(), kPeriodUs, kBudget); }
 
   auto base() noexcept -> void* { return region.byte.data(); }
 
@@ -90,7 +89,6 @@ TEST(TelemetryRegion, GeometryTravelsAndTheMagicComesLast) {
   EXPECT_EQ(fixture.header().version, NOVA_TLM_VERSION);
   EXPECT_EQ(fixture.header().period_us, kPeriodUs);
   EXPECT_EQ(fixture.header().budget, kBudget);
-  EXPECT_EQ(fixture.header().freq, kFreq);
   EXPECT_EQ(fixture.header().slots, 0U);
 
   ASSERT_TRUE(fixture.publisher.declare(&source, sizeof source));
@@ -99,8 +97,7 @@ TEST(TelemetryRegion, GeometryTravelsAndTheMagicComesLast) {
   EXPECT_EQ(fixture.header().magic, NOVA_TLM_MAGIC);
   EXPECT_EQ(fixture.header().slots, 1U);
   EXPECT_EQ(fixture.header().bytes, sizeof source);
-  EXPECT_EQ(fixture.header().max_slots, NOVA_TLM_MAX_SLOTS);
-  EXPECT_EQ(fixture.header().desc_size, NOVA_TLM_DESC_SIZE);
+  EXPECT_EQ(fixture.header().desc_size, sizeof(Descriptor));
 }
 
 TEST(TelemetryRegion, ASlotIsFoundByTheAddressItCopies) {
@@ -222,7 +219,7 @@ TEST(TelemetryRegion, ABudgetSpreadsOneSweepOverSeveralTurns) {
   Source    first{};
   Source    second{};
   Publisher publisher{};
-  publisher.bind(region.byte.data(), kPeriodUs, sizeof(Source), kFreq);
+  publisher.bind(region.byte.data(), kPeriodUs, sizeof(Source));
 
   ASSERT_TRUE(publisher.declare(&first, sizeof first));
   ASSERT_TRUE(publisher.declare(&second, sizeof second));
@@ -245,10 +242,10 @@ TEST(TelemetryRegion, ABudgetSpreadsOneSweepOverSeveralTurns) {
 TEST(TelemetryRegion, TheRegionRefusesWhatItCannotHold) {
   Region    region{};
   Publisher publisher{};
-  publisher.bind(region.byte.data(), kPeriodUs, kBudget, kFreq);
+  publisher.bind(region.byte.data(), kPeriodUs, kBudget);
   Source source{};
 
-  std::vector<Source> filler(NOVA_TLM_MAX_SLOTS);
+  std::vector<Source> filler(nova::telemetry::kMaxSlots);
   std::size_t         accepted = 0;
   for (auto& item : filler) {
     if (publisher.declare(&item, sizeof item)) {
@@ -257,7 +254,8 @@ TEST(TelemetryRegion, TheRegionRefusesWhatItCannotHold) {
   }
   // Whichever ceiling is reached first, the answer is no, never a payload over a neighbour's.
   EXPECT_EQ(publisher.slots(), accepted);
-  const bool room = accepted < NOVA_TLM_MAX_SLOTS && (accepted + 1) * sizeof(Source) <= NOVA_TLM_PAYLOAD_BYTES;
+  const bool room =
+      accepted < nova::telemetry::kMaxSlots && (accepted + 1) * sizeof(Source) <= nova::telemetry::kPayloadBytes;
   EXPECT_EQ(publisher.declare(&source, sizeof source), room);
   EXPECT_FALSE(publisher.declare(&source, 0));
 }

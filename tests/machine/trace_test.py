@@ -22,7 +22,6 @@ L = abi.read_defines(
     [
         "NOVA_TRACE_HEADER_SIZE",
         "NOVA_TRACE_RECORDS_OFF",
-        "NOVA_TRACE_REC_SIZE",
         "NOVA_TRACE_PAIR_A_SHIFT",
         "NOVA_TRACE_PAIR_SHIFT",
     ],
@@ -71,7 +70,7 @@ class Region:
 
     def emit(self, ring: int, ts: int, code: int, cpu: int = 0, a: int = 0, b: int = 0, c: int = 0) -> None:
         index = self.heads[ring]
-        at = self.ring_base(ring) + L["NOVA_TRACE_RECORDS_OFF"] + (index % self.capacity) * L["NOVA_TRACE_REC_SIZE"]
+        at = self.ring_base(ring) + L["NOVA_TRACE_RECORDS_OFF"] + (index % self.capacity) * trace.REC_SIZE
         trace.pack_into(self.buffer, at, trace.Record(ts, code, cpu, a, b, c))
         self.heads[ring] = index + 1
         struct.pack_into("<Q", self.buffer, self.ring_base(ring), self.heads[ring])

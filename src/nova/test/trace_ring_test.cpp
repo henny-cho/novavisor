@@ -122,7 +122,7 @@ TEST(TraceRing, FormatPublishesGeometryAndMagicLast) {
   const Header* header = region.header();
   EXPECT_EQ(header->magic, NOVA_TRACE_MAGIC);
   EXPECT_EQ(header->version, NOVA_TRACE_VERSION);
-  EXPECT_EQ(header->record_size, NOVA_TRACE_REC_SIZE);
+  EXPECT_EQ(header->record_size, sizeof(Record));
   // The depth is published, not agreed. A reader has no constant to
   // compare against, so the header is where it comes from.
   EXPECT_EQ(header->capacity, region.kCapacity);

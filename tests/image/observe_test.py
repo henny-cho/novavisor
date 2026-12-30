@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import importlib.util
+import struct
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from novakit.image import elfsym, observe
+from novakit.image import abi, elfsym, observe
 from tests.support import image as shared_image
 
 ELF = shared_image.ELF
@@ -28,6 +29,22 @@ class AgainstTheImageTest(unittest.TestCase):
         asked = (observe.Want("sched.ghost", "nova::vcpu::g_vcpus", ("no_such_member",)),)
         with mock.patch.object(observe, "OBSERVED", asked), self.assertRaisesRegex(ValueError, "no_such_member"):
             observe.resolve(ELF)
+
+    def test_a_wire_struct_is_read_as_the_compiler_lays_it_out(self):
+        wires = ((abi.TRACE, "trace", ("Record", "Header")), (abi.TELEMETRY_WIRE, "telemetry", ("Header", "Descriptor")),
+                 (abi.COMMAND, "command", ("Record", "Header", "Row")))
+        with elfsym.opened(ELF) as image:
+            index = elfsym.ElfIndex(image)
+            for path, space, names in wires:
+                for name in names:
+                    with self.subTest(space=space, name=name):
+                        read = abi.read_struct(path, name)
+                        built = index._resolve_type(index._structs()[f"nova::{space}::{name}"][0])  # noqa: SLF001
+                        self.assertEqual(
+                            {field.name: (field.offset, field.type.size) for field in built.fields},
+                            {member: (at, struct.calcsize(code)) for member, (at, code) in read.members.items()},
+                        )
+                        self.assertEqual(built.size, read.size)
 
     def test_an_image_that_is_not_whole_says_to_rebuild_it(self):
         """One a link is still writing, and one linked before it carried a section this reads."""

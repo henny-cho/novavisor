@@ -11,7 +11,6 @@ from __future__ import annotations
 import contextlib
 import gc
 import mmap
-import struct
 import time
 from collections import Counter, deque
 from collections.abc import Mapping
@@ -30,23 +29,8 @@ _LAYOUT = abi.read_defines(
         "NOVA_TRACE_MAGIC",
         "NOVA_TRACE_VERSION",
         "NOVA_TRACE_HEADER_SIZE",
-        "NOVA_TRACE_MAGIC_OFF",
-        "NOVA_TRACE_VERSION_OFF",
-        "NOVA_TRACE_RECSIZE_OFF",
-        "NOVA_TRACE_STRIDE_OFF",
-        "NOVA_TRACE_RINGS_OFF",
-        "NOVA_TRACE_CAP_OFF",
-        "NOVA_TRACE_FREQ_OFF",
-        "NOVA_TRACE_EARLY_OFF",
         "NOVA_TRACE_HEAD_OFF",
         "NOVA_TRACE_RECORDS_OFF",
-        "NOVA_TRACE_REC_SIZE",
-        "NOVA_TRACE_TS_OFF",
-        "NOVA_TRACE_TYPE_OFF",
-        "NOVA_TRACE_CPU_OFF",
-        "NOVA_TRACE_A_OFF",
-        "NOVA_TRACE_B_OFF",
-        "NOVA_TRACE_C_OFF",
         "NOVA_TRACE_MAX_RINGS",
         "NOVA_TRACE_HORIZON_MS",
     ],
@@ -54,9 +38,6 @@ _LAYOUT = abi.read_defines(
 MAGIC = _LAYOUT["NOVA_TRACE_MAGIC"]
 VERSION = _LAYOUT["NOVA_TRACE_VERSION"]
 MAX_RINGS = _LAYOUT["NOVA_TRACE_MAX_RINGS"]
-# Public: everything that keeps records keeps them at the firmware's
-# width, so the layout stays one number rather than one per holder.
-REC_SIZE = _LAYOUT["NOVA_TRACE_REC_SIZE"]
 _HEADER_SIZE = _LAYOUT["NOVA_TRACE_HEADER_SIZE"]
 _HEAD_OFF = _LAYOUT["NOVA_TRACE_HEAD_OFF"]
 _RECORDS_OFF = _LAYOUT["NOVA_TRACE_RECORDS_OFF"]
@@ -87,35 +68,15 @@ _RATE_SLICES = 10
 # rather than wraps.
 _MAX_COUNT = 0xFFFF_FFFF
 
-# Region header, then one record, each field where the ABI header puts it.
-_HEADER = abi.struct_of(
-    _LAYOUT,
-    (
-        ("NOVA_TRACE_MAGIC_OFF", "Q"),
-        ("NOVA_TRACE_VERSION_OFF", "I"),
-        ("NOVA_TRACE_RECSIZE_OFF", "I"),
-        ("NOVA_TRACE_STRIDE_OFF", "I"),
-        ("NOVA_TRACE_RINGS_OFF", "I"),
-        ("NOVA_TRACE_CAP_OFF", "I"),
-        ("NOVA_TRACE_FREQ_OFF", "I"),
-        ("NOVA_TRACE_EARLY_OFF", "I"),
-    ),
-    _HEADER_SIZE,
+_HEADER = abi.read_struct(abi.TRACE, "Header").codec(
+    "magic", "version", "record_size", "stride", "rings", "capacity", "freq_hz", "early"
 )
-_RECORD = abi.struct_of(
-    _LAYOUT,
-    (
-        ("NOVA_TRACE_TS_OFF", "Q"),
-        ("NOVA_TRACE_TYPE_OFF", "H"),
-        ("NOVA_TRACE_CPU_OFF", "B"),
-        ("NOVA_TRACE_A_OFF", "I"),
-        ("NOVA_TRACE_B_OFF", "Q"),
-        ("NOVA_TRACE_C_OFF", "Q"),
-    ),
-    REC_SIZE,
-)
-_TS = struct.Struct("<Q")
-_TS_OFF = _LAYOUT["NOVA_TRACE_TS_OFF"]
+_WIRE = abi.read_struct(abi.TRACE, "Record")
+_RECORD = _WIRE.codec("ts", "type", "cpu", "a", "b", "c")
+_TS = _WIRE.codec("ts")
+# Public: everything that keeps records keeps them at the firmware's
+# width, so the layout stays one number rather than one per holder.
+REC_SIZE = _WIRE.size
 
 
 def stride_for(capacity: int) -> int:
@@ -152,12 +113,8 @@ def pack_into(buffer, offset: int, record: Record) -> None:
 
 
 def timestamp_at(buffer, offset: int) -> int:
-    """A stored record's timestamp, without decoding the rest of it.
-
-    Eight bytes at the offset the ABI header fixes, read like every
-    other offset here, so nothing has to remember that ts comes first.
-    """
-    return _TS.unpack_from(buffer, offset + _TS_OFF)[0]
+    """A stored record's timestamp, without decoding the rest of it."""
+    return _TS.unpack_from(buffer, offset)[0]
 
 
 def unpack_from(buffer, offset: int) -> Record:

@@ -1,6 +1,6 @@
 """Firmware constants, read from the headers that define them.
 
-Reads `#define`s and C++ `inline constexpr`s; the header is the definition. Guest specs are
+Reads `#define`s, C++ `inline constexpr`s and wire structs; the header is the definition. Guest specs are
 validated here, so every entry point rejects an unsupported configuration the same way.
 """
 
@@ -11,8 +11,8 @@ import operator
 import re
 import struct
 import sys
-from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 from ..core.config import REPO, component_dir
 from . import inputs
@@ -22,6 +22,10 @@ IVC_RING = REPO / "src" / "nova" / "abi" / "ivc_ring.h"
 TRACE_RING = REPO / "src" / "nova" / "abi" / "trace_ring.h"
 COMMAND_RING = REPO / "src" / "nova" / "abi" / "command_ring.h"
 TELEMETRY = REPO / "src" / "nova" / "abi" / "telemetry.h"
+# The structs of the three wire formats, beside the #defines above.
+TRACE = REPO / "src" / "nova" / "trace.hpp"
+COMMAND = REPO / "src" / "nova" / "command.hpp"
+TELEMETRY_WIRE = REPO / "src" / "nova" / "telemetry.hpp"
 HVC_ABI = REPO / "src" / "nova" / "abi" / "hvc_abi.h"
 HAL_PANIC = REPO / "src" / "hal" / "panic.hpp"
 GUEST_CONSOLE = component_dir("guest_console") / "include" / "guest_console" / "guest_console.hpp"
@@ -94,24 +98,44 @@ def read_defines(path: Path, wanted: list[str]) -> dict[str, int]:
     return {name: values[name] for name in wanted}
 
 
-def struct_of(
-    layout: Mapping[str, int], fields: Sequence[tuple[str, str]], size: int
-) -> struct.Struct:
-    """A little-endian struct with each `(offset name, format)` where `layout` puts it, padded to `size`.
+# The members a wire struct is made of: `std::uint32_t name = 0;`.
+_MEMBER = re.compile(r"std::uint(8|16|32|64)_t\s+(\w+)\s*=\s*0;")
+_CODE = {"8": "B", "16": "H", "32": "I", "64": "Q"}
 
-    The offsets are the header's and only the widths are spelled here; fields that overlap, leave the
-    order given or run past `size` raise ValueError.
-    """
-    spelled, at = "<", 0
-    for name, form in fields:
-        offset = layout[name]
-        if offset < at:
-            raise ValueError(f"{name} is at {offset:#x}; the field listed before it ends at {at:#x}")
-        spelled += f"{offset - at}x{form}"
-        at = offset + struct.calcsize("<" + form)
-    if at > size:
-        raise ValueError(f"the fields end at {at:#x}, past the {size:#x} bytes declared")
-    return struct.Struct(f"{spelled}{size - at}x")
+
+class Wire(NamedTuple):
+    """A wire struct as its C++ definition lays it out: its size, and each member's offset and struct code."""
+
+    size: int
+    members: dict[str, tuple[int, str]]
+
+    def codec(self, *names: str) -> struct.Struct:
+        """Packs `names`, given in layout order, as one whole struct; the members between them are padding."""
+        spelled, end = "<", 0
+        for name in names:
+            at, code = self.members[name]
+            if at < end:
+                raise ValueError(f"{name} is at {at:#x}, before the member named ahead of it")
+            spelled += f"{at - end}x{code}"
+            end = at + struct.calcsize(code)
+        return struct.Struct(f"{spelled}{self.size - end}x")
+
+
+def read_struct(path: Path, name: str) -> Wire:
+    """A struct of fixed-width members, naturally aligned; one with any other member raises ValueError."""
+    found = re.search(rf"^struct {name} \{{\n(.*?)^\}};", _COMMENT.sub("", _text(path)), re.MULTILINE | re.DOTALL)
+    if found is None:
+        raise ValueError(f"no struct {name} in {path}")
+    members, end, widest = {}, 0, 1
+    for line in filter(None, map(str.strip, found[1].splitlines())):
+        member = _MEMBER.fullmatch(line)
+        if member is None:
+            raise ValueError(f"{path.name}: {name}: {line!r} is no fixed-width member")
+        width = int(member[1]) // 8
+        at = -(-end // width) * width
+        members[member[2]] = (at, _CODE[member[1]])
+        end, widest = at + width, max(widest, width)
+    return Wire(-(-end // widest) * widest, members)
 
 
 def read_define(path: Path, name: str) -> int:

@@ -4,7 +4,7 @@
  *   window = [max(cursor, head - capacity + 1), head)   +1: the writer at H is inside record H - capacity's slot
  *   lost   = (head - cursor) - |window|
  *
- * CNTPCT_EL0 stamps merge rings by `ts`. Plain #defines: the single source for the C++ writer and Python reader. */
+ * CNTPCT_EL0 stamps merge rings by `ts`. The structs of nova/trace.hpp and these #defines are the format. */
 
 #ifndef NOVA_TRACE_RING_H
 #define NOVA_TRACE_RING_H
@@ -13,36 +13,18 @@
  * usual constexpr guidance does not apply. */
 // NOLINTBEGIN(cppcoreguidelines-macro-usage, cppcoreguidelines-macro-to-enum, modernize-macro-to-enum)
 
-/* 'NVTRACE\0' little-endian, and the version of everything below it. */
+/* 'NVTRACE\0' little-endian, and the version of the whole format, its structs
+ * included. */
 #define NOVA_TRACE_MAGIC   0x004543415254564E
 #define NOVA_TRACE_VERSION 6
 
-/* Region header (64 B, one cache line). */
-#define NOVA_TRACE_MAGIC_OFF   0x00
-#define NOVA_TRACE_VERSION_OFF 0x08
-#define NOVA_TRACE_RECSIZE_OFF 0x0C
-#define NOVA_TRACE_STRIDE_OFF  0x10
-#define NOVA_TRACE_RINGS_OFF   0x14
-#define NOVA_TRACE_CAP_OFF     0x18 /* records per ring, derived at placement */
-#define NOVA_TRACE_FREQ_OFF    0x1C /* CNTFRQ_EL0: ts -> seconds, one source */
-#define NOVA_TRACE_EARLY_OFF   0x20 /* u32 events emitted before placement */
+/* The region header's cache line (trace::Header). */
 #define NOVA_TRACE_HEADER_SIZE 0x40
 
 /* Per-ring header, then the records. `head` sits alone on its line: it
  * is the only field both sides touch. */
 #define NOVA_TRACE_HEAD_OFF    0x00
 #define NOVA_TRACE_RECORDS_OFF 0x40
-
-/* One record: a power of two, so indexing is a mask and no record straddles a cache line. Three argument
- * words let an event carry what it is about without a side table. */
-#define NOVA_TRACE_REC_SIZE 32
-#define NOVA_TRACE_TS_OFF   0x00 /* u64 CNTPCT_EL0 */
-#define NOVA_TRACE_TYPE_OFF 0x08 /* u16 NOVA_TRACE_EV_* */
-#define NOVA_TRACE_CPU_OFF  0x0A /* u8  physical core */
-#define NOVA_TRACE_FLAG_OFF 0x0B /* u8  reserved */
-#define NOVA_TRACE_A_OFF    0x0C /* u32 */
-#define NOVA_TRACE_B_OFF    0x10 /* u64 */
-#define NOVA_TRACE_C_OFF    0x18 /* u64 */
 
 /* Ring capacity is not a constant: the writer divides a board's reservation by its real ring count and
  * publishes the result. A reservation must hold what one ring fills over the longest host stall it survives. */

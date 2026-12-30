@@ -7,19 +7,19 @@ about any behaviour of its own.
 
 from __future__ import annotations
 
-import struct
 import tempfile
 import unittest
 
+from novakit.image import abi
 from novakit.machine import commands, events, regions, trace
 from novakit.machine.regions import Refused
 from tests.support.command_ring import (
     ALL_OPS,
-    NROWS_OFF,
     OPS,
     PERIOD_US,
     Machine,
 )
+from tests.support.regions import put
 
 
 class VocabularyTest(unittest.TestCase):
@@ -137,7 +137,7 @@ class WriterTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             machine = Machine(directory)
             raw = bytearray(machine.path.read_bytes())
-            struct.pack_into("<I", raw, commands.PAGE + NROWS_OFF, commands.OPS_CAP + 1)
+            put(raw, commands.PAGE, abi.read_struct(abi.COMMAND, "Header"), rows=commands.OPS_CAP + 1)
             machine.path.write_bytes(raw)
             with self.assertRaises(regions.LayoutMismatch):
                 machine.writer()

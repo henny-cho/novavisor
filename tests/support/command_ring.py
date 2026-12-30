@@ -11,12 +11,11 @@ from tests.support.regions import command_page
 
 _OFFSETS = abi.read_defines(
     abi.COMMAND_RING,
-    ["NOVA_CMD_WIDX_OFF", "NOVA_CMD_RIDX_OFF", "NOVA_CMD_RECORDS_OFF", "NOVA_CMD_NROWS_OFF"],
+    ["NOVA_CMD_WIDX_OFF", "NOVA_CMD_RIDX_OFF", "NOVA_CMD_RECORDS_OFF"],
 )
 WIDX_OFF = _OFFSETS["NOVA_CMD_WIDX_OFF"]
 RIDX_OFF = _OFFSETS["NOVA_CMD_RIDX_OFF"]
 RECORDS_OFF = _OFFSETS["NOVA_CMD_RECORDS_OFF"]
-NROWS_OFF = _OFFSETS["NOVA_CMD_NROWS_OFF"]
 RAM_BASE = 0x4000_0000
 PERIOD_US = 10_000
 # What a machine of this shape would publish: one op with two bounded

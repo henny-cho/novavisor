@@ -56,22 +56,13 @@ _TLM = abi.read_defines(
     [
         "NOVA_TLM_MAGIC",
         "NOVA_TLM_VERSION",
-        "NOVA_TLM_MAGIC_OFF",
-        "NOVA_TLM_VERSION_OFF",
-        "NOVA_TLM_SLOTS_OFF",
-        "NOVA_TLM_DESCSIZE_OFF",
-        "NOVA_TLM_PERIOD_OFF",
-        "NOVA_TLM_BUDGET_OFF",
-        "NOVA_TLM_BYTES_OFF",
         "NOVA_TLM_HEADER_SIZE",
-        "NOVA_TLM_DESC_SIZE",
-        "NOVA_TLM_DESC_SOURCE_OFF",
-        "NOVA_TLM_DESC_SEQ_OFF",
-        "NOVA_TLM_DESC_STAMP_OFF",
-        "NOVA_TLM_DESC_AT_OFF",
-        "NOVA_TLM_DESC_BYTES_OFF",
     ],
 )
+_HEADER = abi.read_struct(abi.TELEMETRY_WIRE, "Header").codec(
+    "magic", "version", "slots", "desc_size", "period_us", "budget", "bytes"
+)
+_DESCRIPTOR = abi.read_struct(abi.TELEMETRY_WIRE, "Descriptor").codec("source", "seq", "stamp", "at", "bytes")
 # The publisher's own storage, named here with the observed globals: a
 # rename fails the snapshot tests, which resolve it in the built image,
 # instead of quietly leaving the S layer without a region to read.
@@ -88,14 +79,6 @@ PAGE_LAYOUTS: dict[str, elfsym.TypeInfo] = {
         ),
     ),
 }
-
-
-def _u32(buffer: bytes, offset: int) -> int:
-    return int.from_bytes(buffer[offset : offset + 4], "little")
-
-
-def _u64(buffer: bytes, offset: int) -> int:
-    return int.from_bytes(buffer[offset : offset + 8], "little")
 
 
 def _hexify(value):
@@ -273,20 +256,19 @@ class TelemetryProvider:
         self.observations = inner.observations
 
         base = view.symbols.extent_of(TELEMETRY_REGION)[0]
-        header = inner.read_bytes(base, _TLM["NOVA_TLM_HEADER_SIZE"])
-        if _u64(header, _TLM["NOVA_TLM_MAGIC_OFF"]) != _TLM["NOVA_TLM_MAGIC"]:
+        magic, version, slots, stride, self.period_us, self.budget, self.bytes_published = _HEADER.unpack(
+            inner.read_bytes(base, _HEADER.size)
+        )
+        if magic != _TLM["NOVA_TLM_MAGIC"]:
             raise NotYet("the firmware has not opened its region yet")
-        version = _u32(header, _TLM["NOVA_TLM_VERSION_OFF"])
         if version != _TLM["NOVA_TLM_VERSION"]:
             raise LayoutMismatch(
                 f"telemetry region version {version}, this reader speaks {_TLM['NOVA_TLM_VERSION']}"
             )
-        stride = _u32(header, _TLM["NOVA_TLM_DESCSIZE_OFF"])
-        if stride != _TLM["NOVA_TLM_DESC_SIZE"]:
+        if stride != _DESCRIPTOR.size:
             raise LayoutMismatch(
-                f"telemetry descriptor stride {stride}, this reader expects {_TLM['NOVA_TLM_DESC_SIZE']}"
+                f"telemetry descriptor stride {stride}, this reader expects {_DESCRIPTOR.size}"
             )
-        self.period_us = _u32(header, _TLM["NOVA_TLM_PERIOD_OFF"])
         # The manifest's rates were checked against the period read from
         # the source; this is the period the machine actually runs. An
         # image built before that constant changed would otherwise be
@@ -296,10 +278,8 @@ class TelemetryProvider:
             raise LayoutMismatch(
                 f"telemetry period {self.period_us} us, the manifest was checked against {declared} us"
             )
-        self.budget = _u32(header, _TLM["NOVA_TLM_BUDGET_OFF"])
         if not self.budget:
             raise LayoutMismatch("telemetry budget is zero; the publisher would never advance")
-        self.bytes_published = _u32(header, _TLM["NOVA_TLM_BYTES_OFF"])
         # How old a published value can be: one round of budget-limited turns revisits
         # every slot. Derived, because both terms move with the firmware.
         turns_per_round = -(-self.bytes_published // self.budget)
@@ -308,12 +288,8 @@ class TelemetryProvider:
         # so every path that opens a reader reports the same bound.
         print(f"[workbench] S: at most {self.staleness_us / 1000:g} ms stale")
 
-        slots = _u32(header, _TLM["NOVA_TLM_SLOTS_OFF"])
         table = inner.read_bytes(base + _TLM["NOVA_TLM_HEADER_SIZE"], slots * stride)
-        by_source: dict[int, int] = {}
-        for index in range(slots):
-            entry = table[index * stride : (index + 1) * stride]
-            by_source[_u64(entry, _TLM["NOVA_TLM_DESC_SOURCE_OFF"])] = index
+        by_source = {source: index for index, (source, *_) in enumerate(_DESCRIPTOR.iter_unpack(table))}
         self._descriptor = [base + _TLM["NOVA_TLM_HEADER_SIZE"] + index * stride for index in range(slots)]
         self._base = base
 
@@ -347,8 +323,7 @@ class TelemetryProvider:
 
         index = self._slot[obs.topic]
         at = self._descriptor[index]
-        descriptor = self._inner.read_bytes(at, _TLM["NOVA_TLM_DESC_SIZE"])
-        before = _u64(descriptor, _TLM["NOVA_TLM_DESC_SEQ_OFF"])
+        _, before, stamp, offset, size = self._entry(at)
         if before == 0:
             raise NotYet(f"{obs.topic}: the publisher has not copied it yet")
         if before % 2:
@@ -358,14 +333,11 @@ class TelemetryProvider:
         if since == before:
             raise Unchanged(obs.topic)
 
-        offset = _u32(descriptor, _TLM["NOVA_TLM_DESC_AT_OFF"])
-        size = _u32(descriptor, _TLM["NOVA_TLM_DESC_BYTES_OFF"])
         payload = self._inner.read_bytes(self._base + offset, size)
         # Re-read the sequence: a writer that crossed the copy leaves
         # bytes from two readings, which decode into a value the machine
         # never held.
-        after = _u64(self._inner.read_bytes(at, _TLM["NOVA_TLM_DESC_SIZE"]), _TLM["NOVA_TLM_DESC_SEQ_OFF"])
-        if after != before:
+        if self._entry(at)[1] != before:
             raise elfsym.TornRead(f"{obs.topic}: the publisher crossed the read")
 
         resolved = self._resolved[obs.topic]
@@ -375,8 +347,11 @@ class TelemetryProvider:
         return Reading(
             _hexify(value) if obs.hex else value,
             seq=before,
-            stamp=_u64(descriptor, _TLM["NOVA_TLM_DESC_STAMP_OFF"]),
+            stamp=stamp,
         )
+
+    def _entry(self, at: int) -> tuple[int, ...]:
+        return _DESCRIPTOR.unpack(self._inner.read_bytes(at, _DESCRIPTOR.size))
 
     def read_bytes(self, pa: int, size: int) -> bytes:
         return self._inner.read_bytes(pa, size)

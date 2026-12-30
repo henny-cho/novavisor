@@ -1,7 +1,7 @@
 /* Host command ring over one page of hypervisor RAM: the workbench writes, EL2 drains. Unlike the trace ring
  * it refuses when full, so the producer learns at once. SPSC (the producer owns `widx`, the consumer `ridx`,
  * the release store on `widx` publishes a record); EL2 trusts none of it and answers with trace records.
- * Plain #defines: the single source for the C++ consumer and the Python producer. */
+ * The structs of nova/command.hpp and these #defines are the format. */
 
 #ifndef NOVA_COMMAND_RING_H
 #define NOVA_COMMAND_RING_H
@@ -10,37 +10,21 @@
  * usual constexpr guidance does not apply. */
 // NOLINTBEGIN(cppcoreguidelines-macro-usage, cppcoreguidelines-macro-to-enum, modernize-macro-to-enum)
 
-/* 'NVCMD\0\0\0' little-endian, and the version of everything below it. */
+/* 'NVCMD\0\0\0' little-endian, and the version of the whole format, its structs
+ * included. */
 #define NOVA_CMD_MAGIC 0x000000444D43564E
 /* An older EL2's page has records where the rows now sit; the version is what refuses it. */
 #define NOVA_CMD_VERSION 3
 
 /* Header (one cache line), then the two indices on lines of their own, the only fields both sides touch.
  * EL2 drains on its own timer and declares the period, so a host reads how long a command may wait. */
-#define NOVA_CMD_MAGIC_OFF   0x00
-#define NOVA_CMD_VERSION_OFF 0x08
-#define NOVA_CMD_RECSIZE_OFF 0x0C
-#define NOVA_CMD_SLOTS_OFF   0x10
-#define NOVA_CMD_PERIOD_OFF  0x14 /* u32 microseconds between drains */
-/* Row count and width, checked like the record size: a change means a different build. */
-#define NOVA_CMD_NROWS_OFF 0x18 /* u32, rows this build filled */
-#define NOVA_CMD_ROWSZ_OFF 0x1C /* u32, bytes per row */
-
 #define NOVA_CMD_WIDX_OFF 0x40 /* u64, producer-owned: commands written */
 #define NOVA_CMD_RIDX_OFF 0x80 /* u64, consumer-owned: commands taken */
 
 /* One row per opcode this build carries out, written by its implementer: what a host reads to know what this
- * machine accepts. ROW_ and OPS_ (like REC_) keep these offsets out of the NOVA_CMD_OP_* name family. */
+ * machine accepts. OPS_ keeps these out of the NOVA_CMD_OP_* name family. */
 #define NOVA_CMD_OPS_OFF 0xC0
 #define NOVA_CMD_OPS_CAP 16
-#define NOVA_CMD_OPS_ROW 32
-
-#define NOVA_CMD_ROW_OP_OFF    0x00 /* u16, the opcode this row describes */
-#define NOVA_CMD_ROW_WORDS_OFF 0x02 /* u8, how many of a, b this op reads */
-#define NOVA_CMD_ROW_AKIND_OFF 0x03 /* u8 NOVA_CMD_ARG_* */
-#define NOVA_CMD_ROW_BKIND_OFF 0x04 /* u8 NOVA_CMD_ARG_* */
-#define NOVA_CMD_ROW_A_OFF     0x08 /* u32 lo, hi, def */
-#define NOVA_CMD_ROW_B_OFF     0x14 /* u32 lo, hi, def */
 
 /* An argument's meaning, so a reader offers it as such; lo > hi in a row's band accepts any value. */
 #define NOVA_CMD_ARG_PLAIN  0
@@ -48,14 +32,7 @@
 #define NOVA_CMD_ARG_MICROS 2 /* a duration */
 
 /* The records begin where the rows end. */
-#define NOVA_CMD_RECORDS_OFF (NOVA_CMD_OPS_OFF + NOVA_CMD_OPS_CAP * NOVA_CMD_OPS_ROW)
-
-/* One command: an opcode and two argument words, the pair the answering trace record carries in `b` and `c`,
- * so neither side repacks. REC_ keeps these offsets out of the NOVA_CMD_OP_* name family. */
-#define NOVA_CMD_REC_SIZE   24
-#define NOVA_CMD_REC_OP_OFF 0x00 /* u64 NOVA_CMD_OP_* */
-#define NOVA_CMD_REC_A_OFF  0x08 /* u64 */
-#define NOVA_CMD_REC_B_OFF  0x10 /* u64 */
+#define NOVA_CMD_RECORDS_OFF 0x2C0
 
 /* One page, the host's whole read-write mapping, and the largest power-of-two depth it holds: a page by
  * choice, unlike the trace ring's board reservation. */

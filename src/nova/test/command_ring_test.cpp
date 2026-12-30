@@ -16,6 +16,7 @@ namespace {
 using nova::command::Page;
 using nova::command::Record;
 using nova::command::Ring;
+using nova::command::Row;
 
 // Any drain period: it only has to survive format().
 constexpr std::uint32_t kPeriodUs = 10'000;
@@ -72,7 +73,7 @@ TEST(CommandRingFormat, GeometryIsPublishedAndTheMagicComesLast) {
 
   auto* header = reinterpret_cast<nova::command::Header*>(page.byte.data());
   EXPECT_EQ(header->version, NOVA_CMD_VERSION);
-  EXPECT_EQ(header->record_size, NOVA_CMD_REC_SIZE);
+  EXPECT_EQ(header->record_size, sizeof(Record));
   EXPECT_EQ(header->slots, NOVA_CMD_SLOTS);
   EXPECT_EQ(header->period_us, kPeriodUs);
   // A page caught between the two reads as absent.
@@ -100,26 +101,17 @@ TEST(CommandRingFormat, WhatThisBuildCarriesOutReachesThePageAsRows) {
   Page page{};
   nova::command::format(page.byte.data(), kPeriodUs, ops);
 
-  // Read at the ABI offsets, as the Python producer parses the page, not through the mirror structs.
-  const auto* bytes = page.byte.data();
-  const auto  u32   = [bytes](std::size_t offset) { return *reinterpret_cast<const std::uint32_t*>(bytes + offset); };
-  EXPECT_EQ(u32(NOVA_CMD_NROWS_OFF), 1U);
-  EXPECT_EQ(u32(NOVA_CMD_ROWSZ_OFF), std::uint32_t{NOVA_CMD_OPS_ROW});
+  const auto& header = *reinterpret_cast<const nova::command::Header*>(page.byte.data());
+  EXPECT_EQ(header.rows, 1U);
+  EXPECT_EQ(header.row_size, sizeof(Row));
 
-  const auto* row = bytes + NOVA_CMD_OPS_OFF;
-  EXPECT_EQ(*reinterpret_cast<const std::uint16_t*>(row + NOVA_CMD_ROW_OP_OFF), NOVA_CMD_OP_SPI);
-  EXPECT_EQ(row[NOVA_CMD_ROW_WORDS_OFF], 2);
-  EXPECT_EQ(row[NOVA_CMD_ROW_AKIND_OFF], NOVA_CMD_ARG_VM);
-  EXPECT_EQ(row[NOVA_CMD_ROW_BKIND_OFF], NOVA_CMD_ARG_PLAIN);
-  const auto band = [row](std::size_t at) {
-    return std::array{*reinterpret_cast<const std::uint32_t*>(row + at),
-                      *reinterpret_cast<const std::uint32_t*>(row + at + 4),
-                      *reinterpret_cast<const std::uint32_t*>(row + at + 8)};
-  };
-  EXPECT_EQ(band(NOVA_CMD_ROW_A_OFF), (std::array<std::uint32_t, 3>{0, 3, 1}));
-  EXPECT_EQ(band(NOVA_CMD_ROW_B_OFF), (std::array<std::uint32_t, 3>{32, 991, 33}));
-  // The version is what stops a host from reading an older page's records as rows.
-  EXPECT_EQ(u32(NOVA_CMD_VERSION_OFF), std::uint32_t{NOVA_CMD_VERSION});
+  const auto& row = *reinterpret_cast<const Row*>(page.byte.data() + NOVA_CMD_OPS_OFF);
+  EXPECT_EQ(row.op, NOVA_CMD_OP_SPI);
+  EXPECT_EQ(row.words, 2);
+  EXPECT_EQ(row.a_kind, NOVA_CMD_ARG_VM);
+  EXPECT_EQ(row.b_kind, NOVA_CMD_ARG_PLAIN);
+  EXPECT_EQ((std::array{row.a_lo, row.a_hi, row.a_def}), (std::array<std::uint32_t, 3>{0, 3, 1}));
+  EXPECT_EQ((std::array{row.b_lo, row.b_hi, row.b_def}), (std::array<std::uint32_t, 3>{32, 991, 33}));
 }
 
 TEST(CommandOpTable, AnOpNobodyClaimedIsUnknownRatherThanCarriedOut) {
@@ -252,9 +244,7 @@ TEST(CommandRing, AHandlerSeesACopyTheProducerCannotRewrite) {
   ASSERT_TRUE(push(fixture.base(), command(NOVA_CMD_OP_SPI, 1, 42)));
   const std::size_t handed = ring.drain([&](const Record& taken) {
     // A hostile producer between the handler's check and its use.
-    fixture.at(NOVA_CMD_RECORDS_OFF + NOVA_CMD_REC_OP_OFF) = NOVA_CMD_OP_MARK;
-    fixture.at(NOVA_CMD_RECORDS_OFF + NOVA_CMD_REC_A_OFF)  = 0xBAD;
-    fixture.at(NOVA_CMD_RECORDS_OFF + NOVA_CMD_REC_B_OFF)  = 0xBAD;
+    *reinterpret_cast<Record*>(&fixture.at(NOVA_CMD_RECORDS_OFF)) = command(NOVA_CMD_OP_MARK, 0xBAD, 0xBAD);
     EXPECT_EQ(taken.op, NOVA_CMD_OP_SPI);
     EXPECT_EQ(taken.a, 1U);
     EXPECT_EQ(taken.b, 42U);

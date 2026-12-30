@@ -1,8 +1,8 @@
 #pragma once
 
-// Per-CPU overwriting trace rings over the nova/abi/trace_ring.h layout; the base is injected, so the
-// protocol is host-tested under real threads. A core owns its ring: emit() never fails, blocks or reads the
-// reader, and a reader that stops costs only overwritten history.
+// The trace region's structs and its per-CPU overwriting rings; the base is injected, so the protocol is
+// host-tested under real threads. A core owns its ring: emit() never fails, blocks or reads the reader, and a
+// reader that stops costs only overwritten history.
 
 #include "nova/abi/trace_ring.h"
 
@@ -15,28 +15,20 @@
 
 namespace nova::trace {
 
-// Mirrors of the ABI layouts: a moved #define stops the build at these static_asserts.
+// The wire layouts, which the host reads from these definitions: fixed-width members only. A saved recording is
+// known by NOVA_TRACE_VERSION alone, so a member that moves takes a new one.
 struct Record {
-  std::uint64_t ts    = 0;
-  std::uint16_t type  = 0;
-  std::uint8_t  cpu   = 0;
-  std::uint8_t  flags = 0;
-  std::uint32_t a     = 0;
-  std::uint64_t b     = 0;
-  std::uint64_t c     = 0;
+  std::uint64_t ts   = 0; // CNTPCT_EL0
+  std::uint16_t type = 0; // NOVA_TRACE_EV_*
+  std::uint8_t  cpu  = 0; // physical core
+  std::uint32_t a    = 0;
+  std::uint64_t b    = 0;
+  std::uint64_t c    = 0;
 };
 
-static_assert(sizeof(Record) == NOVA_TRACE_REC_SIZE);
 // Indexing is a mask, and a record sized this way never straddles a
 // cache line: emit() writes one line, and a reader copies one.
-static_assert(std::has_single_bit(std::size_t{NOVA_TRACE_REC_SIZE}), "a record size must be a power of two");
-static_assert(offsetof(Record, ts) == NOVA_TRACE_TS_OFF);
-static_assert(offsetof(Record, type) == NOVA_TRACE_TYPE_OFF);
-static_assert(offsetof(Record, cpu) == NOVA_TRACE_CPU_OFF);
-static_assert(offsetof(Record, flags) == NOVA_TRACE_FLAG_OFF);
-static_assert(offsetof(Record, a) == NOVA_TRACE_A_OFF);
-static_assert(offsetof(Record, b) == NOVA_TRACE_B_OFF);
-static_assert(offsetof(Record, c) == NOVA_TRACE_C_OFF);
+static_assert(std::has_single_bit(sizeof(Record)), "a record size must be a power of two");
 
 // Each mask is exactly what fits below its shift and all a half can hold, so the halves of a word cannot overlap.
 static_assert(NOVA_TRACE_PAIR_A_MASK == (1ULL << NOVA_TRACE_PAIR_A_SHIFT) - 1);
@@ -59,19 +51,11 @@ struct Header {
   std::uint32_t record_size = 0;
   std::uint32_t stride      = 0;
   std::uint32_t rings       = 0;
-  std::uint32_t capacity    = 0;
-  std::uint32_t freq_hz     = 0;
-  std::uint32_t early       = 0;
+  std::uint32_t capacity    = 0; // records per ring, derived at placement
+  std::uint32_t freq_hz     = 0; // CNTFRQ_EL0: ts -> seconds, one source
+  std::uint32_t early       = 0; // events emitted before placement
 };
 
-static_assert(offsetof(Header, magic) == NOVA_TRACE_MAGIC_OFF);
-static_assert(offsetof(Header, version) == NOVA_TRACE_VERSION_OFF);
-static_assert(offsetof(Header, record_size) == NOVA_TRACE_RECSIZE_OFF);
-static_assert(offsetof(Header, stride) == NOVA_TRACE_STRIDE_OFF);
-static_assert(offsetof(Header, rings) == NOVA_TRACE_RINGS_OFF);
-static_assert(offsetof(Header, capacity) == NOVA_TRACE_CAP_OFF);
-static_assert(offsetof(Header, freq_hz) == NOVA_TRACE_FREQ_OFF);
-static_assert(offsetof(Header, early) == NOVA_TRACE_EARLY_OFF);
 static_assert(sizeof(Header) <= NOVA_TRACE_HEADER_SIZE);
 
 // The least a board may reserve: one ring's peak fill over the host stall the design survives. The peak is a
@@ -82,7 +66,7 @@ inline constexpr std::size_t kMinCapacity = kPeakPerSec * NOVA_TRACE_HORIZON_MS 
 
 // Bytes one ring occupies, header included.
 [[nodiscard]] constexpr auto ring_stride(std::size_t capacity) noexcept -> std::size_t {
-  return NOVA_TRACE_RECORDS_OFF + capacity * NOVA_TRACE_REC_SIZE;
+  return NOVA_TRACE_RECORDS_OFF + capacity * sizeof(Record);
 }
 
 [[nodiscard]] constexpr auto region_size(std::size_t rings, std::size_t capacity) noexcept -> std::size_t {
@@ -99,7 +83,7 @@ inline constexpr std::size_t kMinCapacity = kPeakPerSec * NOVA_TRACE_HORIZON_MS 
   if (per_ring <= NOVA_TRACE_RECORDS_OFF) {
     return 0;
   }
-  return std::bit_floor((per_ring - NOVA_TRACE_RECORDS_OFF) / NOVA_TRACE_REC_SIZE);
+  return std::bit_floor((per_ring - NOVA_TRACE_RECORDS_OFF) / sizeof(Record));
 }
 
 // One core's ring. Default-constructed it is unplaced and takes nothing.
@@ -127,7 +111,7 @@ public:
       return false;
     }
     const std::uint64_t index = std::atomic_ref{*head_}.load(std::memory_order_relaxed);
-    records_[index & mask_]   = Record{.ts = ts, .type = type, .cpu = cpu, .flags = 0, .a = a, .b = b, .c = c};
+    records_[index & mask_]   = Record{.ts = ts, .type = type, .cpu = cpu, .a = a, .b = b, .c = c};
     std::atomic_ref{*head_}.store(index + 1, std::memory_order_release);
     return true;
   }
@@ -148,7 +132,7 @@ private:
 inline void format(void* base, std::uint32_t rings, std::uint32_t capacity, std::uint32_t freq_hz) noexcept {
   auto* header        = reinterpret_cast<Header*>(base);
   header->version     = NOVA_TRACE_VERSION;
-  header->record_size = NOVA_TRACE_REC_SIZE;
+  header->record_size = sizeof(Record);
   header->stride      = static_cast<std::uint32_t>(ring_stride(capacity));
   header->rings       = rings;
   header->capacity    = capacity;

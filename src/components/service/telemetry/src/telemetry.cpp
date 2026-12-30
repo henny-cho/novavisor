@@ -53,7 +53,7 @@ auto last_turn() noexcept -> std::uint64_t {
 
 void start() noexcept {
   g_period_ticks = hyp_timer::us_to_ticks(kPeriodUs);
-  g_publisher.bind(g_region.byte.data(), kPeriodUs, kBudgetBytes, static_cast<std::uint32_t>(hyp_timer::freq()));
+  g_publisher.bind(g_region.byte.data(), kPeriodUs, kBudgetBytes);
 
   TelemetryCall call{.publisher = &g_publisher};
   cib::service<TelemetryService>(&call);

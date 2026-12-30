@@ -1,8 +1,8 @@
 #pragma once
 
-// EL2's publisher of the telemetry region over the nova/abi/telemetry.h layout, host-tested under real threads.
-// It never interprets a slot; it guarantees that bytes a reader accepts are one reading and that a sequence
-// leaves 0 at the first copy and then moves exactly when its bytes do.
+// The telemetry region's structs and EL2's publisher of it, host-tested under real threads. It never interprets
+// a slot; it guarantees that bytes a reader accepts are one reading and that a sequence leaves 0 at the first
+// copy and then moves exactly when its bytes do.
 
 #include "nova/abi/telemetry.h"
 #include "nova/sync.hpp"
@@ -15,49 +15,37 @@
 
 namespace nova::telemetry {
 
-// Mirrors of the ABI layouts: a moved #define stops the build at these static_asserts.
+// The wire layouts, which the host reads from these definitions: fixed-width members only. `seq` sits beside the
+// fields it guards, so a change poll touches one line per slot.
 struct Descriptor {
-  std::uint64_t source = 0;
-  std::uint64_t seq    = 0;
-  std::uint64_t stamp  = 0;
-  std::uint32_t at     = 0;
+  std::uint64_t source = 0; // address of the global copied
+  std::uint64_t seq    = 0; // odd while writing, else even; 0: never copied
+  std::uint64_t stamp  = 0; // CNTPCT_EL0 when it last moved
+  std::uint32_t at     = 0; // payload offset from region base
   std::uint32_t bytes  = 0;
 };
-
-static_assert(sizeof(Descriptor) == NOVA_TLM_DESC_SIZE);
-static_assert(offsetof(Descriptor, source) == NOVA_TLM_DESC_SOURCE_OFF);
-static_assert(offsetof(Descriptor, seq) == NOVA_TLM_DESC_SEQ_OFF);
-static_assert(offsetof(Descriptor, stamp) == NOVA_TLM_DESC_STAMP_OFF);
-static_assert(offsetof(Descriptor, at) == NOVA_TLM_DESC_AT_OFF);
-static_assert(offsetof(Descriptor, bytes) == NOVA_TLM_DESC_BYTES_OFF);
 
 struct Header {
   std::uint64_t magic     = 0;
   std::uint32_t version   = 0;
-  std::uint32_t slots     = 0;
-  std::uint32_t max_slots = 0;
+  std::uint32_t slots     = 0; // declared at init
   std::uint32_t desc_size = 0;
-  std::uint32_t period_us = 0;
-  std::uint32_t budget    = 0;
-  std::uint32_t bytes     = 0;
-  std::uint32_t freq      = 0;
+  std::uint32_t period_us = 0; // between turns
+  std::uint32_t budget    = 0; // bytes one turn may copy
+  std::uint32_t bytes     = 0; // all slots together
 };
 
-static_assert(offsetof(Header, magic) == NOVA_TLM_MAGIC_OFF);
-static_assert(offsetof(Header, version) == NOVA_TLM_VERSION_OFF);
-static_assert(offsetof(Header, slots) == NOVA_TLM_SLOTS_OFF);
-static_assert(offsetof(Header, max_slots) == NOVA_TLM_MAXSLOTS_OFF);
-static_assert(offsetof(Header, desc_size) == NOVA_TLM_DESCSIZE_OFF);
-static_assert(offsetof(Header, period_us) == NOVA_TLM_PERIOD_OFF);
-static_assert(offsetof(Header, budget) == NOVA_TLM_BUDGET_OFF);
-static_assert(offsetof(Header, bytes) == NOVA_TLM_BYTES_OFF);
-static_assert(offsetof(Header, freq) == NOVA_TLM_FREQ_OFF);
 static_assert(sizeof(Header) <= NOVA_TLM_HEADER_SIZE);
 
-// The table cannot reach the payloads, and the payloads start where a word copy can begin.
-static_assert(NOVA_TLM_HEADER_SIZE + (NOVA_TLM_MAX_SLOTS * NOVA_TLM_DESC_SIZE) <= NOVA_TLM_PAYLOAD_OFF,
+// Where payloads go is the publisher's alone. The descriptor table shares the first page with the header; payloads
+// start on the next, with room for today's spans (a little over 20 KiB) and margin: one that does not fit is not
+// published.
+inline constexpr std::size_t kMaxSlots     = 64;
+inline constexpr std::size_t kPayloadOff   = 0x1000;
+inline constexpr std::size_t kPayloadBytes = 0x8000;
+inline constexpr std::size_t kPayloadAlign = 8; // copy_changed moves whole words while both sides are aligned
+static_assert(NOVA_TLM_HEADER_SIZE + (kMaxSlots * sizeof(Descriptor)) <= kPayloadOff,
               "the descriptor table overruns the payload area");
-static_assert(NOVA_TLM_PAYLOAD_OFF % NOVA_TLM_ALIGN == 0);
 
 // Copy `bytes` from `source` over `destination` and report whether any byte differed, in one pass: the
 // destination holds the previous reading. Words while both sides are aligned, then the tail in bytes.
@@ -89,17 +77,13 @@ public:
 
   // Bind to a region and lay out its geometry with an empty slot table; open() releases the magic once the
   // slots are declared. A method, not a constructor: the lock makes this object unassignable.
-  void bind(void* base, std::uint32_t period_us, std::uint32_t budget, std::uint32_t freq) noexcept {
+  void bind(void* base, std::uint32_t period_us, std::uint32_t budget) noexcept {
     base_  = static_cast<unsigned char*>(base);
     slots_ = used_ = copied_ = cursor_ = 0;
     // Payloads are not cleared: no descriptor points at one until its first turn writes it whole.
-    std::fill_n(base_, NOVA_TLM_PAYLOAD_OFF, std::uint8_t{0});
-    *reinterpret_cast<Header*>(base_) = Header{.version   = NOVA_TLM_VERSION,
-                                               .max_slots = NOVA_TLM_MAX_SLOTS,
-                                               .desc_size = NOVA_TLM_DESC_SIZE,
-                                               .period_us = period_us,
-                                               .budget    = budget,
-                                               .freq      = freq};
+    std::fill_n(base_, kPayloadOff, std::uint8_t{0});
+    *reinterpret_cast<Header*>(base_) =
+        Header{.version = NOVA_TLM_VERSION, .desc_size = sizeof(Descriptor), .period_us = period_us, .budget = budget};
   }
 
   [[nodiscard]] auto placed() const noexcept -> bool { return base_ != nullptr; }
@@ -109,17 +93,17 @@ public:
   // Register one span, identified by the address of the global it copies. False when the region cannot hold
   // it: the slot is not published, which a reader sees as a symbol it cannot find.
   [[nodiscard]] auto declare(const void* source, std::size_t bytes) noexcept -> bool {
-    if (!placed() || slots_ >= NOVA_TLM_MAX_SLOTS || bytes == 0) {
+    if (!placed() || slots_ >= kMaxSlots || bytes == 0) {
       return false;
     }
     // Padded so the next payload starts word-aligned; the descriptor keeps the object's own size.
-    const std::size_t stride = (bytes + NOVA_TLM_ALIGN - 1) & ~(static_cast<std::size_t>(NOVA_TLM_ALIGN) - 1);
-    if (used_ + stride > NOVA_TLM_PAYLOAD_BYTES) {
+    const std::size_t stride = (bytes + kPayloadAlign - 1) & ~(kPayloadAlign - 1);
+    if (used_ + stride > kPayloadBytes) {
       return false;
     }
     Descriptor& descriptor = table()[slots_];
     descriptor.source      = reinterpret_cast<std::uintptr_t>(source);
-    descriptor.at          = static_cast<std::uint32_t>(NOVA_TLM_PAYLOAD_OFF + used_);
+    descriptor.at          = static_cast<std::uint32_t>(kPayloadOff + used_);
     descriptor.bytes       = static_cast<std::uint32_t>(bytes);
     used_ += stride;
     copied_ += bytes;
@@ -205,8 +189,8 @@ private:
 };
 
 // Aligned to the payload boundary so the region is whole pages: a host maps exactly this much read-only.
-struct alignas(NOVA_TLM_PAYLOAD_OFF) Region {
-  std::array<unsigned char, NOVA_TLM_REGION_SIZE> byte{};
+struct alignas(kPayloadOff) Region {
+  std::array<unsigned char, kPayloadOff + kPayloadBytes> byte{};
 };
 
 } // namespace nova::telemetry

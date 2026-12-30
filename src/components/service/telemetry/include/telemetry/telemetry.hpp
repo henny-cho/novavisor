@@ -6,7 +6,7 @@
 
 #include "contracts/halt.hpp"
 #include "contracts/phase.hpp"
-#include "nova/abi/telemetry.h"
+#include "nova/telemetry.hpp"
 
 #include <cib/top.hpp>
 #include <cstdint>
@@ -23,7 +23,7 @@ inline constexpr std::uint32_t kPeriodUs = 20'000;
 // How much one turn may copy. Above today's whole set, so it bounds a
 // set that grows rather than dividing the one that exists: adding a
 // slot lengthens the sweep instead of lengthening an interrupt.
-inline constexpr std::uint32_t kBudgetBytes = NOVA_TLM_PAYLOAD_BYTES;
+inline constexpr std::uint32_t kBudgetBytes = kPayloadBytes;
 
 // Bind the region, collect what every component offers, open it, and arm the turn. Boot core, once every
 // core is online, so the first turn reads a machine that is built.

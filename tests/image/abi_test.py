@@ -150,24 +150,23 @@ class ConstexprReaderTest(unittest.TestCase):
         self.assertEqual(values, {"kReal": 2})
 
 
-class StructOfTest(unittest.TestCase):
-    """A struct whose field places come from the header: what moves there moves here, and what cannot is said."""
+class ReadStructTest(unittest.TestCase):
+    """A wire struct is laid out as the compiler lays it out, and a member no wire fixes is refused."""
 
-    LAYOUT = {"TS": 0, "TYPE": 8, "CPU": 10, "A": 12}
-    FIELDS = (("TS", "Q"), ("TYPE", "H"), ("CPU", "B"), ("A", "I"))
+    def read(self, *members: str) -> abi.Wire:
+        path = self.enterContext(tempfile.TemporaryDirectory())
+        header = Path(path) / "wire.hpp"
+        header.write_text("struct Wire {\n" + "".join(f"  {member} // said\n" for member in members) + "};\n")
+        return abi.read_struct(header, "Wire")
 
-    def test_fields_land_where_the_header_puts_them(self):
-        packed = abi.struct_of(self.LAYOUT, self.FIELDS, 16)
-        self.assertEqual(packed.size, 16)
-        self.assertEqual(packed.pack(1, 2, 3, 4), bytes([1, *[0] * 7, 2, 0, 3, 0, 4, 0, 0, 0]))
-        moved = abi.struct_of(self.LAYOUT | {"A": 16}, self.FIELDS, 24)
-        self.assertEqual(moved.pack(0, 0, 0, 4)[16], 4)
+    def test_members_land_at_their_natural_alignment(self):
+        wire = self.read("std::uint64_t ts = 0;", "std::uint8_t cpu = 0;", "std::uint32_t a = 0;", "std::uint16_t b = 0;")
+        self.assertEqual({name: at for name, (at, _) in wire.members.items()}, {"ts": 0, "cpu": 8, "a": 12, "b": 16})
+        self.assertEqual(wire.size, 24)
+        self.assertEqual(wire.codec("cpu", "b").pack(3, 4), bytes([*[0] * 8, 3, *[0] * 7, 4, *[0] * 7]))
 
-    def test_a_layout_the_widths_cannot_fill_is_refused(self):
-        for layout, size in (
-            (self.LAYOUT | {"CPU": 9}, 16),
-            (self.LAYOUT | {"TYPE": 10, "CPU": 8}, 16),
-            (self.LAYOUT, 12),
-        ):
-            with self.assertRaises(ValueError):
-                abi.struct_of(layout, self.FIELDS, size)
+    def test_what_the_layout_cannot_answer_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "no fixed-width member"):
+            self.read("std::size_t count = 0;")
+        with self.assertRaisesRegex(ValueError, "before the member"):
+            self.read("std::uint32_t a = 0;", "std::uint32_t b = 0;").codec("b", "a")
