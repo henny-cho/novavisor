@@ -10,7 +10,7 @@ import functools
 
 from ..image import elfsym, observe
 from ..machine import commands, events, hardware, regimes, trace
-from ..machine.observations import COMMAND_PAGE, OBSERVATIONS
+from ..machine.observations import COMMAND_PAGE, OBSERVATIONS, resolve
 from ..machine.regions import NOT_YET, LayoutMismatch, Refused
 from ..machine.snapshot import open_provider
 from . import expect, surfaces
@@ -42,7 +42,7 @@ class Machine:
 
     def view(self) -> observe.View:
         if self._view is None:
-            self._view = observe.resolve(self._elf)
+            self._view = resolve(self._elf)
         return self._view
 
     @functools.cached_property

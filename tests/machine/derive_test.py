@@ -6,7 +6,7 @@ import unittest
 
 from novakit.image import elfsym
 from novakit.machine import derive, translation
-from novakit.machine.observations import OBSERVATIONS, POLICY
+from novakit.machine.observations import OBSERVATIONS
 
 # The STE field positions, from the header the encoder compiles against.
 # Spelled out here they would be the copy the shape exists to avoid.
@@ -290,8 +290,9 @@ class VgicDistTest(unittest.TestCase):
     def test_the_shape_has_the_last_word_on_this_topic(self):
         # `_hexify` runs after the shape, so a hex policy here would turn
         # the INTID lists into hex strings.
-        self.assertIs(POLICY["vgic.dist"].shape, derive.vgic_dist)
-        self.assertFalse(POLICY["vgic.dist"].hex)
+        (dist,) = (obs for obs in OBSERVATIONS if obs.topic == "vgic.dist")
+        self.assertIs(dist.shape, derive.vgic_dist)
+        self.assertFalse(dist.hex)
 
 
 class GuestTableTest(unittest.TestCase):

@@ -15,7 +15,7 @@ from pathlib import Path
 from ...core import board, cpu_profiles
 from ...image import abi, observe
 from ...machine import derive, events, hardware, paths
-from ...machine.observations import observation_rates
+from ...machine.observations import observation_rates, resolve
 from ...machine.regions import Refused
 from ...machine.taxonomy import vocabulary
 from .. import artifacts, cmake, expect, manifest, spawn, steps, verify
@@ -75,7 +75,7 @@ def image_answers(elf: Path | None = None) -> observe.View | None:
     if not path.is_file():
         return None
     try:
-        return observe.resolve(path)
+        return resolve(path)
     except (ValueError, OSError) as error:
         _say_once(str(error))
         return None

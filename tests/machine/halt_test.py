@@ -8,7 +8,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from novakit.image import elfsym
+from novakit.image import elfsym, observe
 from novakit.machine import events, halt
 from novakit.machine.regions import Refused
 
@@ -91,8 +91,8 @@ def handle_gdb(payload: str, documents: dict[str, str]) -> str | None:
         return "OK"
     if payload.startswith("p"):
         number = int(payload[1:], 16)
-        # pc=32 -> 0x1111...; HCR=33 -> 0x80000039 LE; unknown -> error
-        if number == 32:
+        # x0=0 and pc=32 -> 0x1111...; HCR=33 -> 0x80000039 LE; unknown -> error
+        if number in (0, 32):
             return "1122334455667788"
         if number == 33:
             return (0x8000_0039).to_bytes(8, "little").hex()
@@ -352,7 +352,7 @@ class ImageStopsTest(unittest.TestCase):
     """A subset or -O3 image lacks some stops; the rest still arm."""
 
     def test_a_missing_stop_leaves_the_others_resolvable(self):
-        inspector = halt.HaltInspector(Path("/nonexistent"), image_carrying("trap", "mmio"))
+        inspector = halt.HaltInspector(Path("/nonexistent"), observe.View({}, image_carrying("trap", "mmio"), ""))
         self.assertEqual(inspector.addresses(), {"trap": 0x40000000, "mmio": 0x40000004})
 
     def test_the_catalogue_offers_only_what_the_image_carries(self):
@@ -361,7 +361,7 @@ class ImageStopsTest(unittest.TestCase):
         self.assertFalse(any(entry["stop"] for entry in events.catalogue(None)))
 
     def test_arming_a_stop_the_image_lacks_is_refused(self):
-        inspector = halt.HaltInspector(Path("/nonexistent"), image_carrying("trap"))
+        inspector = halt.HaltInspector(Path("/nonexistent"), observe.View({}, image_carrying("trap"), ""))
         with self.assertRaisesRegex(Refused, "mmio"):
             inspector.arm(["trap", "mmio"])
 
@@ -447,7 +447,8 @@ class AdvanceModeTest(unittest.TestCase):
         self.addCleanup(listener.close)
         log: list[str] = []
         threading.Thread(target=server, args=(listener, log), daemon=True).start()
-        inspector = halt.HaltInspector(gdb_path)
+        taken = {"nova::vgic::post_spi_tracked": (("vm", 4), ("vintid", 4), ("physical_intid", 4))}
+        inspector = halt.HaltInspector(gdb_path, observe.View({}, image_carrying(), "", parameters=taken))
         # The stub answers pc as the wire-order hex 1122...88, which decodes
         # little-endian to this.
         inspector._addresses = {"vgic.bind": 0x8877665544332211, "trap": 0x400044D8}
@@ -490,7 +491,8 @@ class AdvanceModeTest(unittest.TestCase):
         stop = inspector.where()
         self.assertEqual(stop.event, "vgic.bind")
         self.assertEqual(stop.edge, "post")
-        self.assertEqual(set(stop.args), {"vm", "vintid", "pintid"})
+        self.assertEqual(set(stop.args), {"vm", "vintid", "physical_intid"})
+        self.assertEqual(stop.args["vm"], 0x44332211)  # four bytes wide: the rest of x0 is not its own
 
     def test_a_stop_somewhere_uncatalogued_says_so(self):
         inspector, _ = self.start()

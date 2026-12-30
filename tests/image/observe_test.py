@@ -7,7 +7,6 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from novakit.image import abi, elfsym, observe
 from tests.support import image as shared_image
@@ -20,15 +19,13 @@ ELF = shared_image.ELF
 class AgainstTheImageTest(unittest.TestCase):
     def test_a_name_the_image_does_not_carry_is_absent(self):
         """A profile composing no SMMU has no stream table: a fact about the composition, not a broken manifest."""
-        asked = (*observe.OBSERVED, observe.Want("sched.ghost", "nova::vcpu::g_no_such_global"))
-        with mock.patch.object(observe, "OBSERVED", asked):
-            self.assertEqual(observe.resolve(ELF).absent, ("sched.ghost",))
+        view = observe.resolve(ELF, [("sched.ghost", "nova::vcpu::g_no_such_global", ())], ["nova::no_such_stop"])
+        self.assertEqual(view.absent, ("sched.ghost", "nova::no_such_stop"))
 
     def test_a_member_the_image_no_longer_has_is_refused(self):
         """The rename that still resolves: the global is there and the member the manifest reads out of it is not."""
-        asked = (observe.Want("sched.ghost", "nova::vcpu::g_vcpus", ("no_such_member",)),)
-        with mock.patch.object(observe, "OBSERVED", asked), self.assertRaisesRegex(ValueError, "no_such_member"):
-            observe.resolve(ELF)
+        with self.assertRaisesRegex(ValueError, "no_such_member"):
+            observe.resolve(ELF, [("sched.ghost", "nova::vcpu::g_vcpus", ("no_such_member",))], [])
 
     def test_a_wire_struct_is_read_as_the_compiler_lays_it_out(self):
         wires = ((abi.TRACE, "trace", ("Record", "Header")), (abi.TELEMETRY_WIRE, "telemetry", ("Header", "Descriptor")),
@@ -52,9 +49,15 @@ class AgainstTheImageTest(unittest.TestCase):
             cut = Path(directory) / "novavisor.elf"
             cut.write_bytes(ELF.read_bytes()[:4096])
             with self.assertRaisesRegex(ValueError, "rebuild it"):
-                observe.resolve(cut)
+                observe.resolve(cut, [], [])
         with elfsym.opened(ELF) as image, self.assertRaisesRegex(ValueError, "no .nova_older section; rebuild it"):
             elfsym.section(image, ".nova_older")
+
+    def test_a_stop_reads_its_registers_by_the_names_the_source_gives_them(self):
+        taken = shared_image.view().parameters
+        self.assertEqual(taken["nova::vgic::post_spi_tracked"], (("vm", 8), ("vintid", 4), ("physical_intid", 4)))
+        self.assertEqual(taken["nova::psci_component::handle_hvc"], (("call", 8),))  # a reference: its address
+        self.assertEqual(taken["nova::core_gic::drain"], ())
 
     def test_every_soft_timer_is_named_by_the_variable_that_holds_it(self):
         """The image is the table of owners: a per-core timer is labelled

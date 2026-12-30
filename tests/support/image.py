@@ -8,6 +8,7 @@ from __future__ import annotations
 import functools
 
 from novakit.image import observe
+from novakit.machine import observations
 from tests import REPO
 
 ELF = REPO / "build" / "aarch64-debug" / "novavisor.elf"
@@ -16,4 +17,4 @@ ELF = REPO / "build" / "aarch64-debug" / "novavisor.elf"
 @functools.cache
 def view() -> observe.View:
     """Every observation, table symbol and vocabulary this image gives."""
-    return observe.resolve(ELF)
+    return observations.resolve(ELF)

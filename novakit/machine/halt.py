@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..image import elfsym
+from ..image import observe
 from . import events
 from .regions import Refused
 
@@ -253,11 +253,9 @@ class HaltInspector:
     them is what lets the machine be advanced, not only read.
     """
 
-    def __init__(
-        self, gdb_path: Path, symbols: elfsym.SymbolTable | None = None
-    ):
+    def __init__(self, gdb_path: Path, view: observe.View | None = None):
         self._gdb_path = gdb_path
-        self._symbols = symbols
+        self._view = view
         self._gdb: GdbClient | None = None
         self._addresses: dict[str, int] | None = None
         self._armed: dict[str, int] = {}
@@ -280,9 +278,9 @@ class HaltInspector:
         complete answers questions it was never aimed at.
         """
         if self._addresses is None:
-            if self._symbols is None:
+            if self._view is None:
                 raise RuntimeError("no image to resolve breakpoints against")
-            self._addresses = events.stops_in(self._symbols)
+            self._addresses = events.stops_in(self._view.symbols)
         return self._addresses
 
     def arm(self, wanted: Iterable[str]) -> list[str]:
@@ -365,11 +363,11 @@ class HaltInspector:
         name = by_address.get(pc, "")
         event = events.BY_ID.get(name)
         args = {}
-        if event is not None:
+        if event is not None and self._view is not None:
+            # A narrow argument leaves the rest of its register undefined.
             args = {
-                label: gdb.read_register(f"x{index}") or 0
-                for index, label in enumerate(event.args)
-                if label
+                label: (gdb.read_register(f"x{index}") or 0) & ((1 << 8 * size) - 1)
+                for index, (label, size) in enumerate(self._view.parameters.get(event.symbol, ()))
             }
         return Stop(pc, thread, name, event.edge if event else "", args)
 

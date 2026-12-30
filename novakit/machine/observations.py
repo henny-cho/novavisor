@@ -1,15 +1,16 @@
-"""How each observation is sampled and drawn: a rate, a shape and a spelling per topic.
+"""What the S layer observes: for each topic the global it reads, how often, and how it is drawn.
 
-Which global feeds a topic is the image's answer, and the two halves must name the same topics or the
-import exits. A guest-memory page has no DWARF, so its address and layout are declared here.
+A guest-memory page has no DWARF, so its address and layout are declared here.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 from ..image import abi, observe
 from . import derive, hardware
+from .events import STOPS
 
 # Board facts the page observations are placed by, read from the header that defines them.
 _BOARD = hardware.platform()
@@ -21,6 +22,7 @@ class Obs:
 
     topic: str
     symbol: str = ""
+    # The members of a struct that travel, each proven to exist.
     fields: tuple[str, ...] = ()
     rate_hz: float = 10.0
     # Register-like values travel as hex strings: JSON numbers lose
@@ -43,22 +45,6 @@ class Obs:
     durations: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
-class Policy:
-    """How often a topic is sampled, and what it looks like on the wire."""
-
-    rate_hz: float = 10.0
-    hex: bool = False
-    shape: derive.Shape | None = None
-    as_of: str = ""
-    # A u64 that is a moment and a u64 that is a length read alike, and
-    # neither reads as a time at all. The pair of `hex`: a presentation
-    # word the image cannot answer. See `Obs` for what the names mean.
-    stamps: tuple[str, ...] = ()
-    durations: tuple[str, ...] = ()
-
-
-
 # How often the firmware takes a reading. Sampling faster asks the same
 # slot twice for one answer, so this is the ceiling every entry below is
 # checked against — read from the component that arms the turn rather
@@ -66,95 +52,78 @@ class Policy:
 PUBLISH_HZ = 1_000_000 / abi.read_constexprs(abi.TELEMETRY_COMPONENT, wanted={"kPeriodUs"})["kPeriodUs"]
 
 
-POLICY: dict[str, Policy] = {
+OBSERVATIONS: tuple[Obs, ...] = (
     # Scheduler panel
     # `since` is when the core's current vCPU became resident, so the
     # panel can say how long it has been there rather than at what tick.
-    "sched.cpu": Policy(rate_hz=20, stamps=("since",)),
-    "sched.run": Policy(rate_hz=20, stamps=("blocked_at",)),
-    "sched.affinity": Policy(rate_hz=2),
-    "sched.slice": Policy(rate_hz=10, durations=("",)),
+    Obs("sched.cpu", "nova::vcpu::g_sched", rate_hz=20, stamps=("since",)),
+    Obs("sched.run", "nova::vcpu::g_vcpus", ("state", "blocked_at"), rate_hz=20, stamps=("blocked_at",)),
+    # Each slot's core, empty for a slot its VM does not configure.
+    Obs("sched.affinity", "nova::vcpu::g_core", rate_hz=2),
+    Obs("sched.slice", "nova::vcpu::g_slice_ticks", durations=("",)),
     # Timer panel
-    "timer.queue": Policy(shape=derive.timer_heads),
-    "timer.programmed": Policy(shape=derive.none_if_unset, stamps=("",)),
-    "timer.cntvoff": Policy(rate_hz=2, durations=("",)),
-    # Context panel — the whole trap frame, twice a second.
-    "ctx.trap": Policy(rate_hz=2, hex=True, as_of="ctx.synced"),
-    # The board — the syndrome only, current. Five times the rate at a
-    # fraction of the bytes, because it carries three words per slot
-    # instead of forty.
-    "ctx.syndrome": Policy(rate_hz=10, shape=derive.trap_syndrome, as_of="ctx.synced"),
-    "ctx.el1": Policy(rate_hz=2, hex=True, as_of="ctx.synced"),
-    "ctx.synced": Policy(rate_hz=10, stamps=("synced_at",)),
-    # Built once in EL2 init, so the change gate emits it once and the
-    # rate only decides how soon.
-    "vm.table": Policy(rate_hz=2, shape=derive.guest_table),
+    # Each core's earliest armed timer; the timers themselves are named by the view.
+    Obs("timer.queue", "nova::soft_timer::(anonymous)::g_queue", shape=derive.timer_heads),
+    Obs("timer.programmed", "nova::soft_timer::(anonymous)::g_programmed", shape=derive.none_if_unset, stamps=("",)),
+    Obs("timer.cntvoff", "nova::vcpu::g_cntvoff", rate_hz=2, durations=("",)),
+    # Context panel
+    # One array, three readings: the trap frame is forty words, the syndrome three of them, the EL1 bank another
+    # cut. Separate entries let each travel at its own rate.
+    Obs("ctx.trap", "nova::vcpu::g_vcpus", ("ctx",), rate_hz=2, hex=True, as_of="ctx.synced"),
+    # The board draws the syndrome alone: five times the rate at a fraction of the bytes.
+    Obs("ctx.syndrome", "nova::vcpu::g_vcpus", ("ctx",), shape=derive.trap_syndrome, as_of="ctx.synced"),
+    Obs("ctx.el1", "nova::vcpu::g_vcpus", ("el1",), rate_hz=2, hex=True, as_of="ctx.synced"),
+    # Both of those shadow registers that live in hardware, so they are
+    # the VCPU's state as of this stamp and no earlier.
+    Obs("ctx.synced", "nova::vcpu::g_vcpus", ("synced_at",), stamps=("synced_at",)),
+    # What the image was built to run: constant, so the change gate emits it once and the rate decides how soon.
+    Obs("vm.table", "nova::generated::kGuests",
+        ("vmid", "ipa_base", "load_pa", "ipa_size", "vcpus", "cpu", "uart", "auto_start"),
+        rate_hz=2, shape=derive.guest_table),
     # PSCI / SMP panel
-    "smp.lifecycle": Policy(rate_hz=5),
-    "smp.claim": Policy(rate_hz=5, shape=derive.claim_words),
-    "smp.online": Policy(rate_hz=2),
-    "smp.mail": Policy(rate_hz=5),
-    "smp.budget": Policy(rate_hz=2),
-    # vGIC panel
-    "vgic.lr": Policy(rate_hz=10, shape=derive.vgic_inflight, as_of="vgic.synced"),
-    "vgic.synced": Policy(rate_hz=10, stamps=("synced_at",)),
-    "vgic.posted": Policy(rate_hz=5, shape=derive.vgic_posted),
-    "vgic.dist": Policy(rate_hz=5, shape=derive.vgic_dist),
-    "vgic.held_spi": Policy(rate_hz=5, shape=derive.vgic_held_spis),
-    "vgic.held_private": Policy(rate_hz=5, shape=derive.vgic_held_privates),
-    "vgic.mask": Policy(rate_hz=10, shape=derive.vgic_mask, as_of="vgic.synced"),
-    "vgic.resident": Policy(rate_hz=20),
+    Obs("smp.lifecycle", "nova::vm_power::(anonymous)::g_lifecycle", rate_hz=5),
+    Obs("smp.claim", "nova::vm_power::(anonymous)::g_claim", rate_hz=5, shape=derive.claim_words),
+    Obs("smp.online", "nova::smp::g_online", rate_hz=2),
+    Obs("smp.mail", "nova::smp::g_mail", ("req",), rate_hz=5),
+    Obs("smp.budget", "nova::vm_power::(anonymous)::g_budget", rate_hz=2),
+    # vGIC panel: the only route to injection state, as the gdb stub carries no ICH_*.
+    Obs("vgic.lr", "nova::vgic::(anonymous)::g_cpu", ("lr", "lr_source"),
+        shape=derive.vgic_inflight, as_of="vgic.synced"),
+    Obs("vgic.synced", "nova::vgic::(anonymous)::g_cpu", ("synced_at",), stamps=("synced_at",)),
+    # The hop before that one: posted, not yet refilled. refill() moves
+    # the source rather than copying it, so this list and the in-flight
+    # one are disjoint — which is what makes one snapshot enough.
+    Obs("vgic.posted", "nova::vgic::(anonymous)::g_dist", ("spi_source",), rate_hz=5, shape=derive.vgic_posted),
+    Obs("vgic.dist", "nova::vgic::(anonymous)::g_dist", ("ctlr", "spi_group", "spi_enabled", "spi_pending"),
+        rate_hz=5, shape=derive.vgic_dist),
+    # What is still waiting for a list register, and everything of the guest's that decides when it gets one.
+    Obs("vgic.held_spi", "nova::vgic::(anonymous)::g_dist", ("spi_enabled", "spi_pending", "spi_prio", "spi_route"),
+        rate_hz=5, shape=derive.vgic_held_spis),
+    Obs("vgic.held_private", "nova::vgic::(anonymous)::g_cpu", ("redist",), rate_hz=5, shape=derive.vgic_held_privates),
+    Obs("vgic.mask", "nova::vgic::(anonymous)::g_cpu", ("vmcr",), shape=derive.vgic_mask, as_of="vgic.synced"),
+    Obs("vgic.resident", "nova::vgic::(anonymous)::g_resident", rate_hz=20),
     # Settled in EL2 init, after topo is published — hence polled, and
     # constant thereafter, so the change gate emits it once.
-    "vgic.capacity": Policy(rate_hz=2),
+    Obs("vgic.capacity", "nova::vgic::(anonymous)::g_lr_count", rate_hz=2),
     # Devices panel
-    "dev.focus": Policy(rate_hz=5),
-    "dev.uart": Policy(rate_hz=5),
-    "dev.dma": Policy(rate_hz=5, stamps=("deadline",)),
-    # Polled, since a fault quarantines a stream by rewriting this entry. At the
-    # publish rate, as a stream's pass through `translate` is too brief for 5 Hz.
-    "smmu.stream": Policy(rate_hz=PUBLISH_HZ, shape=derive.smmu_streams),
+    Obs("dev.focus", "nova::console_mux::(anonymous)::g_focus", rate_hz=5),
+    Obs("dev.uart", "nova::vuart::(anonymous)::g_uart", ("head", "count", "imsc"), rate_hz=5),
+    Obs("dev.dma", "nova::dma_device::(anonymous)::g_device", rate_hz=5, stamps=("deadline",)),
+    # The table the SMMU walks, not the policy that built it: a fault quarantines a stream by rewriting this entry.
+    # At the publish rate, as a stream's pass through `translate` is too brief for 5 Hz.
+    Obs("smmu.stream", "nova::smmu::(anonymous)::g_stream_table", rate_hz=PUBLISH_HZ, shape=derive.smmu_streams),
     # As often as the present it is counted from: an older one would read as missed on a VM that has just renewed it.
-    "dev.heartbeat": Policy(rate_hz=20, shape=derive.heartbeat_deadlines, stamps=("",)),
-}
-
-# IVC panel — the shared page is guest memory, not an EL2 global.
-PAGES: tuple[Obs, ...] = (
+    Obs("dev.heartbeat", "nova::(anonymous)::g_due", rate_hz=20, shape=derive.heartbeat_deadlines, stamps=("",)),
+    # The shared page is guest memory, not an EL2 global.
     Obs("ivc.page", pa=_BOARD["NOVA_BOARD_IVC_SHM_PA"], layout="ivc_ring_page", shape=derive.ivc_rings),
 )
 
 
-def _joined() -> tuple[Obs, ...]:
-    """The question and the policy, met at the topic.
-
-    Either alone is a half-observation, and neither raises on its own.
-    """
-    asked = {want.topic for want in observe.OBSERVED}
-    if asked != set(POLICY):
-        raise SystemExit(
-            "nova workbench: observed symbols and their policies disagree: "
-            f"{sorted(asked ^ set(POLICY))}"
-        )
-    return (
-        tuple(
-            Obs(
-                want.topic,
-                want.symbol,
-                want.fields,
-                rate_hz=POLICY[want.topic].rate_hz,
-                hex=POLICY[want.topic].hex,
-                shape=POLICY[want.topic].shape,
-                as_of=POLICY[want.topic].as_of,
-                stamps=POLICY[want.topic].stamps,
-                durations=POLICY[want.topic].durations,
-            )
-            for want in observe.OBSERVED
-        )
-        + PAGES
+def resolve(elf: Path) -> observe.View:
+    """What this image answers of the table above, and what each stop's function takes."""
+    return observe.resolve(
+        elf, [(obs.topic, obs.symbol, obs.fields) for obs in OBSERVATIONS if obs.symbol], [stop.symbol for stop in STOPS]
     )
-
-
-OBSERVATIONS: tuple[Obs, ...] = _joined()
 
 
 def available_observations(view: observe.View | None) -> tuple[Obs, ...]:

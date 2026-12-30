@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import unittest
+from dataclasses import replace
 from unittest import mock
 
 from novakit.image import abi, observe
@@ -19,25 +20,6 @@ MAX_CPUS = hardware.platform()["NOVA_BOARD_SMP_CPUS"]
 MAX_GUESTS = abi.MAX_GUESTS
 MAX_VCPUS = abi.MAX_GUESTS * abi.MAX_VCPUS_PER_VM  # vCPU slots are flat: a fixed stride per guest
 ELF = shared_image.ELF
-
-
-class ManifestJoinTest(unittest.TestCase):
-    """The image's answer and the bridge's policy meet at the topic.
-
-    Each half is valid alone, so half a manifest raises nothing: the panel is blank, or the value
-    arrives at a rate nobody chose. Only the join sees both halves.
-    """
-
-    def test_a_policy_for_a_topic_nobody_resolves_is_refused(self):
-        with mock.patch.dict(observations.POLICY, {"sched.ghost": observations.Policy()}):
-            with self.assertRaises(SystemExit):
-                observations._joined()
-
-    def test_a_resolved_symbol_nobody_draws_is_refused(self):
-        asked = (*observe.OBSERVED, observe.Want("sched.ghost", "nova::vcpu::g_sched"))
-        with mock.patch.object(observe, "OBSERVED", asked):
-            with self.assertRaises(SystemExit):
-                observations._joined()
 
 
 class ObservationWireTest(unittest.TestCase):
@@ -70,7 +52,7 @@ class ObservationWireTest(unittest.TestCase):
         """A tick count is a moment or a length, and the two read alike.
 
         The image cannot separate them, so only the declaration is
-        checkable — not the join's field list, which a shape rewrites."""
+        checkable — not the decoded field list, which a shape rewrites."""
         wire = observations.observation_rates(None, set())
         for topic, words in self.WORDS.items():
             with self.subTest(topic=topic):
@@ -119,19 +101,16 @@ class ShadowAgeTest(unittest.TestCase):
     shadow lets a fresh value wear an old age.
     """
 
+    def refused(self, topic: str, **changed) -> None:
+        table = tuple(replace(obs, **changed) if obs.topic == topic else obs for obs in observations.OBSERVATIONS)
+        with mock.patch.object(observations, "OBSERVATIONS", table), self.assertRaises(SystemExit):
+            observations._check_as_of()
+
     def test_an_age_nobody_publishes_is_refused(self):
-        ghost = observations.Policy(rate_hz=2, as_of="ctx.nowhere")
-        with mock.patch.dict(observations.POLICY, {"ctx.el1": ghost}):
-            with mock.patch.object(observations, "OBSERVATIONS", observations._joined()):
-                with self.assertRaises(SystemExit):
-                    observations._check_as_of()
+        self.refused("ctx.el1", as_of="ctx.nowhere")
 
     def test_an_age_slower_than_its_shadow_is_refused(self):
-        slow = observations.Policy(rate_hz=2)
-        with mock.patch.dict(observations.POLICY, {"ctx.synced": slow}):
-            with mock.patch.object(observations, "OBSERVATIONS", observations._joined()):
-                with self.assertRaises(SystemExit):
-                    observations._check_as_of()
+        self.refused("ctx.synced", rate_hz=2)
 
 
 class PageLayoutTest(unittest.TestCase):

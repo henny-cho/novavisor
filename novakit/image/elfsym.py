@@ -201,6 +201,7 @@ class ElfIndex:
         self._variable_dies: dict[int, object] | None = None
         self._enum_dies: dict[str, tuple[tuple[int, str], ...]] | None = None
         self._struct_dies: dict[str, list[object]] | None = None
+        self._function_dies: dict[int, object] | None = None
         self._types: dict[int, TypeInfo] = {}
 
     def resolve(self, qualified: str) -> ResolvedSymbol:
@@ -213,6 +214,14 @@ class ElfIndex:
             raise KeyError(f"no DWARF variable at {address:#x} for {qualified}")
         info = self._type_of(die)
         return ResolvedSymbol(qualified, address, size or info.size, info)
+
+    def parameters(self, qualified: str) -> tuple[tuple[str, int], ...]:
+        """A function's parameters in order, each its name and size; KeyError if the image has no such entry."""
+        die = self._functions().get(self.symbols.address_of(qualified))
+        if die is None:
+            raise KeyError(f"no DWARF function for {qualified}")
+        taken = [_origin(child) for child in die.iter_children() if child.tag == "DW_TAG_formal_parameter"]
+        return tuple((_name_of(parameter), self._type_of(parameter).size) for parameter in taken)
 
     def enum_labels(self, qualified: str) -> dict[int, str]:
         """A firmware enum's enumerators, by its qualified name; KeyError if the image has none."""
@@ -260,12 +269,19 @@ class ElfIndex:
             self._walk()
         return self._struct_dies
 
+    def _functions(self) -> dict[int, object]:
+        """Entry address -> function DIE for every namespace-level definition."""
+        if self._function_dies is None:
+            self._walk()
+        return self._function_dies
+
     def _walk(self) -> None:
-        """Fill the variable, enum and struct tables in one pass, skipping subprogram bodies and other projects'
+        """Fill every table in one pass, skipping subprogram bodies and other projects'
         namespaces: every unit repeats the library's, and a type of theirs is reached by reference."""
         variables: dict[int, object] = {}
         enums: dict[str, tuple[tuple[int, str], ...]] = {}
         structs: dict[str, list[object]] = {}
+        functions: dict[int, object] = {}
 
         def walk(die, scope: str) -> None:
             for child in die.iter_children():
@@ -278,6 +294,9 @@ class ElfIndex:
                     if expression[0] != _DW_OP_ADDR or len(expression) < 9:
                         continue
                     variables[int.from_bytes(bytes(expression[1:9]), "little")] = child
+                elif tag == "DW_TAG_subprogram":
+                    if (entry := child.attributes.get("DW_AT_low_pc")) is not None:
+                        functions[entry.value] = child
                 elif tag == "DW_TAG_enumeration_type":
                     name = _name_of(child)
                     if not name:
@@ -296,6 +315,7 @@ class ElfIndex:
         self._variable_dies = variables
         self._enum_dies = enums
         self._struct_dies = structs
+        self._function_dies = functions
 
     def _type_of(self, die) -> TypeInfo:
         # The two-DIE pattern: the defining DIE holds the location, the
@@ -320,7 +340,7 @@ class ElfIndex:
         tag = die.tag
         if tag in ("DW_TAG_typedef", "DW_TAG_const_type", "DW_TAG_volatile_type"):
             return self._resolve_type(die.get_DIE_from_attribute("DW_AT_type"))
-        if tag == "DW_TAG_pointer_type":
+        if tag in ("DW_TAG_pointer_type", "DW_TAG_reference_type", "DW_TAG_rvalue_reference_type"):
             size = die.attributes.get("DW_AT_byte_size")
             return TypeInfo("pointer", 8 if size is None else size.value)
         if tag == "DW_TAG_base_type":
@@ -449,6 +469,13 @@ def _qualified_name(die) -> str:
             parts.append(name)
         parent = parent.get_parent()
     return "::".join(reversed(parts))
+
+
+def _origin(die):
+    """The DIE that names this one: an out-of-line copy of an inlined function points at its abstract instance."""
+    while "DW_AT_name" not in die.attributes and "DW_AT_abstract_origin" in die.attributes:
+        die = die.get_DIE_from_attribute("DW_AT_abstract_origin")
+    return die
 
 
 def _name_of(die) -> str:

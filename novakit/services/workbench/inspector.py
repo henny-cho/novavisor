@@ -126,10 +126,7 @@ class HaltController:
             surfaces = self.session.surfaces
             if surfaces is None:
                 raise RuntimeError("no active session surfaces")
-            view = self.session.view
-            self.inspector = halt.HaltInspector(
-                surfaces.gdb_path, None if view is None else view.symbols
-            )
+            self.inspector = halt.HaltInspector(surfaces.gdb_path, self.session.view)
         return self.inspector
 
     async def _detach(self) -> None:

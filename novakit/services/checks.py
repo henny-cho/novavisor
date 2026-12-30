@@ -13,7 +13,7 @@ from ..core import config
 from ..image import elfsym, observe
 from ..machine import commands, snapshot
 from ..machine.events import EVENTS, STOPS
-from ..machine.observations import OBSERVATIONS
+from ..machine.observations import OBSERVATIONS, resolve
 from ..machine.paths import EDGES
 from . import manifest
 
@@ -41,7 +41,7 @@ def _read(what: str, elf: Path | None) -> observe.View | None:
         print(f"[workbench] {what}: missing ELF {path}", file=sys.stderr)
         return None
     try:
-        return observe.resolve(path)
+        return resolve(path)
     except ValueError as error:
         print(f"[workbench] {what}: {error}", file=sys.stderr)
         return None
@@ -74,7 +74,7 @@ def describe_symbols(elf: Path | None = None) -> int:
     for topic, address, size, rate, shape in rows:
         print(f"{topic:<{width}}  {address:#010x}  {size:>6}  {rate:>4g}  {shape}")
     if view.absent:
-        print(f"\nnot in this composition: {', '.join(sorted(view.absent))}")
+        print(f"\nnot answered by this image: {', '.join(sorted(view.absent))}")
     return 0
 
 
@@ -85,13 +85,12 @@ def verify_manifest(elf: Path | None = None) -> int:
         return 1
     failures = 0
 
-    # The full profile links every component, so an absence here is a
-    # rename or a deletion rather than a composition. That is what lets
-    # a subset profile carry absences without any going unnoticed.
+    # The full profile links every component, so an absence here is a rename, a deletion or a second
+    # overload rather than a composition: a subset profile may carry absences without any going unnoticed.
     if view.absent:
         failures += 1
         print(
-            f"[workbench] the full profile does not carry {sorted(view.absent)}",
+            f"[workbench] the full profile does not answer {sorted(view.absent)}",
             file=sys.stderr,
         )
 
@@ -102,25 +101,16 @@ def verify_manifest(elf: Path | None = None) -> int:
             failures += 1
             print(f"[workbench] {obs.topic}: unknown page layout {obs.layout!r}", file=sys.stderr)
 
-    # Every stop must still be a distinct function in this image: only the full profile
-    # tells renamed from absent, and two events at one address would fire together.
+    # Two events at one address would fire together.
     edge_ids = {edge.id for edge in EDGES}
     entries: dict[int, str] = {}
     for event in EVENTS:
-        if event.stop:
-            try:
-                address = view.symbols.address_of(event.symbol)
-            except KeyError as error:
+        if event.stop and event.symbol not in view.absent:
+            address = view.symbols.address_of(event.symbol)
+            shared = entries.setdefault(address, event.id)
+            if shared != event.id:
                 failures += 1
-                print(f"[workbench] stale event {event.id}: {error}", file=sys.stderr)
-            else:
-                shared = entries.setdefault(address, event.id)
-                if shared != event.id:
-                    failures += 1
-                    print(
-                        f"[workbench] events {shared} and {event.id} both stop at {address:#x}",
-                        file=sys.stderr,
-                    )
+                print(f"[workbench] events {shared} and {event.id} both stop at {address:#x}", file=sys.stderr)
         if event.edge and event.edge not in edge_ids:
             failures += 1
             print(

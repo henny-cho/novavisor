@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Protocol
 
 from ..image import abi, elfsym, observe
-from .observations import OBSERVATIONS, PUBLISH_HZ, Obs, available_observations
+from .observations import OBSERVATIONS, PUBLISH_HZ, Obs, available_observations, resolve
 from .regions import NOT_YET, LayoutMismatch, NotYet, ram_file
 
 _U32 = elfsym.TypeInfo("uint", 4)
@@ -155,7 +155,7 @@ class ElfRamProvider:
         self, elf_path: Path, ram_path: Path, ram_base: int, view: observe.View | None = None
     ):
         self._base = ram_base
-        image = observe.resolve(elf_path) if view is None else view
+        image = resolve(elf_path) if view is None else view
         self._resolved = image.resolved
         self._symbols = image.symbols
         self.regimes = image.walk

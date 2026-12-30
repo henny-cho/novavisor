@@ -495,7 +495,7 @@ flowchart LR
     GDB --> HI[HaltInspector] --> ST
     ST --> WS[WS flush 50ms] --> UI[browser UI]
     ELF[novavisor.elf] -.resolution.-> PR
-    MF[observe.py<br/>observations.py<br/>manifest] -.single source.-> PR & CI[CI manifest step] & CLI[nova inspect symbols]
+    MF[observations.py<br/>manifest] -.single source.-> PR & CI[CI manifest step] & CLI[nova inspect symbols]
 ```
 
 Two layers, each importing only what is below it. The machine's readers
@@ -505,7 +505,7 @@ the bridge or of how a machine is launched:
 | Module | Responsibility |
 |---|---|
 | `taxonomy.py` | badge, layer and severity vocabulary — single source, shipped to the UI in the topo snapshot |
-| `observations.py` | **half the observation manifest**: how each topic is sampled and spelled (see below) |
+| `observations.py` | the observation manifest: what each topic reads, how it is sampled and spelled (see below) |
 | `derive.py` | firmware bit encodings turned into what they mean, once, before the wire |
 | `regions.py` | opening the guest RAM file, and what is answered where its content cannot be: not yet, laid out in a way this build does not read, or refused as asked |
 | `snapshot.py` | `SnapshotProvider` seam, `ElfRamProvider`, `SnapshotPoller`, hand-declared guest-page layouts |
@@ -721,21 +721,13 @@ flushed every 50 ms:
 
 ### The observation manifest (S layer)
 
-The manifest is two halves that meet at the topic, and neither answers alone:
-a topic in one and not the other stops the bridge at startup.
-`novakit/image/observe.py` is the image's half — which global feeds which
-topic and which of its members travel, since only an image can answer that.
-`observations.py` is the bridge's — how often a topic is sampled and how it is
-spelled on the wire.
+`novakit/machine/observations.py` is one table, a row per topic: the global it
+reads, the members of it that travel, how often it is sampled and how it is
+spelled on the wire. `observations.resolve()` answers the rows against an image.
 
 ```python
-# image/observe.py — what to read
-Want("sched.cpu", "nova::vcpu::g_sched")
-Want("ctx.trap",  "nova::vcpu::g_vcpus", ("ctx",))
-
-# observations.py — how it is sampled and spelled
-"sched.cpu": Policy(rate_hz=20, stamps=("since",))
-"ctx.trap":  Policy(rate_hz=2, hex=True, as_of="ctx.synced")
+Obs("sched.cpu", "nova::vcpu::g_sched", rate_hz=20, stamps=("since",))
+Obs("ctx.trap", "nova::vcpu::g_vcpus", ("ctx",), rate_hz=2, hex=True, as_of="ctx.synced")
 Obs("ivc.page", pa=_BOARD["NOVA_BOARD_IVC_SHM_PA"],
     layout="ivc_ring_page", shape=derive.ivc_rings)
 ```
@@ -785,8 +777,7 @@ for one tick; the next tick sees a consistent value.
 
 **Adding an observation:**
 
-1. Append a `Want` to `observe.OBSERVED` and a `Policy` to `POLICY`, under
-   the same topic.
+1. Append an `Obs` to `observations.OBSERVATIONS`.
 2. Confirm resolution: `./nova inspect symbols` (or run
    `tests/machine/manifest_test.py` with the debug ELF built).
 3. CI enforces it from now on — the static lane's `manifest` step resolves
