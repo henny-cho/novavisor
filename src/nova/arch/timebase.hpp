@@ -33,22 +33,6 @@ enum class TimebaseError : std::uint8_t {
   return TimebaseError::kNone;
 }
 
-// The verdict at the edges that decide it, and on the rates real parts
-// report. Zero keeps its own answer because an unprogrammed register is
-// the defect this gate exists for, not merely a value out of range.
-static_assert(
-    [] {
-      return validate_timebase(0) == TimebaseError::kUnprogrammed &&
-             validate_timebase(kMinCounterHz - 1) == TimebaseError::kOutOfRange &&
-             validate_timebase(kMinCounterHz) == TimebaseError::kNone &&
-             validate_timebase(24'000'000) == TimebaseError::kNone && // a common board oscillator
-             validate_timebase(62'500'000) == TimebaseError::kNone && // QEMU virt
-             validate_timebase(kMaxCounterHz) == TimebaseError::kNone &&
-             validate_timebase(kMaxCounterHz + 1) == TimebaseError::kOutOfRange &&
-             validate_timebase(~std::uint64_t{0}) == TimebaseError::kOutOfRange;
-    }(),
-    "the timebase window admits every real counter rate and nothing else");
-
 [[nodiscard]] constexpr auto to_string(TimebaseError error) noexcept -> std::string_view {
   switch (error) {
   case TimebaseError::kUnprogrammed:
@@ -93,29 +77,9 @@ template <std::uint64_t PerSecond>
   return to_ticks<1'000'000>(hz, us);
 }
 
-// The second guard at its exact edge: on the fastest accepted rate whole seconds fit, and the largest
-// sub-second remainder that still fits is kMax % hz ticks; one more is refused rather than wrapping.
-static_assert(
-    [] {
-      constexpr std::uint64_t kMax  = std::numeric_limits<std::uint64_t>::max();
-      constexpr std::uint64_t kHz   = kMaxCounterHz;
-      constexpr std::uint64_t kFull = kMax / kHz; // the most whole seconds the first guard lets through
-      constexpr std::uint64_t kRoom = kMax % kHz; // 709'551'615 ticks above them
-      return kRoom == 709'551'615ULL &&           // where the literals come from
-             ms_to_ticks(kHz, (kFull * 1000) + 709) == (kFull * kHz) + 709'000'000 &&
-             !ms_to_ticks(kHz, (kFull * 1000) + 710) &&
-             us_to_ticks(kHz, (kFull * 1'000'000) + 709'551) == (kFull * kHz) + 709'551'000 &&
-             !us_to_ticks(kHz, (kFull * 1'000'000) + 709'552);
-    }(),
-    "a remainder that would carry the tick count past the counter's end is refused, and the one below it is not");
-
 // `ticks` after `base`, saturating at kNoDeadline: the one deadline addition, so none can wrap into the past.
 [[nodiscard]] constexpr auto deadline_after(std::uint64_t base, std::uint64_t ticks) noexcept -> std::uint64_t {
   return ticks > kNoDeadline - base ? kNoDeadline : base + ticks;
 }
-
-static_assert(deadline_after(10, 5) == 15 && deadline_after(kNoDeadline - 5, 6) == kNoDeadline &&
-                  deadline_after(kNoDeadline, 0) == kNoDeadline,
-              "a deadline past the counter's end saturates to never instead of wrapping into the past");
 
 } // namespace nova::arch

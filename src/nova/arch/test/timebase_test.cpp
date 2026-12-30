@@ -3,15 +3,13 @@
 
 #include "nova/arch/timebase.hpp"
 
+#include <cstdint>
 #include <gtest/gtest.h>
 #include <limits>
 
 namespace {
 
-using nova::arch::deadline_after;
-using nova::arch::kNoDeadline;
-using nova::arch::ms_to_ticks;
-using nova::arch::us_to_ticks;
+using namespace nova::arch;
 
 constexpr std::uint64_t kMax     = std::numeric_limits<std::uint64_t>::max();
 constexpr std::uint64_t kQemuHz  = 62'500'000; // QEMU virt
@@ -67,7 +65,35 @@ TEST(Timebase, ADeadlineAddsUntilTheCounterEndAndIsNeverPastIt) {
   EXPECT_EQ(deadline_after(100, 30'000'000), 30'000'100U);
   EXPECT_EQ(deadline_after(kMax - 10, 11), kNoDeadline); // TIMER_SET x1 near ~0, CVAL + CNTVOFF
   EXPECT_EQ(deadline_after(1, kMax), kNoDeadline);
+  EXPECT_EQ(deadline_after(kNoDeadline, 0), kNoDeadline);
   EXPECT_EQ(deadline_after(kMax - 10, 9), kMax - 1);
+}
+
+// The verdict at the edges that decide it, and on the rates real parts
+// report. Zero keeps its own answer because an unprogrammed register is
+// the defect this gate exists for, not merely a value out of range.
+TEST(Timebase, TheWindowAdmitsEveryRealRateAndNothingElse) {
+  static_assert(validate_timebase(0) == TimebaseError::kUnprogrammed);
+  static_assert(validate_timebase(kMinCounterHz - 1) == TimebaseError::kOutOfRange);
+  static_assert(validate_timebase(kMinCounterHz) == TimebaseError::kNone);
+  static_assert(validate_timebase(24'000'000) == TimebaseError::kNone); // a common board oscillator
+  static_assert(validate_timebase(62'500'000) == TimebaseError::kNone); // QEMU virt
+  static_assert(validate_timebase(kMaxCounterHz) == TimebaseError::kNone);
+  static_assert(validate_timebase(kMaxCounterHz + 1) == TimebaseError::kOutOfRange);
+  static_assert(validate_timebase(~std::uint64_t{0}) == TimebaseError::kOutOfRange);
+}
+
+// Where whole seconds fit but the remainder may not: on the fastest accepted rate the largest
+// sub-second remainder that still fits is kMax % hz ticks; one more is refused rather than wrapping.
+TEST(Timebase, ARemainderPastTheCountersEndIsRefused) {
+  constexpr std::uint64_t kHz   = kMaxCounterHz;
+  constexpr std::uint64_t kFull = kMax / kHz; // the most whole seconds that fit
+  constexpr std::uint64_t kRoom = kMax % kHz; // 709'551'615 ticks above them
+  static_assert(kRoom == 709'551'615ULL);     // where the literals come from
+  static_assert(ms_to_ticks(kHz, (kFull * 1000) + 709) == (kFull * kHz) + 709'000'000);
+  static_assert(!ms_to_ticks(kHz, (kFull * 1000) + 710));
+  static_assert(us_to_ticks(kHz, (kFull * 1'000'000) + 709'551) == (kFull * kHz) + 709'551'000);
+  static_assert(!us_to_ticks(kHz, (kFull * 1'000'000) + 709'552));
 }
 
 } // namespace

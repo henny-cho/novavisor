@@ -104,41 +104,4 @@ inline constexpr std::array kTable{
   return {.action = entry->action, .ret = entry->ret};
 }
 
-// The range routes by its bounds, not by the table: a slot nobody implements is still answered here.
-static_assert(
-    [] {
-      const Verdict hole          = dispatch(0x84000007, 0); // reserved, inside the range
-      const auto    not_supported = static_cast<std::uint64_t>(PSCI_NOT_SUPPORTED);
-      return !is_implemented(0x84000007) && hole.action == Action::kNone && hole.ret == not_supported;
-    }(),
-    "a slot the table does not fill answers NOT_SUPPORTED");
-
-// Across the table, bit 30 picks the calling convention and never the function, and PSCI_FEATURES reports
-// every dispatched row in either convention: discovery and dispatch read one table.
-static_assert(
-    [] {
-      for (const Entry& entry : kTable) {
-        const auto    fid64 = entry.fid | static_cast<std::uint32_t>(PSCI_FN_SMC64);
-        const Verdict v32   = dispatch(entry.fid, 0);
-        const Verdict v64   = dispatch(fid64, 0);
-        if (v64.action != v32.action || v64.ret != v32.ret) {
-          return false;
-        }
-        if (dispatch(PSCI_FN_FEATURES, entry.fid).ret != std::uint64_t{PSCI_SUCCESS} ||
-            dispatch(PSCI_FN_FEATURES, fid64).ret != std::uint64_t{PSCI_SUCCESS}) {
-          return false;
-        }
-      }
-      return true;
-    }(),
-    "every function dispatches identically through its SMC64 twin, and PSCI_FEATURES reports both");
-
-// Only Aff0 names a vCPU; a higher affinity field names something the
-// flat virtual topology has no seat for, and must not fold onto seat 0.
-static_assert(target_vcpu(0) == 0U && target_vcpu(1) == 1U && target_vcpu(0xFF) == 0xFFU &&
-                  target_vcpu(0x100) == std::nullopt &&       // Aff1
-                  target_vcpu(0x1'0000) == std::nullopt &&    // Aff2
-                  target_vcpu(0x1'0000'0000) == std::nullopt, // Aff3
-              "a target MPIDR resolves to a vCPU index only through Aff0");
-
 } // namespace nova::psci

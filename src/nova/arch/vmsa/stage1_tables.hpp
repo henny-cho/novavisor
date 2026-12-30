@@ -115,12 +115,8 @@ static_assert(kSctlrEl2 == NOVA_EL2_SCTLR);
 
 // The span the builder refuses to map past is the span T0SZ makes the hardware walk. W^X is stated twice:
 // the presets put XN on every writable mapping, and WXN enforces it whatever a future preset says.
-static_assert(
-    [] {
-      const std::uint64_t t0sz = kTcrEl2 & 0x3FU; // TCR_EL2.T0SZ [5:0]
-      return (1ULL << (64U - t0sz)) == kVaLimit && (kSctlrEl2 & kSctlrWxn) != 0;
-    }(),
-    "the EL2 translation registers describe the map this builder produces");
+static_assert(1ULL << (64U - (kTcrEl2 & 0x3FU)) == kVaLimit, "TCR_EL2.T0SZ walks the span the builder maps");
+static_assert((kSctlrEl2 & kSctlrWxn) != 0, "SCTLR_EL2 enforces W^X");
 
 // --- Identity map builder ------------------------------------------------------
 // Maps disjoint [base, end) ranges over a caller's root and pool with the largest block alignment allows.

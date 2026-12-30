@@ -1,9 +1,13 @@
-// The Stage 2 identity-map builder: map_range over one window, 2 MiB L2 blocks, multi-range composition, and
-// the failures (pool exhaustion, address overflow, overlap, bad alignment).
+// Stage 2: what each descriptor decodes to, and the identity-map builder (map_range over one window, 2 MiB L2
+// blocks, multi-range composition, and its failures).
 
+#include "nova/arch/el2_regs.hpp"
 #include "nova/arch/vmsa/stage2_builder.hpp"
+#include "nova/arch/vmsa/stage2_descriptor.hpp"
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 #include <gtest/gtest.h>
 
 using namespace nova::arch::stage2;
@@ -35,6 +39,81 @@ constexpr std::uint64_t kFakeL3Pa = 0x2'0000ULL;
 // The demo guest window.
 constexpr std::uint64_t kIpaBase = 0x5000'0000ULL;
 constexpr std::uint64_t kIpaSize = 0x0010'0000ULL; // 1 MiB = 256 pages
+
+// Each level reads its own 9-bit slice of the IPA and nothing below it.
+// A slice that leaked lower bits would send two addresses in the same
+// slot to different entries, and the walk would resolve to a frame the
+// caller never mapped.
+TEST(Stage2Builder, EachLevelIndexesItsOwnSliceOfTheIpa) {
+  constexpr std::uint64_t base = 0x5000'0000ULL; // 1.25 GiB → L1 1, L2 128, L3 0
+  static_assert(l1_index(0) == 0U);
+  static_assert(l1_index(k1GiB) == 1U);
+  static_assert(l1_index(2 * k1GiB) == 2U);
+  static_assert(l1_index(base) == 1U);
+  // Both ends of the same 1 GiB slot.
+  static_assert(l1_index(0x4FFF'FFFFULL) == 1U);
+  static_assert(l1_index(0x7FFF'FFFFULL) == 1U);
+  static_assert(l2_index(0) == 0U);
+  static_assert(l2_index(k2MiB) == 1U);
+  static_assert(l2_index(base) == 128U);
+  static_assert(l3_index(0) == 0U);
+  static_assert(l3_index(kPageSize) == 1U);
+  static_assert(l3_index(base) == 0U); // base is 2 MiB-aligned
+  static_assert(l3_index(base + kPageSize) == 1U);
+  static_assert(l3_index(base + (255U * kPageSize)) == 255U);
+}
+
+// Each preset read back through the extractors that decode it, so the
+// combined word and the field definitions cannot drift apart.
+TEST(Stage2Descriptor, EachPresetDecodesToWhatItsNameClaims) {
+  static_assert(mem_attr(desc::kAttrNormalRwx) == desc::kMemAttrNormalWB);
+  static_assert(s2ap(desc::kAttrNormalRwx) == desc::kS2apReadWrite);
+  static_assert(shareability(desc::kAttrNormalRwx) == desc::kShInnerShareable);
+  static_assert(access_flag(desc::kAttrNormalRwx));
+  static_assert(!execute_never(desc::kAttrNormalRwx));
+  // Data differs from code by exactly one bit: making a region
+  // non-executable must not quietly change its memory type too.
+  static_assert(execute_never(desc::kAttrNormalRwData));
+  static_assert((desc::kAttrNormalRwData ^ desc::kAttrNormalRwx) == desc::kXnBit);
+  static_assert(mem_attr(desc::kAttrDeviceRw) == desc::kMemAttrDeviceNGnRE);
+  static_assert(s2ap(desc::kAttrDeviceRw) == desc::kS2apReadWrite);
+  static_assert(shareability(desc::kAttrDeviceRw) == desc::kShOuterShareable);
+  static_assert(access_flag(desc::kAttrDeviceRw));
+  static_assert(execute_never(desc::kAttrDeviceRw));
+}
+
+// The VTCR_EL2 word for this geometry, pinned as a literal: the walk starts where the tables were built from.
+TEST(Stage2Descriptor, VtcrNamesTheGeometryTheTablesAreBuiltTo) {
+  static_assert(nova::arch::vtcr::encode(kT0sz, kSl0, kGranule4k, kPaSize) == 0x8002'3F59);
+}
+
+// Builders and extractors are inverses. The offset inside the caller's frame is dropped: the walk
+// resolves it, so carrying it into the descriptor would double it.
+TEST(Stage2Descriptor, EachBuilderEncodesTheFrameTheAttributesAndTheType) {
+  constexpr std::uint64_t frame = 0x0000'0000'5000'0000ULL;
+  constexpr std::uint64_t next  = 0x0000'0000'0100'0000ULL;
+  constexpr std::uint64_t block = make_block(frame | 0xABCULL, desc::kAttrNormalRwx);
+  constexpr std::uint64_t page  = make_page(frame + kPageSize, desc::kAttrNormalRwData);
+  constexpr std::uint64_t table = make_table(next);
+  static_assert(descriptor_type(block) == desc::kTypeBlock);
+  static_assert(is_valid(block));
+  static_assert(output_addr(block) == frame);
+  static_assert(mem_attr(block) == desc::kMemAttrNormalWB);
+  static_assert(s2ap(block) == desc::kS2apReadWrite);
+  static_assert(descriptor_type(page) == desc::kTypePage);
+  static_assert(is_valid(page));
+  static_assert(output_addr(page) == frame + kPageSize);
+  static_assert(execute_never(page));
+  static_assert(descriptor_type(table) == desc::kTypeTable);
+  static_assert(output_addr(table) == next);
+  // A table carries no attributes.
+  static_assert(mem_attr(table) == 0U);
+  static_assert(s2ap(table) == 0U);
+  static_assert(!access_flag(table));
+  static_assert(kInvalid == 0U);
+  static_assert(!is_valid(kInvalid));
+  static_assert(descriptor_type(kInvalid) == desc::kTypeInvalid);
+}
 
 } // namespace
 

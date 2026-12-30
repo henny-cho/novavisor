@@ -109,53 +109,6 @@ struct GuestDescriptor {
   }
 };
 
-// The window bound, in every shape a caller reaches it by. This is the
-// check that stops a guest from pointing an HVC_PUTS buffer at
-// hypervisor memory and reading EL2 out through the UART.
-static_assert(
-    [] {
-      const GuestDescriptor window{.ipa_base = 0x4000'0000, .ipa_size = 0x0010'0000};
-      const std::uint64_t   base = window.ipa_base;
-      const std::uint64_t   size = window.ipa_size;
-      return window.contains(base, 16) && window.contains(base + size - 16, 16) &&
-             window.contains(base + size - 1, 1) &&    // the exact last byte
-             window.contains(base, size) &&            // the whole window, only from its base
-             !window.contains(base + 1, size) &&       //
-             !window.contains(base + size - 8, 16) &&  // straddling either end
-             !window.contains(base - 8, 16) &&         //
-             !window.contains(0, 16) &&                // the hypervisor's own low memory
-             !window.contains(~std::uint64_t{0}, 1) && // no wrap into the window
-             window.contains(base, 0) &&               // a zero-length buffer dereferences nothing, so
-             window.contains(base + size, 0) &&        // it is in bounds up to one past the end
-             !window.contains(base - 1, 0) &&          //
-             !window.contains(base, size + 1) &&       // longer than the window: no address satisfies it
-             !window.contains(base + 0x1000, size + 1);
-    }(),
-    "the guest window admits exactly the buffers that lie inside it");
-
-// Authority is exactly the bits declared: nothing is implied by holding another grant or by being VM 0.
-static_assert(
-    [] {
-      const GuestDescriptor manager{.authority = {.manages = 0b0100U, .ivc_peers = 0b0010U, .ivc_page = true}};
-      const GuestDescriptor alone{.authority = {.ivc_page = true}};
-      const GuestDescriptor none{};
-      return manager.may_start(VmId::at<2>()) && !manager.may_start(VmId::at<1>()) &&
-             !manager.may_start(VmId::at<0>()) && manager.may_ring(VmId::at<1>()) && !manager.may_ring(VmId::at<2>()) &&
-             manager.maps_ivc() && alone.maps_ivc() && !alone.may_ring(VmId::at<0>()) &&
-             !none.may_start(VmId::at<0>()) && !none.may_ring(VmId::at<0>()) && !none.maps_ivc();
-    }(),
-    "a VM may start and ring exactly the VMs its config grants, and maps the IVC page only when placed on it");
-
-// A window ending at the last byte of the address space is ordinary:
-// the bound never computes an address past its own end.
-static_assert(
-    [] {
-      const GuestDescriptor top{.ipa_base = ~std::uint64_t{0} - 0xFFFU, .ipa_size = 0x1000};
-      return top.contains(~std::uint64_t{0} - 7U, 8) && top.contains(top.ipa_base, 0x1000) &&
-             !top.contains(top.ipa_base, 0x1001);
-    }(),
-    "a window at the top of memory needs no special case");
-
 // The generated table: never empty, at most kMaxGuests. Every VM is off until
 // it is started, and its secondary vCPUs until the guest's PSCI CPU_ON.
 auto guest_table() noexcept -> std::span<const GuestDescriptor>;

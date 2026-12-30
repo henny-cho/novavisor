@@ -99,12 +99,4 @@ static_assert(kCr1Cacheable == 0x0D75 &&  // write-back inner+outer, inner share
   return sid_bits;
 }
 
-// A base register carries the address, the walk hint and (for a queue) the size in one word. A misplaced
-// field points the device at memory nobody wrote while every capability check passes, so words are pinned.
-static_assert(stream_table_base(0x4000'0000) == 0x4000'0000'4000'0000 && // address, plus read-allocate at bit 62
-                  queue_base(0x4000'1000, 4) == 0x4000'0000'4000'1004 && // and log2 entries in the low bits
-                  queue_base(0x4000'2000, 4) == 0x4000'0000'4000'2004 && //
-                  stream_table_config(5) == 5,                           // linear table: LOG2SIZE is the whole word
-              "the base registers encode address, walk hint and size in the fields the device reads");
-
 } // namespace nova::arch::smmuv3

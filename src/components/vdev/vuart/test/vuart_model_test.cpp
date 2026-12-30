@@ -3,6 +3,8 @@
 
 #include "vuart/vuart_model.hpp"
 
+#include <cstddef>
+#include <cstdint>
 #include <gtest/gtest.h>
 
 using namespace nova::vuart;
@@ -67,4 +69,20 @@ TEST(VuartReg, ImscRoundTripsMasked) {
   UartState u{};
   EXPECT_TRUE(reg_write(u, kUartImsc, ~0ULL).known);
   EXPECT_EQ(reg_read(u, kUartImsc), kImscMask);
+}
+
+// The identification block is one table indexed by its own offset; an address the model does not cover
+// stays unknown both ways, so the trap handler reports it instead of inventing an answer.
+TEST(VuartModel, TheIdBlockReadsFromItsTableAndNobodyAnswersPastIt) {
+  static_assert(
+      [] {
+        UartState  u{};
+        const auto first = reg_read(u, kUartIds);
+        const auto last  = reg_read(u, kUartIds + ((kUartIdValues.size() - 1) * 4U));
+        return first == kUartIdValues.front() && last == kUartIdValues.back() &&         //
+               !reg_read(u, kUartIds + 2U) &&                                            // misaligned inside the block
+               !reg_read(u, kUartFrameSize) &&                                           // past the frame
+               !reg_read(u, kUartDmacr + 4U) && !reg_write(u, kUartDmacr + 4U, 1).known; // past the last register
+      }(),
+      "the identification block reads out of its table, and an unmodeled offset is answered by nobody");
 }

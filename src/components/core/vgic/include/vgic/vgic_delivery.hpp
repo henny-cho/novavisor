@@ -45,18 +45,6 @@ inline constexpr std::uint64_t kLrVintidMask    = NOVA_ICH_LR_VINTID_MASK;
   return static_cast<std::uint32_t>(lr & kLrVintidMask);
 }
 
-// The LR a refill writes, read back through its accessors. Group 1 is unconditional, and EOI maintenance is
-// armed only on request: an unrequested one re-enters EL2 on every guest deactivate.
-static_assert(
-    [] {
-      const std::uint64_t injected = make_lr(27, 0x80);
-      return (injected & kLrStateMask) == kLrStatePending && lr_in_flight(injected) && (injected & kLrGroup1) != 0U &&
-             ((injected >> kLrPriorityShift) & 0xFFU) == 0x80U && lr_vintid(injected) == 27U &&
-             (injected & kLrEoi) == 0U && (make_lr(27, 0x80, true) & kLrEoi) != 0U &&
-             !lr_in_flight(0U); // a zero slot is free
-    }(),
-    "an injected list register carries the INTID and priority it was built from, as Group 1");
-
 // --- Per-VCPU state ----------------------------------------------------------
 
 // Full per-VCPU virtual interrupt state: the emulated redistributor

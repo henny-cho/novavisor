@@ -105,21 +105,6 @@ struct RedistId {
          (id.last ? kGicrTyperLast : 0U);
 }
 
-// The frame identity a guest walks the redistributor space by. The two
-// copies of the vCPU index are not redundant: the driver matches the
-// affinity word against its own MPIDR to find its frame, and stops at
-// the one flagged Last — a walk that never sees Last runs off the end.
-static_assert(
-    [] {
-      const std::uint64_t first = redist_typer({.number = 0, .last = false});
-      const std::uint64_t last  = redist_typer({.number = 1, .last = true});
-      return first == 0U && (first & kGicrTyperLast) == 0U && ((last >> 8U) & 0xFFFFU) == 1U && // Processor_Number
-             (last >> 32U) == 1U &&                                                             // Aff0
-             (last & kGicrTyperLast) != 0U &&
-             redist_typer({}) == kGicrTyperLast; // a single-frame VM's only frame is its last
-    }(),
-    "GICR_TYPER names the vCPU owning the frame and marks the VM's highest one");
-
 struct RedistFrameRef {
   std::size_t   vcpu   = 0; // frame index within the VM
   std::uint64_t offset = 0; // offset within the frame
@@ -141,27 +126,6 @@ struct RedistFrameRef {
   };
 }
 
-// Frame selection by stride, including the SGI_base half — it sits
-// inside the same stride, so an access there must resolve to the same
-// vCPU as the RD_base half rather than to the next frame's registers.
-static_assert(
-    [] {
-      const RedistFrameRef first = decode_redist_frame(0, 4).value();
-      const RedistFrameRef mid   = decode_redist_frame((2 * kGicrFrameSize) + kGicrIsenabler0, 4).value();
-      const RedistFrameRef last  = decode_redist_frame((3 * kGicrFrameSize) + kGicrTyper, 4).value();
-      const RedistFrameRef only  = decode_redist_frame(kGicrWaker, 1).value();
-      const RedistFrameRef sgi   = decode_redist_frame(kGicrFrameSize + kGicrIspendr0, 2).value();
-      return first.vcpu == 0U && first.offset == 0U && first.id.number == 0U && !first.id.last && mid.vcpu == 2U &&
-             mid.offset == kGicrIsenabler0 && mid.id.number == 2U && !mid.id.last && last.vcpu == 3U &&
-             last.offset == kGicrTyper && last.id.last && only.vcpu == 0U &&
-             only.id.last && // a single-vCPU VM has one frame, and it is the last
-             sgi.vcpu == 1U && sgi.offset == kGicrIspendr0 && sgi.offset >= kGicrSgiFrame &&
-             !decode_redist_frame(kGicrFrameSize, 1) && !decode_redist_frame(2 * kGicrFrameSize, 2) &&
-             !decode_redist_frame((8 * kGicrFrameSize) + kGicrCtlr, 2) &&
-             !decode_redist_frame(0, 0); // no vCPU owns any frame
-    }(),
-    "a redistributor access resolves to the vCPU owning its stride, or to nothing");
-
 // GICR_WAKER bits.
 inline constexpr std::uint32_t kWakerProcessorSleep = NOVA_GICR_WAKER_PROCESSOR_SLEEP;
 inline constexpr std::uint32_t kWakerChildrenAsleep = NOVA_GICR_WAKER_CHILDREN_ASLEEP;
@@ -181,22 +145,6 @@ inline constexpr std::uint32_t kWakerChildrenAsleep = NOVA_GICR_WAKER_CHILDREN_A
   }
   return sgi.targets & all;
 }
-
-// Every path is clamped to the VM's own width rather than wrapping onto a sibling.
-static_assert(
-    [] {
-      using arch::gicv3::decode_sgi1r;
-      using arch::gicv3::encode_sgi1r;
-      const arch::gicv3::Sgi1r to_sibling = decode_sgi1r(encode_sgi1r({.intid = 3, .targets = 0b10})); // vCPU 1
-      return to_sibling.intid == 3U && sgi1r_targets(to_sibling, 0, 2) == 0b10U &&
-             sgi1r_targets({.targets = 0xFFFF}, 0, 2) == 0b11U &&              // slots past the VM's vCPUs drop
-             sgi1r_targets({.targets = 0b01}, 0, 2) == 0b01U &&                // self-targeting is architectural
-             sgi1r_targets({.targets = 0xFFFF, .irm = true}, 0, 2) == 0b10U && // IRM: every sibling but the sender
-             sgi1r_targets({.irm = true}, 1, 2) == 0b01U && sgi1r_targets({.targets = 1, .aff1 = 1}, 0, 2) == 0U &&
-             sgi1r_targets({.targets = 1, .aff2 = 1}, 0, 2) == 0U &&
-             sgi1r_targets({.targets = 1, .aff3 = 1}, 0, 2) == 0U && sgi1r_targets({.targets = 1, .rs = 1}, 0, 2) == 0U;
-    }(),
-    "an SGI reaches exactly the sibling vCPUs its target list names, and none outside the VM");
 
 // --- State ------------------------------------------------------------------
 
@@ -240,19 +188,6 @@ struct RedistState {
   std::uint32_t                         pending    = 0; // software pending, not in any LR
   std::array<std::uint8_t, kNumPrivate> prio{};
 };
-
-// Reset state as the guest finds it. The SGI half of the enable word is
-// the one that must already be set: a doorbell SGI sent before the guest
-// has touched its redistributor would otherwise be undeliverable, and
-// nothing re-derives it once the guest enables the bit.
-static_assert(
-    [] {
-      const RedistState reset{};
-      return reset.isenabler0 == 0xFFFFU && // SGIs 0..15 enabled, PPIs off until the guest asks
-             reset.igroupr0 == ~0U &&       // all private interrupts in Group 1
-             reset.pending == 0U && reset.asleep;
-    }(),
-    "a redistributor resets with the SGIs enabled and everything else quiet");
 
 // Latch a private INTID pending; a post is state, so re-posting one already pending changes nothing.
 [[nodiscard]] constexpr auto pend_private(RedistState& r, std::uint32_t vintid) noexcept -> bool {

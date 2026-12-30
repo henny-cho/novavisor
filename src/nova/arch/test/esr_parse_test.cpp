@@ -1,9 +1,9 @@
-// The ESR_EL2 routing policy and the trapped MSR/MRS matchers; field extraction and the TrapContext layout are
-// pinned by static_asserts in their headers.
+// ESR_EL2 field extraction and routing policy, and the trapped MSR/MRS matchers.
 
 #include "nova/arch/esr.hpp"
 #include "nova/arch/sysreg_trap.hpp"
 
+#include <cstdint>
 #include <gtest/gtest.h>
 
 using namespace nova::esr;
@@ -26,6 +26,19 @@ TEST(LowerSyncPolicy, HypervisorInvariantClassesStayFatal) {
   EXPECT_FALSE(is_lower_sync_guest_fault(ExceptionClass::kSoftstepCurrent));
   EXPECT_FALSE(is_lower_sync_guest_fault(ExceptionClass::kWatchptCurrent));
   EXPECT_FALSE(is_lower_sync_guest_fault(ExceptionClass::kSerror));
+}
+
+// The class comes from bits 31:26 and from nowhere else: neither the
+// ISS below the field nor the RES0 half above it may reach the routing
+// decision.
+TEST(Esr, TheClassIsBits31To26Alone) {
+  constexpr std::uint64_t hvc = static_cast<std::uint64_t>(ExceptionClass::kHvcAa64) << kEcShift;
+  static_assert(get_ec(hvc) == ExceptionClass::kHvcAa64);
+  static_assert(get_ec(static_cast<std::uint64_t>(ExceptionClass::kDataAbortLower) << kEcShift) ==
+                ExceptionClass::kDataAbortLower);
+  static_assert(get_ec(hvc | NOVA_ESR_ISS_MASK) == ExceptionClass::kHvcAa64);       // syndrome bits below
+  static_assert(get_ec(hvc | (0xFFFF'FFFFULL << 32U)) == ExceptionClass::kHvcAa64); // reserved bits above
+  static_assert(get_ec(0) == ExceptionClass::kUnknown);                             // a blank syndrome claims nothing
 }
 
 // ---------------------------------------------------------------------------

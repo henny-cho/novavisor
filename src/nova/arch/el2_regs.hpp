@@ -71,8 +71,6 @@ inline constexpr std::uint64_t kRes1           = 1ULL << 31U;
          (ps << kPsShift) | kRes1;
 }
 
-static_assert(encode(25, 0b01, 0b00, 0b010) == 0x8002'3F59);
-
 } // namespace nova::arch::vtcr
 
 namespace nova::arch::vttbr {

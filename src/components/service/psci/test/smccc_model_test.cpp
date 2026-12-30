@@ -1,5 +1,4 @@
-// The SMCCC Arch range (0x8000_xxxx) and what a workaround call may claim; the per-function table and the ID
-// field verdicts are pinned elsewhere, so this covers the range and the binding between them.
+// PSCI dispatch by table and convention, the SMCCC Arch range (0x8000_xxxx), and what a workaround call may claim.
 
 #include "psci/psci_model.hpp"
 #include "psci/smccc_model.hpp"
@@ -8,6 +7,8 @@
 #include <gtest/gtest.h>
 
 namespace {
+
+using namespace nova::psci;
 
 constexpr std::uint32_t kSocIdFn = 0x8000'0002; // SMCCC_ARCH_SOC_ID, which EL2 does not offer
 
@@ -73,6 +74,48 @@ TEST(SmcccModel, PsciFeaturesReportsSmcccVersionPresent) {
   EXPECT_EQ(nova::psci::dispatch(PSCI_FN_FEATURES, SMCCC_FN_VERSION).ret, std::uint64_t{PSCI_SUCCESS});
   EXPECT_EQ(nova::psci::dispatch(PSCI_FN_FEATURES, SMCCC_FN_WORKAROUND_1).ret, std::uint64_t{PSCI_SUCCESS});
   EXPECT_EQ(nova::psci::dispatch(PSCI_FN_FEATURES, kSocIdFn).ret, static_cast<std::uint64_t>(PSCI_NOT_SUPPORTED));
+}
+
+// The range routes by its bounds, not by the table: a slot nobody implements is still answered here.
+TEST(PsciModel, ASlotTheTableDoesNotFillAnswersNotSupported) {
+  constexpr Verdict hole          = dispatch(0x84000007, 0); // reserved, inside the range
+  constexpr auto    not_supported = static_cast<std::uint64_t>(PSCI_NOT_SUPPORTED);
+  static_assert(!is_implemented(0x84000007));
+  static_assert(hole.action == Action::kNone);
+  static_assert(hole.ret == not_supported);
+}
+
+// Across the table, bit 30 picks the calling convention and never the function, and PSCI_FEATURES reports
+// every dispatched row in either convention: discovery and dispatch read one table.
+TEST(PsciModel, BothConventionsDispatchAlikeAndAreReported) {
+  static_assert(
+      [] {
+        for (const Entry& entry : kTable) {
+          const auto    fid64 = entry.fid | static_cast<std::uint32_t>(PSCI_FN_SMC64);
+          const Verdict v32   = dispatch(entry.fid, 0);
+          const Verdict v64   = dispatch(fid64, 0);
+          if (v64.action != v32.action || v64.ret != v32.ret) {
+            return false;
+          }
+          if (dispatch(PSCI_FN_FEATURES, entry.fid).ret != std::uint64_t{PSCI_SUCCESS} ||
+              dispatch(PSCI_FN_FEATURES, fid64).ret != std::uint64_t{PSCI_SUCCESS}) {
+            return false;
+          }
+        }
+        return true;
+      }(),
+      "every function dispatches identically through its SMC64 twin, and PSCI_FEATURES reports both");
+}
+
+// Only Aff0 names a vCPU; a higher affinity field names something the
+// flat virtual topology has no seat for, and must not fold onto seat 0.
+TEST(PsciModel, ATargetMpidrNamesAVcpuOnlyThroughAff0) {
+  static_assert(target_vcpu(0) == 0U);
+  static_assert(target_vcpu(1) == 1U);
+  static_assert(target_vcpu(0xFF) == 0xFFU);
+  static_assert(!target_vcpu(0x100));         // Aff1
+  static_assert(!target_vcpu(0x1'0000));      // Aff2
+  static_assert(!target_vcpu(0x1'0000'0000)); // Aff3
 }
 
 } // namespace

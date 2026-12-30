@@ -1,5 +1,6 @@
-// Host-side tests for the pure scheduler core.
+// Which vCPU a core runs next, and whose FP state it saves first.
 
+#include "core_vcpu/fp_model.hpp"
 #include "core_vcpu/sched_model.hpp"
 
 #include <array>
@@ -9,6 +10,8 @@
 #include <span>
 
 namespace {
+
+using namespace nova::fp;
 
 using nova::VcpuSlot;
 using nova::sched::in_demand;
@@ -102,6 +105,30 @@ TEST(SchedModel, ShadowNeverDueOffARunningGuest) {
     EXPECT_FALSE(nova::sched::shadow_due(state, 1'000'000, 0));
   }
   EXPECT_TRUE(nova::sched::shadow_due(kRunning, 1'000'000, 0));
+}
+
+// One ownership walk: who traps, what each claim hands back to be saved,
+// and what invalidation drops. The last line is the one that matters —
+// saving a reseeded VCPU's registers would write a dead guest's state
+// into the bank of whatever runs next.
+TEST(FpModel, EveryClaimNamesTheStateToSaveFirst) {
+  static_assert(
+      [] {
+        constexpr VcpuSlot kA = VcpuSlot::at<0>();
+        constexpr VcpuSlot kB = VcpuSlot::at<1>();
+        Ownership          fp;
+        const bool         unowned  = fp.trap_needed(kA) && fp.trap_needed(kB); // no owner: every VCPU traps
+        const bool         first    = fp.claim(kA) == std::nullopt && !fp.trap_needed(kA) && fp.trap_needed(kB);
+        const bool         second   = fp.claim(kB) == kA && fp.trap_needed(kA) && !fp.trap_needed(kB);
+        const bool         bounce   = fp.claim(kA) == kB && fp.claim(kB) == kA; // ownership follows preemption
+        const bool         spurious = fp.claim(kB) == kB;                       // already owner: nothing to move
+        fp.invalidate(kA);                                                      // not the owner: no effect
+        const bool kept = !fp.trap_needed(kB);
+        fp.invalidate(kB);
+        return unowned && first && second && bounce && spurious && kept && fp.trap_needed(kB) &&
+               fp.claim(kA) == std::nullopt;
+      }(),
+      "the FP register file has one owner, and every claim names the state that must be saved first");
 }
 
 } // namespace

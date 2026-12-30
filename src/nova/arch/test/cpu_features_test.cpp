@@ -1,19 +1,15 @@
-// Host-side GTest suite for the SMCCC mitigation verdicts. Field
-// extraction is pinned by a static_assert in the header; what is tested
-// here is the judgement each verdict makes from those fields.
+// What the PE offers: the silicon EL2 refuses to run on, and the speculation fields with the SMCCC verdict each
+// earns.
 
+#include "nova/arch/cpu_contract.hpp"
 #include "nova/arch/cpu_features.hpp"
 
+#include <cstdint>
 #include <gtest/gtest.h>
 
 namespace {
 
-using nova::arch::branch_history_mitigation;
-using nova::arch::branch_target_mitigation;
-using nova::arch::fault_channel_mitigation;
-using nova::arch::Mitigation;
-using nova::arch::read_speculation_state;
-using nova::arch::store_bypass_mitigation;
+using namespace nova::arch;
 
 // CSV2 at [59:56], CSV3 at [63:60].
 constexpr auto pfr0(std::uint64_t csv2, std::uint64_t csv3) -> std::uint64_t {
@@ -64,6 +60,52 @@ TEST(CpuFeatures, ClrbhbIsAGuestSideMitigationNotAnUnaffectedPe) {
 
 TEST(CpuFeatures, FaultChannelFollowsCsv3) {
   EXPECT_EQ(fault_channel_mitigation(read_speculation_state(pfr0(0, 1), 0, 0)), Mitigation::kUnaffected);
+}
+
+// The gate against the ID register it reads: `mmfr0` lays out ID_AA64MMFR0_EL1, and 0b010 is the 40-bit PS.
+TEST(CpuContract, RefusesExactlyTheSiliconTheParametersWouldMisprogram) {
+  constexpr auto mmfr0 = [](std::uint64_t pa_range, std::uint64_t tgran4, std::uint64_t tgran4_2) {
+    return pa_range | (tgran4 << 28U) | (tgran4_2 << 40U);
+  };
+  constexpr std::uint64_t pa40 = 0b010;
+  static_assert(validate_cpu_contract(mmfr0(0b010, 0, 0), pa40) == CpuContractError::kNone); // exactly enough
+  static_assert(validate_cpu_contract(mmfr0(0b101, 0, 0), pa40) == CpuContractError::kNone); // more than enough
+  static_assert(validate_cpu_contract(mmfr0(0b001, 0, 0), pa40) == CpuContractError::kPaRangeTooSmall);
+  static_assert(validate_cpu_contract(mmfr0(0b000, 0, 0), pa40) == CpuContractError::kPaRangeTooSmall);
+  // TGran4_2 == 0 defers to TGran4, where 0b1111 means the granule is absent.
+  static_assert(validate_cpu_contract(mmfr0(0b101, 0x0, 0x0), pa40) == CpuContractError::kNone);
+  static_assert(validate_cpu_contract(mmfr0(0b101, 0xF, 0x0), pa40) == CpuContractError::kNoStage2Gran4);
+  // A non-zero TGran4_2 overrides it in both directions.
+  static_assert(validate_cpu_contract(mmfr0(0b101, 0x0, 0x1), pa40) == CpuContractError::kNoStage2Gran4);
+  static_assert(validate_cpu_contract(mmfr0(0b101, 0xF, 0x2), pa40) == CpuContractError::kNone);
+}
+
+// Each field reaches its own slot and no other. A neighbouring nibble
+// leaking in would turn "not disclosed" into a claim the PE never made.
+TEST(CpuFeatures, EachSpeculationFieldIsReadFromItsOwnBits) {
+  constexpr SpeculationState mixed = read_speculation_state(pfr0(2, 1), pfr1(2, 1), isar2(1));
+  constexpr SpeculationState all   = read_speculation_state(~std::uint64_t{0}, ~std::uint64_t{0}, ~std::uint64_t{0});
+  constexpr SpeculationState blank = read_speculation_state(0, 0, 0);
+  // Every bit set except the CSV2 nibble: its neighbours must not fill it in.
+  constexpr SpeculationState without = read_speculation_state(~(0xFULL << 56U), 0, 0);
+
+  static_assert(mixed.csv2 == 2);
+  static_assert(mixed.csv3 == 1);
+  static_assert(mixed.ssbs == 2);
+  static_assert(mixed.csv2_frac == 1);
+  static_assert(mixed.clrbhb);
+  static_assert(all.csv2 == 0xF);
+  static_assert(all.csv3 == 0xF);
+  static_assert(all.ssbs == 0xF);
+  static_assert(all.csv2_frac == 0xF);
+  static_assert(all.clrbhb);
+  static_assert(blank.csv2 == 0);
+  static_assert(blank.csv3 == 0);
+  static_assert(blank.ssbs == 0);
+  static_assert(blank.csv2_frac == 0);
+  static_assert(!blank.clrbhb);
+  static_assert(without.csv2 == 0);
+  static_assert(without.csv3 == 0xF);
 }
 
 } // namespace

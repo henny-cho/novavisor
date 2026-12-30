@@ -1,8 +1,8 @@
-// The stateful half of GICD/GICR emulation (dist/redist read and write); reset values, identification words
-// and the frame decoders are pinned in vgic_model.hpp.
+// GICD/GICR emulation: dist/redist read and write, reset values, identification words and the frame decoders.
 
 #include "vgic/vgic_model.hpp"
 
+#include <cstdint>
 #include <gtest/gtest.h>
 
 using namespace nova::vgic;
@@ -114,9 +114,66 @@ TEST(VgicDist, IdentificationWordsComeFromTheirOwnRegisters) {
 // Redistributor frame
 // ---------------------------------------------------------------------------
 
-// What redist_typer encodes is asserted where it is defined; what this
-// covers is the read path to it — a 64-bit register the guest reaches as
-// two words, whose halves must not come back swapped or duplicated.
+// The frame identity a guest walks the redistributor space by. The two
+// copies of the vCPU index are not redundant: the driver matches the
+// affinity word against its own MPIDR to find its frame, and stops at
+// the one flagged Last — a walk that never sees Last runs off the end.
+TEST(VgicModel, TyperNamesTheFramesVcpuAndMarksTheLast) {
+  constexpr std::uint64_t first = redist_typer({.number = 0, .last = false});
+  constexpr std::uint64_t last  = redist_typer({.number = 1, .last = true});
+  static_assert(first == 0U);
+  static_assert((first & kGicrTyperLast) == 0U);
+  static_assert(((last >> 8U) & 0xFFFFU) == 1U); // Processor_Number
+  static_assert((last >> 32U) == 1U);            // Aff0
+  static_assert((last & kGicrTyperLast) != 0U);
+  static_assert(redist_typer({}) == kGicrTyperLast); // a single-frame VM's only frame is its last
+}
+
+// Frame selection by stride, including the SGI_base half — it sits
+// inside the same stride, so an access there must resolve to the same
+// vCPU as the RD_base half rather than to the next frame's registers.
+TEST(VgicModel, AnAccessResolvesToTheVcpuOwningItsStride) {
+  constexpr RedistFrameRef first = decode_redist_frame(0, 4).value();
+  constexpr RedistFrameRef mid   = decode_redist_frame((2 * kGicrFrameSize) + kGicrIsenabler0, 4).value();
+  constexpr RedistFrameRef last  = decode_redist_frame((3 * kGicrFrameSize) + kGicrTyper, 4).value();
+  constexpr RedistFrameRef only  = decode_redist_frame(kGicrWaker, 1).value();
+  constexpr RedistFrameRef sgi   = decode_redist_frame(kGicrFrameSize + kGicrIspendr0, 2).value();
+  static_assert(first.vcpu == 0U);
+  static_assert(first.offset == 0U);
+  static_assert(first.id.number == 0U);
+  static_assert(!first.id.last);
+  static_assert(mid.vcpu == 2U);
+  static_assert(mid.offset == kGicrIsenabler0);
+  static_assert(mid.id.number == 2U);
+  static_assert(!mid.id.last);
+  static_assert(last.vcpu == 3U);
+  static_assert(last.offset == kGicrTyper);
+  static_assert(last.id.last);
+  static_assert(only.vcpu == 0U);
+  static_assert(only.id.last); // a single-vCPU VM has one frame, and it is the last
+  static_assert(sgi.vcpu == 1U);
+  static_assert(sgi.offset == kGicrIspendr0);
+  static_assert(sgi.offset >= kGicrSgiFrame);
+  static_assert(!decode_redist_frame(kGicrFrameSize, 1));
+  static_assert(!decode_redist_frame(2 * kGicrFrameSize, 2));
+  static_assert(!decode_redist_frame((8 * kGicrFrameSize) + kGicrCtlr, 2));
+  static_assert(!decode_redist_frame(0, 0)); // no vCPU owns any frame
+}
+
+// Reset state as the guest finds it. The SGI half of the enable word is
+// the one that must already be set: a doorbell SGI sent before the guest
+// has touched its redistributor would otherwise be undeliverable, and
+// nothing re-derives it once the guest enables the bit.
+TEST(VgicModel, ARedistributorResetsWithOnlyTheSgisEnabled) {
+  constexpr RedistState reset{};
+  static_assert(reset.isenabler0 == 0xFFFFU); // SGIs 0..15 enabled, PPIs off until the guest asks
+  static_assert(reset.igroupr0 == ~0U);       // all private interrupts in Group 1
+  static_assert(reset.pending == 0U);
+  static_assert(reset.asleep);
+}
+
+// The read path to GICR_TYPER: a 64-bit register the guest reaches as two words, whose halves must not come back
+// swapped or duplicated.
 TEST(VgicRedist, TyperIsReadableAsTwoWords) {
   RedistState        c{};
   constexpr RedistId kId{.number = 1, .last = true};
@@ -237,10 +294,23 @@ TEST(VgicDist, IcpendrClearKeepsSourcedSpis) {
   EXPECT_EQ(d.spi_pending, 0b0100U);
 }
 
-TEST(VgicModel, Sgi1rTargetsStayInsideTheVm) {
-  using nova::arch::gicv3::Sgi1r;
-  EXPECT_EQ(sgi1r_targets(Sgi1r{.targets = 0xFFFF}, 0, 2), 0b11U);
-  EXPECT_EQ(sgi1r_targets(Sgi1r{.irm = true}, 1, 2), 0b01U);
-  EXPECT_EQ(sgi1r_targets(Sgi1r{.targets = 1, .aff1 = 1}, 0, 2), 0U);
-  EXPECT_EQ(sgi1r_targets(Sgi1r{.targets = 1, .rs = 1}, 0, 2), 0U);
+// ---------------------------------------------------------------------------
+// SGI targets
+// ---------------------------------------------------------------------------
+
+// Every path is clamped to the VM's own width rather than wrapping onto a sibling.
+TEST(VgicModel, AnSgiReachesExactlyTheSiblingsItNames) {
+  using nova::arch::gicv3::decode_sgi1r;
+  using nova::arch::gicv3::encode_sgi1r;
+  constexpr nova::arch::gicv3::Sgi1r to_sibling = decode_sgi1r(encode_sgi1r({.intid = 3, .targets = 0b10})); // vCPU 1
+  static_assert(to_sibling.intid == 3U);
+  static_assert(sgi1r_targets(to_sibling, 0, 2) == 0b10U);
+  static_assert(sgi1r_targets({.targets = 0xFFFF}, 0, 2) == 0b11U);              // slots past the VM's vCPUs drop
+  static_assert(sgi1r_targets({.targets = 0b01}, 0, 2) == 0b01U);                // self-targeting is architectural
+  static_assert(sgi1r_targets({.targets = 0xFFFF, .irm = true}, 0, 2) == 0b10U); // IRM: every sibling but the sender
+  static_assert(sgi1r_targets({.irm = true}, 1, 2) == 0b01U);
+  static_assert(sgi1r_targets({.targets = 1, .aff1 = 1}, 0, 2) == 0U);
+  static_assert(sgi1r_targets({.targets = 1, .aff2 = 1}, 0, 2) == 0U);
+  static_assert(sgi1r_targets({.targets = 1, .aff3 = 1}, 0, 2) == 0U);
+  static_assert(sgi1r_targets({.targets = 1, .rs = 1}, 0, 2) == 0U);
 }

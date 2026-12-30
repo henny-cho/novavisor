@@ -56,41 +56,6 @@ struct SpiRegisters {
   };
 }
 
-// Bank arithmetic where the word changes: the first SPI is bit 0 of word 1 (word 0 is the redistributor's), the
-// word's last INTID bit 31; ICFGR banks half as many (two bits each) and IROUTER one 64-bit entry each.
-static_assert(
-    [] {
-      const SpiRegisters first = spi_registers(kSpiIntidBase).value();
-      const SpiRegisters last  = spi_registers(kSpiIntidBase + kIntidsPerBank - 1).value();
-      const SpiRegisters next  = spi_registers(kSpiIntidBase + kIntidsPerBank).value();
-      // Two INTIDs sharing one ICFGR word, neither of them at its start:
-      // the config bit is the odd bit of the INTID's own pair, and only
-      // an INTID away from a word boundary tells that apart from the
-      // pair index.
-      const SpiRegisters cfg_lo = spi_registers(106).value();
-      const SpiRegisters cfg_hi = spi_registers(109).value();
-      return first.bit == 1U && last.bit == 1U << 31U && next.bit == 1U && //
-             first.group_offset == NOVA_GICD_IGROUPR + kBankStride &&      //
-             first.grpmod_offset == NOVA_GICD_IGRPMODR + kBankStride &&    //
-             first.enable_offset == NOVA_GICD_ISENABLER + kBankStride &&   //
-             first.disable_offset == NOVA_GICD_ICENABLER + kBankStride &&  //
-             first.clear_offset == NOVA_GICD_ICPENDR + kBankStride &&      //
-             first.deactive_offset == NOVA_GICD_ICACTIVER + kBankStride && //
-             first.config_offset == NOVA_GICD_ICFGR + 2U * kBankStride && first.edge_bit == 1U << 1U &&
-             cfg_lo.config_offset == NOVA_GICD_ICFGR + 6U * kBankStride && // 106 / 16 = word 6
-             cfg_hi.config_offset == cfg_lo.config_offset &&               // 109 lands in it too
-             cfg_lo.edge_bit == 1U << 21U &&                               // (106 % 16) * 2 + 1
-             cfg_hi.edge_bit == 1U << 27U &&                               // (109 % 16) * 2 + 1
-             first.route_offset == NOVA_GICD_IROUTER + kSpiIntidBase * kRouteStride &&
-             last.enable_offset == first.enable_offset &&                                     // same word
-             last.route_offset == first.route_offset + (kIntidsPerBank - 1) * kRouteStride && //
-             next.enable_offset == first.enable_offset + kBankStride &&                       // next word
-             next.config_offset == first.config_offset + 2U * kBankStride &&
-             next.edge_bit == first.edge_bit && // and its own bit 0
-             next.route_offset == first.route_offset + kIntidsPerBank * kRouteStride;
-    }(),
-    "an INTID selects one bit of one bank word in every distributor array");
-
 [[nodiscard]] constexpr auto implemented_intids(std::uint32_t typer) noexcept -> std::uint32_t {
   const std::uint32_t count = ((typer & kTyperLinesMask) + 1U) * kIntidsPerBank;
   return count < kSpecialIntidBase ? count : kSpecialIntidBase;

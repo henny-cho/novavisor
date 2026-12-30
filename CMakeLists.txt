@@ -170,37 +170,41 @@ else()
     # Every host test lives under src/**/test/ beside the code it exercises and is registered here by
     # name; a test of guest code adds that code's include directory.
     nova_add_test(esr_parse_test)       # nova/arch/esr.hpp + sysreg_trap.hpp
-    nova_add_test(data_abort_test)      # nova/arch/data_abort.hpp MMIO decode
+    nova_add_test(data_abort_test)      # the data abort syndrome and MMIO read widening
     nova_add_test(spin_lock_test)       # nova/sync.hpp mutual exclusion
-    nova_add_test(index_test)           # bounded index domains + guest-table parsers
+    nova_add_test(fmt_test)             # numbers as a diagnostic prints them
+    nova_add_test(crc32_test)           # the standard CRC-32
+    nova_add_test(index_test)           # bounded index domains, guest-table parsers, a guest's window and authority
     nova_add_test(bounded_vec_test)     # fixed-capacity storage whose count is the only record
     nova_add_test(bound_call_test)      # a function and its typed argument, stored inline
-    nova_add_test(gic_spi_test)         # arbitrary physical SPI banks
+    nova_add_test(gic_spi_test)         # arbitrary physical SPI banks, SGI targets, interface limits
+    nova_add_test(pci_config_space_test) # ECAM frames and the addresses refused
     nova_add_test(el2_stage1_test)      # EL2 Stage-1 identity map + W^X
     nova_add_test(timebase_test)        # CNTFRQ contract + overflow-safe ms conversion
-    nova_add_test(cpu_features_test)    # speculation-barrier ID fields → SMCCC verdict
+    nova_add_test(cpu_features_test)    # silicon EL2 refuses, speculation-barrier ID fields → SMCCC verdict
     nova_add_test(trace_ring_test)      # overwriting trace ring: loss is counted, never torn
     nova_add_test(command_ring_test)    # refusing command ring: accepted means delivered once
     nova_add_test(telemetry_test)       # publishing region: a reading is one moment, a sequence one change
     nova_add_test(route_test)           # init-time route table: one owner per key, refusals counted
-    nova_add_test(stage2_builder_test)  # Stage 2 identity-map builder
+    nova_add_test(stage2_builder_test)  # Stage 2 descriptors + identity-map builder
     nova_add_test(vgic_model_test)      # GICD/GICR register model
     nova_add_test(vgic_delivery_test)   # pending → LR multiplexing
     nova_add_test(line_model_test)      # line assembly + focus cycling
     nova_add_test(diag_model_test)      # per-VM diagnostic budget
     nova_add_test(timer_queue_test)     # intrusive deadline queue: order, ownership, re-entrancy
-    nova_add_test(sched_model_test)     # scheduler pick/predicates
+    nova_add_test(sched_model_test)     # scheduler pick/predicates, FP ownership
     nova_add_test(power_model_test)     # vCPU power state: who carries the VM, which start runs
-    nova_add_test(smccc_model_test)     # SMCCC arch service + FEATURES gate
+    nova_add_test(smccc_model_test)     # PSCI dispatch, SMCCC arch service + FEATURES gate
     nova_add_test(device_model_test)    # the DMA device: who it serves, and which step may follow which
     nova_add_test(lifecycle_model_test) # VM quiesce tracker, restart budget, finish decision
     nova_add_test(restore_model_test)   # window restore progress, one bounded block at a time
     nova_add_test(claim_model_test)     # VM lifecycle claim word: owner, stop, epoch
+    nova_add_test(watchdog_model_test)  # the deadline a heartbeat window plans
     nova_add_test(guest_ring_test)      # the guests' SPSC ring (threads)
     target_include_directories(guest_ring_test PRIVATE ${CMAKE_SOURCE_DIR}/demo/common/include)
     nova_add_test(vuart_model_test)     # PL011 register model
     nova_add_test(smmuv3_queue_test)    # CMDQ/EVTQ phase transitions
-    nova_add_test(smmuv3_event_test)    # event records: type, stream, addresses
+    nova_add_test(smmuv3_encoding_test) # commands, stream table entries, event records, base registers
     nova_add_test(smmuv3_capabilities_test) # what the SMMU must offer
     nova_add_test(smmuv3_protocol_test) # register protocol vs. fake device
     nova_add_test(fault_model_test)     # which faults isolate a VM
