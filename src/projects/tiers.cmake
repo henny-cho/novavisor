@@ -1,4 +1,4 @@
-# Composition tiers over one base; a project selects one by name. Diagnostics a guest or
+# Composition tiers over one base; NOVA_TIER selects one by name. Diagnostics a guest or
 # the host can reach are no tier: NOVA_DIAG adds them to whichever tier was chosen.
 #
 #   minimal  — single core, one guest booted once, no device models

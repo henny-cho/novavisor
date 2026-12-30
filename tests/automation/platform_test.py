@@ -213,8 +213,7 @@ class PlatformContractTests(unittest.TestCase):
         self.build = self.root / "build"
         self.arch = self.source / "arch" / "test_arch"
         self.board = self.source / "board" / "test_board"
-        self.project = self.source / "project" / "test_project"
-        for directory in (self.arch, self.board, self.project):
+        for directory in (self.arch, self.board):
             directory.mkdir(parents=True)
 
         (self.arch / "CMakeLists.txt").write_text(
@@ -240,18 +239,10 @@ class PlatformContractTests(unittest.TestCase):
             "set(requires_dma_device dma)\n"
             "set(requires_dma_probe dma)\n"
         )
-        self.write_project_manifest("full")
         self.write_root()
 
     def tearDown(self):
         self.temp.cleanup()
-
-    def write_project_manifest(self, tier: str):
-        (self.project / "project.cmake").write_text(
-            'set(NOVA_PROJECT_ARCH "test_arch")\n'
-            'set(NOVA_PROJECT_BOARD "test_board")\n'
-            f'set(NOVA_PROJECT_TIER "{tier}")\n'
-        )
 
     def write_board_capabilities(self, capabilities: str):
         manifest = self.board / "board.cmake"
@@ -259,7 +250,7 @@ class PlatformContractTests(unittest.TestCase):
         kept = [line for line in lines if not line.startswith("set(NOVA_BOARD_CAPABILITIES")]
         manifest.write_text("\n".join([*kept, f"set(NOVA_BOARD_CAPABILITIES {capabilities})", ""]))
 
-    def write_root(self, arch: str = "test_arch", board: str = "test_board", project: str = "test_project"):
+    def write_root(self, board: str = "test_board", tier: str = "full"):
         (self.source / "CMakeLists.txt").write_text(
             textwrap.dedent(
                 f"""
@@ -267,19 +258,15 @@ class PlatformContractTests(unittest.TestCase):
                 project(platform_contract NONE)
                 include("{REPO / 'cmake' / 'nova_platform_contract.cmake'}")
                 include("{REPO / 'cmake' / 'nova_helpers.cmake'}")
-                set(NOVA_ARCH "{arch}")
                 set(NOVA_BOARD "{board}")
-                set(NOVA_PROJECT "{project}")
-                set(NOVA_ARCH_DIR "${{CMAKE_SOURCE_DIR}}/arch/${{NOVA_ARCH}}")
+                set(NOVA_TIER "{tier}")
                 set(NOVA_BOARD_DIR "${{CMAKE_SOURCE_DIR}}/board/${{NOVA_BOARD}}")
-                set(NOVA_PROJECT_DIR "${{CMAKE_SOURCE_DIR}}/project/${{NOVA_PROJECT}}")
                 set(NOVA_BOARD_INCLUDE_DIR "${{NOVA_BOARD_DIR}}/include")
-                nova_validate_selection_paths()
+                include("${{CMAKE_SOURCE_DIR}}/tiers.cmake")
+                nova_validate_selection()
                 include("${{NOVA_BOARD_DIR}}/board.cmake")
                 nova_resolve_board_dirs()
                 message(STATUS "machine=${{NOVA_BOARD_MACHINE_DIR}}")
-                include("${{CMAKE_SOURCE_DIR}}/tiers.cmake")
-                include("${{NOVA_PROJECT_DIR}}/project.cmake")
                 nova_validate_platform_manifest()
                 nova_resolve_components()
                 message(STATUS "components=${{NOVA_COMPONENTS}}")
@@ -290,7 +277,7 @@ class PlatformContractTests(unittest.TestCase):
                 endforeach()
                 nova_validate_capabilities()
                 nova_add_board_target()
-                add_subdirectory("${{NOVA_ARCH_DIR}}" arch-build)
+                add_subdirectory("${{CMAKE_SOURCE_DIR}}/arch/${{NOVA_BOARD_ARCH}}" arch-build)
                 set(NOVA_LINKER_SCRIPT "${{CMAKE_BINARY_DIR}}/linker.ld")
                 nova_validate_platform_targets()
                 """
@@ -315,26 +302,17 @@ class PlatformContractTests(unittest.TestCase):
         # Without NOVA_DIAG the tier is the whole composition: no probe, no diagnostic hypercalls, no command ring.
         self.assertIn("components=core_gic;vgic;smmu;dma_device\n", self.configure())
 
-    def test_project_without_smmu_or_dma_is_valid(self):
-        self.write_project_manifest("gic")
+    def test_tier_without_smmu_or_dma_is_valid(self):
+        self.write_root(tier="gic")
         self.write_board_capabilities("gicv3")
         self.configure()
 
-    def test_invalid_arch_board_and_project_are_rejected(self):
-        for selection, expected in (
-            (("missing", "test_board", "test_project"), "Unsupported NOVA_ARCH"),
-            (("test_arch", "missing", "test_project"), "Unsupported NOVA_BOARD"),
-            (("test_arch", "test_board", "missing"), "Unsupported NOVA_PROJECT"),
-        ):
+    def test_unknown_board_and_tier_are_rejected(self):
+        for selection, expected in (({"board": "missing"}, "Unsupported NOVA_BOARD"),
+                                    ({"tier": "missing"}, "Unsupported NOVA_TIER")):
             with self.subTest(selection=selection):
-                self.write_root(*selection)
+                self.write_root(**selection)
                 self.configure(expected)
-                if self.build.exists():
-                    subprocess.run(["cmake", "-E", "remove_directory", str(self.build)])
-
-    def test_unknown_tier_is_rejected(self):
-        self.write_project_manifest("missing")
-        self.configure("selects unknown tier 'missing'")
 
     def test_required_capability_missing_on_board_is_rejected(self):
         self.write_board_capabilities("gicv3")
@@ -345,7 +323,7 @@ class PlatformContractTests(unittest.TestCase):
         for tier, expected in (("gic", "core_gic;vgic;command;diag_hvc"),
                                ("full", "core_gic;vgic;smmu;dma_device;dma_probe;command;diag_hvc")):
             with self.subTest(tier=tier):
-                self.write_project_manifest(tier)
+                self.write_root(tier=tier)
                 self.assertIn(f"components={expected}\n", self.configure(None, "-DNOVA_DIAG=ON"))
                 subprocess.run(["cmake", "-E", "remove_directory", str(self.build)])
 
@@ -364,11 +342,6 @@ class PlatformContractTests(unittest.TestCase):
         (variant / "board.cmake").write_text(
             'include("${CMAKE_CURRENT_LIST_DIR}/../test_board/board.cmake")\n'
             'set(NOVA_BOARD_VARIANT_OF "test_board")\n'
-        )
-        (self.project / "project.cmake").write_text(
-            'set(NOVA_PROJECT_ARCH "test_arch")\n'
-            'set(NOVA_PROJECT_BOARD "test_variant")\n'
-            'set(NOVA_PROJECT_TIER "full")\n'
         )
         self.write_root(board="test_variant")
         self.assertRegex(self.configure(), r"machine=\S*/board/test_board\n")

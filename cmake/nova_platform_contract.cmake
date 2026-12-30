@@ -1,18 +1,15 @@
-# Build-time contract for selectable architecture, board, and project profiles.
+# Build-time contract for the selectable board and tier.
 
 # Included here rather than left to the caller: this file calls into it, and
 # a load order that happens to work is not a contract.
 include("${CMAKE_CURRENT_LIST_DIR}/nova_cpu_profiles.cmake")
 
-function(nova_validate_selection_paths)
-    if(NOT EXISTS "${NOVA_ARCH_DIR}/CMakeLists.txt")
-        message(FATAL_ERROR "Unsupported NOVA_ARCH: '${NOVA_ARCH}'")
-    endif()
+function(nova_validate_selection)
     if(NOT EXISTS "${NOVA_BOARD_DIR}/board.cmake")
         message(FATAL_ERROR "Unsupported NOVA_BOARD: '${NOVA_BOARD}'")
     endif()
-    if(NOT EXISTS "${NOVA_PROJECT_DIR}/project.cmake")
-        message(FATAL_ERROR "Unsupported NOVA_PROJECT: '${NOVA_PROJECT}'")
+    if(NOT NOVA_TIER_${NOVA_TIER}) # undefined or empty
+        message(FATAL_ERROR "Unsupported NOVA_TIER: '${NOVA_TIER}'")
     endif()
 endfunction()
 
@@ -39,26 +36,12 @@ function(nova_validate_platform_manifest)
     foreach(variable IN ITEMS
             NOVA_BOARD_ARCH
             NOVA_BOARD_BUILD_CPU_PROFILE
-            NOVA_BOARD_RUNTIME_CPU_PROFILE
-            NOVA_PROJECT_ARCH
-            NOVA_PROJECT_BOARD
-            NOVA_PROJECT_TIER)
+            NOVA_BOARD_RUNTIME_CPU_PROFILE)
         if(NOT DEFINED ${variable} OR "${${variable}}" STREQUAL "")
             message(FATAL_ERROR "${variable} is required by the selected manifest")
         endif()
     endforeach()
 
-    if(NOT NOVA_BOARD_ARCH STREQUAL NOVA_ARCH)
-        message(FATAL_ERROR "Board '${NOVA_BOARD}' requires arch=${NOVA_BOARD_ARCH}")
-    endif()
-    if(NOT NOVA_PROJECT_ARCH STREQUAL NOVA_ARCH OR
-       NOT NOVA_PROJECT_BOARD STREQUAL NOVA_BOARD)
-        message(FATAL_ERROR
-            "Project '${NOVA_PROJECT}' requires arch=${NOVA_PROJECT_ARCH}, board=${NOVA_PROJECT_BOARD}")
-    endif()
-    if(NOT NOVA_TIER_${NOVA_PROJECT_TIER}) # undefined or empty
-        message(FATAL_ERROR "Project '${NOVA_PROJECT}' selects unknown tier '${NOVA_PROJECT_TIER}'")
-    endif()
     nova_resolve_cpu_profiles()
     nova_validate_cpu_profiles("${NOVA_CPU_BUILD_PROFILE}" "${NOVA_CPU_RUNTIME_PROFILE}")
     if(NOT EXISTS "${NOVA_BOARD_MACHINE_DIR}/device_inventory.yml")
@@ -77,10 +60,10 @@ function(nova_validate_platform_manifest)
     endif()
 endfunction()
 
-# The composition: the project's tier, then the diagnostic axis. Diagnostics and fault injection a guest or the
+# The composition: the tier, then the diagnostic axis. Diagnostics and fault injection a guest or the
 # host can reach never ship in a tier; NOVA_DIAG adds them to whichever tier was chosen.
 function(nova_resolve_components)
-    set(components ${NOVA_TIER_${NOVA_PROJECT_TIER}})
+    set(components ${NOVA_TIER_${NOVA_TIER}})
     if(NOVA_DIAG)
         if(dma_device IN_LIST components)
             list(APPEND components dma_probe) # the passthrough device's boot self-test and fault injection

@@ -1,4 +1,4 @@
-// The entry points boot.S branches to, shared by every profile; nexus.hpp names the composition they run.
+// The entry points boot.S branches to, shared by every image; nexus.hpp names the composition they run.
 
 #include "nexus.hpp"
 

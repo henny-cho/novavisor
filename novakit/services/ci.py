@@ -115,7 +115,7 @@ def _cpu_profiles() -> int:
         [
             "cmake", "-S", str(config.REPO), "-B", str(config.BUILD_ROOT / "cpu-negative"),
             f"-DCMAKE_TOOLCHAIN_FILE={config.REPO / 'cmake' / 'toolchain-aarch64.cmake'}",
-            "-DNOVA_ARCH=aarch64", "-DNOVA_BOARD=qemu_virt", "-DNOVA_PROJECT=qemu_virt_arm64",
+            "-DNOVA_BOARD=qemu_virt", "-DNOVA_TIER=full",
             "-DNOVA_CPU_BUILD_PROFILE=n1-tuned", "-DNOVA_CPU_RUNTIME_PROFILE=a57",
         ],
         capture=True, check=False,

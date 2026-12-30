@@ -12,9 +12,8 @@
       "inherits": "base",
       "cacheVariables": {
         "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchain-aarch64.cmake",
-        "NOVA_ARCH": "aarch64",
         "NOVA_BOARD": "qemu_virt",
-        "NOVA_PROJECT": "qemu_virt_arm64"
+        "NOVA_TIER": "full"
       }
     },
     {
@@ -47,7 +46,7 @@
       "binaryDir": "${sourceDir}/build/aarch64-minimal-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "NOVA_PROJECT": "qemu_virt_arm64_minimal"
+        "NOVA_TIER": "minimal"
       }
     },
     {
@@ -58,7 +57,7 @@
       "binaryDir": "${sourceDir}/build/aarch64-standard-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "NOVA_PROJECT": "qemu_virt_arm64_standard"
+        "NOVA_TIER": "standard"
       }
     },
     {
@@ -92,21 +91,19 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
         "NOVA_BOARD": "qemu_tfa",
-        "NOVA_PROJECT": "qemu_tfa_arm64"
+        "NOVA_TIER": "standard"
       }
     },
     {
       "name": "aarch64-n1sdp-release",
       "displayName": "N1SDP AArch64 Release",
       "description": "Neoverse N1 SDP BL33 image with embedded guest payload",
-      "inherits": "base",
+      "inherits": "aarch64-base",
       "binaryDir": "${sourceDir}/build/aarch64-n1sdp-release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release",
-        "CMAKE_TOOLCHAIN_FILE": "${sourceDir}/cmake/toolchain-aarch64.cmake",
-        "NOVA_ARCH": "aarch64",
         "NOVA_BOARD": "n1sdp",
-        "NOVA_PROJECT": "n1sdp_arm64"
+        "NOVA_TIER": "minimal"
       }
     },
     {

@@ -1,4 +1,4 @@
-# Shared executable pipeline for every guest-hosting project; the project contributes only its tier.
+# The executable pipeline every board and tier shares.
 
 # The assembly root every image shares: the entry points, the guest-table accessors, the panic hooks and the
 # nexus template the composition is generated into.
@@ -104,7 +104,7 @@ function(nova_add_guest_project)
         COMMENT "Checking novavisor.elf is FP/SIMD-free"
     )
     set(image_layout_args)
-    if(NOVA_PROJECT_REQUIRE_EMBEDDED_PAYLOAD)
+    if(NOVA_BOARD_EMBEDDED_PAYLOAD)
         list(APPEND image_layout_args --require-payload)
     endif()
     nova_python_module(nova_layout_command image.layout)

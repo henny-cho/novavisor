@@ -51,7 +51,7 @@ inline void print_speculation() noexcept {
 
 inline void print_identity() noexcept {
   const diag::El2State el2 = diag::snapshot();
-  console::line("[nova] image board=", platform::kBoardName, " profile=", platform::kProfileName,
+  console::line("[nova] image board=", platform::kBoardName, " tier=", platform::kTierName,
                 " text=", console::Hex{el2.text_base}, "\n");
   console::line("[nova] el2 sctlr=", console::Hex{el2.sctlr}, " hcr=", console::Hex{el2.hcr},
                 " vbar=", console::Hex{el2.vbar}, "\n");

@@ -69,29 +69,18 @@ if(CMAKE_CROSSCOMPILING)
     # Bare-metal ELF (aarch64-none-elf cross build)
     # ===========================================================================
 
-    set(NOVA_ARCH "aarch64" CACHE STRING "Architecture HAL")
-    set(NOVA_BOARD "qemu_virt" CACHE STRING "Board HAL")
-    set(NOVA_PROJECT "qemu_virt_arm64" CACHE STRING "Composition project")
+    # A preset selects the image: NOVA_BOARD, NOVA_TIER, and this axis over either.
     option(NOVA_DIAG "Compose guest- and host-reachable diagnostics and fault injection onto the chosen tier" OFF)
-    foreach(selection IN ITEMS NOVA_ARCH NOVA_BOARD NOVA_PROJECT)
-        if(NOT "${${selection}}" MATCHES "^[A-Za-z0-9_]+$")
-            message(FATAL_ERROR "${selection} must be an identifier: '${${selection}}'")
-        endif()
-    endforeach()
 
-    set(NOVA_ARCH_DIR "${CMAKE_SOURCE_DIR}/src/hal/arch/${NOVA_ARCH}")
     set(NOVA_BOARD_DIR "${CMAKE_SOURCE_DIR}/src/hal/board/${NOVA_BOARD}")
-    set(NOVA_PROJECT_DIR "${CMAKE_SOURCE_DIR}/src/projects/${NOVA_PROJECT}")
     set(NOVA_BOARD_INCLUDE_DIR "${NOVA_BOARD_DIR}/include")
-    nova_validate_selection_paths()
+    include("${CMAKE_SOURCE_DIR}/src/projects/tiers.cmake")
+    nova_validate_selection()
     include("${NOVA_BOARD_DIR}/board.cmake")
     nova_resolve_board_dirs()
-    include("${CMAKE_SOURCE_DIR}/src/projects/tiers.cmake")
-    include("${NOVA_PROJECT_DIR}/project.cmake")
     nova_validate_platform_manifest()
     nova_resolve_components()
-    message(STATUS "Nova platform: arch=${NOVA_ARCH}, board=${NOVA_BOARD}, project=${NOVA_PROJECT}, "
-                   "tier=${NOVA_PROJECT_TIER}, diag=${NOVA_DIAG}")
+    message(STATUS "Nova platform: board=${NOVA_BOARD}, tier=${NOVA_TIER}, diag=${NOVA_DIAG}")
 
     # Silence CPM version-mismatch warnings from CIB's transitive deps.
     nova_pin_cib_transitive_packages()
@@ -115,7 +104,7 @@ if(CMAKE_CROSSCOMPILING)
 
     # Only the selected architecture and board enter the build graph.
     nova_add_board_target()
-    add_subdirectory("${NOVA_ARCH_DIR}" "${CMAKE_BINARY_DIR}/platform/arch")
+    add_subdirectory("${CMAKE_SOURCE_DIR}/src/hal/arch/${NOVA_BOARD_ARCH}" "${CMAKE_BINARY_DIR}/platform/arch")
     nova_validate_platform_targets()
     # What hal and components share: nova/ and hal/ from the src root plus the selected board's and arch's
     # facade backends. A component's <name>/ headers resolve only through its owner's include/.
@@ -124,9 +113,9 @@ if(CMAKE_CROSSCOMPILING)
     target_link_libraries(nova_foundation INTERFACE nova_board nova_arch_active)
     add_library(nova_platform INTERFACE)
     target_link_libraries(nova_platform INTERFACE nova_foundation)
-    # The profile name for the boot identity line. Every component links nova_platform, so it enters the
+    # The tier's name for the boot identity line. Every component links nova_platform, so it enters the
     # build once here.
-    target_compile_definitions(nova_platform INTERFACE NOVA_PROFILE_NAME="${NOVA_PROJECT}")
+    target_compile_definitions(nova_platform INTERFACE NOVA_TIER_NAME="${NOVA_TIER}")
     # cib as components and the composition root link it: stdx binds its panic handler per TU, so every TU that
     # can instantiate stdx::panic sees the specialization first. The assembly root defines the sink it calls.
     add_library(nova_cib INTERFACE)

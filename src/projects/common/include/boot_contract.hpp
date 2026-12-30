@@ -1,6 +1,6 @@
 #pragma once
 
-// Boot-time hardware-parameter contract, shared by every board profile. It runs right after the console,
+// Boot-time hardware-parameter contract, shared by every board. It runs right after the console,
 // ahead of every other boot action: the timebase it adopts backs every bounded wait, the GIC bring-up's
 // included. Stage-2 parameters are gated in core_mmu, next to the VTCR constants they must match.
 
