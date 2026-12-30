@@ -90,7 +90,8 @@
 #define NOVA_TRACE_EV_PSCI         12
 #define NOVA_TRACE_EV_UART_LINE    13
 /* A DMA fault charged to a VM. `a` pairs the stream with the SMMU event type, `b` is the address the device
- * asked for, and `c` pairs the VM with the generation that faulted. */
+ * asked for, and `c` pairs the VM with the generation that faulted: the epoch its lifecycle claimed, or all ones for
+ * the boot check's own. */
 #define NOVA_TRACE_EV_SMMU_FAULT  14
 #define NOVA_TRACE_EV_SMMU_ATTACH 15
 #define NOVA_TRACE_EV_DMA_START   16
@@ -133,7 +134,7 @@
 #define NOVA_TRACE_BY_VCPU_FAULT 6 /* one of its vCPUs faulted */
 #define NOVA_TRACE_BY_DMA_FAULT  7 /* a device of its own faulted */
 
-/* A stream's STE set to abort: quarantined after a fault, or detached.
+/* A stream's STE set to abort: blocked by a fault, or as its VM goes down.
  * The counterpart of SMMU_ATTACH, and the other runtime writer of the
  * table. `a` is the stream, `b` the VMID it was serving. */
 #define NOVA_TRACE_EV_SMMU_ABORT 21

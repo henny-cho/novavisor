@@ -103,5 +103,6 @@ add_subdirectory(20_containment)
 add_subdirectory(21_unbound_service)
 add_subdirectory(22_vm_restart)
 add_subdirectory(23_vm_restore)
+add_subdirectory(24_boot_vcpu_fault)
 add_subdirectory(25_spi_outlives_vcpu)
 # Real-OS demos (Zephyr/Linux) reference external images and need no cmake subdir.

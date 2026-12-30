@@ -1,0 +1,21 @@
+name: "24_boot_vcpu_fault"
+description: "A DMA fault resets the VM even after its boot vCPU went off and came back."
+enabled: true
+timeout_seconds: 20
+config: "configs/dma-smp.yml"
+
+guests:
+  - name: "boot_vcpu_fault"
+    binary: "boot_vcpu_fault.bin"
+    load_addr:   0x50000000
+    entry:       0x50000000
+    memory_size: 0x00100000
+
+steps:
+  - pattern: "fault: boot vCPU is back"
+    within_seconds: 10
+  - event: "vm.lifecycle"
+    where: { vm: 0, outcome: "restarted", by: "dma_fault" }
+    within_seconds: 5
+  - pattern: "fault: the VM was reset"
+    within_seconds: 5

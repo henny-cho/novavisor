@@ -316,25 +316,6 @@ describe("drawers from the manifest", () => {
     assert.deepEqual(rowsOf(find(host, "ptable")), [["sctlr", "0"]]);
   });
 
-  it("leaves a guest's generation to the drawer whose topic it is", () => {
-    const { panels, host, says, world } = harness(["timer"]);
-    world({
-      observations: { ...DECLARED, "timer.cntvoff": { rate: 10 }, "vm.generation": { rate: 10 } },
-      timers: {},
-    });
-    says(snapshot("timer.cntvoff", ["0x0", "0x100"]));
-    says(snapshot("vm.generation", [7, 9]));
-    panels.settle();
-
-    /* Drawers derive from the topic prefix, so `vm.generation` is the
-       vm drawer's. Drawn here too it would be one value in two places,
-       each with its own moved badge. */
-    assert.deepEqual(rowsOf(findAll(host, "ptable").at(-1)), [
-      ["0", "0x0"],
-      ["1", "0x100"],
-    ]);
-  });
-
   it("reads each VM's quiesce tracker as its pending mask", () => {
     const { panels, host, says, world } = harness(["smp"]);
     world(TOPO({ "smp.lifecycle": {}, "smp.claim": {}, "smp.online": {}, "smp.budget": {} }));

@@ -66,26 +66,33 @@ enum class LifecycleOutcome : std::uint8_t {
   kStarted     = NOVA_TRACE_LC_STARTED,
 };
 
-// One record per lifecycle, spanning from its start to now.
-void record_lifecycle_end(VmId vm, LifecycleOutcome outcome, Origin by) noexcept {
-  trace_emit(NOVA_TRACE_EV_VM_LIFECYCLE,
-             trace::pair_a(static_cast<std::uint16_t>(vm.raw()), static_cast<std::uint16_t>(by)), g_lifecycle_since[vm],
-             trace::pair(static_cast<std::uint32_t>(outcome), static_cast<std::uint32_t>(vcpu::generation(vm))));
+[[nodiscard]] auto claim_word(VmId vm) noexcept -> std::uint64_t {
+  return g_claim[vm].load(std::memory_order_acquire);
+}
+
+// The running instance, or the one a lifecycle is about to bring up: the epoch its start or reset claimed.
+[[nodiscard]] auto instance_of(VmId vm) noexcept -> std::uint64_t {
+  return lifecycle::epoch_of(claim_word(vm));
+}
+
+// One record per lifecycle, spanning from its start to now. `ended` is the claim word it ran under: once it is
+// released, the word in place may already be the next one's.
+void record_lifecycle_end(VmId vm, LifecycleOutcome outcome, std::uint64_t ended) noexcept {
+  trace_emit(
+      NOVA_TRACE_EV_VM_LIFECYCLE,
+      trace::pair_a(static_cast<std::uint16_t>(vm.raw()), static_cast<std::uint16_t>(lifecycle::origin_of(ended))),
+      g_lifecycle_since[vm],
+      trace::pair(static_cast<std::uint32_t>(outcome), static_cast<std::uint32_t>(lifecycle::epoch_of(ended))));
 }
 
 void finish(VmId vm) noexcept;
 void on_quiesce_overdue(VmId vm) noexcept;
 void on_dma_drain(VmId vm) noexcept;
 
-// The DMA half of VM power, published to whichever device stack subscribes; unclaimed means no DMA.
-[[nodiscard]] auto dma_quiesce(DmaQuiesceOp op, VmId vm, std::uint64_t generation = 0) noexcept -> DmaQuiesceResult {
-  DmaQuiesceCall call{.op = op, .vm = vm, .generation = generation};
+[[nodiscard]] auto dma_quiesce(DmaQuiesceOp op, VmId vm, std::uint64_t instance = 0) noexcept -> DmaQuiesceResult {
+  DmaQuiesceCall call{.op = op, .vm = vm, .instance = instance};
   cib::service<DmaQuiesceService>(&call);
-  return dma_quiesce_outcome(call.handled, call.result);
-}
-
-[[nodiscard]] auto claim_word(VmId vm) noexcept -> std::uint64_t {
-  return g_claim[vm].load(std::memory_order_acquire);
+  return call.result;
 }
 
 // Apply one pure transition (claim_model.hpp) to the VM's claim word; returns the word it replaced.
@@ -97,14 +104,19 @@ template <typename Transition>
   return seen;
 }
 
-[[nodiscard]] auto claim(VmId vm, Lifecycle kind, Origin by) noexcept -> LifecycleResult {
+template <typename Next>
+[[nodiscard]] auto claim_with(VmId vm, Next next) noexcept -> LifecycleResult {
   std::uint64_t seen = claim_word(vm);
-  while (const std::optional<std::uint64_t> next = lifecycle::claim_idle(seen, kind, by)) {
-    if (g_claim[vm].compare_exchange_weak(seen, *next, std::memory_order_acq_rel)) {
+  while (const std::optional<std::uint64_t> to = next(seen)) {
+    if (g_claim[vm].compare_exchange_weak(seen, *to, std::memory_order_acq_rel)) {
       return LifecycleResult::kAccepted;
     }
   }
   return lifecycle::phase_of(seen) == lifecycle::Phase::kIdle ? LifecycleResult::kMoot : LifecycleResult::kBusy;
+}
+
+[[nodiscard]] auto claim(VmId vm, Lifecycle kind, Origin by) noexcept -> LifecycleResult {
+  return claim_with(vm, [=](std::uint64_t w) { return lifecycle::claim_idle(w, kind, by); });
 }
 
 // A lifecycle owns the VM, so no vCPU of it may start.
@@ -112,26 +124,14 @@ template <typename Transition>
   return lifecycle::phase_of(claim_word(vm)) != lifecycle::Phase::kIdle;
 }
 
-// Back to idle, the VM left on or off; returns who asked for the lifecycle this ends, since the next claim may
-// overwrite it at once.
-[[nodiscard]] auto release(VmId vm, bool on) noexcept -> Origin {
-  return lifecycle::origin_of(transition(vm, [on](std::uint64_t word) { return lifecycle::settle(word, on); }));
+// Back to idle, the VM left on or off; returns the word of the lifecycle this ends.
+[[nodiscard]] auto release(VmId vm, bool on) noexcept -> std::uint64_t {
+  return transition(vm, [on](std::uint64_t word) { return lifecycle::settle(word, on); });
 }
 
 // Only the coordinator moves its own lifecycle, so the word replaced decides nothing.
 void enter(VmId vm, lifecycle::Phase phase) noexcept {
   static_cast<void>(transition(vm, [phase](std::uint64_t word) { return lifecycle::enter(word, phase); }));
-}
-
-// The previous instance is gone: reseed the boot vCPU, mint the next token, let every device model drop
-// the VM's state. 0 when core_vcpu refused the reseed.
-[[nodiscard]] auto next_instance(VmId vm) noexcept -> std::uint64_t {
-  const std::uint64_t generation = vcpu::reseed_boot(vm);
-  if (generation != 0U) {
-    VmResetCall reset{.vm = vm};
-    cib::service<VmResetService>(&reset);
-  }
-  return generation;
 }
 
 // One bounded step of the restore, if it is this core's turn for one. When to come back; nothing once the window
@@ -152,17 +152,24 @@ void enter(VmId vm, lifecycle::Phase phase) noexcept {
   return std::nullopt;
 }
 
-// Owner core, every vCPU off: bring the next instance up with DMA attached to its generation before it runs.
+// Owner core, every vCPU off: seed the boot vCPU, let every device model drop the VM's state, then attach DMA to
+// the instance before it runs. False when the device cannot serve it: the instance never runs.
 [[nodiscard]] auto boot_instance(VmId vm) noexcept -> bool {
-  const std::uint64_t generation = next_instance(vm);
-  if (generation == 0U || dma_quiesce(DmaQuiesceOp::kResume, vm, generation) != DmaQuiesceResult::kComplete) {
+  vcpu::seed_boot(vm);
+  VmResetCall reset{.vm = vm};
+  cib::service<VmResetService>(&reset);
+  if (dma_quiesce(DmaQuiesceOp::kResume, vm, instance_of(vm)) == DmaQuiesceResult::kFailed) {
     return false;
   }
-  if (vcpu::publish_boot(vm)) {
-    return true;
-  }
-  static_cast<void>(dma_quiesce(DmaQuiesceOp::kQuiesce, vm)); // detach again; the VM stays off either way
-  return false;
+  vcpu::publish_boot(vm);
+  return true;
+}
+
+// The VM's device cannot be trusted with it again, so nothing claims the VM from here.
+void isolate(VmId vm) noexcept {
+  console::line("[vm_power] VM ", console::Dec{vm.raw()}, " isolated: its DMA device cannot serve it\n");
+  enter(vm, lifecycle::Phase::kIsolated);
+  record_lifecycle_end(vm, LifecycleOutcome::kDmaFailed, claim_word(vm)); // latched: no claim moves it
 }
 
 // The one way an instance boots, for a start as for a reset, entered in kBooting. A window an earlier instance ran
@@ -170,24 +177,25 @@ void enter(VmId vm, lifecycle::Phase phase) noexcept {
 template <Lifecycle Cause>
   requires(Cause == Lifecycle::kStart || Cause == Lifecycle::kReset)
 void boot(VmId vm) noexcept {
-  if (vcpu::generation(vm) != 0U) {
+  if (instance_of(vm) > 1U) {
     if (const std::optional<std::uint64_t> next = restore_step(vm)) {
       soft_timer::arm<&boot<Cause>>(g_step_timer[vm], *next, vm);
       return;
     }
   }
-  const bool   booted = boot_instance(vm);
-  const Origin by     = release(vm, booted); // held until here: nothing else can claim the VM while its memory moves
+  if (!boot_instance(vm)) {
+    isolate(vm);
+    return;
+  }
+  // Held until here: nothing else can claim the VM while its memory moves.
+  const std::uint64_t ended = release(vm, /*on=*/true);
   if constexpr (Cause == Lifecycle::kReset) {
     const std::uint64_t outage = hyp_timer::now_relaxed() - g_lifecycle_since[vm];
-    console::line("[vm_power] VM ", console::Dec{vm.raw()}, booted ? " restarted after " : " left stopped after ",
+    console::line("[vm_power] VM ", console::Dec{vm.raw()}, " restarted after ",
                   console::Dec{outage * 1000U / hyp_timer::freq()}, " ms\n");
-    record_lifecycle_end(vm, booted ? LifecycleOutcome::kRestarted : LifecycleOutcome::kLeftStopped, by);
+    record_lifecycle_end(vm, LifecycleOutcome::kRestarted, ended);
   } else {
-    if (!booted) {
-      console::line("[vm_power] VM ", console::Dec{vm.raw()}, " start failed\n");
-    }
-    record_lifecycle_end(vm, booted ? LifecycleOutcome::kStarted : LifecycleOutcome::kLeftStopped, by);
+    record_lifecycle_end(vm, LifecycleOutcome::kStarted, ended);
   }
 }
 
@@ -207,18 +215,16 @@ void finish(VmId vm) noexcept {
   case lifecycle::FinishAction::kWait:
     std::unreachable(); // returned above
   case lifecycle::FinishAction::kIsolate:
-    console::line("[vm_power] VM ", console::Dec{vm.raw()}, " stopped after DMA isolation failure\n");
-    enter(vm, lifecycle::Phase::kIsolated);
-    record_lifecycle_end(vm, LifecycleOutcome::kDmaFailed, lifecycle::origin_of(word));
+    isolate(vm);
     return;
   case lifecycle::FinishAction::kStop: {
-    const Origin by = release(vm, /*on=*/false);
+    const std::uint64_t ended = release(vm, /*on=*/false);
     if (stop) {
       console::line("[vm_power] VM ", console::Dec{vm.raw()}, " stopped\n");
     } else {
       console::line("[vm_power] VM ", console::Dec{vm.raw()}, " restart budget exhausted — stopping\n");
     }
-    record_lifecycle_end(vm, stop ? LifecycleOutcome::kStopped : LifecycleOutcome::kLeftStopped, by);
+    record_lifecycle_end(vm, stop ? LifecycleOutcome::kStopped : LifecycleOutcome::kLeftStopped, ended);
     return;
   }
   case lifecycle::FinishAction::kRestore:
@@ -363,14 +369,17 @@ void report_fault_recovery(VmId vm, LifecycleResult result) noexcept {
   }
 }
 
-// Any core: the generation and power checks are atomic reads, and reset routes to the boot owner.
-void recover_dma_fault(VmId vm, std::uint64_t stream_id, std::uint64_t generation) noexcept {
-  if (vcpu::generation(vm) != generation || !vcpu::vm_on(vm)) {
-    return;
+// Any core: the claim judges whether the faulting instance still runs.
+void recover_dma_fault(VmId vm, std::uint64_t stream_id, std::uint64_t instance) noexcept {
+  const LifecycleResult claimed =
+      claim_with(vm, [=](std::uint64_t w) { return lifecycle::claim_instance(w, instance, Origin::kDmaFault); });
+  if (claimed != LifecycleResult::kAccepted) {
+    return; // that instance is already leaving or gone
   }
   console::line("[vm_power] DMA fault in VM ", console::Dec{vm.raw()}, " sid ", console::Dec{stream_id}, " generation ",
-                console::Dec{generation}, " — resetting\n");
-  report_fault_recovery(vm, reset(vm, Origin::kDmaFault));
+                console::Dec{instance}, " — resetting\n");
+  begin_claimed(vm);
+  static_cast<void>(leave(vm, claimed));
 }
 
 // Boot vCPU's owner core: a start its caller claimed. Every vCPU is off, so there is nothing to quiesce.
@@ -388,7 +397,7 @@ struct CpuOnArgs {
   std::uint64_t context_id = 0;
 };
 
-// Owner side of CPU_ON. A re-onlined boot vCPU starts a new instance; core_vcpu moves the token with it.
+// Owner side of CPU_ON: a lifecycle that claimed the VM meanwhile cancels it.
 void complete_cpu_on(const CpuOnArgs& args) noexcept {
   if (blocked(vm_of(args.slot)) || !vcpu::start_vcpu(args.slot, args.entry, args.context_id)) {
     vcpu::cancel_start(args.slot);
@@ -409,8 +418,7 @@ void complete_cpu_on(const CpuOnArgs& args) noexcept {
 
 auto start(VmId vm, Origin by) noexcept -> bool {
   const cpu::CpuId owner = vcpu::owner(boot_slot(vm));
-  if (!smp::online(owner) || dma_quiesce(DmaQuiesceOp::kCanStart, vm) != DmaQuiesceResult::kComplete ||
-      claim(vm, Lifecycle::kStart, by) != LifecycleResult::kAccepted) {
+  if (!smp::online(owner) || claim(vm, Lifecycle::kStart, by) != LifecycleResult::kAccepted) {
     return false;
   }
   smp::run_on<&begin_start>(owner, vm);
@@ -558,9 +566,8 @@ void vm_power_component::handle_vm_fault(VmFaultCall* call) noexcept {
 }
 
 void vm_power_component::handle_dma_fault(DmaFaultCall* call) noexcept {
-  call->handled                  = true;
-  const dma::FaultNotice& notice = call->notice;
-  vm_power::recover_dma_fault(notice.owner_vm, notice.stream_id, notice.generation);
+  call->handled = true;
+  vm_power::recover_dma_fault(call->vm, call->stream_id, call->instance);
 }
 
 } // namespace nova

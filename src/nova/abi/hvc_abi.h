@@ -20,7 +20,8 @@
 #define NOVA_HVC_FN_HEARTBEAT 0x1004 /* watchdog */
 
 /* VM_START: x1 = guest_table index of a VM that is not running; it runs at the next yield.
- * Returns 0, or -1 for an invalid index, a running VM, or a VM the caller's config does not manage. */
+ * Returns 0 once accepted: a boot that then fails is told on the console and in its lifecycle record. Returns -1 for
+ * an invalid index, a running or isolated VM, or a VM the caller's config does not manage. */
 #define NOVA_HVC_FN_VM_START 0x1005 /* vm_power */
 
 /* IVC_DOORBELL: x1 = target guest_table index (an IVC peer, or the caller); injects

@@ -25,14 +25,6 @@ struct Assignment {
   VmId          vm;
 };
 
-// An isolated translation fault as the VM owner hears it: VM, stream, and the VM generation live at quarantine.
-// Here so the component that reports faults and the one that recovers compile without each other.
-struct FaultNotice {
-  VmId          owner_vm;
-  std::uint32_t stream_id  = 0;
-  std::uint64_t generation = 0;
-};
-
 struct DeviceRegion {
   DeviceId      device_id = kNoDevice;
   std::uint64_t ipa_base  = 0;
@@ -71,6 +63,17 @@ auto device_interrupt_table() noexcept -> std::span<const DeviceInterrupt>;
     -> std::optional<VmId> {
   for (const Assignment& assignment : assignments) {
     if (assignment.device_id == device_id) {
+      return assignment.vm;
+    }
+  }
+  return std::nullopt;
+}
+
+// The VM whose device a stream belongs to; nothing for a stream no device was given.
+[[nodiscard]] constexpr auto stream_owner(std::span<const Assignment> assignments, std::uint32_t stream_id) noexcept
+    -> std::optional<VmId> {
+  for (const Assignment& assignment : assignments) {
+    if (assignment.stream_id == stream_id) {
       return assignment.vm;
     }
   }

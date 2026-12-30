@@ -190,7 +190,7 @@ carries how many values in its drawer moved since the previous stop — which
 is what says which drawer to open next.
 
 The topology advertises **what this run's image can answer**, and the drawers
-follow it. A full profile publishes 34 observation topics, which with the halt
+follow it. A full profile publishes 33 observation topics, which with the halt
 layer's `sysreg` make the ten below; a profile composing no SMMU resolves
 neither `smmu.stream` nor `dev.dma`, so its runs offer no **smmu** drawer at
 all and **Devices** without the DMA device.
@@ -206,7 +206,7 @@ all and **Devices** without the DMA device.
 | **Sysreg** | H-layer ground truth captured by the pause button (see below) |
 | **smmu** | the stream table entries a run configured: translating through a VM's own Stage 2 root, or aborted so every transaction is refused |
 | **vgic** | list registers in flight with the physical interrupt behind each, the device SPIs posted but not yet taken into one, the INTIDs the emulated distributor has set, the ones pending outside the list registers (`held_spi` per VM, `held_private` per vCPU) with the enable, priority and route the guest gave them, each vCPU's own priority mask and group enable, the resident slot per core, the LR count |
-| **vm** | the guest table compiled into the running image (vmid, vCPUs, core, uart, auto-start, and in hex the IPA, load PA and size) and per-VM generation |
+| **vm** | the guest table compiled into the running image (vmid, vCPUs, core, uart, auto-start, and in hex the IPA, load PA and size) |
 
 Reading values:
 
@@ -405,9 +405,10 @@ been. Of the rest:
   `left_stopped`, `dma_failed`, `started` — and who asked for it — `boot`,
   `host`, `manager`, `guest`, `watchdog`, `vcpu_fault`, `dma_fault`.
 - `smmu.fault` names the stream, the SMMU's event type and the address the
-  device asked for, beside the VM and the generation it is charged to.
-- `smmu.abort` is a stream being shut into a blocking STE by a fault or a
-  detach.
+  device asked for, beside the VM and the generation it is charged to, which is the epoch
+  that instance was claimed under, or `4294967295` for the boot check's own.
+- `smmu.abort` is a stream being shut into a blocking STE by a fault or by its VM
+  going down.
 
 **A run is sealed once.** Whichever boundary arrives first — the bridge
 closing, a target replaced, the machine exiting on its own, its scenario

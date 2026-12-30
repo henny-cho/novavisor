@@ -45,7 +45,6 @@ OBSERVED: tuple[Want, ...] = (
     Want("timer.queue", "nova::soft_timer::(anonymous)::g_queue"),
     Want("timer.programmed", "nova::soft_timer::(anonymous)::g_programmed"),
     Want("timer.cntvoff", "nova::vcpu::g_cntvoff"),
-    Want("vm.generation", "nova::vcpu::g_vm_generation"),
     # One array, three readings: the trap frame is forty words, the
     # syndrome three of them, the EL1 bank another cut. Separate entries
     # let each travel at its own rate.

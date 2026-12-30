@@ -13,10 +13,10 @@
 #include "nova/abi/guest_layout.h"
 #include "nova/arch/granule.hpp"
 #include "nova/arch/smmuv3/regs.hpp"
+#include "nova/bounded_vec.hpp"
 #include "nova/sync.hpp"
 #include "smmu/command_model.hpp"
 #include "smmu/dma_table_model.hpp"
-#include "smmu/domain_model.hpp"
 #include "smmu/fault_model.hpp"
 #include "smmu/hw_driver.hpp"
 #include "smmu/runtime_model.hpp"
@@ -27,6 +27,7 @@
 #include <cstdint>
 #include <optional>
 #include <string_view>
+#include <utility>
 
 namespace nova::smmu {
 namespace {
@@ -57,23 +58,25 @@ struct alignas(arch::kPageSize) DmaTableSet {
 };
 static_assert(sizeof(DmaTableSet) % arch::kPageSize == 0);
 
+struct Charged {
+  StreamFault  fault;
+  DmaFaultCall call;
+};
 struct FaultBatch {
-  BoundedVec<StreamFault, kEventCount> faults;
-  std::size_t                          processed = 0;
+  BoundedVec<Charged, kEventCount> charged;
+  std::size_t                      processed = 0;
 };
 
 alignas(kStreamTableAlign) std::array<StreamTableEntry, kStreamCount> g_stream_table{};
 alignas(kCommandQueueAlign) std::array<CommandEntry, kCommandCount> g_command_queue{};
 alignas(kEventQueueAlign) std::array<EventRecord, kEventCount> g_event_queue{};
 
-DomainArray<VmId, DmaTableSet>          g_dma_tables;
-DomainArray<VmId, TranslationContext>   g_contexts;
-std::array<StreamBinding, kStreamCount> g_bindings{};
-// Owner assignment is fixed at init, so the per-VM stream lists are built
-// once and every domain operation walks only its own streams.
-StreamIndex<kStreamCount> g_vm_streams{};
+DomainArray<VmId, DmaTableSet>        g_dma_tables;
+DomainArray<VmId, TranslationContext> g_contexts;
+// The instance each VM's streams translate for; none while they abort.
+DomainArray<VmId, std::optional<std::uint64_t>> g_served;
 // Serializes domain state AND the command queue producer: every
-// g_commands.submit caller (attach/detach/quarantine) already holds it,
+// g_commands.submit caller (attach, block) already holds it,
 // and init() runs single-core before guests exist. A submit outside
 // this lock would corrupt the ring producer silently.
 sync::SpinLock g_domain_lock;
@@ -123,7 +126,7 @@ CommandRing<hw::Frame> g_commands{
   return "unknown"sv;
 }
 
-// Every guest's DMA tables and context, and the owner of every assigned stream, which starts out refused.
+// Every guest's DMA tables and context; every assigned stream starts out refused.
 [[nodiscard]] auto build_dma_contexts() noexcept -> bool {
   for (std::size_t i = 0; const auto vm = vm_id(i); ++i) {
     DmaTableSet& set = g_dma_tables[*vm];
@@ -149,10 +152,8 @@ CommandRing<hw::Frame> g_commands{
   }
 
   for (const dma::Assignment& assignment : dma::assignment_table()) {
-    g_bindings[assignment.stream_id].owner_vm = assignment.vm;
-    g_stream_table[assignment.stream_id]      = make_abort_ste();
+    g_stream_table[assignment.stream_id] = make_abort_ste();
   }
-  g_vm_streams = build_stream_index<kStreamCount>(g_bindings);
   hw::Frame::publish_memory();
   return true;
 }
@@ -196,43 +197,36 @@ CommandRing<hw::Frame> g_commands{
   return g_commands.submit(commands);
 }
 
-[[nodiscard]] auto quarantine_vm_locked(VmId vm) noexcept -> bool {
-  for (const std::uint16_t sid : g_vm_streams.streams_of(vm)) {
-    StreamBinding& binding = g_bindings[sid];
-    if (binding.state == DomainState::kQuarantined) {
-      continue;
-    }
-    if (binding.state == DomainState::kAttached &&
-        !abort_stream(static_cast<std::uint32_t>(sid), g_contexts[vm].vmid)) {
-      return false;
-    }
-    if (!mark_quarantined(binding)) {
-      return false;
+// Under g_domain_lock: every stream of the VM aborts. The instance they served, none when they already did.
+auto block_locked(VmId vm) noexcept -> std::optional<std::uint64_t> {
+  const std::optional<std::uint64_t> served = std::exchange(g_served[vm], std::nullopt);
+  for (const dma::Assignment& assignment : dma::assignment_table()) {
+    if (served && assignment.vm == vm && !abort_stream(assignment.stream_id, g_contexts[vm].vmid)) {
+      fail_runtime("block");
     }
   }
-  return true;
+  return served;
 }
 
-[[nodiscard]] auto quarantine_fault_stream(std::uint32_t stream_id) noexcept -> std::optional<FaultNotice> {
-  sync::Guard guard{g_domain_lock};
-  if (stream_id >= g_bindings.size() || g_bindings[stream_id].state != DomainState::kAttached) {
+// A fault is charged once: it blocks the VM it belongs to, and a blocked or unowned stream has no one to answer.
+[[nodiscard]] auto charge(std::uint32_t stream_id) noexcept -> std::optional<DmaFaultCall> {
+  const std::optional<VmId> vm = dma::stream_owner(dma::assignment_table(), stream_id);
+  if (!vm) {
     return std::nullopt;
   }
-  const std::optional<FaultNotice> notice = snapshot_fault(g_bindings[stream_id], stream_id);
-  if (!notice || !quarantine_vm_locked(notice->owner_vm)) {
-    fail_runtime("fault quarantine");
-  }
-  return notice;
+  sync::Guard                        guard{g_domain_lock};
+  const std::optional<std::uint64_t> instance = block_locked(*vm);
+  return instance ? std::optional{DmaFaultCall{.vm = *vm, .instance = *instance, .stream_id = stream_id}}
+                  : std::nullopt;
 }
 
 // A fault on a stream a VM owns is charged to that VM's diagnostic budget. SIDs are hardware-fixed and every
 // device a guest reaches has an owner, so an unowned stream's fault is none a guest can cause: printed whole.
 void log_fault(const DecodedEvent& event) noexcept {
-  const auto                type = console::Hex{static_cast<std::uint8_t>(event.type)};
-  const auto                sid  = console::Dec{event.stream_id};
-  const std::optional<VmId> vm =
-      event.stream_id < g_bindings.size() ? g_bindings[event.stream_id].owner_vm : std::nullopt;
-  const auto report = [&](auto... where) noexcept {
+  const auto                type   = console::Hex{static_cast<std::uint8_t>(event.type)};
+  const auto                sid    = console::Dec{event.stream_id};
+  const std::optional<VmId> vm     = dma::stream_owner(dma::assignment_table(), event.stream_id);
+  const auto                report = [&](auto... where) noexcept {
     if (vm) {
       console_mux::guest_diag(*vm, "smmu", "fault type=0x", type, " sid=", sid, where...);
     } else {
@@ -253,6 +247,8 @@ void log_fault(const DecodedEvent& event) noexcept {
   }
 }
 
+// Under g_event_lock, charges included: an attach polls first, so no fault of an earlier instance is still on its
+// way to be charged to the next one.
 [[nodiscard]] auto drain_event_queue() noexcept -> FaultBatch {
   FaultBatch       batch{};
   const DrainStats stats = drain_events<hw::Frame>(
@@ -260,7 +256,9 @@ void log_fault(const DecodedEvent& event) noexcept {
         const DecodedEvent event = decode_event(record);
         log_fault(event);
         if (requires_quarantine(event)) {
-          static_cast<void>(batch.faults.push(stream_fault(event))); // one event per queue slot: never full
+          if (const std::optional<DmaFaultCall> call = charge(event.stream_id)) {
+            static_cast<void>(batch.charged.push({.fault = stream_fault(event), .call = *call})); // one per queue slot
+          }
         }
       });
   if (stats.corrupt) {
@@ -275,17 +273,12 @@ void log_fault(const DecodedEvent& event) noexcept {
 }
 
 void dispatch_faults(const FaultBatch& batch) noexcept {
-  // Snapshot and quarantine every affected domain before recovery can
-  // reattach a stream at a newer generation.
-  const auto charged = charge_faults(batch.faults, quarantine_fault_stream);
-  for (const auto& [notice, fault] : charged.span()) {
+  for (auto [fault, call] : batch.charged.span()) {
     static_assert(kStreamCount - 1 <= NOVA_TRACE_PAIR_A_MASK, "an owned stream is one the table covers");
-    trace_emit(
-        NOVA_TRACE_EV_SMMU_FAULT,
-        trace::pair_a(static_cast<std::uint16_t>(fault.stream_id), static_cast<std::uint16_t>(fault.type)),
-        fault.address,
-        trace::pair(static_cast<std::uint32_t>(notice.owner_vm.raw()), static_cast<std::uint32_t>(notice.generation)));
-    DmaFaultCall call{.notice = notice};
+    trace_emit(NOVA_TRACE_EV_SMMU_FAULT,
+               trace::pair_a(static_cast<std::uint16_t>(fault.stream_id), static_cast<std::uint16_t>(fault.type)),
+               fault.address,
+               trace::pair(static_cast<std::uint32_t>(call.vm.raw()), static_cast<std::uint32_t>(call.instance)));
     cib::service<DmaFaultService>(&call);
     if (!call.handled) {
       console::line("[smmu] DMA fault recovery unavailable\n");
@@ -360,54 +353,19 @@ void init() noexcept {
   console::line("[smmu] stage-2 isolation active\n");
 }
 
-auto attach_vm(VmId vm, std::uint64_t generation) noexcept -> bool {
+void attach_vm(VmId vm, std::uint64_t instance) noexcept {
   sync::Guard guard{g_domain_lock};
-  if (!g_commands.ready || generation == 0U) {
-    return false;
-  }
-
-  if (!can_attach_vm(g_bindings, g_vm_streams.streams_of(vm), generation)) {
-    return false;
-  }
-  for (const std::uint16_t sid : g_vm_streams.streams_of(vm)) {
-    StreamBinding& binding = g_bindings[sid];
-    if (binding.state == DomainState::kAttached) {
-      continue;
-    }
-    if (!install_stream(sid, g_contexts[vm]) || !mark_attached(binding, generation)) {
+  for (const dma::Assignment& assignment : dma::assignment_table()) {
+    if (assignment.vm == vm && !install_stream(assignment.stream_id, g_contexts[vm])) {
       fail_runtime("attach");
     }
   }
-  return true;
+  g_served[vm] = instance;
 }
 
-auto detach_vm(VmId vm) noexcept -> bool {
+void block_vm(VmId vm) noexcept {
   sync::Guard guard{g_domain_lock};
-  if (!g_commands.ready) {
-    return false;
-  }
-
-  for (const std::uint16_t sid : g_vm_streams.streams_of(vm)) {
-    StreamBinding& binding = g_bindings[sid];
-    if (binding.state != DomainState::kAttached) {
-      continue;
-    }
-    if (!abort_stream(sid, g_contexts[vm].vmid) || !mark_detached(binding)) {
-      fail_runtime("detach");
-    }
-  }
-  return true;
-}
-
-auto quarantine_vm(VmId vm) noexcept -> bool {
-  sync::Guard guard{g_domain_lock};
-  if (!g_commands.ready) {
-    return false;
-  }
-  if (!quarantine_vm_locked(vm)) {
-    fail_runtime("quarantine");
-  }
-  return true;
+  static_cast<void>(block_locked(vm)); // blocked already or just now: the caller's need is the same
 }
 
 auto poll_events() noexcept -> std::size_t {
@@ -424,7 +382,7 @@ auto poll_events() noexcept -> std::size_t {
 }
 
 // What each device stream is allowed to do. Published rather than read
-// once with the tables it points at: a fault quarantines a stream, and
+// once with the tables it points at: a fault blocks a stream, and
 // this entry is the one that changes.
 void telemetry(TelemetryCall* call) noexcept {
   call->declare(&g_stream_table, sizeof g_stream_table);

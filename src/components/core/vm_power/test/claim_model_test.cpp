@@ -30,6 +30,17 @@ TEST(ClaimModel, AStartClaimsOnlyAnOffVmAndAResetOrStopOnlyARunningOne) {
   EXPECT_EQ(claim_idle(kOff, Lifecycle::kStop, Origin::kHost), std::nullopt);
 }
 
+TEST(ClaimModel, AFaultClaimsOnlyTheInstanceItNames) {
+  const std::uint64_t running =
+      settle(enter(*claim_idle(kOff, Lifecycle::kStart, Origin::kHost), Phase::kBooting), true);
+  const auto claimed = claim_instance(running, 1, Origin::kDmaFault);
+  ASSERT_TRUE(claimed.has_value());
+  EXPECT_EQ(epoch_of(*claimed), 2U);
+  EXPECT_EQ(origin_of(*claimed), Origin::kDmaFault);
+  EXPECT_EQ(claim_instance(running, 0, Origin::kDmaFault), std::nullopt);  // an instance already gone
+  EXPECT_EQ(claim_instance(*claimed, 2, Origin::kDmaFault), std::nullopt); // its own reset is under way
+}
+
 TEST(ClaimModel, AnOwnedVmIsClaimedForNothing) {
   const std::uint64_t reserved = *claim_idle(kOn, Lifecycle::kReset, Origin::kHost);
   for (const Phase phase : {Phase::kReserved, Phase::kQuiescing, Phase::kBooting, Phase::kIsolated}) {

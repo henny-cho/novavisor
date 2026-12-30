@@ -8,8 +8,8 @@ config: "configs/dma.yml"
 
 forbid:
   - "\\[dma\\] runtime fault request failed"
-  - "\\[vm_power\\] DMA fault in VM 0 sid 16 generation 4"
-  - "\\[dma\\] VM 0 resumed generation 5"
+  - "\\[vm_power\\] DMA fault in VM 0 sid 16 generation 3"
+  - "\\[dma\\] VM 0 resumed generation 4"
 
 guests:
   - name: "dma_isolation"
@@ -27,7 +27,7 @@ steps:
     within_seconds: 5
   - pattern: "dma lifecycle boot 1"
     within_seconds: 5
-  - pattern: "\\[dma\\] VM 0 resumed generation 3"
+  - pattern: "\\[dma\\] VM 0 resumed generation 2"
     within_seconds: 5
   - pattern: "dma lifecycle boot 2"
     within_seconds: 5
@@ -35,9 +35,9 @@ steps:
     within_seconds: 5
   - pattern: "\\[smmu\\] VM 0 fault type=0x0*10 sid=16 iova=0x0*50100000"
     within_seconds: 5
-  - pattern: "\\[vm_power\\] DMA fault in VM 0 sid 16 generation 3"
+  - pattern: "\\[vm_power\\] DMA fault in VM 0 sid 16 generation 2"
     within_seconds: 5
-  - pattern: "\\[dma\\] VM 0 resumed generation 4"
+  - pattern: "\\[dma\\] VM 0 resumed generation 3"
     within_seconds: 5
   # EL2 shuts the stream before it reports the fault, so this is the
   # first of the three and the order below is the recovery itself: the

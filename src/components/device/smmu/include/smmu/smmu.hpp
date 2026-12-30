@@ -3,7 +3,6 @@
 #include "contracts/telemetry.hpp"
 #include "core_gic/core_gic.hpp"
 #include "nova/abi/guest.hpp"
-#include "smmu/domain_model.hpp"
 
 #include <cib/top.hpp>
 #include <cstddef>
@@ -12,11 +11,11 @@
 
 namespace nova::smmu {
 
-void               init() noexcept;
-void               irq_routes(RouteCall<IrqRoutes>* call) noexcept;
-[[nodiscard]] auto attach_vm(VmId vm, std::uint64_t generation) noexcept -> bool;
-[[nodiscard]] auto detach_vm(VmId vm) noexcept -> bool;
-[[nodiscard]] auto quarantine_vm(VmId vm) noexcept -> bool;
+void init() noexcept;
+void irq_routes(RouteCall<IrqRoutes>* call) noexcept;
+// The VM's streams translate for `instance`, or abort: a device's access then reaches nothing.
+void               attach_vm(VmId vm, std::uint64_t instance) noexcept;
+void               block_vm(VmId vm) noexcept;
 [[nodiscard]] auto poll_events() noexcept -> std::size_t;
 void               telemetry(TelemetryCall* call) noexcept;
 

@@ -15,7 +15,7 @@ namespace nova::lifecycle {
 // kReserved   claimed; its coordinator has not begun
 // kQuiescing  the instance is leaving: vCPU ACKs and the DMA drain are outstanding
 // kBooting    every vCPU is off: the window is restored and the next instance attached
-// kIsolated   a device would not stop, so the memory it may reach is never reused; off, latched for good
+// kIsolated   its device would not stop or could not be attached, so the VM never runs again; off, latched for good
 enum class Phase : std::uint8_t { kIdle, kReserved, kQuiescing, kBooting, kIsolated };
 
 // What a VM is claimed for.
@@ -73,6 +73,12 @@ static_assert(((kOriginMask << kOriginShift) | kEpochMask) == kOnBit - 1U, "orig
   }
   const std::uint64_t next = (epoch_of(w) + 1U) & kEpochMask;
   return word(Phase::kReserved, kind == Lifecycle::kStop, origin, next == 0U ? 1U : next);
+}
+
+// A fault resets only the instance it names: every later lifecycle runs under another epoch.
+[[nodiscard]] constexpr auto claim_instance(std::uint64_t w, std::uint64_t instance, Origin origin) noexcept
+    -> std::optional<std::uint64_t> {
+  return epoch_of(w) == instance ? claim_idle(w, Lifecycle::kReset, origin) : std::nullopt;
 }
 
 // The lifecycle moves on under the epoch claim_idle minted, keeping any stop marked meanwhile.

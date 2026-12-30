@@ -619,7 +619,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     const span = list.length <= 2 ? "c6" : list.length === 3 ? "c4" : "c3";
     for (const guest of list) {
       const node = el("div", `blk vmc ${span} ${vmAccent(guest.slot)}`);
-      const meta = blockHead(node, `VM${guest.slot} ${guest.name}`.trim(), "", sampled("vm.generation"));
+      const meta = blockHead(node, `VM${guest.slot} ${guest.name}`.trim(), "", sampled("smp.claim"));
       /* Where the guest was loaded is a property of the run, not of any
          sample: it is written once here and never touched by a tick. */
       const placement = el("div", "bv");
@@ -937,11 +937,12 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
     if (node.dataset.run !== state) node.dataset.run = state;
   }
 
-  function renderGuestMeta(generation = []) {
+  function renderGuestMeta(claims = []) {
     for (const entry of live.guests || []) {
       const { guest } = entry;
       const bits = [`vm${guest.slot}`];
-      if (present(generation[guest.slot])) bits.push(`gen ${generation[guest.slot]}`);
+      const epoch = claims[guest.slot]?.epoch;
+      if (epoch) bits.push(`gen ${epoch}`);
       if (guest.uart && guest.uart !== "none") bits.push(guest.uart);
       put(entry.meta, bits.join(" · "));
     }
@@ -1153,7 +1154,7 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
      dirties it, handed to its painter in the order named here. A section
      drawing something new names it; one naming more repaints for nothing. */
   const painters = {
-    guests: { render: renderGuestMeta, topics: ["vm.generation"] },
+    guests: { render: renderGuestMeta, topics: ["smp.claim"] },
     vcpus: { render: renderVcpus, topics: ["sched.run", "sched.affinity", RESIDENCY] },
     trap: { render: renderTrap, topics: ["ctx.syndrome"] },
     sched: { render: renderSched, topics: ["sched.slice"] },

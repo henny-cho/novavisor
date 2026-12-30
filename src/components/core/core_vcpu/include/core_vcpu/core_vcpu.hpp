@@ -3,7 +3,7 @@
 // vCPU state, the per-core scheduler and EL1 entry. A switch swaps the live EL2 trap frame with the
 // target's saved copy, so vec.S resumes whichever guest is now resident. Every function naming a vCPU
 // runs on its affinity core (vm_power routes foreign requests) except post_virq; other cores see only the
-// atomic power-state, counter-offset and generation snapshots.
+// atomic power-state and counter-offset snapshots.
 
 #include "contracts/command.hpp"
 #include "contracts/telemetry.hpp"
@@ -79,15 +79,14 @@ void wait_for_interrupt(VcpuSlot self) noexcept;
 [[nodiscard]] auto reserve_start(VcpuSlot slot) noexcept -> bool;
 void               cancel_start(VcpuSlot slot) noexcept;
 
-// Owner core, the boot vCPU off and no sibling on or reserved: reseed it at its descriptor entry, rebase the
-// VM's virtual counter and mint the next instance token, which it returns. 0 when refused.
-[[nodiscard]] auto reseed_boot(VmId vm) noexcept -> std::uint64_t;
+// Owner core, every vCPU off: the boot vCPU at its descriptor entry, the VM's virtual counter from zero.
+void seed_boot(VmId vm) noexcept;
 
-// Owner core: make the reseeded boot vCPU runnable and publish it on; refused while a sibling is on.
-[[nodiscard]] auto publish_boot(VmId vm) noexcept -> bool;
+// Owner core: the seeded boot vCPU becomes runnable and reads as on.
+void publish_boot(VmId vm) noexcept;
 
 // Complete a reserved PSCI CPU_ON: seed the slot at `entry` with context_id in x0 (SP stays 0 — PSCI
-// leaves it to the guest); a boot vCPU takes the next instance token. False when the reservation is
+// leaves it to the guest). False when the reservation is
 // absent (only a lifecycle cancels one) or the slot is foreign-affinity; the reserver rolls back.
 [[nodiscard]] auto start_vcpu(VcpuSlot slot, std::uint64_t entry, std::uint64_t context_id) noexcept -> bool;
 
@@ -113,13 +112,6 @@ void retire_vcpu(VcpuSlot slot) noexcept;
 // Is any vCPU of this VM powered on? Safe from every core through the
 // same atomic snapshots as vcpu_on().
 [[nodiscard]] auto vm_on(VmId vm) noexcept -> bool;
-
-// The VM's current token, 0 before the first is minted. Every instance runs under its own, and delayed work
-// carries it so an old instance's request cannot alter a new one.
-[[nodiscard]] auto generation(VmId vm) noexcept -> std::uint64_t;
-// Take the VM's next token: for an instance about to boot, or for work done while the VM is off, which then never
-// passes for an instance's.
-[[nodiscard]] auto mint_generation(VmId vm) noexcept -> std::uint64_t;
 
 // Refill a target on this core after its deliverable set changed; a newly deliverable interrupt wakes
 // kBlocked. Foreign and off slots are skipped.

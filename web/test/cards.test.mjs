@@ -17,7 +17,7 @@ const GUESTS = [
 
 const TOPOLOGY = {
   board: { max_guests: 4 },
-  observations: { "smp.claim": {}, "vm.generation": {}, "smp.budget": {}, "dev.heartbeat": { stamps: [""] } },
+  observations: { "smp.claim": {}, "smp.budget": {}, "dev.heartbeat": { stamps: [""] } },
   guests: GUESTS,
   limits: { restarts: 3 },
   taxonomy: { lifecycle_phase: { 0: "Idle", 1: "Reserved", 2: "Quiescing", 3: "Booting", 4: "Isolated" } },
@@ -124,15 +124,15 @@ describe("vm cards", () => {
 
   it("says how many lives a VM has had, how many resets it has spent and who asked last", () => {
     const life = (card) => findAll(card, "cs")[0].textContent;
-    const [first, second] = states(harness(), [claim({ on: true, by: "watchdog" }), claim({})],
-      { "vm.generation": [2, 0], "smp.budget": [1, 0] });
+    const [first, second] = states(harness(), [claim({ on: true, by: "watchdog", epoch: 2 }), claim({ epoch: 0 })],
+      { "smp.budget": [1, 0] });
     assert.equal(life(first), "세대 2 · 재시작 1/3 · 마지막 요청 watchdog");
     assert.equal(life(second), "재시작 0/3", "a VM never started has no life and nobody asked");
 
     /* A recording made before the bridge said the limit. */
     const older = harness();
     older.shapes({ ...TOPOLOGY, limits: {} });
-    assert.equal(life(states(older, [claim({}), claim({})], { "smp.budget": [1, 0] })[0]), "재시작 1");
+    assert.equal(life(states(older, [claim({ epoch: 0 }), claim({ epoch: 0 })], { "smp.budget": [1, 0] })[0]), "재시작 1");
   });
 
   it("counts down to the heartbeat a VM owes, and says when it is late", () => {

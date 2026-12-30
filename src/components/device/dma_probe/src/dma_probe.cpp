@@ -1,6 +1,5 @@
 #include "dma_probe/dma_probe.hpp"
 
-#include "core_vcpu/core_vcpu.hpp"
 #include "dma_device/dma_device.hpp"
 #include "hal/console.hpp"
 #include "hal/dma_device.hpp"
@@ -104,11 +103,10 @@ void run() noexcept {
   const VmId             vm = device_assignment->vm;
   ProbeResources         resources{.owner_vm = vm};
   const GuestDescriptor& guest       = guest_of(vm);
-  const std::uint64_t    generation  = vcpu::mint_generation(vm); // its own: no guest instance runs yet
   const std::uint64_t    source_ipa  = guest.entry_pc;
   const std::uint64_t    scratch_ipa = guest.dtb_ipa - kTransferBytes;
   if (guest.dtb_ipa < guest.ipa_base + kTransferBytes || !guest.contains(source_ipa, kTransferBytes) ||
-      !guest.contains(scratch_ipa, kTransferBytes) || !dma_device::resume_vm(vm, generation)) {
+      !guest.contains(scratch_ipa, kTransferBytes) || !dma_device::resume_vm(vm, dma_device::kProbeInstance)) {
     fail("stream attach", resources);
   }
 

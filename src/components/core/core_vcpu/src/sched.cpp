@@ -81,7 +81,6 @@ void core_vcpu_component::telemetry(TelemetryCall* call) noexcept {
   call->declare(&vcpu::g_published_state, sizeof vcpu::g_published_state);
   call->declare(&vcpu::g_core, sizeof vcpu::g_core);
   call->declare(&vcpu::g_cntvoff, sizeof vcpu::g_cntvoff);
-  call->declare(&vcpu::g_vm_generation, sizeof vcpu::g_vm_generation);
   // What this image was built to run; the manifest a run names is only what was asked for.
   const auto guests = guest_table();
   call->declare(guests.data(), guests.size_bytes());

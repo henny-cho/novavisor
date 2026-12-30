@@ -4,7 +4,6 @@
 
 #include "contracts/phase.hpp"
 #include "core_vcpu/core_vcpu.hpp"
-#include "hal/panic.hpp"
 #include "nova/abi/guest.hpp"
 
 #include <cib/top.hpp>
@@ -15,9 +14,8 @@ namespace nova {
 struct boot_guest_component {
   constexpr static auto START = flow::action<"boot_guest_start">([]() noexcept {
     constexpr VmId kVm = VmId::at<0>();
-    if (vcpu::reseed_boot(kVm) == 0U || !vcpu::publish_boot(kVm)) {
-      panic::fail("[boot_guest] VM 0 is not on the boot core");
-    }
+    vcpu::seed_boot(kVm);
+    vcpu::publish_boot(kVm);
   });
 
   constexpr static auto config = cib::config(cib::extend<cib::RuntimeStart>(boot::kObservable >> *START));

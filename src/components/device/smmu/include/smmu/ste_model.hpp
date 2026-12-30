@@ -4,13 +4,18 @@
 // Stage-1 context descriptors are intentionally outside this encoder.
 
 #include "core_mmu/stage2_descriptor.hpp"
-#include "smmu/domain_model.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 
 namespace nova::smmu {
+
+// What a stream translates through.
+struct TranslationContext {
+  std::uint16_t vmid    = 0;
+  std::uint64_t root_pa = 0;
+};
 
 using StreamTableEntry = std::array<std::uint64_t, 8>;
 

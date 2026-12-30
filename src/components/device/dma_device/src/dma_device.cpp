@@ -86,7 +86,7 @@ void fail_vm(VmId vm, std::string_view reason) noexcept {
   }
   reset_interrupt();
   static_cast<void>(device::disable_bus_master()); // best effort: the VM is isolated either way
-  static_cast<void>(smmu::quarantine_vm(vm));
+  smmu::block_vm(vm);
   console::line("[dma] VM ", console::Dec{vm.raw()}, " isolated: ", reason, "\n");
 }
 
@@ -144,10 +144,7 @@ auto quiesce(VmId vm) noexcept -> QuiesceResult {
     fail_vm(vm, "device drain timeout");
     return QuiesceResult::kFailed;
   }
-  if (!smmu::detach_vm(vm)) {
-    fail_vm(vm, "stream detach");
-    return QuiesceResult::kFailed;
-  }
+  smmu::block_vm(vm);
   static_cast<void>(smmu::poll_events());
   {
     sync::Guard guard{g_lock};
@@ -159,7 +156,7 @@ auto quiesce(VmId vm) noexcept -> QuiesceResult {
   return QuiesceResult::kComplete;
 }
 
-auto resume_vm(VmId vm, std::uint64_t generation) noexcept -> bool {
+auto resume_vm(VmId vm, std::uint64_t instance) noexcept -> bool {
   const Device now = snapshot();
   if (now.owner != vm || now.state == State::kUnavailable) {
     return true;
@@ -169,10 +166,7 @@ auto resume_vm(VmId vm, std::uint64_t generation) noexcept -> bool {
   }
 
   static_cast<void>(smmu::poll_events());
-  if (!smmu::attach_vm(vm, generation)) {
-    fail_vm(vm, "stream attach");
-    return false;
-  }
+  smmu::attach_vm(vm, instance);
   if (!prepare_interrupt(vm)) {
     fail_vm(vm, "interrupt prepare");
     return false;
@@ -190,13 +184,12 @@ auto resume_vm(VmId vm, std::uint64_t generation) noexcept -> bool {
     fail_vm(vm, "activation");
     return false;
   }
-  console::line("[dma] VM ", console::Dec{vm.raw()}, " resumed generation ", console::Dec{generation}, "\n");
+  if (instance == kProbeInstance) {
+    console::line("[dma] VM ", console::Dec{vm.raw()}, " resumed for the boot check\n");
+  } else {
+    console::line("[dma] VM ", console::Dec{vm.raw()}, " resumed generation ", console::Dec{instance}, "\n");
+  }
   return true;
-}
-
-auto can_start(VmId vm) noexcept -> bool {
-  const Device now = snapshot();
-  return now.owner != vm || now.state != State::kFailed;
 }
 
 auto start_dma(VmId vm, std::uint64_t source, std::uint64_t destination, std::uint64_t count, bool to_ram) noexcept
@@ -259,20 +252,15 @@ void dma_device_component::handle_virtual_eoi(const VirtualEoiCall* call) noexce
   }
 }
 
-// The DMA half of VM power. Claiming every request tells the caller a
-// device stack is present; each op maps to one dma_device call.
+// The DMA half of VM power: each op maps to one dma_device call.
 void dma_device_component::handle_quiesce(DmaQuiesceCall* call) noexcept {
-  call->handled = true;
   switch (call->op) {
   case DmaQuiesceOp::kQuiesce:
     call->result = dma_device::quiesce(call->vm);
     return;
   case DmaQuiesceOp::kResume:
     call->result =
-        dma_device::resume_vm(call->vm, call->generation) ? DmaQuiesceResult::kComplete : DmaQuiesceResult::kFailed;
-    return;
-  case DmaQuiesceOp::kCanStart:
-    call->result = dma_device::can_start(call->vm) ? DmaQuiesceResult::kComplete : DmaQuiesceResult::kFailed;
+        dma_device::resume_vm(call->vm, call->instance) ? DmaQuiesceResult::kComplete : DmaQuiesceResult::kFailed;
     return;
   }
 }

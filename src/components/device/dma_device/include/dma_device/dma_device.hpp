@@ -21,14 +21,16 @@ using QuiesceResult = DmaQuiesceResult;
 void init() noexcept;
 
 // quiesce() and resume_vm() are lifecycle steps, run on the VM's boot core one at a time, and have nothing to do
-// for a VM that owns no device; can_start() and start_dma() run on the caller's core, whichever it is.
+// for a VM that owns no device; start_dma() runs on the caller's core, whichever it is.
 
 // Stop new requests, drain the device, then block its SMMU streams; kPending asks to be called again.
 [[nodiscard]] auto quiesce(VmId vm) noexcept -> QuiesceResult;
 
+// What the boot check attaches under, before any VM has run: no claim epoch reaches it.
+inline constexpr std::uint64_t kProbeInstance = ~std::uint64_t{0};
+
 // Install the new Stage-2 context before allowing device requests.
-[[nodiscard]] auto resume_vm(VmId vm, std::uint64_t generation) noexcept -> bool;
-[[nodiscard]] auto can_start(VmId vm) noexcept -> bool;
+[[nodiscard]] auto resume_vm(VmId vm, std::uint64_t instance) noexcept -> bool;
 [[nodiscard]] auto start_dma(VmId vm, std::uint64_t source, std::uint64_t destination, std::uint64_t count,
                              bool to_ram) noexcept -> bool;
 

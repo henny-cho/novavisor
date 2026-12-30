@@ -8,7 +8,7 @@ import { clear, el, placed, vmAccent, vmState } from "./format.mjs";
 
 const ACTIVE_MS = 700;
 const IDLE_TEXT = "출력 없음";
-const TOPICS = new Set(["smp.claim", "vm.generation", "smp.budget", "dev.heartbeat"]);
+const TOPICS = new Set(["smp.claim", "smp.budget", "dev.heartbeat"]);
 
 export function createCards({ root, about, world, readings }) {
   const cards = new Map();
@@ -67,7 +67,6 @@ export function createCards({ root, about, world, readings }) {
     stale = false;
     const held = (topic) => readings.at(topic).shown ?? [];
     const claims = held("smp.claim");
-    const generations = held("vm.generation");
     const spent = held("smp.budget");
     const deadlines = held("dev.heartbeat");
     const { restarts } = world.limits(); /* warm resets allowed between cold starts, unsaid by an older recording */
@@ -76,7 +75,7 @@ export function createCards({ root, about, world, readings }) {
       const claim = claims[id];
       card.state.textContent = vmState(claim, world.taxonomy());
       card.life.textContent = [
-        generations[id] ? `세대 ${generations[id]}` : "",
+        claim?.epoch ? `세대 ${claim.epoch}` : "",
         Number.isFinite(spent[id]) ? `재시작 ${spent[id]}${limit}` : "",
         claim?.by ? `마지막 요청 ${claim.by}` : "",
       ].filter(Boolean).join(" · ");

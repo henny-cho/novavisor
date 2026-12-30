@@ -79,7 +79,6 @@ POLICY: dict[str, Policy] = {
     "timer.queue": Policy(shape=derive.timer_heads),
     "timer.programmed": Policy(shape=derive.none_if_unset, stamps=("",)),
     "timer.cntvoff": Policy(rate_hz=2, durations=("",)),
-    "vm.generation": Policy(rate_hz=2),
     # Context panel — the whole trap frame, twice a second.
     "ctx.trap": Policy(rate_hz=2, hex=True, as_of="ctx.synced"),
     # The board — the syndrome only, current. Five times the rate at a

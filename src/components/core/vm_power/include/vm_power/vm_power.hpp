@@ -52,7 +52,7 @@ struct vm_power_component {
   static void hvc_routes(RouteCall<HvcRoutes>* call) noexcept;
   // Warm-resets the VM a faulting vCPU belongs to; core_vcpu retires that vCPU after this returns.
   static void handle_vm_fault(VmFaultCall* call) noexcept;
-  // Resets the owner of a quarantined stream; a generation check drops notices about an older instance.
+  // Resets the VM a DMA fault was charged to, if the instance it names still runs.
   static void handle_dma_fault(DmaFaultCall* call) noexcept;
   // Host START, STOP and RESET.
   static void commands(CommandCall* call) noexcept;
