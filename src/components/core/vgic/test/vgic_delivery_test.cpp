@@ -179,6 +179,54 @@ TEST(VgicRefill, LrExhaustionRequestsMaintenance) {
   EXPECT_EQ(c.redist.pending, 0x30U); // INTIDs 4 and 5 still queued
 }
 
+// The guest masks an interrupt expecting not to see it, wherever EL2 has already put it.
+TEST(VgicRefill, DisablingTakesBackWhatTheGuestHasNotAcknowledged) {
+  constexpr std::uint32_t kTimer = 27;
+  CpuState                c{};
+  c.redist.isenabler0 |= 1U << kTimer;
+  c.redist.pending = 1U << kTimer;
+  ASSERT_FALSE(refill(c, kLrs).overflow);
+  ASSERT_EQ(lr_vintid(c.lr[0]), kTimer);
+
+  c.redist.isenabler0 &= ~(1U << kTimer);
+  EXPECT_FALSE(refill(c, kLrs).signals); // nothing left to end a wfi
+  EXPECT_FALSE(lr_in_flight(c.lr[0]));
+  EXPECT_EQ(c.redist.pending, 1U << kTimer);
+
+  c.redist.isenabler0 |= 1U << kTimer;
+  EXPECT_TRUE(refill(c, kLrs).signals);
+  EXPECT_EQ(lr_vintid(c.lr[0]), kTimer);
+}
+
+TEST(VgicRefill, DisablingLeavesAnAcknowledgedInterruptToItsEoi) {
+  CpuState c{};
+  c.redist.isenabler0 = 1U << 27U;
+  c.lr[0]             = (make_lr(27, 0x80) & ~kLrStateMask) | kLrStateActive;
+  const auto active   = c.lr[0];
+
+  c.redist.isenabler0 = 0;
+  EXPECT_FALSE(refill(c, kLrs).signals);
+  EXPECT_EQ(c.lr[0], active);
+  EXPECT_EQ(c.redist.pending, 0U);
+}
+
+TEST(VgicSpiRefill, DisablingTakesBackTheSourceToo) {
+  CpuState  c{};
+  DistState d{};
+  d.spi_enabled   = 1U << 5U; // INTID 37
+  d.spi_pending   = 1U << 5U;
+  d.spi_source[5] = 106;
+  ASSERT_FALSE(refill(c, d, kLrs, 0, 1).overflow);
+  ASSERT_EQ(c.lr_source[0], 106U);
+
+  d.spi_enabled = 0;
+  EXPECT_FALSE(refill(c, d, kLrs, 0, 1).signals);
+  EXPECT_FALSE(lr_in_flight(c.lr[0]));
+  EXPECT_EQ(c.lr_source[0], 0U);
+  EXPECT_EQ(d.spi_pending, 1U << 5U);
+  EXPECT_EQ(d.spi_source[5], 106U) << "only its EOI re-arms the device's line";
+}
+
 TEST(VgicSpiRefill, DeliversRoutedEnabledSpi) {
   CpuState  c{};
   DistState d{};
@@ -463,4 +511,6 @@ TEST(VgicReturnSpis, PrivateInterruptsStayWithTheVcpu) {
   c.lr[0] = make_lr(27, 0);
   EXPECT_FALSE(return_spis(c, d));
   EXPECT_EQ(d.spi_pending, 0U);
+  EXPECT_FALSE(lr_in_flight(c.lr[0]));
+  EXPECT_EQ(c.redist.pending, 1U << 27U);
 }

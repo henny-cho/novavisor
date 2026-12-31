@@ -16,6 +16,7 @@
 namespace nova::vgic {
 
 using arch::gicv3::kLrEoi;
+using arch::gicv3::kLrStateMask;
 using arch::gicv3::kLrStatePending;
 using arch::gicv3::lr_in_flight;
 using arch::gicv3::lr_vintid;
@@ -92,17 +93,42 @@ struct EoiHarvest {
   return d.spi_pending & d.spi_enabled & routed;
 }
 
+// Undo one delivery: the interrupt in list register `i` pends in the model again, its source with it. Only refill()
+// fills an LR, so the INTID is one the model has.
+constexpr void take_back(CpuState& c, DistState& d, std::size_t i) noexcept {
+  const std::uint32_t id = lr_vintid(c.lr[i]);
+  if (id < kNumPrivate) {
+    c.redist.pending |= 1U << id;
+  } else {
+    d.spi_pending |= 1U << (id - kNumPrivate);
+    if (c.lr_source[i] != 0U) {
+      d.spi_source[id - kNumPrivate] = c.lr_source[i]; // one posted behind an unsourced copy keeps its own
+    }
+  }
+  c.lr[i]        = 0;
+  c.lr_source[i] = 0;
+}
+
 struct Refill {
   bool overflow = false; // an INTID not yet in an LR found none free: the caller arms UIE
   bool signals  = false; // a vIRQ pends in an LR, or an enabled one waits behind them: what ends the vCPU's wfi
 };
 
-// Move deliverable pending INTIDs, private and routed here, into free LRs, lowest priority value then INTID first. One
-// already in an LR stays pending and gets EOI maintenance on that LR instead of UIE, which QEMU raises at once while
-// LRs are free; the guest's deactivate then re-runs this refill even on a vCPU that never reaches wfi.
+// Settle what the LRs hold: a disabled INTID the guest has not acknowledged comes out, and deliverable pending ones,
+// private and routed here, go into free LRs, lowest priority value then INTID first. One already in an LR stays pending
+// and gets EOI maintenance on that LR instead of UIE, which QEMU raises at once while LRs are free; the guest's
+// deactivate then re-runs this refill even on a vCPU that never reaches wfi.
 [[nodiscard]] inline auto refill(CpuState& c, DistState& dist, std::size_t lr_count, std::uint32_t vcpu,
                                  std::size_t vcpus) noexcept -> Refill {
   constexpr std::uint32_t kPriorityLimit = 0x100; // above every 8-bit priority
+
+  // One the guest disabled before acknowledging it waits in the model until it is enabled again.
+  const std::uint64_t enabled = (static_cast<std::uint64_t>(dist.spi_enabled) << kNumPrivate) | c.redist.isenabler0;
+  for (std::size_t i = 0; i < lr_count; ++i) {
+    if ((c.lr[i] & kLrStateMask) == kLrStatePending && ((enabled >> lr_vintid(c.lr[i])) & 1U) == 0U) {
+      take_back(c, dist, i);
+    }
+  }
 
   // The deliverable and in-flight sets are invariant across iterations
   // except for the bits this loop itself consumes — compute both once
@@ -111,10 +137,7 @@ struct Refill {
   std::uint64_t inflight = 0;
   for (std::size_t i = 0; i < lr_count; ++i) {
     if (lr_in_flight(c.lr[i])) {
-      const std::uint32_t id = lr_vintid(c.lr[i]);
-      if (id < kMaxIntid) {
-        inflight |= 1ULL << id;
-      }
+      inflight |= 1ULL << lr_vintid(c.lr[i]);
     }
   }
   const std::uint32_t priv       = deliverable(c.redist);
@@ -124,8 +147,7 @@ struct Refill {
 
   if ((wanted & inflight) != 0U) {
     for (std::size_t i = 0; i < lr_count; ++i) {
-      const std::uint32_t id = lr_vintid(c.lr[i]);
-      if (lr_in_flight(c.lr[i]) && id < kMaxIntid && (wanted & (1ULL << id)) != 0U) {
+      if (lr_in_flight(c.lr[i]) && (wanted & (1ULL << lr_vintid(c.lr[i]))) != 0U) {
         c.lr[i] |= kLrEoi;
       }
     }
@@ -175,20 +197,14 @@ struct Refill {
 }
 
 // A vCPU going off hands the VM back the SPIs its list registers hold, acknowledged or not: only an EOI reopens
-// the source behind one. IROUTER picks who takes them next.
+// the source behind one. IROUTER picks who takes them next; a private one stays with the vCPU until its next seed.
 constexpr auto return_spis(CpuState& c, DistState& d) noexcept -> bool {
   bool returned = false;
   for (std::size_t i = 0; i < c.lr.size(); ++i) {
-    const std::uint32_t id = lr_vintid(c.lr[i]);
-    if (lr_in_flight(c.lr[i]) && id >= kNumPrivate && id < kMaxIntid) {
-      d.spi_pending |= 1U << (id - kNumPrivate);
-      returned = true;
-      if (c.lr_source[i] != 0U) {
-        d.spi_source[id - kNumPrivate] = c.lr_source[i]; // one posted behind an unsourced copy keeps its own
-      }
+    if (lr_in_flight(c.lr[i])) {
+      returned = returned || lr_vintid(c.lr[i]) >= kNumPrivate;
+      take_back(c, d, i);
     }
-    c.lr[i]        = 0;
-    c.lr_source[i] = 0;
   }
   return returned;
 }
