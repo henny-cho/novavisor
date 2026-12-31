@@ -288,3 +288,26 @@ rather than an artifact of `-O2` vectorization.
    deadline while the forbidden bands stay watched.
 6. Terminate on success or failure; exit 0 only if every step was
    carried out. CI gates on that.
+
+### How the time is counted
+
+`timeout_seconds` is one monotonic deadline for the whole scenario, set
+when it starts. A step waits for its own `within_seconds` or for what is
+left of that deadline, whichever is shorter, so a slow step spends the
+budget of the ones after it instead of extending the run. Each step that
+is carried out prints how long the run has taken, how long that step
+waited and how much is left.
+
+### What a failure leaves
+
+- The step that was owed, and the pattern that arrived instead if one
+  that must never appear did.
+- The last 32 KiB of QEMU output, printed when the console did not
+  already show it.
+- With `--artifacts <dir>`: that tail, the diagnostics as JSON (the steps
+  already carried out with their times, the traceback, whether QEMU could
+  be ended), the newest trace records and the image that ran.
+
+QEMU failing to end is reported on its own, so it never hides why the run
+failed. For a failure that comes and goes, `./nova demo soak <demo> --runs
+N` boots the same images again and again and keeps each attempt apart.
