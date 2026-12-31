@@ -17,10 +17,11 @@ guests:
 # The verifier focuses Linux after its first shell prompt, starts its
 # load-and-panic helper, then observes an autonomous warm reset.
 # Zephyr heartbeats must continue during the Linux load and recovery.
+# The two boot on their own cores, so either banner may come first and each step takes whichever is next.
 steps:
-  - pattern: "Booting Zephyr OS build"
+  - pattern: "Booting (Zephyr OS build|Linux on physical CPU)"
     within_seconds: 60
-  - pattern: "Booting Linux on physical CPU"
+  - pattern: "Booting (Zephyr OS build|Linux on physical CPU)"
     within_seconds: 60
   - pattern: "aarch64 GNU/Linux"
     within_seconds: 60

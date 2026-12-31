@@ -94,10 +94,10 @@ int main(void) {
     hvc_puts_lit("bad done echo\n");
     return 1;
   }
-  // pong powers off right after its DONE echo; give its farewell and
-  // the hypervisor's system_off line 50 ms of wall time so this VM's
-  // final fault lands strictly after them (single writer per instant).
-  spin_ms(50);
+  // A doorbell is refused once its target is off, which is after EL2 has printed pong's system_off.
+  while (hvc_ivc_doorbell(PONG_VM) == 0) {
+    spin_ms(1); // each one interrupts pong's core, which still has to reach its power-off
+  }
   hvc_puts_lit("ping: peer survived guest faults\n");
   trigger_fault(run);
 }
