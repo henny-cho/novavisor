@@ -29,6 +29,13 @@ SECTIONS
         __rodata_end = .;
     } > RAM
 
+    /* boot.S runs no .init_array, so a global that needs one must not link. Without KEEP, --gc-sections
+     * drops the entry first and the global silently stays zero. */
+    .init_array : {
+        KEEP(*(.init_array*))
+    } > RAM
+    ASSERT(SIZEOF(.init_array) == 0, "a global needs startup code: give it a constinit value and a trivial destructor")
+
     .data : {
         . = ALIGN(8);
         *(.data*)
