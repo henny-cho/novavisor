@@ -2,6 +2,7 @@
 
 #include "console_mux/console_mux.hpp"
 #include "core_vcpu/core_vcpu.hpp"
+#include "hal/cache.hpp"
 #include "hal/console.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/abi/hvc_abi.h"
@@ -9,6 +10,7 @@
 #include "vm_power/vm_power.hpp"
 
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 namespace nova {
@@ -31,8 +33,9 @@ void guest_console_component::handle_puts(const HvcCall& call) noexcept {
     return;
   }
 
-  const auto* data = reinterpret_cast<const char*>(guest.to_pa(ipa));
-  console_mux::guest_write(call.self, std::string_view{data, len});
+  const auto pa = static_cast<std::uintptr_t>(guest.to_pa(ipa));
+  cache::sync_guest_data(pa, len); // the caller may have written it with its caches off
+  console_mux::guest_write(call.self, std::string_view{reinterpret_cast<const char*>(pa), len});
 }
 
 void guest_console_component::handle_putc(const HvcCall& call) noexcept {

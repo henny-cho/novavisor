@@ -57,18 +57,21 @@ void load() noexcept {
   }
   // No VM owns the shared page, so it is written once here and left to its guests from then on.
   std::memset(reinterpret_cast<void*>(memory::kIvcShmPa), 0, NOVA_IVC_SHM_SIZE);
-  cache::clean_guest_data(memory::kIvcShmPa, NOVA_IVC_SHM_SIZE);
+  cache::sync_guest_data(memory::kIvcShmPa, NOVA_IVC_SHM_SIZE);
 }
 
 auto restore_until(VmId vm, std::uint64_t deadline) noexcept -> std::optional<RestoreTotals> {
   const GuestDescriptor& guest  = guest_of(vm);
   RestoreCursor&         cursor = g_restore[vm];
   for (;;) {
-    const RestoreBlock  block   = cursor.next(guest.ipa_size);
+    const RestoreBlock block = cursor.next(guest.ipa_size);
+    const auto         pa    = static_cast<std::uintptr_t>(guest.load_pa + block.offset);
+    const auto         size  = static_cast<std::size_t>(block.size);
+    // The last instance may have written past the caches: a line EL2 still holds would compare as never changed.
+    cache::sync_guest_data(pa, size);
     const std::uint64_t written = restore_block(guest, block);
-    // Every block, not only a rewritten one: a line the guest left dirty compares equal here, while the next
-    // instance starts with its caches off and reads the PoC.
-    cache::sync_guest_code(guest.load_pa + block.offset, static_cast<std::size_t>(block.size));
+    // Every block, not only a rewritten one: the guest may have fetched code here that it has since put back.
+    cache::sync_guest_code(pa, size);
     if (const std::optional<RestoreTotals> totals = cursor.advance(guest.ipa_size, written)) {
       return totals;
     }

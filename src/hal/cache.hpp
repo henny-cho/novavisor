@@ -1,6 +1,6 @@
 #pragma once
 
-// Cache-maintenance facade. Guest handoff cleans to the Point of Coherency: a guest enters with its MMU
+// Cache-maintenance facade. Guest memory changes hands at the Point of Coherency: a guest enters with its MMU
 // and caches off.
 
 #include "hal/arch/active/cache.hpp"
