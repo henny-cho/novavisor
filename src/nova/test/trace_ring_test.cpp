@@ -65,7 +65,8 @@ auto drain(void* base, std::size_t index, std::uint64_t cursor, std::uint64_t ca
   }
   // Anything the writer lapped during the copy is discarded, not
   // trusted: re-reading head is what makes that decidable.
-  const std::uint64_t after = std::atomic_ref{*head}.load(std::memory_order_acquire);
+  std::atomic_thread_fence(std::memory_order_acquire);
+  const std::uint64_t after = std::atomic_ref{*head}.load(std::memory_order_relaxed);
   const std::uint64_t safe  = oldest_intact(after, capacity);
   if (safe > from) {
     const auto drop = static_cast<std::size_t>(std::min<std::uint64_t>(safe - from, out.records.size()));

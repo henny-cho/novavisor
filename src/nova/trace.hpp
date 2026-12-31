@@ -103,15 +103,17 @@ public:
     return placed() ? std::atomic_ref{*head_}.load(std::memory_order_acquire) : 0;
   }
 
-  // `head` is core-private, so its load is relaxed; the release store publishes the record. A reader that
-  // the writer laps mid-copy detects it by re-reading `head`. False when there is no ring to hold it.
+  // `head` is core-private, so its load is relaxed; the release store publishes the record. A reader the writer laps
+  // mid-copy finds out by re-reading `head`: the fence keeps a record from being seen before the head stored ahead
+  // of it. False when there is no ring to hold it.
   [[nodiscard]] auto emit(std::uint64_t ts, std::uint16_t type, std::uint8_t cpu, std::uint32_t a, std::uint64_t b,
                           std::uint64_t c) noexcept -> bool {
     if (!placed()) {
       return false;
     }
     const std::uint64_t index = std::atomic_ref{*head_}.load(std::memory_order_relaxed);
-    records_[index & mask_]   = Record{.ts = ts, .type = type, .cpu = cpu, .a = a, .b = b, .c = c};
+    std::atomic_thread_fence(std::memory_order_release);
+    records_[index & mask_] = Record{.ts = ts, .type = type, .cpu = cpu, .a = a, .b = b, .c = c};
     std::atomic_ref{*head_}.store(index + 1, std::memory_order_release);
     return true;
   }
