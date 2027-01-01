@@ -55,8 +55,9 @@ inline constexpr std::size_t kEventQueueAlign   = kEventCount * sizeof(EventReco
 using DmaTableSet = arch::stage2::TableSet<1, kDmaL3PoolSize>;
 
 struct Charged {
-  StreamFault  fault;
-  DmaFaultCall call;
+  EventType     type;
+  std::uint64_t address; // the one the device asked for
+  DmaFaultCall  call;
 };
 struct FaultBatch {
   BoundedVec<Charged, kEventCount> charged;
@@ -94,8 +95,9 @@ hw::CommandRing<hw::Frame> g_commands{
   panic::fail("smmu initialization failed: ", reason);
 }
 
-[[noreturn]] void fail_runtime(std::string_view reason) noexcept {
-  panic::fail("smmu isolation failure: ", reason);
+template <typename... Parts>
+[[noreturn]] void fail_runtime(Parts... reason) noexcept {
+  panic::fail("smmu isolation failure: ", reason...);
 }
 
 // Init diagnostics for every register step of the bring-up sequence.
@@ -190,37 +192,27 @@ auto block_locked(VmId vm) noexcept -> std::optional<std::uint64_t> {
   return served;
 }
 
-// A fault is charged once: it blocks the VM it belongs to, and a blocked or unowned stream has no one to answer.
-[[nodiscard]] auto charge(std::uint32_t stream_id) noexcept -> std::optional<DmaFaultCall> {
-  const std::optional<VmId> vm = dma::stream_owner(dma::stream_table(), stream_id);
-  if (!vm) {
-    return std::nullopt;
-  }
+// A fault is charged once: it blocks the VM it belongs to, and one blocked already has no instance to answer.
+[[nodiscard]] auto charge(VmId vm, std::uint32_t stream_id) noexcept -> std::optional<DmaFaultCall> {
   sync::Guard                        guard{g_domain_lock};
-  const std::optional<std::uint64_t> instance = block_locked(*vm);
-  return instance ? std::optional{DmaFaultCall{.vm = *vm, .instance = *instance, .stream_id = stream_id}}
-                  : std::nullopt;
+  const std::optional<std::uint64_t> instance = block_locked(vm);
+  return instance ? std::optional{DmaFaultCall{.vm = vm, .instance = *instance, .stream_id = stream_id}} : std::nullopt;
 }
 
 // A fault on a stream a VM owns is charged to that VM's diagnostic budget. SIDs are hardware-fixed and every
 // device a guest reaches has an owner, so an unowned stream's fault is none a guest can cause: printed whole.
-void log_fault(const DecodedEvent& event) noexcept {
-  const auto                type   = console::Hex{static_cast<std::uint8_t>(event.type)};
-  const auto                sid    = console::Dec{event.stream_id};
-  const std::optional<VmId> vm     = dma::stream_owner(dma::stream_table(), event.stream_id);
-  const auto                report = [&](auto... where) noexcept {
+void log_fault(const DecodedEvent& event, std::optional<VmId> vm) noexcept {
+  const auto type   = console::Hex{static_cast<std::uint8_t>(event.type)};
+  const auto sid    = console::Dec{event.stream_id};
+  const auto report = [&](auto... where) noexcept {
     if (vm) {
       console_mux::guest_diag(*vm, "smmu", "fault type=0x", type, " sid=", sid, where...);
     } else {
       console::line("[smmu] unowned fault type=0x", type, " sid=", sid, where..., "\n");
     }
   };
-  // The address the record carries, whichever one it is: a fault is only actionable if it says where.
-  const auto address = console::Hex{stream_fault(event).address};
   if (event.input_address && event.ipa) {
-    report(" iova=0x", address, " ipa=0x", console::Hex{*event.ipa});
-  } else if (event.input_address || event.fetch_address) {
-    report(event.input_address ? " iova=0x" : " fetch=0x", address);
+    report(" iova=0x", console::Hex{*event.input_address}, " ipa=0x", console::Hex{*event.ipa});
   } else if (!event.known) {
     report(" raw=", console::Hex{event.raw[0]}, ":", console::Hex{event.raw[1]}, ":", console::Hex{event.raw[2]}, ":",
            console::Hex{event.raw[3]});
@@ -235,17 +227,25 @@ void log_fault(const DecodedEvent& event) noexcept {
   FaultBatch           batch{};
   const hw::DrainStats stats = hw::drain_events<hw::Frame>(
       g_event_queue, kEventQueueLog2, g_event_cons, [&batch](const EventRecord& record) noexcept {
-        const DecodedEvent event = decode_event(record);
-        log_fault(event);
-        if (requires_quarantine(event)) {
-          if (const std::optional<DmaFaultCall> call = charge(event.stream_id)) {
-            static_cast<void>(batch.charged.push({.fault = stream_fault(event), .call = *call})); // one per queue slot
+        const DecodedEvent        event   = decode_event(record);
+        const std::optional<VmId> owner   = dma::stream_owner(dma::stream_table(), event.stream_id);
+        const Verdict             verdict = judge(event.type, owner.has_value());
+        if (verdict == Verdict::kIntegrity) { // said whole: a guest's print budget must not hide it
+          fail_runtime("event type=0x", console::Hex{static_cast<std::uint8_t>(event.type)},
+                       " sid=", console::Dec{event.stream_id}, " iova=0x",
+                       console::Hex{event.input_address.value_or(0)}, " fetch=0x",
+                       console::Hex{event.fetch_address.value_or(0)});
+        }
+        log_fault(event, owner);
+        if (owner && verdict == Verdict::kQuarantine) {
+          if (const std::optional<DmaFaultCall> call = charge(*owner, event.stream_id)) {
+            static_cast<void>(batch.charged.push(
+                {.type = event.type, .address = event.input_address.value_or(0), .call = *call})); // one per queue slot
           }
         }
       });
   if (stats.corrupt) {
-    console::line("[smmu] corrupt event queue pointers\n");
-    return batch;
+    fail_runtime("event queue pointers");
   }
   if (stats.overflow) {
     console::line("[smmu] event queue overflow\n");
@@ -255,11 +255,10 @@ void log_fault(const DecodedEvent& event) noexcept {
 }
 
 void dispatch_faults(const FaultBatch& batch) noexcept {
-  for (auto [fault, call] : batch.charged.span()) {
+  for (auto [type, address, call] : batch.charged.span()) {
     static_assert(kStreamCount - 1 <= NOVA_TRACE_PAIR_A_MASK, "an owned stream is one the table covers");
     trace_emit(NOVA_TRACE_EV_SMMU_FAULT,
-               trace::pair_a(static_cast<std::uint16_t>(fault.stream_id), static_cast<std::uint16_t>(fault.type)),
-               fault.address,
+               trace::pair_a(static_cast<std::uint16_t>(call.stream_id), static_cast<std::uint16_t>(type)), address,
                trace::pair(static_cast<std::uint32_t>(call.vm.raw()), static_cast<std::uint32_t>(call.instance)));
     cib::service<DmaFaultService>(&call);
     if (!call.handled) {
@@ -355,12 +354,12 @@ void on_event(const IrqCall& /*call*/) noexcept {
   static_cast<void>(poll_events()); // the count is the preflight probe's question, not the IRQ's
 }
 
+// Every global error is about a queue or register EL2 programmed, so past it no fault is sure to be reported.
 void on_global_error(const IrqCall& /*call*/) noexcept {
-  const std::uint32_t error  = hw::Frame::read32(kGerror);
-  const std::uint32_t active = error ^ hw::Frame::read32(kGerrorN);
-  hw::Frame::write32(kGerrorN, error);
-
-  console::line("[smmu] global error=0x", console::Hex{active}, "\n");
+  const std::uint32_t active = hw::Frame::read32(kGerror) ^ hw::Frame::read32(kGerrorN);
+  if (active != 0U) {
+    fail_runtime("global error=0x", console::Hex{active});
+  }
 }
 
 } // namespace

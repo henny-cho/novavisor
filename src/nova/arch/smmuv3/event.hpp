@@ -14,6 +14,7 @@ enum class EventType : std::uint8_t {
   kSteFetch         = 0x03,
   kBadSte           = 0x04,
   kCdFetch          = 0x09,
+  kWalkAbort        = 0x0B,
   kTranslationFault = 0x10,
   kAddressSizeFault = 0x11,
   kAccessFault      = 0x12,
@@ -61,6 +62,11 @@ struct DecodedEvent {
   case EventType::kCdFetch:
     decoded.known         = true;
     decoded.input_address = raw[2];
+    break;
+  case EventType::kWalkAbort:
+    decoded.known         = true;
+    decoded.input_address = raw[2];
+    decoded.fetch_address = raw[3] & kEventFetchMask;
     break;
   case EventType::kTranslationFault:
   case EventType::kAddressSizeFault:

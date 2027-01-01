@@ -89,6 +89,14 @@ TEST(Smmuv3Event, AFetchFailureReportsItsAddressAtItsOwnWidth) {
   static_assert(cd.input_address == 0xDEAD'BEEFULL); // word 2, whole
   static_assert(!cd.fetch_address);
   static_assert(!cd.ipa);
+
+  // A walk that met an external abort carries both: what the device asked for and the table entry out of reach.
+  constexpr DecodedEvent walk =
+      decode_event(EventRecord{0x0000'0025'0000'000BULL, 0, 0x0000'0000'DEAD'BEEFULL, 0x00FA'BCDE'F123'4FFFULL});
+  static_assert(walk.type == EventType::kWalkAbort);
+  static_assert(walk.input_address == 0xDEAD'BEEFULL);
+  static_assert(walk.fetch_address == 0x000A'BCDE'F123'4FF8ULL);
+  static_assert(!walk.ipa);
 }
 
 // The entry a configured stream gets, decoded field by field. The geometry fields are the load-bearing
