@@ -176,6 +176,7 @@ else()
     nova_add_test(telemetry_test)       # publishing region: a reading is one moment, a sequence one change
     nova_add_test(route_test)           # init-time route table: one owner per key, refusals counted
     nova_add_test(stage2_builder_test)  # Stage 2 descriptors + identity-map builder
+    nova_add_test(tlb_model_test)       # when a sibling vCPU's translations have to go
     nova_add_test(vgic_model_test)      # GICD/GICR register model
     nova_add_test(vgic_delivery_test)   # pending → LR multiplexing
     nova_add_test(line_model_test)      # line assembly + focus cycling

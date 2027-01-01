@@ -20,7 +20,7 @@
 //
 //   void nova_stage2_switch(uint64_t vttbr);
 //       x0 = VTTBR_EL2 value of the target guest
-//     VM switch on the trap path. No TLBI (entries are VMID-tagged; tables never change after build) and no ISB
+//     VM switch on the trap path. No TLBI (VMIDs tell VMs apart; the tables never change after build) and no ISB
 //     (VTTBR affects only EL1&0 translation; the ERET into the guest synchronizes, as for VMPIDR/CNTVOFF).
 //
 // Activation barrier ordering (ARM ARM D5.10.1 "TLB maintenance

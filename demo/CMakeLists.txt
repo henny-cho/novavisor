@@ -119,4 +119,5 @@ add_subdirectory(22_vm_restart)
 add_subdirectory(23_vm_restore)
 add_subdirectory(24_boot_vcpu_fault)
 add_subdirectory(25_spi_outlives_vcpu)
+add_subdirectory(26_sibling_vcpus)
 # Real-OS demos (Zephyr/Linux) reference external images and need no cmake subdir.

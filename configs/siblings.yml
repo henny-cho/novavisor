@@ -1,0 +1,3 @@
+# One VM whose two vCPUs take turns on core 0.
+guests:
+  - { name: vm0, memory_size: 0x00100000, vcpus: 2, uart: none, cores: [0, 0] }

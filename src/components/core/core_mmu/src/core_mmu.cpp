@@ -3,10 +3,12 @@
 
 #include "core_mmu/core_mmu.hpp"
 
+#include "core_mmu/tlb_model.hpp"
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/mem.hpp"
 #include "hal/panic.hpp"
+#include "hal/per_cpu.hpp"
 #include "hal/stage2.hpp"
 #include "nova/abi/dma.hpp"
 #include "nova/abi/guest.hpp"
@@ -32,6 +34,8 @@ DomainArray<VmId, TableSet> g_stage2_sets;
 
 // VTTBR_EL2 value per guest, made once for the switch path.
 DomainArray<VmId, std::uint64_t> g_vttbr;
+
+PerCpu<mmu::TlbOwners> g_tlb_owners;
 
 // The Stage 2 geometry every core activates; HCR_EL2 and MDCR_EL2 take the guest values.
 inline constexpr std::uint64_t kVtcrEl2 =
@@ -92,12 +96,15 @@ void build() noexcept {
 }
 
 void activate_cpu() noexcept {
-  // The initial VTTBR is a placeholder; the first switch_vm retargets it.
+  // The initial VTTBR is a placeholder; the first switch_to retargets it.
   stage2::activate(g_vttbr[VmId::at<0>()], kVtcrEl2, arch::hcr::kGuest, arch::mdcr::kGuest);
 }
 
-void switch_vm(VmId vm) noexcept {
-  stage2::switch_to(g_vttbr[vm]);
+void switch_to(VcpuSlot next) noexcept {
+  stage2::switch_to(g_vttbr[vm_of(next)]);
+  if (g_tlb_owners.local().claim(next)) {
+    stage2::forget_vmid_before_eret();
+  }
 }
 
 } // namespace mmu

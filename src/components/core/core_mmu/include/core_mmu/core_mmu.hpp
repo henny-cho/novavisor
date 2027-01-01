@@ -19,8 +19,9 @@ void build() noexcept;
 // invalidate its TLB; nothing translates until control transfers to EL1.
 void activate_cpu() noexcept;
 
-// Retarget VTTBR_EL2 to another guest's table set. VMID tagging keeps the TLB coherent, so nothing is invalidated.
-void switch_vm(VmId vm) noexcept;
+// Translate for `next` from the coming ERET on: its VM's Stage 2, and nothing a sibling left in this core's TLB.
+// Call it once `next`'s EL1 registers are in place.
+void switch_to(VcpuSlot next) noexcept;
 
 } // namespace nova::mmu
 

@@ -1,0 +1,22 @@
+name: "26_sibling_vcpus"
+description: "Two vCPUs of one VM share a core, each with its own Stage 1 tables under the same ASID: neither reads through the other's translation."
+enabled: true
+timeout_seconds: 20
+config: "configs/siblings.yml"
+
+# QEMU empties its TLB on every TCR_EL1 write, so this passes there even when EL2 invalidates nothing between
+# siblings: on QEMU it shows the placement runs, and tlb_model_test pins when EL2 must invalidate.
+
+guests:
+  vm0: "sibling_vcpus.bin"
+
+forbid:
+  - "sibling: read through the other vcpu's translation"
+
+steps:
+  - pattern: "sibling: vcpu1 kept its own page"
+    within_seconds: 10
+  - pattern: "sibling: vcpu0 kept its own page"
+    within_seconds: 5
+  - pattern: "demo_exit code=0"
+    within_seconds: 5

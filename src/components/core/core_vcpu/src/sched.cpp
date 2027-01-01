@@ -134,7 +134,7 @@ void switch_to(TrapContext* frame, VcpuSlot next_slot) noexcept {
   *frame = next.ctx;
   el1::write_bank(next.el1);
   vgic::load(next_slot);
-  mmu::switch_vm(vm_of(next_slot));
+  mmu::switch_to(next_slot);
   cpu::write_vmpidr(vcpu_of(next_slot));
   hyp_timer::write_cntvoff(cntvoff(vm_of(next_slot)));
 

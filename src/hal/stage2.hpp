@@ -10,6 +10,7 @@
 namespace nova::stage2 {
 
 using arch::stage2::activate;
+using arch::stage2::forget_vmid_before_eret;
 using arch::stage2::switch_to;
 
 // Page from HPFAR_EL2, offset from FAR_EL2.
