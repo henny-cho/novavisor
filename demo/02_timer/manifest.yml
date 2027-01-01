@@ -8,6 +8,8 @@ guests:
   vm0: "timer.bin"
 
 steps:
+  # Needs the whole chain: GICv3 bring-up, the EL2 IRQ trap, List Register injection, and the guest's own
+  # acknowledge and EOI at the ICV interface.
   - pattern: "timer_fired"
     within_seconds: 10
   # EL2 draining the TIMER_SET one-shot (the vCPU's own timer, expiring once) that posts the interrupt the guest

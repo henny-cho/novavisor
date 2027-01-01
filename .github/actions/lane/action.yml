@@ -28,6 +28,7 @@ runs:
       run: |
         ./nova ci --metadata "${LANE}" >> "${GITHUB_OUTPUT}"
 
+    # A job that fails saves none of these, so a guest built before a failing demo is built again.
     - name: Cache CPM packages
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
@@ -42,6 +43,7 @@ runs:
         path: external/cache/firmware
         key: firmware-${{ steps.lane.outputs.firmware_pin }}
 
+    # The key leaves out the compiler, so a new toolchain image still gets the guests an old one built.
     - name: Cache external guest images
       if: steps.lane.outputs.guests == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

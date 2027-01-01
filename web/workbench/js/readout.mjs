@@ -71,8 +71,7 @@ export function createReadout({ held, picked, stopButton, readings, request, onS
       chosen = { record, asked: { from: record.ts, to: record.ts } };
       request(chosen.asked);
       /* The picked moment is a stop point too, where the catalogue says
-         the firmware has a symbol for it; arming a lane without one would
-         clear every breakpoint. */
+         the firmware has a symbol for it; a lane without one cannot be armed. */
       mark(record.stop ? record.id : null);
     },
     /* The records of one instant: the picked one is told from the rest by its kind and its core. */

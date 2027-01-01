@@ -1,4 +1,5 @@
-// Asks EL2 to fault itself (a W^X write into its own .rodata): the only demo that runs EL2's panic report path.
+// Asks EL2 to fault itself (a W^X write into its own .rodata), so the report of an EL2 exception is run here and
+// not for the first time on a board.
 
 #include "demo_hvc.h"
 

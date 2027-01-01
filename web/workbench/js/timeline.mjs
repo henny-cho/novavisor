@@ -528,7 +528,7 @@ export function createTimeline({
     ts: from + cols.ts[index], code: cols.code[index], cpu: cols.cpu[index],
   });
 
-  /* The marks on screen, one reader for click, gap band and cursor: `at` counts them across the stretches
+  /* The marks on screen, one reader for click and cursor: `at` counts them across the stretches
      shown. Filtered to the catalogue as `bin()` is, so no step lands on an invisible mark. */
   function onScreen() {
     const window_ = bounds();

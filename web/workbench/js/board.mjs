@@ -109,9 +109,8 @@ export function createBoard({ view, board, bands, wires, world, readings, onFocu
 
   const endpoint = (box, bottom) => (box ? [box.cx, bottom ? box.bottom : box.top] : null);
 
-  /* The board is measured here and nowhere else, so a snapshot never forces
-     a layout. Blocks register at build time, so which boxes exist follows the
-     topology and never a value. */
+  /* The blocks are measured here and nowhere else, and the answer is kept until something moves them.
+     They register at build time, so which boxes exist follows the topology and never a value. */
   function measure() {
     const hyp = live.hypBand;
     if (!hyp) return null;

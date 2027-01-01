@@ -491,7 +491,7 @@ flowchart LR
     Q[QEMU child] -->|pty console| AP[anchors parser] --> ST[StateStore]
     Q -->|memory-backend-file| RAM[(guest-ram file)]
     Q -->|unix socket| GDB[gdbstub]
-    RAM --> PR[ElfRamProvider<br/>mmap + DWARF] --> PL[SnapshotPoller<br/>rate + diff] --> ST
+    RAM --> PR[TelemetryProvider<br/>over ElfRamProvider, mmap + DWARF] --> PL[SnapshotPoller<br/>rate + diff] --> ST
     GDB --> HI[HaltInspector] --> ST
     ST --> WS[WS flush 50ms] --> UI[browser UI]
     ELF[novavisor.elf] -.resolution.-> PR
@@ -508,7 +508,7 @@ the bridge or of how a machine is launched:
 | `observations.py` | the observation manifest: what each topic reads, how it is sampled and spelled (see below) |
 | `derive.py` | firmware bit encodings turned into what they mean, once, before the wire |
 | `regions.py` | opening the guest RAM file, and what is answered where its content cannot be: not yet, laid out in a way this build does not read, or refused as asked |
-| `snapshot.py` | `SnapshotProvider` seam, `ElfRamProvider`, `SnapshotPoller`, hand-declared guest-page layouts |
+| `snapshot.py` | `SnapshotProvider` seam, `ElfRamProvider`, `TelemetryProvider`, `SnapshotPoller`, hand-declared guest-page layouts |
 | `halt.py` | `GdbClient` (RSP), `HaltInspector` |
 | `trace.py` | `TraceReader` (T layer), the wire summary, window shaping, a run's totals, and the `nova workbench trace` report |
 | `events.py` | **the event catalogue** — where the machine can be stopped, what each record's words hold, which path a stop is evidence for, and what this run can actually witness |
@@ -769,9 +769,9 @@ class SnapshotProvider(Protocol):
     def close(self) -> None: ...
 ```
 
-`ElfRamProvider` implements it with mmap + DWARF today; a firmware-published
-telemetry block can replace it later without touching the poller, store, or
-UI. The bridge lets go of the provider when the session announces a new run,
+`ElfRamProvider` implements it with mmap + DWARF, and `TelemetryProvider` puts
+the region EL2 publishes in front of it; the poller, store and UI know neither.
+The bridge lets go of the provider when the session announces a new run,
 because a rebuild moves symbols. A torn enum read (`TornRead`) skips that observation
 for one tick; the next tick sees a consistent value.
 
@@ -911,8 +911,8 @@ moved count and topic routing are generic.
 | `tests/workbench/recording_test.py` | a recording holds what was broadcast — same envelopes, same order, same records |
 | `tests/automation/contract_test.py` | public CLI leaves (`workbench serve`, `inspect symbols`, …), `attach_workbench` leaves the board model frozen |
 | `tests/automation/platform_test.py` | the package's own layering — which module may import what, and the facts that have a single owner |
-| `web/test/*.test.mjs` | what a UI module *does*, against a small DOM: the launch button's two meanings, drawers projected from the manifest, a cell that refuses to lose its provenance, the cursor's walk over the strip, reconnect; and what the shipped page does as a whole, down to a snapshot being drawn without one layout read |
-| `web/live/*.mjs` | that the page reads what the bridge sends: the shipped page, in Node, on a live bridge and then on the recording of that run. A step that never shows fails it, and so does a field the page read that no frame held |
+| `web/test/*.test.mjs` | what a UI module *does*, against a small DOM: the launch button's two meanings, drawers projected from the manifest, a cell that refuses to lose its provenance, the cursor's walk over the strip, reconnect; and what the shipped page does as a whole |
+| `web/live/*.mjs` | that the page reads what the bridge sends: the shipped page, in Node, on a live bridge and then on the recording of that run. A step that never shows fails it, and so does a field the page read that no frame held, or a layout it measured to draw a reading |
 | `web/eslint.config.mjs` | what a UI module may *say*: no taxonomy string, no hard-coded address or rate |
 
 Run the Python suites with `./nova test`; the same ones run in the CI
@@ -935,6 +935,10 @@ import itself.
   `call_soon_threadsafe` can be overtaken. The verify path yields once
   (`await asyncio.sleep(0)`) after the worker returns; keep this in mind for
   any new executor + marshalling pattern.
+- **A recording is known by two versions and nothing else**: a change to what a
+  reading or a topology block holds raises `VERSION` in `recording.py`, and a
+  change to what a record's word holds raises `NOVA_TRACE_VERSION`, each in the
+  same commit, or an older run loads and is misdrawn.
 - **Joining costs the others nothing**: the frame a connection opens with takes
   no `seq`, so no other client sees a hole where it went.
 - **A batch's layout visits every live box in a scroller**, dirty or not, so
@@ -944,9 +948,9 @@ import itself.
   declares the height of the rows it still shows, and one showing none hides
   itself — a replay cursor moved into the past would otherwise leave every
   future group's estimate standing as empty space. Nothing on a draw path
-  may read layout (the page test delivers a snapshot of everything and counts
-  the reads); the log's own scroll pin measures in the animation frame, where
-  the layout happens anyway.
+  may read layout (`./nova workbench check` counts the reads while readings
+  arrive); the log's own scroll pin measures in the animation frame, where the
+  layout happens anyway.
 - **A log finds its bottom again whenever a height changes**, not only when
   rows arrive: a taller panel, rows a filter hides, or a group taking its
   rendered height all make the browser move the position. A `ResizeObserver`

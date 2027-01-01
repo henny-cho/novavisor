@@ -1,5 +1,5 @@
 name: "18_panic_smoke"
-description: "EL2 자기 폴트 주입 — fatal 벡터 식별·panic 프로토콜·확장 덤프 실주행 검증."
+description: "EL2 faults on its own write and reports it: the fatal vector, one panic line, and the full register dump."
 phase: 25
 enabled: true
 timeout_seconds: 15

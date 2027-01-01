@@ -17,6 +17,7 @@ forbid: ["unmanaged vm_start accepted"]
 steps:
   - pattern: "pong: unmanaged vm_start denied"
     within_seconds: 10
+  # Needs NOVA_HVC_FN_VM_START, a Stage 2 per VM (both link at one IPA), the switch between them, and the doorbell.
   - pattern: "pingpong: 1000 rounds ok"
     within_seconds: 20
   # The rounds are the guests' own count. This is the hypervisor's half

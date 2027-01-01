@@ -100,6 +100,7 @@ def resolve(elf: Path, asked: Sequence[Question], functions: Sequence[str]) -> V
     proven whole. In a process of its own: the walk leaves half a million objects that refer to each
     other, and collecting them would stall whatever else the caller serves.
     """
+    # Never fork: the caller has threads, and the child would inherit any lock one of them holds.
     with ProcessPoolExecutor(1, multiprocessing.get_context("forkserver")) as pool:
         return pool.submit(_resolve, elf, asked, functions).result()
 

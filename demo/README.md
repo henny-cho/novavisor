@@ -7,7 +7,9 @@ verification CI gates on.
 
 `./nova demo list` prints the catalogue: every demo, its roadmap phase,
 whether CI runs it, and one line on what it proves. That listing is the
-catalogue; this file is the vocabulary a manifest is written in.
+catalogue; this file is the vocabulary a manifest is written in. What
+a pass proves beyond that line is said where the demo is: at the head of
+its source, and next to the steps in its manifest.
 
 ## What a manifest says
 
@@ -36,9 +38,8 @@ Optional keys:
 | `variants:` | run the demo once per entry, each a full build + QEMU + verify, sharing `guests` |
 
 A variant is `{name, config, preset, expects_panic, steps}` — anything a
-whole run can differ in. Two demos use it to run the same guest under
-two configurations; four use it to run the same steps on two
-compositions. A YAML anchor keeps one copy of the steps:
+whole run can differ in: the same guest under two configurations, or the
+same steps on two compositions. A YAML anchor keeps one copy of the steps:
 
 ```yaml
 variants:

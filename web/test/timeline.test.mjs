@@ -277,8 +277,7 @@ describe("timeline cursor", () => {
     const { chosen, pick, fill } = harness(t);
     fill([{ ts: 1000, code: 1 }, { ts: 1100, code: 3 }]);
 
-    /* A lane with no firmware symbol cannot be a stop, since arming one clears
-       every breakpoint; the catalogue says which, and the mark carries it. */
+    /* A lane with no firmware symbol cannot be a stop; the catalogue says which, and the mark carries it. */
     pick(0);
     assert.equal(chosen.at(-1).record.stop, true);
     pick(1);
