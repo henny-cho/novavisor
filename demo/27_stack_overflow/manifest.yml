@@ -1,0 +1,28 @@
+name: "27_stack_overflow"
+description: "An EL2 stack overflow is reported in full from the core's fatal stack."
+phase: 25
+enabled: true
+timeout_seconds: 15
+
+# The overflow is the subject here, so the panic report is expected output.
+expects_panic: true
+
+# A frame built where the overflow happened faults again: the report then starts over, or never starts.
+forbid:
+  - "recursive fault inside the panic path"
+
+guests:
+  vm0: "stack_overflow.bin"
+
+steps:
+  - pattern: "stack overflow: asking EL2 to run off its stack"
+    within_seconds: 5
+  - pattern: "\\[NOVA PANIC\\] EL2 fatal exception: vector el2h_sync SP_EL2=0x[0-9a-f]{16}"
+    within_seconds: 10
+  - pattern: "data abort \\(EL2\\)"
+    within_seconds: 10
+  # The last register of the dump: the report ran to its end.
+  - pattern: "x30 : 0x[0-9a-f]{16}"
+    within_seconds: 10
+  - event: panic
+    within_seconds: 10

@@ -15,6 +15,14 @@ namespace nova {
 namespace {
 // Exported by no component, so it keeps cib's uninitialized stub, whose call is a stdx panic.
 struct UnboundProbeService : public callback::service<> {};
+
+// Takes a frame per call until the guard page refuses one. The compiler wants an end to the recursion, and reading
+// the frame after the call keeps it from becoming a loop.
+[[gnu::noinline]] auto descend(std::uint64_t depth) noexcept -> std::uint64_t {
+  const volatile std::uint64_t frame = depth;
+  const std::uint64_t          below = depth == ~std::uint64_t{0} ? 0 : descend(depth + 1);
+  return below + frame;
+}
 } // namespace
 
 // A store into EL2's own .rodata takes a W^X permission fault through the el2h_sync vector,
@@ -24,6 +32,10 @@ void diag_hvc_component::fault_el2(const HvcCall& /*call*/) noexcept {
   // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast) — the fault is the point
   auto* probe = const_cast<volatile std::uint64_t*>(reinterpret_cast<const volatile std::uint64_t*>(&kRoProbe));
   *probe      = 0;
+}
+
+void diag_hvc_component::overflow_el2(const HvcCall& /*call*/) noexcept {
+  static_cast<void>(descend(0));
 }
 
 void diag_hvc_component::call_unbound(const HvcCall& /*call*/) noexcept {
@@ -40,6 +52,7 @@ void diag_hvc_component::record_irq_sample(const HvcCall& call) noexcept {
 
 void diag_hvc_component::hvc_routes(RouteCall<HvcRoutes>* call) noexcept {
   call->declare(NOVA_HVC_FN_DIAG_EL2_FAULT, &diag_hvc_component::fault_el2);
+  call->declare(NOVA_HVC_FN_DIAG_EL2_OVERFLOW, &diag_hvc_component::overflow_el2);
   call->declare(NOVA_HVC_FN_DIAG_IRQ_SAMPLE, &diag_hvc_component::record_irq_sample);
   call->declare(NOVA_HVC_FN_DIAG_UNBOUND_SERVICE, &diag_hvc_component::call_unbound);
 }

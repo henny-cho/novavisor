@@ -31,6 +31,7 @@
 //   272      ESR_EL2
 //   280      FAR_EL2
 
+#include "hal/arch/aarch64/boot/el2_stack.h"
 #include "nova/arch/trap_context_offsets.h"
 
 .global _vector_table
@@ -38,32 +39,11 @@
 .section .text.vec, "ax", @progbits
 
 // ---------------------------------------------------------------------------
-// TRAP_ENTRY macro — exactly 128 bytes per entry
-//
-// Uses `b` (not `bl`) so that x30 (guest LR) is NOT clobbered here.
-// The shared handler body is responsible for saving x30 via TRAP_SAVE_CONTEXT.
+// TRAP_SAVE_REST — fills a TrapContext whose x0–x3 are saved. sp = the frame.
+// On exit: x0 = sp, the handler's first argument. Clobbers x3; x1 and x2 are kept.
 // ---------------------------------------------------------------------------
 
-.macro TRAP_ENTRY handler
-    .align 7                    // 128-byte slot boundary
-    sub sp, sp, #NOVA_TRAP_CTX_SIZE
-    b \handler
-    .align 7                    // pad to fill the full 128-byte slot
-.endm
-
-// ---------------------------------------------------------------------------
-// TRAP_SAVE_CONTEXT macro — saves all guest registers into TrapContext on stack
-//
-// Called from shared handler bodies (outside the 128-byte entry slots).
-// On entry: sp points to the TrapContext frame (already allocated by TRAP_ENTRY).
-// On exit:  x0 = sp (pointer to TrapContext, ready to pass as first argument).
-// Clobbers: x0–x3 (used as temporaries for system register reads).
-// ---------------------------------------------------------------------------
-
-.macro TRAP_SAVE_CONTEXT
-    // Save x0–x29 in pairs (15 stp instructions)
-    stp x0,  x1,  [sp, #0]
-    stp x2,  x3,  [sp, #16]
+.macro TRAP_SAVE_REST
     stp x4,  x5,  [sp, #32]
     stp x6,  x7,  [sp, #48]
     stp x8,  x9,  [sp, #64]
@@ -78,21 +58,58 @@
     stp x26, x27, [sp, #208]
     stp x28, x29, [sp, #224]
 
-    // Save x30 (guest LR) and SP_EL1 at offset 240 and 248
     mrs x0, sp_el1
     stp x30, x0, [sp, #NOVA_CTX_OFF_X30]
 
-    // Save ELR_EL2, SPSR_EL2, ESR_EL2, FAR_EL2
     mrs x0, elr_el2
-    mrs x1, spsr_el2
-    stp x0, x1, [sp, #NOVA_CTX_OFF_ELR]
+    mrs x3, spsr_el2
+    stp x0, x3, [sp, #NOVA_CTX_OFF_ELR]
 
     mrs x0, esr_el2
-    mrs x1, far_el2
-    stp x0, x1, [sp, #NOVA_CTX_OFF_ESR]
+    mrs x3, far_el2
+    stp x0, x3, [sp, #NOVA_CTX_OFF_ESR]
 
-    // Pass TrapContext* as first argument
     mov x0, sp
+.endm
+
+// ---------------------------------------------------------------------------
+// TRAP_ENTRY — a trap from a guest: always at the same depth of this core's stack, so it has room.
+// `b`, not `bl`: x30 still holds the guest's.
+// ---------------------------------------------------------------------------
+
+.macro TRAP_ENTRY handler
+    .align 7                    // 128-byte slot boundary
+    sub sp, sp, #NOVA_TRAP_CTX_SIZE
+    stp x0, x1, [sp, #0]
+    stp x2, x3, [sp, #16]
+    b \handler
+    .align 7                    // pad to fill the full 128-byte slot
+.endm
+
+// ---------------------------------------------------------------------------
+// FATAL_ENTRY — an exception with no way back. Its sp may be what failed, so the frame goes to the top of this
+// core's fatal stack, and a fault while reporting starts over there. SP_EL0 and TPIDR_EL0 hold x0 and x1 until
+// there is a frame: they are a guest's, and no guest runs again.
+// ---------------------------------------------------------------------------
+
+.macro FATAL_ENTRY index
+    .align 7
+    msr sp_el0, x0
+    msr tpidr_el0, x1
+    mrs x0, tpidr_el2           // core index
+    mov x1, #NOVA_EL2_STACK_STRIDE
+    mul x0, x0, x1
+    ldr x1, =(__stack_top - NOVA_EL2_STACK_FATAL_OFFSET - NOVA_TRAP_CTX_SIZE)
+    sub x0, x1, x0              // x0 = the frame
+    stp x2, x3, [x0, #16]
+    mrs x2, sp_el0
+    mrs x3, tpidr_el0
+    stp x2, x3, [x0, #0]
+    mov x1, #\index
+    mov x2, sp                  // where the exception found it
+    mov sp, x0
+    b _handle_fatal
+    .align 7
 .endm
 
 // ---------------------------------------------------------------------------
@@ -103,28 +120,28 @@
 
 _vector_table:
     // --- Current EL with SP_EL0 (EL2t — unused, SPSel is never cleared) ---
-    TRAP_ENTRY _handle_fatal_0        // +0x000 Synchronous
-    TRAP_ENTRY _handle_fatal_1        // +0x080 IRQ
-    TRAP_ENTRY _handle_fatal_2        // +0x100 FIQ
-    TRAP_ENTRY _handle_fatal_3        // +0x180 SError
+    FATAL_ENTRY 0                     // +0x000 Synchronous
+    FATAL_ENTRY 1                     // +0x080 IRQ
+    FATAL_ENTRY 2                     // +0x100 FIQ
+    FATAL_ENTRY 3                     // +0x180 SError
 
     // --- Current EL with SP_ELx (EL2h — EL2 self-trap path) ---
-    TRAP_ENTRY _handle_fatal_4        // +0x200 Synchronous ← EL2 self-trap
-    TRAP_ENTRY _handle_fatal_5        // +0x280 IRQ
-    TRAP_ENTRY _handle_fatal_6        // +0x300 FIQ
-    TRAP_ENTRY _handle_fatal_7        // +0x380 SError
+    FATAL_ENTRY 4                     // +0x200 Synchronous ← EL2 self-trap
+    FATAL_ENTRY 5                     // +0x280 IRQ
+    FATAL_ENTRY 6                     // +0x300 FIQ
+    FATAL_ENTRY 7                     // +0x380 SError
 
     // --- Lower EL (AArch64) — primary guest trap path ---
     TRAP_ENTRY _handle_lower_sync     // +0x400 Synchronous ← HVC / data abort
     TRAP_ENTRY _handle_lower_irq      // +0x480 IRQ ← physical IRQ while guest runs
-    TRAP_ENTRY _handle_fatal_10       // +0x500 FIQ
-    TRAP_ENTRY _handle_fatal_11       // +0x580 SError
+    FATAL_ENTRY 10                    // +0x500 FIQ
+    FATAL_ENTRY 11                    // +0x580 SError
 
     // --- Lower EL (AArch32) --- (not used, but table must be complete)
-    TRAP_ENTRY _handle_fatal_12       // +0x600 Synchronous
-    TRAP_ENTRY _handle_fatal_13       // +0x680 IRQ
-    TRAP_ENTRY _handle_fatal_14       // +0x700 FIQ
-    TRAP_ENTRY _handle_fatal_15       // +0x780 SError
+    FATAL_ENTRY 12                    // +0x600 Synchronous
+    FATAL_ENTRY 13                    // +0x680 IRQ
+    FATAL_ENTRY 14                    // +0x700 FIQ
+    FATAL_ENTRY 15                    // +0x780 SError
 .size _vector_table, . - _vector_table
 
 // ---------------------------------------------------------------------------
@@ -136,7 +153,7 @@ _vector_table:
 
 .type _handle_lower_sync, @function
 _handle_lower_sync:
-    TRAP_SAVE_CONTEXT               // x0 = TrapContext*
+    TRAP_SAVE_REST                  // x0 = TrapContext*
     bl el2_trap_lower_sync          // C++ guest entry (the core_vcpu component)
     b  _trap_restore_and_eret
 .size _handle_lower_sync, . - _handle_lower_sync
@@ -149,40 +166,23 @@ _handle_lower_sync:
 
 .type _handle_lower_irq, @function
 _handle_lower_irq:
-    TRAP_SAVE_CONTEXT               // x0 = TrapContext*
+    TRAP_SAVE_REST                  // x0 = TrapContext*
     bl el2_trap_irq                 // C++ guest entry (the core_vcpu component)
     b  _trap_restore_and_eret
 .size _handle_lower_irq, . - _handle_lower_irq
 
 // ---------------------------------------------------------------------------
-// _handle_fatal_<n>: one body per vector with no recovery path (EL2 self-traps, stray IRQ/FIQ/SError, AArch32),
-// x1 = slot index (offset / 0x80). The self-loop, not an ERET, catches an accidental return from the handler.
+// _handle_fatal — every vector with no recovery path, on the fatal stack: EL2 self-traps, stray IRQ/FIQ/SError,
+// AArch32. x1 = slot index (offset / 0x80), x2 = the sp the exception found. The self-loop, not an ERET, catches
+// an accidental return from the handler.
 // ---------------------------------------------------------------------------
 
-.macro TRAP_FATAL_BODY index
-    .type _handle_fatal_\index, @function
-_handle_fatal_\index:
-    TRAP_SAVE_CONTEXT               // x0 = TrapContext*
-    mov x1, #\index
+.type _handle_fatal, @function
+_handle_fatal:
+    TRAP_SAVE_REST                  // x0 = TrapContext*
     bl el2_trap_fatal               // C++ handler (claims panic, dumps, halts)
     b .
-    .size _handle_fatal_\index, . - _handle_fatal_\index
-.endm
-
-    TRAP_FATAL_BODY 0
-    TRAP_FATAL_BODY 1
-    TRAP_FATAL_BODY 2
-    TRAP_FATAL_BODY 3
-    TRAP_FATAL_BODY 4
-    TRAP_FATAL_BODY 5
-    TRAP_FATAL_BODY 6
-    TRAP_FATAL_BODY 7
-    TRAP_FATAL_BODY 10
-    TRAP_FATAL_BODY 11
-    TRAP_FATAL_BODY 12
-    TRAP_FATAL_BODY 13
-    TRAP_FATAL_BODY 14
-    TRAP_FATAL_BODY 15
+.size _handle_fatal, . - _handle_fatal
 
 // nova_guest_enter(x0 = frame): a core's first entry, with no trap to return from.
 .global nova_guest_enter

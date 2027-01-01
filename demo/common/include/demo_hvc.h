@@ -52,6 +52,12 @@ static inline void hvc_diag_el2_fault(void) {
   smccc_park();
 }
 
+// Ask EL2 to run off the end of its own stack. Never returns.
+static inline void hvc_diag_el2_overflow(void) {
+  (void)smccc_call(NOVA_HVC_FN_DIAG_EL2_OVERFLOW, 0, 0, 0);
+  smccc_park();
+}
+
 // Ask EL2 to call a service nothing exports (stdx panic smoke). Never returns where served.
 static inline void hvc_diag_unbound_service(void) {
   (void)smccc_call(NOVA_HVC_FN_DIAG_UNBOUND_SERVICE, 0, 0, 0);

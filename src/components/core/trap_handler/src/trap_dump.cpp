@@ -60,9 +60,7 @@ void dump_trap_context(const TrapContext* ctx) noexcept {
                 ")\n");
   console::line("ELR_EL2 : 0x", console::Hex{ctx->elr}, "  (text+0x", console::Hex{ctx->elr - state.text_base}, ")\n");
   console::line("SPSR    : 0x", console::Hex{ctx->spsr}, "\n");
-  // The frame sits at the fault-time SP (vec.S allocates it there), so SP_EL2 needs no saved copy.
-  console::line("SP_EL1  : 0x", console::Hex{ctx->sp}, "  SP_EL2  : 0x",
-                console::Hex{reinterpret_cast<std::uint64_t>(ctx) + sizeof(TrapContext)}, "\n");
+  console::line("SP_EL1  : 0x", console::Hex{ctx->sp}, "\n");
   console::line("VBAR    : 0x", console::Hex{state.vbar}, "  SCTLR : 0x", console::Hex{state.sctlr}, "  HCR : 0x",
                 console::Hex{state.hcr}, "\n");
   for (std::size_t i = 0; i < ctx->x.size(); ++i) {

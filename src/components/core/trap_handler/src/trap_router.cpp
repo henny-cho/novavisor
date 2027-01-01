@@ -149,12 +149,12 @@ constexpr std::array<std::string_view, 16> kVectorNames{
 
 extern "C" {
 
-// Every vector with no recovery path funnels here (vec.S TRAP_FATAL_BODY).
-// The dump follows the headline, so this claims through announce() and
-// halts itself rather than through fail().
-void el2_trap_fatal(nova::TrapContext* ctx, std::uint64_t vector) noexcept {
+// Every vector with no recovery path funnels here (vec.S FATAL_ENTRY), `sp` being where the exception found the
+// stack. The dump follows the headline, so this claims through announce() and halts itself rather than through fail().
+void el2_trap_fatal(nova::TrapContext* ctx, std::uint64_t vector, std::uint64_t sp) noexcept {
   nova::panic::announce("EL2 fatal exception: vector ",
-                        vector < nova::kVectorNames.size() ? nova::kVectorNames[vector] : "?");
+                        vector < nova::kVectorNames.size() ? nova::kVectorNames[vector] : "?", " SP_EL2=0x",
+                        nova::console::Hex{sp});
   nova::dump_trap_context(ctx);
   nova::cpu::halt();
 }

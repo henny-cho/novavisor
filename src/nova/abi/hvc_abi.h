@@ -47,6 +47,10 @@
  * stdx in CI. Never returns where served. */
 #define NOVA_HVC_FN_DIAG_UNBOUND_SERVICE 0x1402 /* diag_hvc */
 
+/* DIAG_EL2_OVERFLOW: recurse until EL2's stack meets its guard page, so the report is made without that stack
+ * in CI. Never returns where served. */
+#define NOVA_HVC_FN_DIAG_EL2_OVERFLOW 0x1403 /* diag_hvc */
+
 /* Virtual timer PPI as the guest sees it, for TIMER_SET and native CNTV expiry alike. The guest
  * must enable it at its redistributor first. */
 #define NOVA_TIMER_VINTID 27

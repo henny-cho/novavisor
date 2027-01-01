@@ -50,7 +50,7 @@ SECTIONS
         __bss_end = .;
     } > RAM
 
-    /* Core i runs on [top - i*STRIDE - SIZE, top - i*STRIDE); its guard page stays unmapped. */
+    /* Every core's stacks, laid out in el2_stack.h. */
     . = ALIGN(NOVA_PAGE_SIZE);
     . = . + NOVA_EL2_STACK_STRIDE * NOVA_BOARD_SMP_CPUS;
     __stack_top = .;

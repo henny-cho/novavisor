@@ -6,7 +6,7 @@
 //   [ram_lo, __text_start)       Normal RW XN
 //   [__text_start, __text_end)   Normal RO exec .text (+ vectors)
 //   [__text_end, __rodata_end)   Normal RO XN   .rodata
-//   [__rodata_end, ram_hi)       Normal RW XN   data/bss/stacks/guest RAM (each stack's guard page unmapped)
+//   [__rodata_end, ram_hi)       Normal RW XN   data/bss/stacks/guest RAM (each core's guard page unmapped)
 //
 // Secondaries enable it from boot.S with link-time constants before touching any data.
 
@@ -86,7 +86,7 @@ void nova_el2_mmu_init() noexcept {
   // RW tail in fragments, leaving each core's guard page unmapped.
   std::uintptr_t cursor = rodata_end;
   for (std::size_t k = NOVA_BOARD_SMP_CPUS; k >= 1; --k) {
-    const std::uintptr_t guard = stack_top - (k * NOVA_EL2_STACK_STRIDE);
+    const std::uintptr_t guard = stack_top - ((k - 1) * NOVA_EL2_STACK_STRIDE) - NOVA_EL2_STACK_FATAL_OFFSET;
     ok                         = ok && builder.map(cursor, guard, stage1::desc::kAttrNormalRw);
     cursor                     = guard + NOVA_EL2_STACK_GUARD;
   }
