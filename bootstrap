@@ -34,6 +34,7 @@ CORE_PACKAGES=(
     flex
     gcc-aarch64-linux-gnu
     git
+    libc6-dev-arm64-cross # BusyBox links it; off arm64 gcc-aarch64-linux-gnu only recommends it
     libssl-dev
     ninja-build
     nodejs
