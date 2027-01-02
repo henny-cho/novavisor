@@ -25,11 +25,14 @@ if [[ -f "${STAMP}" && "$(cat "${STAMP}")" == "${IMAGE_VERSION}" &&
     exit 0
 fi
 
-# Same cross GCC the hypervisor uses — no Zephyr SDK download. The
+# Same cross GCC the hypervisor uses, from the PATH ./nova sets — no Zephyr SDK download. The
 # cross-compile variant wants an absolute prefix.
-source "${REPO}/.toolchain/env.sh"
+CROSS_GCC="$(command -v aarch64-none-elf-gcc)" || {
+    echo "fetch: aarch64-none-elf-gcc not found (run through ./nova demo fetch)" >&2
+    exit 1
+}
 export ZEPHYR_TOOLCHAIN_VARIANT=cross-compile
-export CROSS_COMPILE="${REPO}/.toolchain/current/bin/aarch64-none-elf-"
+export CROSS_COMPILE="${CROSS_GCC%gcc}"
 
 mkdir -p "${WORKSPACE}"
 

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import unittest
+from unittest import mock
 
 from novakit.core import config
 from tests import REPO
@@ -13,6 +15,25 @@ PYTHON_ENV = REPO / "novakit" / "python-env"
 CLI_REQUIREMENTS = REPO / "novakit" / "requirements-cli.txt"
 IMAGE = REPO / "containers" / "toolchain" / "Dockerfile"
 DEVCONTAINER = REPO / ".devcontainer" / "devcontainer.json"
+
+
+class CommandEnvTests(unittest.TestCase):
+    def path_with(self, **env: str) -> list[str]:
+        with mock.patch.dict(os.environ, env, clear=True):
+            return config.command_env()["PATH"].split(os.pathsep)
+
+    def test_the_named_toolchain_comes_first_and_once(self):
+        # A .toolchain of the host's may be mounted beside the image's own: only the named one counts.
+        named = "/opt/toolchain/current/bin"
+        for path in ("/usr/bin", f"/usr/bin:{named}", f"{named}:/usr/bin"):
+            with self.subTest(path=path):
+                self.assertEqual(
+                    self.path_with(NOVA_TOOLCHAIN_DIR="/opt/toolchain", PATH=path), [named, "/usr/bin"],
+                )
+
+    def test_without_a_named_toolchain_the_path_is_left_alone(self):
+        self.assertEqual(self.path_with(PATH="/usr/bin:/bin"), ["/usr/bin", "/bin"])
+
 
 class ToolVersionTests(unittest.TestCase):
     def test_the_image_is_pinned_to_one_base(self):

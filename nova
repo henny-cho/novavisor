@@ -2,7 +2,9 @@
 set -euo pipefail
 
 NOVA_REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-NOVA_PYTHON="${NOVA_PYTHON:-${NOVA_TOOLCHAIN_DIR:-${NOVA_REPO}/.toolchain}/python/bin/python}"
+# Every command below takes its tools from here (novakit/core/config.py puts them on the PATH).
+export NOVA_TOOLCHAIN_DIR="${NOVA_TOOLCHAIN_DIR:-${NOVA_REPO}/.toolchain}"
+NOVA_PYTHON="${NOVA_PYTHON:-${NOVA_TOOLCHAIN_DIR}/python/bin/python}"
 
 if [[ ! -x "${NOVA_PYTHON}" ]]; then
     echo "nova: Python environment is missing; run ./bootstrap" >&2

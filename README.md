@@ -38,7 +38,7 @@ Use the automated setup script. It detects the host CPU architecture (x86_64 or 
    ./bootstrap
    ```
 2. The toolchain and pinned Typer CLI environment land under `.toolchain/`, and pre-commit hooks are installed.
-3. Each new terminal session needs the toolchain on its PATH:
+3. `./nova` finds these tools by itself. To call one directly, put them on the PATH of that terminal:
    ```bash
    source .toolchain/env.sh
    ```

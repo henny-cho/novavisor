@@ -4,18 +4,18 @@
 set(CMAKE_SYSTEM_NAME Generic)
 set(CMAKE_SYSTEM_PROCESSOR aarch64)
 
-# Look for the compiler in the PATH or the project's .toolchain directory
+# The PATH decides (./nova puts the chosen toolchain first); this checkout's own is for a build started without it.
 get_filename_component(TOOLCHAIN_BIN_DIR "${CMAKE_CURRENT_LIST_DIR}/../.toolchain/current/bin" ABSOLUTE)
 
 # REQUIRED: fail at configure with a clear message if the toolchain is
 # missing, instead of an obscure error later (run ./bootstrap).
-find_program(CMAKE_C_COMPILER aarch64-none-elf-gcc HINTS "${TOOLCHAIN_BIN_DIR}" REQUIRED)
-find_program(CMAKE_CXX_COMPILER aarch64-none-elf-g++ HINTS "${TOOLCHAIN_BIN_DIR}" REQUIRED)
-find_program(CMAKE_ASM_COMPILER aarch64-none-elf-gcc HINTS "${TOOLCHAIN_BIN_DIR}" REQUIRED)
-find_program(CMAKE_OBJCOPY aarch64-none-elf-objcopy HINTS "${TOOLCHAIN_BIN_DIR}" REQUIRED)
-find_program(CMAKE_OBJDUMP aarch64-none-elf-objdump HINTS "${TOOLCHAIN_BIN_DIR}" REQUIRED)
-find_program(CMAKE_READELF aarch64-none-elf-readelf HINTS "${TOOLCHAIN_BIN_DIR}" REQUIRED)
-find_program(CMAKE_NM aarch64-none-elf-nm HINTS "${TOOLCHAIN_BIN_DIR}" REQUIRED)
+find_program(CMAKE_C_COMPILER aarch64-none-elf-gcc PATHS "${TOOLCHAIN_BIN_DIR}" REQUIRED)
+find_program(CMAKE_CXX_COMPILER aarch64-none-elf-g++ PATHS "${TOOLCHAIN_BIN_DIR}" REQUIRED)
+find_program(CMAKE_ASM_COMPILER aarch64-none-elf-gcc PATHS "${TOOLCHAIN_BIN_DIR}" REQUIRED)
+find_program(CMAKE_OBJCOPY aarch64-none-elf-objcopy PATHS "${TOOLCHAIN_BIN_DIR}" REQUIRED)
+find_program(CMAKE_OBJDUMP aarch64-none-elf-objdump PATHS "${TOOLCHAIN_BIN_DIR}" REQUIRED)
+find_program(CMAKE_READELF aarch64-none-elf-readelf PATHS "${TOOLCHAIN_BIN_DIR}" REQUIRED)
+find_program(CMAKE_NM aarch64-none-elf-nm PATHS "${TOOLCHAIN_BIN_DIR}" REQUIRED)
 
 # Codegen flags for C/C++/ASM. -O and -g come from the build type and the root CMakeLists; -ffreestanding is
 # left out because cib's fmt path needs hosted headers. -f*-sections feed --gc-sections, and -mcpu comes from

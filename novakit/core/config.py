@@ -80,11 +80,10 @@ def tool_version(name: str) -> str:
 
 def command_env() -> dict[str, str]:
     env = os.environ.copy()
-    toolchain = REPO / ".toolchain" / "current" / "bin"
-    if toolchain.is_dir():
-        path = env.get("PATH", "")
-        entries = path.split(os.pathsep)
-        if str(toolchain) not in entries:
-            env["PATH"] = f"{toolchain}{os.pathsep}{path}"
+    # ./nova names the toolchain; code run without it keeps the PATH it was given.
+    if root := env.get("NOVA_TOOLCHAIN_DIR"):
+        tools = str(Path(root) / "current" / "bin")
+        rest = [entry for entry in env.get("PATH", "").split(os.pathsep) if entry not in ("", tools)]
+        env["PATH"] = os.pathsep.join([tools, *rest])
     env.setdefault("CPM_SOURCE_CACHE", str(REPO / "external" / "cache" / "cpm"))
     return env

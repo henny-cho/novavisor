@@ -8,7 +8,7 @@ project(novavisor_demos LANGUAGES C ASM)
 if(NOT CMAKE_C_COMPILER MATCHES "aarch64-none-elf")
     message(FATAL_ERROR
         "Demo guests require the aarch64-none-elf cross toolchain. "
-        "Run ./bootstrap, then source .toolchain/env.sh.")
+        "Run ./bootstrap, then ./nova demo build.")
 endif()
 
 set(CMAKE_C_STANDARD 17)
