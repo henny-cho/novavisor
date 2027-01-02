@@ -1,0 +1,20 @@
+name: "28_cross_core_flood"
+description: "A VM that keeps another core working for it does not take that core from the VM running there."
+enabled: true
+timeout_seconds: 30
+
+guests:
+  vm0: "flood.bin"
+  vm2: "neighbor.bin"
+
+forbid:
+  - "neighbor starved"
+
+steps:
+  - pattern: "flood: doorbell, neighbor kept"
+    within_seconds: 15
+  - pattern: "flood: enable on/off, neighbor kept"
+    within_seconds: 5
+  # Nonzero when a doorbell was refused, which would have made the first step mean nothing.
+  - pattern: "demo_exit code=0"
+    within_seconds: 5

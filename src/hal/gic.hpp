@@ -54,6 +54,12 @@ inline void enable_ppi(std::uint32_t intid) noexcept {
   board::active::Gicv3::enable_ppi(intid);
 }
 
+// Hold a private interrupt (SGI/PPI) back from this PE: one that arrives meanwhile stays pending. False when this
+// GIC keeps it enabled, as it may an SGI.
+[[nodiscard]] inline auto mask_ppi(std::uint32_t intid) noexcept -> bool {
+  return board::active::Gicv3::mask_ppi(intid);
+}
+
 // Route a shared peripheral interrupt to one core and enable it. GICD state is system-wide and not
 // serialized.
 [[nodiscard]] inline auto enable_spi(std::uint32_t intid, cpu::CpuId target,

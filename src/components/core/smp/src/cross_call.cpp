@@ -4,16 +4,21 @@
 #include "hal/cpu.hpp"
 #include "hal/gic.hpp"
 #include "hal/panic.hpp"
+#include "hal/per_cpu.hpp"
+#include "hal/timer.hpp"
 #include "hal/trace.hpp"
 #include "nova/abi/guest.hpp"
 #include "nova/sync.hpp"
+#include "smp/share_model.hpp"
 #include "smp/smp.hpp"
 #include "smp_internal.hpp"
+#include "soft_timer/soft_timer.hpp"
 
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <utility>
 
 namespace nova::smp {
 
@@ -45,6 +50,59 @@ void submit(cpu::CpuId core, const Request& request) noexcept {
   gic::send_sgi(core, kCrossCallSgi);
 }
 
+namespace {
+
+PerCpu<Share>             g_share;
+PerCpu<soft_timer::Timer> g_next_window;
+
+// One request at a time, run outside the lock: under it, a sender targeting this core from another IRQ path would
+// deadlock. Only what was queued when the pass began, since a later one sent an SGI of its own.
+void run_queued() noexcept {
+  Mailbox&    box    = g_mail.local();
+  std::size_t queued = 0;
+  {
+    sync::Guard guard{box.lock};
+    queued = box.req.size();
+  }
+  for (; queued != 0; --queued) {
+    std::optional<Request> request;
+    {
+      sync::Guard guard{box.lock};
+      request = box.req.take_front();
+    }
+    if (!request) {
+      std::unreachable(); // this core alone takes, so what it counted is there
+    }
+    (*request)();
+  }
+}
+
+// A writer that finds the word empty sends an SGI, so one marking after this exchange gets a pass of its own.
+void reevaluate_marked() noexcept {
+  const std::uint32_t marked = g_reevaluate.local().exchange(0, std::memory_order_acq_rel);
+  for (std::size_t bit = 0; const auto slot = VcpuSlot::from(bit); ++bit) {
+    if (((marked >> bit) & 1U) != 0U) {
+      vcpu::reevaluate_virq(*slot);
+    }
+  }
+}
+
+// A masked SGI stays pending at the redistributor, so unmasking it runs whatever was asked meanwhile.
+void open_window() noexcept {
+  gic::enable_ppi(kCrossCallSgi);
+}
+
+void charge_pass(std::uint64_t begin, bool wanted) noexcept {
+  const std::optional<std::uint64_t> next = g_share.local().charge(
+      begin, hyp_timer::now(), hyp_timer::us_to_ticks(kWindowUs), hyp_timer::us_to_ticks(kShareUs), wanted);
+  if (next) {
+    hold_back();
+    soft_timer::arm<&open_window>(g_next_window.local(), *next);
+  }
+}
+
+} // namespace
+
 } // namespace nova::smp
 
 namespace nova {
@@ -73,34 +131,11 @@ void smp_component::irq_routes(RouteCall<IrqRoutes>* call) noexcept {
 }
 
 void smp_component::handle_irq(const IrqCall& /*call*/) noexcept {
-  // One request at a time, run outside the lock: under it, a sender targeting this core from another IRQ
-  // path would deadlock. A call that retires the resident only raises the switch intent.
-  smp::Mailbox& box = smp::g_mail.local();
-  for (;;) {
-    std::optional<smp::Request> request;
-    {
-      sync::Guard guard{box.lock};
-      request = box.req.take_front();
-    }
-    if (!request) {
-      break;
-    }
-    (*request)();
-  }
-
-  // Drain until stable: a writer racing exchange(0) either joins this
-  // loop or observes zero and sends another SGI.
-  for (;;) {
-    const std::uint32_t dirty = smp::g_reevaluate.local().exchange(0, std::memory_order_acq_rel);
-    if (dirty == 0U) {
-      break;
-    }
-    for (std::size_t bit = 0; const auto slot = VcpuSlot::from(bit); ++bit) {
-      if (((dirty >> bit) & 1U) != 0U) {
-        vcpu::reevaluate_virq(*slot);
-      }
-    }
-  }
+  const std::uint64_t begin  = hyp_timer::now();
+  const bool          wanted = vcpu::core_in_demand(); // before this pass wakes anyone
+  smp::run_queued();
+  smp::reevaluate_marked();
+  smp::charge_pass(begin, wanted);
 }
 
 } // namespace nova

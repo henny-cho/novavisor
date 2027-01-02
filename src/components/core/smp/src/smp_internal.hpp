@@ -21,6 +21,10 @@ inline constexpr std::uint32_t kCrossCallSgi = 0;
 // lifecycle begin and watchdog call; a secondary's CPU_ON reservation, quiesce and ACK.
 inline constexpr std::size_t kMailboxCapacity = 3 * kMaxVcpus;
 
+// Keep this core's cross-call SGI pending at its redistributor. Nothing else bounds the time a VM takes from another
+// core, so a GIC that leaves it enabled is not one to run on.
+void hold_back() noexcept;
+
 // One mailbox per core, written by any core under its lock, drained by the owner in IRQ context. Every
 // request holds a token, so only a core that stopped draining can fill it.
 struct Mailbox {

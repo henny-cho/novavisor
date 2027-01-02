@@ -16,8 +16,8 @@
 #define WATCHDOG_MS     300
 #define STORM_LINES     8
 
-/* More distinct SGIs than any CPU interface has list registers. A guest
- * cannot read ICH_VTR_EL2, so this exceeds the architectural 16. */
+/* More distinct SGIs than the four list registers of every CPU this runs on.
+ * A guest cannot read ICH_VTR_EL2 to ask. */
 #define SGI_BURST_BASE  3
 #define SGI_BURST_COUNT 7
 #define SGI_BURST_ALL   ((1U << SGI_BURST_COUNT) - 1U)
@@ -34,7 +34,7 @@ static volatile uint32_t g_remote_wake = 0;
 static volatile uint64_t g_pongs       = 0; // replies seen by vCPU 0's handler
 static volatile uint32_t g_burst       = 0; // vCPU 0 -> vCPU 1: hold everything pending
 static volatile uint32_t g_burst_ready = 0; // vCPU 1 is masked and waiting
-static volatile uint32_t g_burst_sent  = 0; // vCPU 0 has sent all of them
+static volatile uint32_t g_burst_sent  = 0; // vCPU 0 has sent all but the last
 static volatile uint32_t g_burst_seen  = 0; // one bit per burst INTID vCPU 1 took
 static volatile uint32_t g_storm       = 0; // vCPU 1 has begun its heartbeat storm
 static volatile uint32_t g_storm_over  = 0; // vCPU 0 -> vCPU 1: stop the heartbeat storm
@@ -76,13 +76,14 @@ static void wait_pongs(uint64_t want) {
   }
 }
 
-// Entered with IRQ masked, so the whole burst piles up with nowhere to
-// go: more arrive than there are list registers, and the rest wait in
-// the hypervisor's pending set. Unmasking is what drains them.
+// Entered with IRQ masked, so more arrive than there are list registers and the rest wait in the hypervisor's pending
+// set until unmasking drains them. This core may put off what another one asks, so the last SGI is its own: sending it
+// makes the hypervisor look at all of them here and now.
 static void take_burst(void) {
   g_burst_ready = 1;
   while (!g_burst_sent) {
   }
+  icc_send_sgi(1U << 1, SGI_BURST_BASE + SGI_BURST_COUNT - 1U);
   irq_unmask();
   while (g_burst_seen != SGI_BURST_ALL) {
   }
@@ -128,7 +129,7 @@ void secondary_main(void) {
       return; // secondary.S issues CPU_OFF
     }
     if (g_burst && g_burst_seen != SGI_BURST_ALL) {
-      take_burst(); // stays masked until vCPU 0 has sent all of them
+      take_burst(); // stays masked until all of them are pending
       continue;
     }
     __asm__ volatile("wfi");
@@ -204,7 +205,7 @@ int main(void) {
   icc_send_sgi(1U << 1, SGI_PING); // wake it out of wfi to notice
   while (!g_burst_ready) {
   }
-  for (uint32_t n = 0; n < SGI_BURST_COUNT; ++n) {
+  for (uint32_t n = 0; n < SGI_BURST_COUNT - 1U; ++n) {
     icc_send_sgi(1U << 1, SGI_BURST_BASE + n);
   }
   g_burst_sent = 1;

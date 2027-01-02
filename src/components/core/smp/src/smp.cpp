@@ -6,6 +6,7 @@
 #include "hal/console.hpp"
 #include "hal/cpu.hpp"
 #include "hal/gic.hpp"
+#include "hal/panic.hpp"
 #include "hal/timer.hpp"
 #include "nova/abi/psci.h"
 #include "nova/poll.hpp"
@@ -17,7 +18,15 @@
 
 namespace nova::smp {
 
+void hold_back() noexcept {
+  if (!gic::mask_ppi(kCrossCallSgi)) {
+    panic::fail("[smp] GIC cannot hold back SGI ", console::Dec{kCrossCallSgi});
+  }
+}
+
 void init_cpu() noexcept {
+  gic::enable_ppi(kCrossCallSgi);
+  hold_back(); // a GIC that cannot is found here, not when a guest floods
   gic::enable_ppi(kCrossCallSgi);
 }
 

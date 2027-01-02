@@ -149,6 +149,16 @@ struct Gicv3 {
     __asm__ volatile("dsb sy" ::: "memory"); // callers rely on delivery right after
   }
 
+  static auto mask_ppi(std::uint32_t intid) noexcept -> bool {
+    const std::uintptr_t frame = redistributor_frame();
+    if (frame == 0U) {
+      return false;
+    }
+    *mmio32(frame + NOVA_GICR_ICENABLER0) = 1U << intid;
+    __asm__ volatile("dsb sy" ::: "memory");
+    return wait_for_redist_rwp(frame) && (*mmio32(frame + NOVA_GICR_ISENABLER0) & (1U << intid)) == 0U;
+  }
+
   // GICD_TYPER is boot-constant hardware identification — read it once
   // instead of on every SPI operation (the level-SPI rearm path issues
   // two per guest EOI). Benign if two cores race the first read.

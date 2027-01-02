@@ -121,4 +121,5 @@ add_subdirectory(24_boot_vcpu_fault)
 add_subdirectory(25_spi_outlives_vcpu)
 add_subdirectory(26_sibling_vcpus)
 add_subdirectory(27_stack_overflow)
+add_subdirectory(28_cross_core_flood)
 # Real-OS demos (Zephyr/Linux) reference external images and need no cmake subdir.

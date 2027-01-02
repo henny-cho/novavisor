@@ -181,6 +181,7 @@ else()
     nova_add_test(vgic_delivery_test)   # pending → LR multiplexing
     nova_add_test(line_model_test)      # line assembly + focus cycling
     nova_add_test(diag_model_test)      # per-VM diagnostic budget
+    nova_add_test(share_model_test)     # the time a core gives to other cores' requests
     nova_add_test(timer_queue_test)     # intrusive deadline queue: order, ownership, re-entrancy
     nova_add_test(sched_model_test)     # scheduler pick/predicates, FP ownership
     nova_add_test(smccc_model_test)     # PSCI dispatch, SMCCC arch service + FEATURES gate
