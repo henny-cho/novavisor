@@ -34,7 +34,6 @@ CORE_PACKAGES=(
     flex
     gcc-aarch64-linux-gnu
     git
-    libc6-dev-arm64-cross # BusyBox links it; off arm64 gcc-aarch64-linux-gnu only recommends it
     libssl-dev
     ninja-build
     nodejs
@@ -50,6 +49,11 @@ CORE_PACKAGES=(
     wget
     xz-utils
 )
+# BusyBox links the target's C library. Off arm64 the cross compiler only recommends it. On arm64 the host's own
+# serves, and this package would come before it on the native compiler's search path.
+if [[ "$(uname -m)" != "aarch64" ]]; then
+    CORE_PACKAGES+=(libc6-dev-arm64-cross)
+fi
 DEVELOPER_PACKAGES=(
     gdb-multiarch
     pre-commit
