@@ -366,11 +366,13 @@ void retire(VcpuSlot slot) noexcept {
 }
 
 auto post_private(VcpuSlot slot, std::uint32_t vintid) noexcept -> PostResult {
+  WriteResult pend{};
   {
     sync::Guard guard{g_vm_lock[vm_of(slot)]}; // every redistributor RMW holds this lock
-    if (!pend_private(g_cpu[slot].redist, vintid)) {
-      return PostResult::kInvalid;
-    }
+    pend = pend_private(g_cpu[slot].redist, vintid);
+  }
+  if (!pend.delivery) {
+    return pend.known ? PostResult::kPosted : PostResult::kInvalid;
   }
   trace_emit(NOVA_TRACE_EV_VGIC_PRIVATE, static_cast<std::uint32_t>(slot.raw()), vintid);
   request_reevaluate(slot);
@@ -378,18 +380,22 @@ auto post_private(VcpuSlot slot, std::uint32_t vintid) noexcept -> PostResult {
 }
 
 auto post_spi(VmId vm, std::uint32_t vintid) noexcept -> PostResult {
-  std::optional<std::uint32_t> route;
+  WriteResult   pend{};
+  std::uint32_t route = 0;
   {
     // Pending and route in one critical section: an injector-side route snapshot could go stale against a
     // concurrent IROUTER write.
     sync::Guard guard{g_vm_lock[vm]};
-    route = pend_spi(g_dist[vm], vintid, guest_of(vm).vcpus);
+    pend = pend_spi(g_dist[vm], vintid);
+    if (pend) {
+      route = spi_target(g_dist[vm], vintid, guest_of(vm).vcpus);
+    }
   }
-  if (!route) {
-    return PostResult::kInvalid;
+  if (!pend.delivery) {
+    return pend.known ? PostResult::kPosted : PostResult::kInvalid;
   }
   trace_emit(NOVA_TRACE_EV_VGIC_POST, static_cast<std::uint32_t>(vm.raw()), vintid);
-  if (const std::optional<VcpuSlot> target = vcpu_slot(vm, *route)) {
+  if (const std::optional<VcpuSlot> target = vcpu_slot(vm, route)) {
     request_reevaluate(*target);
   }
   return PostResult::kPosted;
@@ -399,7 +405,8 @@ auto post_spi_tracked(VmId vm, std::uint32_t vintid, std::uint32_t physical_inti
   if (vintid < kNumPrivate || vintid >= kMaxIntid) {
     return PostResult::kInvalid;
   }
-  std::optional<std::uint32_t> route;
+  bool          asks  = false;
+  std::uint32_t route = 0;
   {
     sync::Guard    guard{g_vm_lock[vm]};
     std::uint32_t& source = g_dist[vm].spi_source[vintid - kNumPrivate];
@@ -407,11 +414,12 @@ auto post_spi_tracked(VmId vm, std::uint32_t vintid, std::uint32_t physical_inti
       return source == physical_intid ? PostResult::kPosted : PostResult::kConflict;
     }
     source = physical_intid;
-    route  = pend_spi(g_dist[vm], vintid, guest_of(vm).vcpus);
+    asks   = pend_spi(g_dist[vm], vintid).delivery;
+    route  = spi_target(g_dist[vm], vintid, guest_of(vm).vcpus);
   }
   // Both INTIDs in one word, physical in the high half: the binding is the whole content of this event.
   trace_emit(NOVA_TRACE_EV_VGIC_BIND, static_cast<std::uint32_t>(vm.raw()), trace::pair(vintid, physical_intid));
-  if (const std::optional<VcpuSlot> target = route ? vcpu_slot(vm, *route) : std::nullopt) {
+  if (const std::optional<VcpuSlot> target = asks ? vcpu_slot(vm, route) : std::nullopt) {
     request_reevaluate(*target);
   }
   return PostResult::kPosted;

@@ -56,8 +56,8 @@ void smp_component::telemetry(TelemetryCall* call) noexcept {
 }
 
 void smp_component::handle_virq_reevaluate(VirqReevaluateCall* call) noexcept {
-  if (vcpu::state_of(call->slot) == sched::State::kOff) {
-    return;
+  if (!sched::started(vcpu::state_of(call->slot))) {
+    return; // its first switch-in refills
   }
   const cpu::CpuId owner = vcpu::owner(call->slot);
   if (owner == cpu::id() || !smp::online(owner)) {

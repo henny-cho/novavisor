@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <utility>
 
 namespace nova::vgic {
 
@@ -179,8 +180,8 @@ struct DistState {
   return route < vcpus ? route : 0U;
 }
 
-// Reset: private interrupts in Group 1, SGIs enabled for good (RAO/WI) so injected doorbells work before
-// the guest touches its redistributor, PPIs disabled. `pending` is the ISPENDR0 view delivery drains.
+// Reset: private interrupts in Group 1, SGIs enabled so injected doorbells work before the guest touches its
+// redistributor, PPIs disabled. `pending` is the ISPENDR0 view delivery drains.
 struct RedistState {
   bool                                  asleep     = true;
   std::uint32_t                         igroupr0   = ~0U;
@@ -189,33 +190,36 @@ struct RedistState {
   std::array<std::uint8_t, kNumPrivate> prio{};
 };
 
-// Latch a private INTID pending; a post is state, so re-posting one already pending changes nothing.
-[[nodiscard]] constexpr auto pend_private(RedistState& r, std::uint32_t vintid) noexcept -> bool {
-  if (vintid >= kNumPrivate) {
-    return false;
-  }
-  r.pending |= 1U << vintid;
-  return true;
-}
-
-// Latch an SPI pending and resolve its route in the same step (the caller holds the VM lock).
-[[nodiscard]] constexpr auto pend_spi(DistState& d, std::uint32_t vintid, std::size_t vcpus) noexcept
-    -> std::optional<std::uint32_t> {
-  if (vintid < kNumPrivate || vintid >= kMaxIntid) {
-    return std::nullopt;
-  }
-  d.spi_pending |= 1U << (vintid - kNumPrivate);
-  return spi_target(d, vintid, vcpus);
-}
-
-// Write outcome: `delivery` marks enable/pending/route writes, which can change what refill delivers or
-// where; the component re-evaluates the VM's vCPUs only for those.
+// Outcome of a write or a post: `known` says the model has the register or INTID, `delivery` that an enable, pending
+// or route bit moved. Only then does the owning core have anything to refill; whoever moved the bit asks it, once.
 struct WriteResult {
   bool known    = false;
   bool delivery = false;
 
   [[nodiscard]] constexpr explicit operator bool() const noexcept { return known; }
 };
+
+namespace detail {
+
+// Store `value` into a field refill() reads.
+template <typename T>
+[[nodiscard]] constexpr auto store(T& field, T value) noexcept -> WriteResult {
+  return {.known = true, .delivery = std::exchange(field, value) != value};
+}
+
+} // namespace detail
+
+// Latch a private INTID pending.
+[[nodiscard]] constexpr auto pend_private(RedistState& r, std::uint32_t vintid) noexcept -> WriteResult {
+  return vintid < kNumPrivate ? detail::store(r.pending, r.pending | (1U << vintid)) : WriteResult{};
+}
+
+// Latch an SPI pending; spi_target() names who takes it, read under the same lock.
+[[nodiscard]] constexpr auto pend_spi(DistState& d, std::uint32_t vintid) noexcept -> WriteResult {
+  return vintid >= kNumPrivate && vintid < kMaxIntid
+             ? detail::store(d.spi_pending, d.spi_pending | (1U << (vintid - kNumPrivate)))
+             : WriteResult{};
+}
 
 // --- Register emulation -------------------------------------------------------
 
@@ -301,8 +305,8 @@ inline constexpr std::array kRedistIgnored{kGicrIcfgr0, kGicrIcfgr1, kGicrIgrpmo
   }
   if (off >= kGicdIrouterSpi && off < kGicdIrouterEnd) {
     if ((off % 8U) == 0U) {
-      d.spi_route[(off - kGicdIrouterSpi) / 8U] = static_cast<std::uint8_t>(value); // Aff0 only, IRM ignored
-      return {.known = true, .delivery = true};                                     // the SPI target moved
+      return detail::store(d.spi_route[(off - kGicdIrouterSpi) / 8U],
+                           static_cast<std::uint8_t>(value)); // Aff0 only, IRM ignored
     }
     return {.known = true}; // high word is WI in the flat topology
   }
@@ -315,17 +319,13 @@ inline constexpr std::array kRedistIgnored{kGicrIcfgr0, kGicrIcfgr1, kGicrIgrpmo
     d.spi_group = word;
     return {.known = true}; // stored for read-back, never gates delivery
   case kGicdIsenabler1:
-    d.spi_enabled |= word; // write-1-to-set
-    return {.known = true, .delivery = true};
+    return detail::store(d.spi_enabled, d.spi_enabled | word);
   case kGicdIcenabler1:
-    d.spi_enabled &= ~word; // write-1-to-clear
-    return {.known = true, .delivery = true};
+    return detail::store(d.spi_enabled, d.spi_enabled & ~word);
   case kGicdIspendr1:
-    d.spi_pending |= word;
-    return {.known = true, .delivery = true};
+    return detail::store(d.spi_pending, d.spi_pending | word);
   case kGicdIcpendr1:
-    d.spi_pending &= ~word | sourced_pending(d);
-    return {.known = true, .delivery = true};
+    return detail::store(d.spi_pending, d.spi_pending & (~word | sourced_pending(d)));
   default:
     // Accepted and dropped: fixed level/group, active state in the LRs.
     return is_ignored(kDistIgnored, off) ? WriteResult{.known = true} : WriteResult{};
@@ -382,17 +382,13 @@ inline constexpr std::array kRedistIgnored{kGicrIcfgr0, kGicrIcfgr1, kGicrIgrpmo
     r.igroupr0 = word;
     return {.known = true}; // stored for read-back, never gates delivery
   case kGicrIsenabler0:
-    r.isenabler0 |= word; // write-1-to-set
-    return {.known = true, .delivery = true};
+    return detail::store(r.isenabler0, r.isenabler0 | word);
   case kGicrIcenabler0:
-    r.isenabler0 &= ~word; // write-1-to-clear
-    return {.known = true, .delivery = true};
+    return detail::store(r.isenabler0, r.isenabler0 & ~word);
   case kGicrIspendr0:
-    r.pending |= word;
-    return {.known = true, .delivery = true};
+    return detail::store(r.pending, r.pending | word);
   case kGicrIcpendr0:
-    r.pending &= ~word;
-    return {.known = true, .delivery = true};
+    return detail::store(r.pending, r.pending & ~word);
   default:
     // Accepted and dropped: fixed config/group, active state in the LRs.
     return is_ignored(kRedistIgnored, off) ? WriteResult{.known = true} : WriteResult{};

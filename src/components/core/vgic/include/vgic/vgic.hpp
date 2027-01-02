@@ -46,13 +46,12 @@ void retire(VcpuSlot slot) noexcept;
 // kConflict: the SPI is bound to another physical source.
 enum class PostResult : std::uint8_t { kPosted, kTargetOff, kInvalid, kConflict };
 
-// Pend a private INTID (SGI/PPI) on `slot` from any core; the slot's owner refills and wakes it through
-// the reevaluate fan-out. kInvalid beyond the private range.
+// Pend a private INTID (SGI/PPI) on `slot` from any core. One not pending yet asks the slot's owner, through the
+// reevaluate fan-out, to refill and wake it. kInvalid beyond the private range.
 [[nodiscard]] auto post_private(VcpuSlot slot, std::uint32_t vintid) noexcept -> PostResult;
 
-// Pend an SPI in `vm`'s distributor bank from any core. The current route (GICD_IROUTER Aff0) is read
-// with the pending update and that target is notified through the reevaluate fan-out. kInvalid outside
-// the advertised SPI range.
+// Pend an SPI in `vm`'s distributor bank from any core. The current route (GICD_IROUTER Aff0) is read with the pending
+// update, and one not pending yet asks that target's owner as above. kInvalid outside the advertised SPI range.
 [[nodiscard]] auto post_spi(VmId vm, std::uint32_t vintid) noexcept -> PostResult;
 
 // post_spi for a hardware-backed SPI: the guest's EOI comes back through VirtualEoiService with the physical

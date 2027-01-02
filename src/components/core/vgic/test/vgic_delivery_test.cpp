@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <gtest/gtest.h>
-#include <optional>
 
 using namespace nova::arch::gicv3;
 using namespace nova::vgic;
@@ -429,30 +428,44 @@ TEST(VgicHarvestEois, HarvestedSlotIsReusableByTheNextRefill) {
 }
 
 TEST(VgicPend, RepeatedPrivatePostsDeliverOnce) {
-  CpuState c{};
+  CpuState   c{};
+  int        asked = 0;
+  const auto post  = [&] {
+    const WriteResult pend = pend_private(c.redist, 0); // SGI 0: the IVC doorbell
+    EXPECT_TRUE(pend);
+    asked += pend.delivery ? 1 : 0;
+  };
   for (int i = 0; i < 1000; ++i) {
-    ASSERT_TRUE(pend_private(c.redist, 0)); // SGI 0: the IVC doorbell
+    post();
   }
+  EXPECT_EQ(asked, 1); // a flood is one pending bit, and one request to the owning core
   EXPECT_FALSE(refill(c, kLrs).overflow);
   EXPECT_EQ(lr_vintid(c.lr[0]), 0U);
-  EXPECT_FALSE(lr_in_flight(c.lr[1])); // a flood is one pending bit, not a thousand queued messages
+  EXPECT_FALSE(lr_in_flight(c.lr[1]));
+
+  // The bit left for a list register, so the next post pends anew behind the copy the guest still holds.
+  post();
+  post();
+  EXPECT_EQ(asked, 2);
 }
 
 TEST(VgicPend, PendRejectsTheOtherBand) {
   RedistState r{};
   DistState   d{};
   EXPECT_FALSE(pend_private(r, kNumPrivate));
-  EXPECT_EQ(pend_spi(d, kNumPrivate - 1, 2), std::nullopt);
-  EXPECT_EQ(pend_spi(d, kMaxIntid, 2), std::nullopt);
+  EXPECT_FALSE(pend_spi(d, kNumPrivate - 1));
+  EXPECT_FALSE(pend_spi(d, kMaxIntid));
   EXPECT_EQ(r.pending | d.spi_pending, 0U);
 }
 
-TEST(VgicPend, SpiPendResolvesTheCurrentRoute) {
+TEST(VgicPend, AnSpiGoesWhereItsRouteSaysNow) {
   DistState d{};
   d.spi_route[1] = 1;
   d.spi_route[2] = 5; // beyond the VM's vCPUs: clamps to vCPU 0
-  EXPECT_EQ(pend_spi(d, kNumPrivate + 1, 2), std::optional<std::uint32_t>{1});
-  EXPECT_EQ(pend_spi(d, kNumPrivate + 2, 2), std::optional<std::uint32_t>{0});
+  EXPECT_TRUE(pend_spi(d, kNumPrivate + 1).delivery);
+  EXPECT_TRUE(pend_spi(d, kNumPrivate + 2).delivery);
+  EXPECT_EQ(spi_target(d, kNumPrivate + 1, 2), 1U);
+  EXPECT_EQ(spi_target(d, kNumPrivate + 2, 2), 0U);
   EXPECT_EQ(d.spi_pending, 0b110U);
 }
 

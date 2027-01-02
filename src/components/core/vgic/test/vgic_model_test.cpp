@@ -250,11 +250,11 @@ TEST(VgicRedist, UnknownOffsetReported) {
 
 TEST(VgicDist, DeliveryEffectOnlyForEnablePendingRoute) {
   DistState d{};
-  EXPECT_TRUE(dist_write(d, kGicdIsenabler1, 4, 1U).delivery);
-  EXPECT_TRUE(dist_write(d, kGicdIcenabler1, 4, 1U).delivery);
-  EXPECT_TRUE(dist_write(d, kGicdIspendr1, 4, 1U).delivery);
-  EXPECT_TRUE(dist_write(d, kGicdIcpendr1, 4, 1U).delivery);
-  EXPECT_TRUE(dist_write(d, kGicdIrouterSpi, 8, 1U).delivery); // aligned low word: route moves
+  // Each moves its bit once; the same write again finds it moved and asks for nothing.
+  for (const std::uint64_t off : {kGicdIsenabler1, kGicdIcenabler1, kGicdIspendr1, kGicdIcpendr1, kGicdIrouterSpi}) {
+    EXPECT_TRUE(dist_write(d, off, 4, 1U).delivery) << off;
+    EXPECT_FALSE(dist_write(d, off, 4, 1U).delivery) << off;
+  }
 
   EXPECT_FALSE(dist_write(d, kGicdIrouterSpi + 4U, 4, 1U).delivery); // high word is WI
   EXPECT_FALSE(dist_write(d, kGicdCtlr, 4, 1U).delivery);
@@ -267,10 +267,10 @@ TEST(VgicDist, DeliveryEffectOnlyForEnablePendingRoute) {
 
 TEST(VgicRedist, DeliveryEffectOnlyForEnableAndPending) {
   RedistState r{};
-  EXPECT_TRUE(redist_write(r, kGicrIsenabler0, 4, 1U).delivery);
-  EXPECT_TRUE(redist_write(r, kGicrIcenabler0, 4, 1U).delivery);
-  EXPECT_TRUE(redist_write(r, kGicrIspendr0, 4, 1U).delivery);
-  EXPECT_TRUE(redist_write(r, kGicrIcpendr0, 4, 1U).delivery);
+  for (const std::uint64_t off : {kGicrIsenabler0, kGicrIcenabler0, kGicrIspendr0, kGicrIcpendr0}) {
+    EXPECT_TRUE(redist_write(r, off, 4, 1U << 27U).delivery) << off;
+    EXPECT_FALSE(redist_write(r, off, 4, 1U << 27U).delivery) << off;
+  }
 
   EXPECT_FALSE(redist_write(r, kGicrWaker, 4, 0U).delivery);
   EXPECT_FALSE(redist_write(r, kGicrIgroupr0, 4, ~0U).delivery);
