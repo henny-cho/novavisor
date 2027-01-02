@@ -43,13 +43,13 @@ runs:
         path: external/cache/firmware
         key: firmware-${{ steps.lane.outputs.firmware_pin }}
 
-    # The key leaves out the compiler, so a new toolchain image still gets the guests an old one built.
+    # A new toolchain image builds the guests again, so the commit that brings it shows that it can.
     - name: Cache external guest images
       if: steps.lane.outputs.guests == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: external/cache/guests
-        key: guests-${{ hashFiles('demo/*/fetch.sh', 'demo/*/novavisor.overlay', 'demo/12_zephyr/app/**') }}
+        key: guests-${{ steps.lane.outputs.image }}-${{ hashFiles('demo/*/fetch.sh', 'demo/*/novavisor.overlay', 'demo/12_zephyr/app/**') }}
 
     - name: Cache ccache
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

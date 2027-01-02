@@ -10,6 +10,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
+import yaml
+
 from ..core import actions, config, cpu_profiles, proc
 from ..image import abi, observe
 from ..machine import events
@@ -230,6 +232,13 @@ SOAK_LANES = (
 BY_NAME = {lane.name: lane for lane in (*LANES, *SOAK_LANES)}
 
 
+def _image_digest() -> str:
+    """Which toolchain image the lanes run in; the workflow's own pin is its only record."""
+    workflow = yaml.safe_load((config.REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    _, digest = workflow["jobs"]["lane"]["container"]["image"].split("@sha256:")
+    return digest
+
+
 def lane_metadata(name: str) -> dict[str, str]:
     """Provide the single source of truth for CI workflow cache and environment parameters."""
     if name not in BY_NAME:
@@ -242,6 +251,7 @@ def lane_metadata(name: str) -> dict[str, str]:
         "cache_scope": lane.cache_scope,
         "timeout_minutes": str(lane.timeout_minutes),
         "firmware_pin": versions.get("TFA_COMMIT", ""),
+        "image": _image_digest(),
         "compiler": f"{versions.get('ARM_GNU_VERSION', '')}-tidy{versions.get('CLANG_TIDY_VERSION', '')}",
     }
 

@@ -100,14 +100,12 @@ class WorkflowContractTest(unittest.TestCase):
             "~/.cache/ccache",
         ):
             self.assertIn(path, action)
-        cache = next(
-            step for step in data["runs"]["steps"] if step.get("name") == "Cache ccache"
-        )
+        caches = {step.get("name"): step["with"] for step in data["runs"]["steps"] if "with" in step}
         for field in ("key", "restore-keys"):
-            self.assertIn(
-                "${{ steps.lane.outputs.cache_scope }}",
-                cache["with"][field],
-            )
+            self.assertIn("${{ steps.lane.outputs.cache_scope }}", caches["Cache ccache"][field])
+        # A guest is rebuilt when the image that builds it changes, and never restored from a near miss.
+        self.assertIn("${{ steps.lane.outputs.image }}", caches["Cache external guest images"]["key"])
+        self.assertNotIn("restore-keys", caches["Cache external guest images"])
 
     def test_the_lane_action_knows_every_lane(self):
         for name in ci_service.BY_NAME:
@@ -116,6 +114,7 @@ class WorkflowContractTest(unittest.TestCase):
                 self.assertIn("cache_scope", meta)
                 self.assertIn("compiler", meta)
                 self.assertIn("timeout_minutes", meta)
+                self.assertRegex(meta["image"], r"^[0-9a-f]{64}$")
 
     def test_each_workflow_runs_its_lanes_with_the_lane_timeout(self):
         # A job's timeout must be known before the job starts, so the matrix restates it; this holds it to the lane.
