@@ -141,7 +141,7 @@ class Walkable:
                     "tcr": "0x803520",  # 4K over 32 bits, high half disabled
                     "ttbr0": f"{self.ipa_of(self.GUEST_L1):#x}",
                     "ttbr1": "0x0",
-                    "mair": "0x0",
+                    "mair": "0x40044ffff",  # Linux's: index 0 is Normal WB, where EL2's is a device
                 }
             }
         ]

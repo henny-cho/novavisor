@@ -85,9 +85,10 @@ const CLOSED = answered({
     fault: "",
     output: "0x507c12a4",
     steps: [{ level: 0, index: 511, table: "0x100000", kind: "table" }],
-    w: true,
-    x: false,
+    w: false,
+    x: true,
     memory: "normal",
+    el0: { r: false, w: false, x: false },
   },
   through: {
     regime: "vm0.cpu",
@@ -101,6 +102,7 @@ const CLOSED = answered({
       w: true,
       x: false,
       memory: "normal",
+      el0: null,
     },
   },
   moving: false,
@@ -119,6 +121,15 @@ describe("address view: the chain", () => {
     assert.ok(hop, "the hop beneath was not drawn");
     assert.match(hop.textContent, /VM 0 · CPU/);
     assert.match(hop.textContent, /0x507c12a4 → 0x50fc12a4/);
+  });
+
+  it("names the level where a guest's tables allow two, and not beneath them", () => {
+    const { answers, world, body, note } = harness();
+    world([GUEST]);
+    answers(CLOSED);
+
+    assert.match(note.textContent, /L3 EL1 r-x EL0 --- normal$/);
+    assert.match(find(body, "mbeside").textContent, /0x50fc12a4 w- normal$/);
   });
 
   it("marks the hop as bad when the translation beneath faults", () => {

@@ -196,6 +196,21 @@ class WaitingTest(unittest.TestCase):
                 steps.handlers_for(machine, (step,))
                 self.assertEqual(machine.view.called, reads)
 
+    def test_a_walk_step_reads_what_the_named_regime_says(self):
+        """Not what the translation beneath says of the same page, and nothing where the walk faulted."""
+        beneath = {"output": "0x80001000", "fault": "", "x": True, "memory": "normal-wb"}
+        own = {"output": "0x1000", "fault": "", "x": False, "memory": "normal-nc"}
+        faulted = {"output": None, "fault": "translation"}
+        for probe, through, equals in (
+            (own, {"probe": beneath}, {"through": "0x80001000", "x": False, "memory": "normal-nc"}),
+            (faulted, None, {"fault": "translation", "x": None, "memory": None}),
+        ):
+            with self.subTest(equals=equals):
+                answer = {"probe": probe, "through": through, "moving": False}
+                machine = mock.Mock(**{"walk.return_value": answer})
+                step = {"walk": "vm0.v0.el1.low", "address": "0x0", "equals": equals}
+                self.assertTrue(steps.handlers_for(machine, ())["walk"](step)().done)
+
     def test_a_machine_not_there_yet_is_waited_for(self):
         for error in (regions.NotYet("no ring"), elfsym.TornRead("mid-copy")):
             for name, outcome in self.outcomes(error).items():

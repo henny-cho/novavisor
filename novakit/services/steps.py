@@ -196,12 +196,14 @@ def observe_handler(machine: Machine) -> expect.StepHandler:
 
 
 def _walked(answer: dict) -> dict:
-    """Flatten a walk's answer to the four names a step compares: `output`, `through`, `fault`, `moving`."""
+    """Flatten a walk's answer to the names a step compares; `x` and `memory` are None where it faulted."""
     probe, through = answer["probe"], answer["through"]
     return {
         "output": probe["output"],
         "through": through and through["probe"]["output"],
         "fault": probe["fault"],
+        "x": probe.get("x"),
+        "memory": probe.get("memory"),
         "moving": answer["moving"],
     }
 

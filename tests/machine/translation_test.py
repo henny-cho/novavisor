@@ -60,6 +60,8 @@ class GeometryTest(unittest.TestCase):
 LINUX_TCR = 0x0050_0074_B550_3510  # 4K, 48-bit both halves, TBI0|TBI1
 BAREMETAL_TCR = 0x0080_3520  # 4K, 32-bit low half, high half disabled
 KERNEL_VA = 0xFFFF_8000_807C_12A4
+LINUX_MAIR = 0x4_0044_FFFF  # Normal WB, tagged (WB without MTE), NC, Device-nGnRnE, Device-nGnRE
+LINUX_CODE = 0x0050_0000_507C_1783  # the leaf demo 14's kernel maps KERNEL_VA with
 
 
 class GuestGeometryTest(unittest.TestCase):
@@ -191,6 +193,63 @@ class DescriptorTest(unittest.TestCase):
         self.assertTrue(S1["kSctlrEl2"] & S1["kSctlrWxn"])
 
 
+class GuestDescriptorTest(unittest.TestCase):
+    """A guest's leaf is its own regime's: its MAIR names the type, and EL1 and EL0 are allowed apart."""
+
+    # The bits the cases below set, spelled as the architecture does.
+    AP_EL0, AP_RO = 1 << 6, 1 << 7
+    PXN, UXN = 1 << 53, 1 << 54
+
+    def leaf(self, attrs: int, mair: int = LINUX_MAIR) -> translation.Descriptor:
+        fmt = translation.guest_format(translation.guest_geometry(LINUX_TCR, high=True), mair)
+        return fmt.decode(FRAME | attrs | S1["kTypePage"], 3)
+
+    def test_linux_kernel_code_is_cacheable_and_runs_at_el1_only(self):
+        """The leaf and MAIR_EL1 read from the Linux of demo 14. Read as one of EL2's it was a device
+        page nothing may execute."""
+        fmt = translation.guest_format(translation.guest_geometry(LINUX_TCR, high=True), LINUX_MAIR)
+        code = fmt.decode(LINUX_CODE, 3)
+        self.assertEqual(code.output, 0x507C_1000)
+        self.assertEqual((code.memory, code.writable, code.executable), ("normal-wb", False, True))
+        self.assertEqual(code.el0, (False, False, False))
+
+    def test_the_index_means_what_the_guest_wrote_there(self):
+        for mair, types in (
+            (LINUX_MAIR, "normal-wb normal-wb normal-nc device-nGnRnE device-nGnRE"),
+            # Every slot and name; a type without one is shown as the byte it is.
+            (
+                0x7708_BBFF_440C_0400,
+                "device-nGnRnE device-nGnRE device-GRE normal-nc normal-wb normal-wt device-nGRE mair:0x77",
+            ),
+        ):
+            for slot, memory in enumerate(types.split()):
+                with self.subTest(mair=hex(mair), slot=slot):
+                    self.assertEqual(self.leaf(slot << S1["kAttrIndxShift"], mair).memory, memory)
+
+    def test_each_level_has_its_own_rights(self):
+        for name, attrs, el1, el0 in (
+            ("kernel data", self.PXN | self.UXN, (True, False), (False, False, False)),
+            ("user code", self.AP_EL0 | self.AP_RO | self.PXN, (False, False), (True, False, True)),
+            ("user data", self.AP_EL0 | self.PXN | self.UXN, (True, False), (True, True, False)),
+            ("execute only", self.AP_RO | self.PXN, (False, False), (False, False, True)),
+            ("shared code", self.AP_EL0 | self.AP_RO, (False, True), (True, False, True)),
+            # Neither execute-never bit: EL1 still never executes what EL0 may write.
+            ("user writes", self.AP_EL0, (True, False), (True, True, True)),
+            ("bare-metal RAM", 0, (True, True), (False, False, True)),
+        ):
+            with self.subTest(name):
+                found = self.leaf(attrs)
+                self.assertEqual((found.writable, found.executable), el1)
+                self.assertEqual(found.el0, el0)
+
+    def test_el0_has_no_part_in_the_other_regimes(self):
+        for fmt, preset in (
+            (translation.STAGE1_FORMAT, S1["kAttrNormalRx"]),
+            (translation.STAGE2_FORMAT, S2["kAttrNormalRwx"]),
+        ):
+            self.assertIsNone(fmt.decode(FRAME | preset | S1["kTypePage"], 2).el0)
+
+
 GIB = translation.STAGE2.span(0)
 MIB2 = translation.STAGE2.span(1)
 KIB4 = translation.STAGE2.span(2)
@@ -261,10 +320,10 @@ class ProbeTest(unittest.TestCase):
         single descriptor."""
         memory = Memory()
         geometry = translation.guest_geometry(LINUX_TCR, high=True)
-        fmt = translation.replace(translation.STAGE1_FORMAT, geometry=geometry, wxn=False)
+        fmt = translation.guest_format(geometry, LINUX_MAIR)
         # The type encoding is architectural, so the helpers above serve
         # both regimes; only the attribute bits are the regime's own.
-        l3 = memory.table({449: page(0x507C_1000, S1["kAttrNormalRx"])})
+        l3 = memory.table({449: LINUX_CODE})
         l2 = memory.table({3: points_to(l3)})
         l1 = memory.table({2: points_to(l2)})
         root = memory.table({256: points_to(l1)})
@@ -279,8 +338,8 @@ class ProbeTest(unittest.TestCase):
         performs, in the shape the reader contract already takes."""
         memory = Memory()
         geometry = translation.guest_geometry(LINUX_TCR, high=True)
-        fmt = translation.replace(translation.STAGE1_FORMAT, geometry=geometry, wxn=False)
-        l3 = memory.table({449: page(0x507C_1000, S1["kAttrNormalRx"])})
+        fmt = translation.guest_format(geometry, LINUX_MAIR)
+        l3 = memory.table({449: LINUX_CODE})
         l2 = memory.table({3: points_to(ipa_of(l3))})
         l1 = memory.table({2: points_to(ipa_of(l2))})
         root = memory.table({256: points_to(ipa_of(l1))})
@@ -301,7 +360,7 @@ class ProbeTest(unittest.TestCase):
         architecture reports S1PTW beside the second, and so does this."""
         memory = Memory()
         geometry = translation.guest_geometry(LINUX_TCR, high=True)
-        fmt = translation.replace(translation.STAGE1_FORMAT, geometry=geometry, wxn=False)
+        fmt = translation.guest_format(geometry, LINUX_MAIR)
         root = memory.table({})
         unmapped = translation.GuestReader(memory, memory.table({}))
         found = translation.probe(unmapped, fmt, ipa_of(root), KERNEL_VA)
@@ -316,7 +375,7 @@ class ProbeTest(unittest.TestCase):
     def test_the_other_half_refuses_the_same_address(self):
         memory = Memory()
         low = translation.guest_geometry(LINUX_TCR, high=False)
-        fmt = translation.replace(translation.STAGE1_FORMAT, geometry=low, wxn=False)
+        fmt = translation.guest_format(low, LINUX_MAIR)
         found = translation.probe(memory, fmt, memory.table({}), KERNEL_VA)
         self.assertEqual((found.fault, found.steps), ("address-size", ()))
 

@@ -316,7 +316,7 @@ class _Walks:
     """One walk per regime per request, shared by the tree, the probes and the isolation difference.
 
     A captured regime reads the copy; a live one reads this moment's memory through the guest's Stage 2,
-    its geometry, root and walk all taken from one look at the bank.
+    its geometry, memory types, root and walk all taken from one look at the bank.
     """
 
     def __init__(self, topology: dict, live=None):
@@ -369,10 +369,9 @@ class _Walks:
     def format(self, regime: dict) -> translation.Format:
         if regime["ground"] == CAPTURED:
             return FORMATS[regime["kind"]]
-        high = regime["role"].endswith("high")
-        return translation.replace(
-            translation.STAGE1_FORMAT, geometry=_guest_geometry_of(self._bank(regime), high)
-        )
+        bank = self._bank(regime)
+        geometry = _guest_geometry_of(bank, regime["role"].endswith("high"))
+        return translation.guest_format(geometry, _word_of(bank, "mair"))
 
     def root(self, regime: dict) -> int:
         if regime["ground"] == CAPTURED:
@@ -555,12 +554,15 @@ def _rights(descriptor: translation.Descriptor) -> dict:
     """What may be done where a walk ends.
 
     One spelling for the tree row and the probe answer, so the two can
-    be compared without either naming a field differently.
+    be compared without either naming a field differently. `el0` is null
+    where EL0 does not share the regime.
     """
+    el0 = descriptor.el0
     return {
         "w": descriptor.writable,
         "x": descriptor.executable,
         "memory": descriptor.memory,
+        "el0": el0 and {"r": el0.readable, "w": el0.writable, "x": el0.executable},
     }
 
 

@@ -1,7 +1,8 @@
 """Address translation: descriptor encodings read from the hypervisor's headers, and the walk over them.
 
-Stage 2 carries the memory type in the descriptor; Stage 1 indexes a MAIR with one privilege level's AP.
-A guest's Stage 1 takes its geometry from TCR_EL1 and its tables from IPA space, read via `GuestReader`.
+Stage 2 carries the memory type in the descriptor; Stage 1 indexes the MAIR of whoever owns the tables.
+A guest's Stage 1 takes its geometry from TCR_EL1, its memory types from MAIR_EL1 and its tables from IPA space,
+read via `GuestReader`.
 """
 
 from __future__ import annotations
@@ -9,7 +10,8 @@ from __future__ import annotations
 import struct
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from typing import Protocol
+from functools import partial
+from typing import NamedTuple, Protocol
 
 from ..core import config
 from ..image import abi
@@ -189,13 +191,23 @@ def guest_half_enabled(tcr: int, high: bool) -> bool:
     return not tcr & (1 << (23 if high else 7))
 
 
+class Rights(NamedTuple):
+    """What one exception level may do where a walk ends."""
+
+    readable: bool
+    writable: bool
+    executable: bool
+
+
 @dataclass(frozen=True)
 class Descriptor:
     """One table slot as the hardware reads it.
 
     `output` is the next table for a table descriptor and the mapped
     address for a leaf. The permission fields mean anything only at a
-    leaf, where the walk ends and the access is decided.
+    leaf, where the walk ends and the access is decided. `el0` is set
+    only where EL0 shares the regime; the others are then EL1's, which
+    reads whatever is mapped.
     """
 
     raw: int
@@ -205,6 +217,7 @@ class Descriptor:
     executable: bool = False
     accessed: bool = False
     memory: str = ""
+    el0: Rights | None = None
 
     @property
     def maps(self) -> bool:
@@ -216,10 +229,19 @@ _S2_MEMORY = {
     _S2["kMemAttrNormalWB"]: "normal-wb",
     _S2["kMemAttrDeviceNGnRE"]: "device-nGnRE",
 }
-_S1_MEMORY = {
-    _S1["kAttrIndxDevice"]: "device-nGnRE",
-    _S1["kAttrIndxNormal"]: "normal-wb",
+# The types one MAIR byte names, by ARM ARM DDI0487 MAIR_EL1; the two EL2 uses are its header's.
+_MAIR_MEMORY = {
+    0x00: "device-nGnRnE",
+    _S1["kMairDeviceNGnRE"]: "device-nGnRE",
+    0x08: "device-nGRE",
+    0x0C: "device-GRE",
+    0x44: "normal-nc",
+    0xBB: "normal-wt",
+    _S1["kMairNormalWb"]: "normal-wb",
 }
+# What a Stage 1 leaf says in a regime EL0 shares, and EL2's own does not. ARM ARM DDI0487 §D8.3, §D8.4.
+_AP_EL0 = 1 << 6
+_PXN = 1 << 53
 
 
 def _stage2_attributes(raw: int) -> dict[str, object]:
@@ -235,16 +257,29 @@ def _stage2_attributes(raw: int) -> dict[str, object]:
     }
 
 
-def _stage1_attributes(raw: int) -> dict[str, object]:
-    # A single-privilege regime: AP[1] is RES1 and only AP[2] carries
-    # meaning, so read-only is the whole of the permission.
-    attr = (raw & _S1["kAttrIndxMask"]) >> _S1["kAttrIndxShift"]
+def _stage1_shared(raw: int, mair: int) -> dict[str, object]:
+    """The fields every Stage 1 leaf spells alike; who may execute is each regime's own."""
+    index = (raw & _S1["kAttrIndxMask"]) >> _S1["kAttrIndxShift"]
+    attr = (mair >> (8 * index)) & 0xFF
     return {
         "writable": not raw & _S1["kApReadOnly"],
-        "executable": not raw & _S1["kXnBit"],
         "accessed": bool(raw & _S1["kAfBit"]),
-        "memory": _S1_MEMORY.get(attr, f"mair:{attr}"),
+        "memory": _MAIR_MEMORY.get(attr, f"mair:{attr:#04x}"),
     }
+
+
+def _el2_attributes(raw: int) -> dict[str, object]:
+    # A single-privilege regime: AP[1] is RES1 and only AP[2] carries
+    # meaning, so read-only is the whole of the permission.
+    return _stage1_shared(raw, _S1["kMairEl2"]) | {"executable": not raw & _S1["kXnBit"]}
+
+
+def _guest_attributes(raw: int, mair: int) -> dict[str, object]:
+    # EL2's execute-never bit is EL0's here and EL1 has its own; EL1 never executes what EL0 may write.
+    shared = _stage1_shared(raw, mair)
+    reached = bool(raw & _AP_EL0)
+    el0 = Rights(reached, reached and bool(shared["writable"]), not raw & _S1["kXnBit"])
+    return shared | {"executable": not (raw & _PXN or el0.writable), "el0": el0}
 
 
 @dataclass(frozen=True)
@@ -306,8 +341,17 @@ def _format(constants: dict[str, int], geometry: Geometry, attributes, wxn: bool
 
 STAGE2_FORMAT = _format(_S2, STAGE2, _stage2_attributes)
 STAGE1_FORMAT = _format(
-    _S1, STAGE1, _stage1_attributes, wxn=bool(_S1["kSctlrEl2"] & _S1["kSctlrWxn"])
+    _S1, STAGE1, _el2_attributes, wxn=bool(_S1["kSctlrEl2"] & _S1["kSctlrWxn"])
 )
+
+
+def guest_format(geometry: Geometry, mair: int) -> Format:
+    """A guest's own Stage 1, its memory types named by its live MAIR_EL1.
+
+    Rights are the leaf's alone: SCTLR_EL1.WXN, and what a table descriptor withholds from everything beneath it
+    (APTable, PXNTable, UXNTable), are not read.
+    """
+    return _format(_S1, geometry, partial(_guest_attributes, mair=mair))
 
 
 class Stage2Fault(ValueError):

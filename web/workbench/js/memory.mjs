@@ -18,9 +18,11 @@ const onPath = (row, steps) =>
 const range = (row) => `${row.base} +${bytes(row.size)}`;
 
 /* Write and execute, the two that differ across this machine's maps and
-   the two W^X is about. Read is left out: Stage 2 can withhold it and
-   nothing here does, so the column would be one letter throughout. */
-const rights = (row) => `${row.w ? "w" : "-"}${row.x ? "x" : "-"}`;
+   the two W^X is about. Read is left out where nothing here withholds it;
+   a guest's own tables do, from EL0, so they are drawn with it, a level each. */
+const allowed = ({ w, x }) => `${w ? "w" : "-"}${x ? "x" : "-"}`;
+const rights = (row) =>
+  row.el0 ? `EL1 r${allowed(row)} EL0 ${row.el0.r ? "r" : "-"}${allowed(row.el0)}` : allowed(row);
 
 function slot(row) {
   const last = row.index + row.count - 1;

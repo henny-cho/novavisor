@@ -299,6 +299,27 @@ class AnswerTest(Walkable, unittest.TestCase):
         # answered that IPA rather than the address that was asked.
         self.assertEqual(answer["through"]["probe"]["address"], answer["probe"]["output"])
 
+    def test_a_guest_answer_reads_the_guests_own_registers(self):
+        """Its type comes from the MAIR_EL1 in the bank and its rights name EL0 too; Stage 2, one level
+        for the whole guest, names none."""
+        answer = regimes.answer(
+            self.topology(), {"regime": "vm0.v0.el1.low", "address": "0x1000"}, live=self.live()
+        )
+        probe = answer["probe"]
+        self.assertEqual((probe["w"], probe["x"], probe["memory"]), (False, True, "normal-wb"))
+        self.assertEqual(probe["el0"], {"r": True, "w": False, "x": True})
+        self.assertIsNone(answer["through"]["probe"]["el0"])
+
+    def test_a_type_the_guest_redefined_between_looks_reads_as_moving(self):
+        bank = self.BANK
+        bank[0]["el1"]["mair"] = "0x0"
+        answer = regimes.answer(
+            self.topology(),
+            {"regime": "vm0.v0.el1.low", "address": "0x1000"},
+            live=self.live(self.BANK, bank),
+        )
+        self.assertTrue(answer["moving"])
+
     def test_a_captured_answer_is_not_rechecked(self):
         # Its ground does not move, so a second walk would be two reads
         # of one fact.

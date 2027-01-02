@@ -123,14 +123,16 @@ The catalogue is `novakit/machine/events.py`.
 ```yaml
 - walk: "vm1.v0.el1.high"
   address: "0xffff8000807c12a4"
-  equals: { output: "0x507c12a4", through: "0x50fc12a4", fault: "" }
+  equals: { output: "0x507c12a4", through: "0x50fc12a4", fault: "", x: true, memory: "normal-wb" }
   within_seconds: 20
 ```
 
 Follows the page tables the machine built, in the regime named: a guest
 VA through its own Stage 1 to an IPA, and that IPA through Stage 2 to a
 PA — one answer, closing the whole chain. `fault: ""` says nothing
-along the way was a fault.
+along the way was a fault. `x` and `memory` are what the last entry of
+the regime's own tables says: in `el1.*`, whether EL1 may execute there
+and the type the guest's `MAIR_EL1` gives it.
 
 ### `command` — something the host asked EL2 to do
 
