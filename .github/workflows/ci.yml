@@ -32,7 +32,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.timeout }}
     container:
-      image: ghcr.io/henny-cho/novavisor-toolchain@sha256:19204208de3b3f108177e355483be987c4c6b4cba55531ffb1cc1e3ef8c85842
+      image: ghcr.io/henny-cho/novavisor-toolchain@sha256:99311073409207ebce23167475c8bd8f06b7555db636a14ce0d81b294700314b
       # An observed run backs guest RAM with a file the reader mmaps, and
       # keeping it on tmpfs is what keeps those pages off the disk. The
       # default 64 MiB holds a small guest and not a Linux one, and the
